@@ -2,7 +2,8 @@
 #
 # This tool forecasts the whole house load as a per-hour baseline plus a
 # heating slope: for every (local hour, weekday/weekend) cell it fits
-#   kWh = a + b * max(0, T_base - T_smoothed)
+#   kWh = a + b * x * (1 + k * x),   x = max(0, T_base - T_smoothed)
+# with k = 0 (a straight line) unless curvature_max_per_k is set.
 # on Home Assistant recorder statistics, then applies it to an Open-Meteo
 # temperature forecast. Use it instead of, or next to, baseload-ha-db.yaml
 # when electric heating (a heat pump, for example) makes the load depend on
@@ -110,6 +111,16 @@ model:
   # Cells below either fall back to a pooled fit or to the plain mean.
   # min_samples: 10
   # min_hdd_variance: 1.0
+
+  # Curvature of the heating term, in 1/K: how much the heating electricity
+  # per degree may grow per degree colder. The model picks a value from 0 up
+  # to this one, in 0.005 steps, together with the balance temperature. A
+  # heat pump on a weather-compensated heating curve uses more electricity
+  # per degree when it is colder, because its efficiency falls as its supply
+  # temperature rises. 0 keeps the heating term linear. Compare with the
+  # backtest (scripts/backtest_weather_baseload.py --curvature-max-per-k)
+  # before enabling it.
+  # curvature_max_per_k: 0.0
 
   # Local dates whose load readings are left out of training, for example
   # days with a metering fault. Their temperatures are still used.
