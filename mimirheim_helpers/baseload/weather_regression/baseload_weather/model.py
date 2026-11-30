@@ -2,7 +2,7 @@
 
 The house load in each hour is modelled as
 
-    kWh = a + b * max(0, T_base - T_s)
+    kWh = a + b * x * (1 + k * x),    x = max(0, T_base - T_s)
 
 per *cell*, where a cell is a (local hour of day, weekday/weekend) pair:
 
@@ -13,11 +13,23 @@ per *cell*, where a cell is a (local hour of day, weekday/weekend) pair:
 - ``x = max(0, T_base - T_s)`` is the heating-degree regressor. It is zero
   above the balance temperature ``T_base``, where no heating is needed.
 - ``a`` is the weather-independent load of the cell and ``b >= 0`` its
-  heating slope in kWh per degree below ``T_base``.
+  heating coefficient in kWh per degree below ``T_base``.
+- ``k >= 0`` (1/K) bends the heating term: the electricity per degree grows
+  by ``k`` per degree colder. A heat pump on a weather-compensated heating
+  curve behaves like this, because its supply temperature rises as it gets
+  colder and its efficiency falls with the supply temperature. ``k = 0`` is
+  a straight line. Where the heating curve flattens at its maximum supply
+  temperature, the real curvature weakens, so the curved term errs high on
+  the coldest days.
 
 Each cell is fitted at the most specific level its data supports (own cell,
 hour pooled over day types, shared slope with per-cell intercepts, plain
-weighted mean). ``T_base`` is chosen once from a 0.5-degree grid.
+weighted mean). ``T_base`` and ``k`` are chosen once, together, from a grid
+(0.5 degrees for ``T_base``, 0.005/K for ``k`` up to
+``ModelConfig.curvature_max_per_k``). Eligibility (``min_hdd_variance``) is
+always judged on the plain regressor ``x``, so at a given ``T_base`` the
+curvature cannot change which levels are used; ``x * (1 + k * x)`` is used
+only in the regression itself.
 
 Everything here is a pure function of in-memory inputs keyed by the UTC
 epoch second of an hour's start. This module performs no I/O and does not
@@ -40,6 +52,8 @@ _DAY = 86400
 MAX_INTERPOLATED_GAP_HOURS = 6
 """Gaps of at most this many missing hours are linearly interpolated."""
 T_BASE_STEP_C = 0.5
+CURVATURE_STEP_PER_K = 0.005
+"""Grid step of the curvature search."""
 
 Cell = tuple[int, bool]
 """(local hour 0-23, is_weekend)."""
@@ -55,7 +69,9 @@ class CellFit:
 
     Attributes:
         a: Weather-independent load in kWh per hour (equal to the average kW).
-        b: Heating slope in kWh per hour per degree below ``T_base``; >= 0.
+        b: Heating coefficient in kWh per hour per degree below ``T_base``;
+            >= 0. It multiplies ``x * (1 + k * x)``, so the marginal slope at
+            ``x`` degrees below ``T_base`` is ``b * (1 + 2 * k * x)``.
         level: Fit level that produced the coefficients (1-4).
     """
 
@@ -269,8 +285,9 @@ def build_forecast(
     if not rows:
         raise ModelError("No usable training hours: every hour lacks a complete reading.")
 
-    t_base = _select_t_base(rows, config)
-    cells = _fit_cells(rows, t_base, config)
+    shape = _select_shape(rows, config)
+    t_base, k = (None, 0.0) if shape is None else shape
+    cells = _fit_cells(rows, t_base, k, config)
 
     points: list[dict[str, Any]] = []
     for ts in range(start_ts, end_ts + _H, _H):
@@ -280,7 +297,7 @@ def build_forecast(
                 f"No temperature for forecast hour {datetime.fromtimestamp(ts, UTC).isoformat()}."
             )
         fit = cells[cell_of(ts)]
-        x = 0.0 if t_base is None else max(0.0, t_base - smoothed)
+        x = 0.0 if t_base is None else _curve(max(0.0, t_base - smoothed), k)
         points.append(
             {
                 "ts": datetime.fromtimestamp(ts, UTC).isoformat(),
@@ -289,13 +306,46 @@ def build_forecast(
         )
 
     total_hours = (start_ts - window_start) // _H
-    stats = _stats(rows, cells, t_base, total_hours, len(points))
+    stats = _stats(rows, cells, t_base, k, total_hours, len(points))
     return ForecastResult(points=points, cells=cells, stats=stats)
 
 
-def _x(row: _Row, t_base: float) -> float:
-    """Heating-degree regressor of a row."""
+def curvature_grid(cap: float) -> list[float]:
+    """Curvature candidates from 0 up to ``cap`` in ``CURVATURE_STEP_PER_K`` steps.
+
+    The cap is included when it is a multiple of the step; otherwise the grid
+    stops at the last multiple below it.
+
+    Args:
+        cap: ``ModelConfig.curvature_max_per_k``.
+
+    Returns:
+        Ascending candidates in 1/K, starting at 0.0.
+    """
+    steps = int(cap / CURVATURE_STEP_PER_K + 1e-9)
+    return [round(i * CURVATURE_STEP_PER_K, 6) for i in range(steps + 1)]
+
+
+def _curve(x: float, k: float) -> float:
+    """Curved regressor ``x * (1 + k * x)``; exactly ``x`` when ``k`` is 0."""
+    return x if k == 0.0 else x * (1.0 + k * x)
+
+
+def _plain_x(row: _Row, t_base: float) -> float:
+    """Heating degrees of a row: ``max(0, T_base - T_s)``."""
     return max(0.0, t_base - row.t_s)
+
+
+def _x(row: _Row, t_base: float, k: float) -> float:
+    """Regressor of a row: the heating degrees, curved by ``k``."""
+    return _curve(_plain_x(row, t_base), k)
+
+
+def _weighted_var(rows: list[_Row], t_base: float) -> float:
+    """Weighted variance of the plain heating degrees over ``rows``."""
+    sw = sum(r.w for r in rows)
+    mx = sum(r.w * _plain_x(r, t_base) for r in rows) / sw
+    return sum(r.w * (_plain_x(r, t_base) - mx) ** 2 for r in rows) / sw
 
 
 def _n_eff(weights: list[float]) -> float:
@@ -305,31 +355,35 @@ def _n_eff(weights: list[float]) -> float:
     return s * s / s2 if s2 > 0 else 0.0
 
 
-def _wls(rows: list[_Row], t_base: float) -> tuple[float, float, float]:
-    """Weighted least squares of ``y = a + b x``; returns ``(a, b, var_x)``.
+def _wls(rows: list[_Row], t_base: float, k: float) -> tuple[float, float, float]:
+    """Weighted least squares of ``y = a + b x'``; returns ``(a, b, var_x)``.
 
-    A fitted ``b < 0`` (less load when colder, unphysical for heating) is
-    replaced by ``b = 0`` with ``a`` the weighted mean.
+    ``x'`` is the curved regressor. ``b`` divides by the variance of ``x'``;
+    the returned ``var_x`` is the variance of the plain heating degrees, the
+    quantity ``min_hdd_variance`` is judged on (equal to that of ``x'`` when
+    ``k`` is 0). A fitted ``b < 0`` (less load when colder, unphysical for
+    heating) is replaced by ``b = 0`` with ``a`` the weighted mean.
     """
     sw = sum(r.w for r in rows)
-    mx = sum(r.w * _x(r, t_base) for r in rows) / sw
+    mx = sum(r.w * _x(r, t_base, k) for r in rows) / sw
     my = sum(r.w * r.y for r in rows) / sw
-    sxx = sum(r.w * (_x(r, t_base) - mx) ** 2 for r in rows)
-    var_x = sxx / sw
+    sxx = sum(r.w * (_x(r, t_base, k) - mx) ** 2 for r in rows)
+    var_x = sxx / sw if k == 0.0 else _weighted_var(rows, t_base)
     if sxx <= 0.0:
         return my, 0.0, var_x
-    b = sum(r.w * (_x(r, t_base) - mx) * (r.y - my) for r in rows) / sxx
+    b = sum(r.w * (_x(r, t_base, k) - mx) * (r.y - my) for r in rows) / sxx
     if b < 0.0:
         return my, 0.0, var_x
     return my - b * mx, b, var_x
 
 
-def _within_cell(rows: list[_Row], t_base: float) -> tuple[float, float, float]:
-    """Shared-slope (fixed-effects) estimator.
+def _within_cell(rows: list[_Row], t_base: float, k: float) -> tuple[float, float, float]:
+    """Shared-slope (fixed-effects) estimator on the curved regressor ``x'``.
 
-    Centres ``x`` and ``y`` on each cell's weighted mean, so differences
+    Centres ``x'`` and ``y`` on each cell's weighted mean, so differences
     between cells cannot appear as slope. Returns ``(b, within_var_x, sse)``
-    where ``within_var_x`` is the weighted variance of the centred ``x``.
+    where ``within_var_x`` is the weighted variance of the centred plain
+    heating degrees (equal to that of ``x'`` when ``k`` is 0).
     """
     groups: dict[Cell, list[_Row]] = defaultdict(list)
     for r in rows:
@@ -338,53 +392,65 @@ def _within_cell(rows: list[_Row], t_base: float) -> tuple[float, float, float]:
     centred: list[tuple[float, float, float]] = []
     for members in groups.values():
         gw = sum(m.w for m in members)
-        mx = sum(m.w * _x(m, t_base) for m in members) / gw
+        mx = sum(m.w * _x(m, t_base, k) for m in members) / gw
         my = sum(m.w * m.y for m in members) / gw
         for m in members:
-            dx, dy = _x(m, t_base) - mx, m.y - my
+            dx, dy = _x(m, t_base, k) - mx, m.y - my
             sxx += m.w * dx * dx
             sxy += m.w * dx * dy
             sw += m.w
             centred.append((m.w, dx, dy))
-    within_var = sxx / sw if sw > 0 else 0.0
+    if k == 0.0:
+        within_var = sxx / sw if sw > 0 else 0.0
+    else:
+        within_var = _within_cell(rows, t_base, 0.0)[1]
     b = max(0.0, sxy / sxx) if sxx > 0 else 0.0
     sse = sum(w * (dy - b * dx) ** 2 for w, dx, dy in centred)
     return b, within_var, sse
 
 
 def _level3_eligible(rows: list[_Row], t_base: float, config: ModelConfig) -> bool:
-    _, within_var, _ = _within_cell(rows, t_base)
+    _, within_var, _ = _within_cell(rows, t_base, 0.0)
     return _n_eff([r.w for r in rows]) >= config.min_samples and within_var >= config.min_hdd_variance
 
 
-def _select_t_base(rows: list[_Row], config: ModelConfig) -> float | None:
-    """Pick the balance temperature with the lowest within-cell weighted SSE.
+def _select_shape(rows: list[_Row], config: ModelConfig) -> tuple[float, float] | None:
+    """Pick the balance temperature and curvature with the lowest within-cell weighted SSE.
 
-    Candidates run from ``t_base_min_c`` in 0.5-degree steps up to
-    ``t_base_max_c``. Candidates whose within-cell regressor variance is
-    below ``min_hdd_variance`` are skipped. Ties go to the lowest candidate.
-    Returns ``None`` when no candidate is eligible.
+    Balance temperatures run from ``t_base_min_c`` in 0.5-degree steps up to
+    ``t_base_max_c``; for each, curvatures run over ``curvature_grid``.
+    Balance temperatures whose within-cell variance of the plain heating
+    degrees is below ``min_hdd_variance`` are skipped. Ties go to the lowest
+    balance temperature, then the lowest curvature.
+
+    Returns:
+        ``(T_base, k)``, or ``None`` when no balance temperature is eligible.
     """
     steps = int((config.t_base_max_c - config.t_base_min_c) / T_BASE_STEP_C + 1e-9)
-    best: tuple[float, float] | None = None
+    curvatures = curvature_grid(config.curvature_max_per_k)
+    best: tuple[tuple[float, float], float] | None = None
     for i in range(steps + 1):
-        candidate = config.t_base_min_c + i * T_BASE_STEP_C
-        if not _level3_eligible(rows, candidate, config):
+        t_base = config.t_base_min_c + i * T_BASE_STEP_C
+        if not _level3_eligible(rows, t_base, config):
             continue
-        _, _, sse = _within_cell(rows, candidate)
-        # Keep the earlier (lower) candidate on numerical ties. The tolerance
-        # is relative because SSE scales with the data: candidates below the
-        # coldest training hour give mathematically identical fits whose SSE
-        # differs only by rounding.
-        if best is None or (
-            sse < best[1] and not math.isclose(sse, best[1], rel_tol=1e-9, abs_tol=1e-12)
-        ):
-            best = (candidate, sse)
+        for k in curvatures:
+            candidate = (t_base, k)
+            _, _, sse = _within_cell(rows, t_base, k)
+            # Keep the earlier (lower) candidate on numerical ties. The tolerance
+            # is relative because SSE scales with the data: candidates below the
+            # coldest training hour give mathematically identical fits whose SSE
+            # differs only by rounding.
+            if best is None or (
+                sse < best[1] and not math.isclose(sse, best[1], rel_tol=1e-9, abs_tol=1e-12)
+            ):
+                best = (candidate, sse)
     return None if best is None else best[0]
 
 
-def _fit_cells(rows: list[_Row], t_base: float | None, config: ModelConfig) -> dict[Cell, CellFit]:
-    """Fit every cell at the most specific eligible level."""
+def _fit_cells(
+    rows: list[_Row], t_base: float | None, k: float, config: ModelConfig
+) -> dict[Cell, CellFit]:
+    """Fit every cell at the most specific eligible level, with curvature ``k``."""
     by_cell: dict[Cell, list[_Row]] = defaultdict(list)
     by_hour: dict[int, list[_Row]] = defaultdict(list)
     for r in rows:
@@ -394,7 +460,7 @@ def _fit_cells(rows: list[_Row], t_base: float | None, config: ModelConfig) -> d
     def eligible(members: list[_Row]) -> bool:
         if t_base is None or _n_eff([m.w for m in members]) < config.min_samples:
             return False
-        _, _, var_x = _wls(members, t_base)
+        _, _, var_x = _wls(members, t_base, k)
         return var_x >= config.min_hdd_variance
 
     def wmean(members: list[_Row], attr: str) -> float:
@@ -403,12 +469,12 @@ def _fit_cells(rows: list[_Row], t_base: float | None, config: ModelConfig) -> d
 
     level3_b: float | None = None
     if t_base is not None and _level3_eligible(rows, t_base, config):
-        level3_b, _, _ = _within_cell(rows, t_base)
+        level3_b, _, _ = _within_cell(rows, t_base, k)
 
     def intercept_level3(cell: Cell, b: float, balance_c: float) -> float:
         """``a = mean_y - b * mean_x`` over the cell, else its hour, else all rows."""
         group = by_cell.get(cell) or by_hour.get(cell[0]) or rows
-        mean_x = sum(m.w * _x(m, balance_c) for m in group) / sum(m.w for m in group)
+        mean_x = sum(m.w * _x(m, balance_c, k) for m in group) / sum(m.w for m in group)
         return wmean(group, "y") - b * mean_x
 
     fits: dict[Cell, CellFit] = {}
@@ -418,10 +484,10 @@ def _fit_cells(rows: list[_Row], t_base: float | None, config: ModelConfig) -> d
             own = by_cell.get(cell, [])
             pooled = by_hour.get(hour, [])
             if t_base is not None and own and eligible(own):
-                a, b, _ = _wls(own, t_base)
+                a, b, _ = _wls(own, t_base, k)
                 fits[cell] = CellFit(a, b, 1)
             elif t_base is not None and pooled and eligible(pooled):
-                a, b, _ = _wls(pooled, t_base)
+                a, b, _ = _wls(pooled, t_base, k)
                 fits[cell] = CellFit(a, b, 2)
             elif t_base is not None and level3_b is not None:
                 fits[cell] = CellFit(intercept_level3(cell, level3_b, t_base), level3_b, 3)
@@ -435,10 +501,15 @@ def _stats(
     rows: list[_Row],
     cells: dict[Cell, CellFit],
     t_base: float | None,
+    k: float,
     total_hours: int,
     forecast_points: int,
 ) -> dict[str, Any]:
-    """In-sample fit statistics for the model statistics topic."""
+    """In-sample fit statistics for the model statistics topic.
+
+    Residuals use the same curved regressor as the fit, so ``r2`` and
+    ``mae_kwh`` describe the fitted model.
+    """
     sw = sum(r.w for r in rows)
     # Offsets from a reference target keep a constant target exactly
     # constant, so its total sum of squares is exactly zero (R2 undefined).
@@ -447,7 +518,7 @@ def _stats(
     residuals = []
     for r in rows:
         fit = cells[r.cell]
-        x = 0.0 if t_base is None else _x(r, t_base)
+        x = 0.0 if t_base is None else _x(r, t_base, k)
         residuals.append(r.y - (fit.a + fit.b * x))
     ss_res = sum(r.w * e * e for r, e in zip(rows, residuals, strict=True))
     constant = all(r.y == ref for r in rows)
@@ -457,6 +528,7 @@ def _stats(
         levels[str(fit.level)] += 1
     return {
         "t_base_c": t_base,
+        "curvature_per_k": None if t_base is None else k,
         "levels": levels,
         "r2": (1.0 - ss_res / ss_tot) if ss_tot > 0 else None,
         "mae_kwh": sum(abs(e) for e in residuals) / len(residuals),

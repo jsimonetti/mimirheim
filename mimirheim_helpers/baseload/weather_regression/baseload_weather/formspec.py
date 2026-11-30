@@ -154,7 +154,17 @@ MODEL_FORM_SPEC = FormSpec(
         ),
         "min_hdd_variance": FieldSpec(
             label="Minimum heating-degree variance",
-            description="Minimum weighted variance (K²) of the heating-degree regressor before a slope is fitted.",
+            description=(
+                "Minimum weighted variance (K²) of the plain heating-degree regressor before a slope is fitted."
+            ),
+            tier=Tier.EXPERT,
+        ),
+        "curvature_max_per_k": FieldSpec(
+            label="Maximum heating curvature (1/K)",
+            description=(
+                "How much the heating electricity per degree may grow per degree colder. "
+                "The model picks a value from 0 up to this one; 0 keeps the heating term linear."
+            ),
             tier=Tier.EXPERT,
         ),
         "exclude_dates": FieldSpec(

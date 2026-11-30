@@ -172,9 +172,10 @@ class WeatherBaseloadDaemon(HelperDaemon):
             except PublishError:
                 logger.exception("Model statistics publish failed on %s", config.model_stats_topic)
         logger.info(
-            "Published %d forecast points (T_base=%s, levels=%s).",
+            "Published %d forecast points (T_base=%s, curvature=%s/K, levels=%s).",
             len(result.points),
             result.stats["t_base_c"],
+            result.stats["curvature_per_k"],
             result.stats["levels"],
         )
         return CycleResult(horizon_hours=config.horizon_hours)
