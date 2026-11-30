@@ -270,3 +270,16 @@ class TestWeatherBaseloadConfig:
     def test_rejects_unknown_top_level_field(self) -> None:
         with pytest.raises(ValidationError):
             WeatherBaseloadConfig.model_validate(_cfg(bogus=True))
+
+
+class TestCurvatureConfig:
+    def test_default_is_linear(self) -> None:
+        assert ModelConfig(timezone="UTC").curvature_max_per_k == 0.0
+
+    @pytest.mark.parametrize("value", [-0.01, 0.51, float("nan"), float("inf")])
+    def test_rejects_out_of_range(self, value: float) -> None:
+        with pytest.raises(ValidationError):
+            ModelConfig(timezone="UTC", curvature_max_per_k=value)
+
+    def test_accepts_the_upper_bound(self) -> None:
+        assert ModelConfig(timezone="UTC", curvature_max_per_k=0.5).curvature_max_per_k == 0.5

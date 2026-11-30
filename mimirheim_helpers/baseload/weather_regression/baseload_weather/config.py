@@ -144,8 +144,16 @@ class ModelConfig(BaseModel):
         min_samples: Minimum effective number of training hours a fit level
             needs before it is used.
         min_hdd_variance: Minimum weighted variance, in K squared, of the
-            heating-degree regressor a fit level needs before a slope is
-            estimated.
+            plain heating-degree regressor (degrees below the balance
+            temperature, without curvature) a fit level needs before a slope
+            is estimated.
+        curvature_max_per_k: Upper end of the curvature search range, in 1/K.
+            The heating term is ``b * x * (1 + k * x)``: with ``k > 0`` the
+            heating electricity per degree grows by ``k`` per degree colder,
+            as with a heat pump whose efficiency falls as its supply
+            temperature rises. ``k`` is chosen from 0 up to this value
+            together with the balance temperature. ``0.0`` (the default)
+            keeps the heating term linear.
         exclude_dates: Local dates whose load readings are excluded from
             training, for example days with a known metering fault.
     """
@@ -168,7 +176,14 @@ class ModelConfig(BaseModel):
     )
     min_samples: int = Field(default=10, ge=3, description="Minimum effective training hours per fit level.")
     min_hdd_variance: float = Field(
-        default=1.0, gt=0.0, description="Minimum weighted variance of the heating-degree regressor."
+        default=1.0, gt=0.0, description="Minimum weighted variance of the plain heating-degree regressor."
+    )
+    curvature_max_per_k: float = Field(
+        default=0.0,
+        ge=0.0,
+        le=0.5,
+        allow_inf_nan=False,
+        description="Upper end of the heating curvature search range in 1/K; 0 keeps the heating term linear.",
     )
     exclude_dates: list[date] = Field(
         default_factory=list, description="Local dates whose load readings are excluded from training."
