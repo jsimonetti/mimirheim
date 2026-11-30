@@ -45,13 +45,14 @@ This needs a mimirheim version that gives each static load its own forecast; in 
 For every **cell**, a combination of local hour of day (0-23) and day type (weekday or weekend), the hourly load in kWh is modelled as
 
 ```
-kWh = a + b * max(0, T_base - T_s)
+kWh = a + b * x * (1 + k * x),    x = max(0, T_base - T_s)
 ```
 
 - `T_s` is the outdoor temperature smoothed by an exponential moving average with time constant `smoothing_hours`. A building responds to the weather of the last hours, not of this hour; the smoothing stands in for its thermal mass and that of its heat emitters.
 - `T_base` is the balance temperature above which no heating is needed. It is chosen from a 0.5-degree grid between `t_base_min_c` and `t_base_max_c`.
 - `a` is the weather-independent load of the cell: cooking, lighting, standby, hot water.
-- `b >= 0` is the heating slope of the cell in kWh per hour per degree below `T_base`.
+- `b >= 0` is the heating coefficient of the cell in kWh per hour per degree below `T_base`.
+- `k >= 0` (per K) bends the heating term, one value for all cells. With `k = 0`, the default, the term is a straight line. With `k > 0` the electricity per degree grows by `k` per degree colder, so the marginal slope at `x` degrees below `T_base` is `b * (1 + 2 * k * x)`. A heat pump on a weather-compensated heating curve behaves like this: as it gets colder its supply temperature rises and its efficiency falls, so electricity grows faster than the heat demand. Where the heating curve flattens at its maximum supply temperature the real curvature weakens, so on the coldest days the curved term errs high. `k` is searched only when `curvature_max_per_k` is above 0.
 
 Hour of day and day type are evaluated in the configured `timezone`, so morning and evening routines stay aligned across daylight saving changes.
 
@@ -70,7 +71,7 @@ Every cell is fitted at the most specific level its data supports:
 
 "Enough" means an effective sample size (Kish) of at least `min_samples` and a weighted variance of the heating-degree term of at least `min_hdd_variance`. The shared slope at level 3 is estimated within cells, so differences between hours of the day cannot pass for a heating effect. A slope that comes out negative is set to zero, because less load in colder weather is not heating.
 
-`T_base` is chosen first, as the grid candidate with the lowest weighted error of the level-3 fit; candidates that fail the level-3 eligibility test over all training hours (too few effective samples, or too little within-cell variation) are skipped, and near-equal errors go to the lowest candidate. When no candidate qualifies, there is no slope at all and every cell uses level 4.
+`T_base` and `k` are chosen first, together, as the grid pair with the lowest weighted error of the level-3 fit: `T_base` in 0.5-degree steps, `k` from 0 up to `curvature_max_per_k` in steps of 0.005 per K. Balance temperatures that fail the level-3 eligibility test over all training hours (too few effective samples, or too little within-cell variation) are skipped, and near-equal errors go to the lowest `T_base`, then the lowest `k`. When no candidate qualifies, there is no slope at all and every cell uses level 4. The variance test (`min_hdd_variance`) always uses the plain degrees `x`, not the curved term, so at a given `T_base` the curvature does not change which levels are used.
 
 Where a cell has no training hours of its own, its level-3 intercept and its level-4 mean fall back to the cell's hour pooled over day types, and then to all training hours.
 
@@ -83,7 +84,7 @@ Where a cell has no training hours of its own, its level-3 intercept and its lev
 
 ### Forecast
 
-The Open-Meteo forecast covers from 24 hours before the current hour to the end of the horizon, so the moving average runs without a break from history into the forecast; recorder values win where both exist. Each forecast hour gets `max(0, a + b * max(0, T_base - T_s))` from its cell.
+The Open-Meteo forecast covers from 24 hours before the current hour to the end of the horizon, so the moving average runs without a break from history into the forecast; recorder values win where both exist. Each forecast hour gets `max(0, a + b * x * (1 + k * x))` from its cell, with `x = max(0, T_base - T_s)`.
 
 ---
 
@@ -107,7 +108,7 @@ Top-level fields:
 | `ha_discovery` | none | Home Assistant MQTT discovery (a trigger button). |
 | `homeassistant` | required | `db_url`, `sum_entities`, `subtract_entities`, `temperature_entity`. |
 | `weather_forecast` | required | `latitude`, `longitude`, optional `base_url`, `timeout_s`. |
-| `model` | required | `timezone` (required), `lookback_days` (56, 7-400), `lookback_decay` (1.0), `smoothing_hours` (12, 1-72), `t_base_min_c` / `t_base_max_c` (10 / 20), `min_samples` (10), `min_hdd_variance` (1.0), `exclude_dates`. |
+| `model` | required | `timezone` (required), `lookback_days` (56, 7-400), `lookback_decay` (1.0), `smoothing_hours` (12, 1-72), `t_base_min_c` / `t_base_max_c` (10 / 20), `min_samples` (10), `min_hdd_variance` (1.0), `curvature_max_per_k` (0.0, 0-0.5), `exclude_dates`. |
 
 Energy entities accept the units Wh, kWh and MWh only; the temperature entity accepts °C and °F.
 
@@ -133,7 +134,7 @@ Published retained, QoS 1, to `output_topic`:
 - `kw` is the average power over the hour (equal to the hour's kWh), never negative. mimirheim holds each value until the next step.
 - No `confidence` field; mimirheim treats it as 1.0.
 
-When `model_stats_topic` is set, a retained JSON object follows each successful forecast: `ts`, `t_base_c` (null when no slope could be fitted), `levels` (cells per fit level), `r2` (null for a constant load), `mae_kwh`, `training_hours`, `training_coverage_pct` and `forecast_points`. It is best effort: if it cannot be published, the cycle still counts as successful.
+When `model_stats_topic` is set, a retained JSON object follows each successful forecast: `ts`, `t_base_c` (null when no slope could be fitted), `curvature_per_k` (the selected `k`; null when `t_base_c` is null), `levels` (cells per fit level), `r2` (null for a constant load), `mae_kwh`, `training_hours`, `training_coverage_pct` and `forecast_points`. It is best effort: if it cannot be published, the cycle still counts as successful.
 
 ---
 
