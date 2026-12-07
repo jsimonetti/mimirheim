@@ -141,6 +141,11 @@ def _solar_curve(peak_kw: float, peak_hour: float, width_h: float) -> list[float
 def _fixture_case() -> tuple[SolveBundle, MimirheimConfig]:
     """Build the bundle and config for the reporter fixture."""
     prices = [round(0.14 + 0.16 * ((i * 7) % _STEPS) / _STEPS, 4) for i in range(_STEPS)]
+    # Two arrays need one forecast each; the bundle's pv_forecast is their sum.
+    # Split one curve 3:1, within each array's max_power_kw.
+    pv_total = _solar_curve(5.5, 13.5, 6.0)
+    roof = [round(0.75 * v, 4) for v in pv_total]
+    garage = [round(v - r, 4) for v, r in zip(pv_total, roof, strict=True)]
     bundle = {
         "strategy": "minimize_cost",
         "solve_time_utc": _T0.isoformat(),
@@ -148,7 +153,8 @@ def _fixture_case() -> tuple[SolveBundle, MimirheimConfig]:
         "horizon_prices": prices,
         "horizon_export_prices": [round(p - 0.06, 4) for p in prices],
         "horizon_confidence": [1.0] * _STEPS,
-        "pv_forecast": _solar_curve(5.5, 13.5, 6.0),
+        "pv_forecast": pv_total,
+        "pv_forecasts": {"roof_pv": roof, "garage_pv": garage},
         "base_load_forecast": [
             round(0.35 + 0.25 * ((i % 12) / 12), 3) for i in range(_STEPS)
         ],

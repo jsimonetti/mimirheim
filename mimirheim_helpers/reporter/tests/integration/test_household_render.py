@@ -368,9 +368,9 @@ def _naive_dishwasher_kw(fixture_inp: dict, fixture_out: dict) -> list[float]:
 
 def _naive_per_step(fixture_inp: dict, fixture_out: dict, flexible: list[float]) -> list[float]:
     """The solver's naive baseline per step: base load plus ``flexible`` minus
-    PV, at the import or export price. The fixture predates per-array
-    forecasts: it has two arrays and only the summed series, which the solver
-    then used as it stood."""
+    PV, at the import or export price. The fixture's per-array forecasts stay
+    within each array's ceiling, so the summed series is what the solver
+    used."""
     per_step = []
     for t, s in enumerate(fixture_out["schedule"]):
         net = fixture_inp["base_load_forecast"][t] + flexible[t] - fixture_inp["pv_forecast"][t]
@@ -383,19 +383,16 @@ def test_days_add_up_to_the_solvers_money(fixture_inp: dict, fixture_out: dict) 
     """Per day: the baseline adds up to the solver's naive_cost_eur, and grid
     cash (effective cost plus stored value) to its optimised_cost_eur.
 
-    The fixture was written before the baseline ran flexible loads the naive
-    way, so its naive_cost_eur lacks the dishwasher. That difference is added
-    here, computed per step, rather than regenerating a fixture other tests
-    rely on being old.
+    The solver's naive_cost_eur runs the dishwasher the naive way; the per-step
+    reconstruction with the dishwasher must match it too, so the comparison
+    covers the flexible load rather than passing without it.
     """
     days = _payload(fixture_inp, fixture_out, tz=_AMS)["days"]
     naive = sum(d["summary"]["naive"] for d in days)
     flexible = _naive_dishwasher_kw(fixture_inp, fixture_out)
-    added = sum(_naive_per_step(fixture_inp, fixture_out, flexible)) - sum(
-        _naive_per_step(fixture_inp, fixture_out, [0.0] * len(flexible))
-    )
-    assert added != 0.0
-    assert naive == pytest.approx(fixture_out["naive_cost_eur"] + added, abs=1e-3)
+    assert any(flexible)
+    assert naive == pytest.approx(fixture_out["naive_cost_eur"], abs=1e-3)
+    assert naive == pytest.approx(sum(_naive_per_step(fixture_inp, fixture_out, flexible)), abs=1e-3)
     cash = sum(d["summary"]["opt"] + d["summary"]["stored"] for d in days)
     assert cash == pytest.approx(fixture_out["optimised_cost_eur"], abs=1e-3)
 
@@ -403,7 +400,7 @@ def test_days_add_up_to_the_solvers_money(fixture_inp: dict, fixture_out: dict) 
 def test_day_baseline_follows_the_solver_step_by_step(fixture_inp: dict, fixture_out: dict) -> None:
     """Each day's baseline is the solver's own per step: base load plus the
     naive dishwasher minus PV, at the import or export price."""
-    assert len(fixture_inp["config"]["pv_arrays"]) == 2 and "pv_forecasts" not in fixture_inp
+    assert set(fixture_inp["pv_forecasts"]) == set(fixture_inp["config"]["pv_arrays"])
     per_step = _naive_per_step(
         fixture_inp, fixture_out, _naive_dishwasher_kw(fixture_inp, fixture_out)
     )
@@ -432,6 +429,22 @@ def test_day_baseline_clips_each_array_like_the_solver() -> None:
     day_two = 4.0 * 0.30 * 0.25 * n
     days = _payload(inp, out, tz=timezone.utc)["days"]
     assert [d["summary"]["naive"] for d in days] == pytest.approx([day_one, day_two])
+
+
+def test_day_baseline_uses_the_sum_for_an_older_multi_array_dump() -> None:
+    """A dump from before per-array forecasts has several arrays and only the
+    summed series. The solver of that time used the sum as it stood, so the
+    baseline does too, without clipping it to any one array's ceiling."""
+    n = 4
+    load = {"base": {"type": "static_load", "kw": -4.0}}
+    out = {"schedule": _steps("2026-10-01T23:00:00Z", n, load, imp=1.0)}
+    inp = {
+        "base_load_forecast": [4.0] * n,
+        "pv_forecast": [3.0] * n,
+        "config": {"pv_arrays": {"a": {"max_power_kw": 1.0}, "b": {"max_power_kw": 1.0}}},
+    }
+    days = _payload(inp, out, tz=timezone.utc)["days"]
+    assert [d["summary"]["naive"] for d in days] == pytest.approx([(4.0 - 3.0) * 0.30 * 0.25 * n])
 
 
 def test_day_baseline_counts_a_hybrid_inverters_own_panels() -> None:
