@@ -394,11 +394,10 @@ def test_days_add_up_to_the_solvers_money(fixture_inp: dict, fixture_out: dict) 
     assert naive == pytest.approx(fixture_out["naive_cost_eur"], abs=1e-3)
     assert naive == pytest.approx(sum(_naive_per_step(fixture_inp, fixture_out, flexible)), abs=1e-3)
     cash = sum(d["summary"]["opt"] + d["summary"]["stored"] for d in days)
-    # optimised_cost_eur already subtracts the stored grid energy tax refund;
-    # the daily tallies do not count it yet.
-    refund = fixture_out["stored_energy"]["refund_eur"]
-    assert refund > 0.0
-    assert cash - refund == pytest.approx(fixture_out["optimised_cost_eur"], abs=1e-3)
+    # The fixture enables the stored grid energy tax refund; optimised_cost_eur
+    # and the daily cash both subtract it.
+    assert fixture_out["stored_energy"]["refund_eur"] > 0.0
+    assert cash == pytest.approx(fixture_out["optimised_cost_eur"], abs=1e-3)
 
 
 def test_day_baseline_follows_the_solver_step_by_step(fixture_inp: dict, fixture_out: dict) -> None:
@@ -679,3 +678,99 @@ def test_page_script_parses(fixture_inp: dict, fixture_out: dict, tmp_path) -> N
     js.write_text(scripts[-1], encoding="utf-8")
     result = subprocess.run([node, "--check", str(js)], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+# ---------------------------------------------------------------------------
+# Stored grid energy tax refund
+# ---------------------------------------------------------------------------
+
+
+def _raw_cash(steps: list[dict]) -> float:
+    return sum(
+        (s["grid_import_kw"] * s["import_price_eur_per_kwh"]
+         - s["grid_export_kw"] * s["export_price_eur_per_kwh"]) * 0.25
+        for s in steps
+    )
+
+
+def _refund(per_step: list[float]) -> dict:
+    return {
+        "rate_eur_per_kwh": 0.1,
+        "refund_eur": sum(per_step),
+        "refund_eur_per_step": per_step,
+        "pool_kwh": {},
+        "eligible_export_kwh": {},
+    }
+
+
+def test_each_day_subtracts_its_own_slice_of_the_refund() -> None:
+    """A plan across midnight: each day's cash drops by the refund of its own
+    steps, so the days still add up to optimised_cost_eur."""
+    load = {"base": {"type": "static_load", "kw": -1.0}}
+    steps = _steps("2026-10-01T23:00:00Z", 8, load, imp=1.0)
+    per_step = [0.01, 0.02, 0.03, 0.04, 0.10, 0.20, 0.30, 0.40]
+    out = {
+        "schedule": steps,
+        "stored_energy": _refund(per_step),
+        "optimised_cost_eur": _raw_cash(steps) - sum(per_step),
+    }
+    days = _payload({}, out, tz=timezone.utc)["days"]
+    assert [d["i1"] - d["i0"] for d in days] == [4, 4]
+    assert days[0]["summary"]["cash"] == pytest.approx(_raw_cash(steps[:4]) - 0.10)
+    assert days[1]["summary"]["cash"] == pytest.approx(_raw_cash(steps[4:]) - 1.00)
+    assert sum(d["summary"]["cash"] for d in days) == pytest.approx(out["optimised_cost_eur"])
+
+
+def test_earlier_quarters_count_their_own_first_step_refund() -> None:
+    """Earlier plans contribute their first step's refund: an enabled plan its
+    refund_eur_per_step[0], a disabled or older plan and a suppressed one
+    nothing."""
+    load = {"base": {"type": "static_load", "kw": -1.0}}
+    out = {"schedule": _steps("2026-10-01T10:00:00Z", 4, load, imp=1.0)}
+
+    def made(first: str, extra: dict) -> tuple[dict, dict]:
+        return {"triggered_at_utc": first}, {"schedule": _steps(first, 2, load, imp=1.0), **extra}
+
+    earlier = [
+        made("2026-10-01T09:00:00Z", {"stored_energy": _refund([0.05, 0.70])}),
+        made("2026-10-01T09:15:00Z", {}),
+        made("2026-10-01T09:30:00Z", {"dispatch_suppressed": True}),
+    ]
+    with_history = _payload({}, out, tz=timezone.utc, earlier=earlier)["days"][0]
+    without_refund = _payload(
+        {}, out, tz=timezone.utc, earlier=[made(e[1]["schedule"][0]["t"], {}) for e in earlier]
+    )["days"][0]
+    assert with_history["past_from"] == "09:00"
+    assert with_history["summary"]["cash"] == pytest.approx(
+        without_refund["summary"]["cash"] - 0.05
+    )
+
+
+def test_suppressed_cycle_cash_is_the_idle_schedule() -> None:
+    """A suppressed result carries no refund: its daily cash is the idle
+    schedule's grid cash. optimised_cost_eur still describes the original
+    solution, so it is not expected to match."""
+    load = {"base": {"type": "static_load", "kw": -1.0}}
+    steps = _steps("2026-10-01T10:00:00Z", 4, load, imp=1.0)
+    out = {"schedule": steps, "dispatch_suppressed": True, "optimised_cost_eur": -5.0}
+    day = _payload({}, out, tz=timezone.utc)["days"][0]
+    assert day["summary"]["cash"] == pytest.approx(_raw_cash(steps))
+
+
+def test_short_refund_list_pads_and_rest_saving_includes_the_plan_refund() -> None:
+    """A refund list shorter than the schedule counts the steps it covers and
+    zero for the rest. With earlier quarters, "still to come" is the plan's
+    own saving, its refund included."""
+    load = {"base": {"type": "static_load", "kw": -1.0}}
+    steps = _steps("2026-10-01T10:00:00Z", 4, load, imp=1.0)
+    out = {"schedule": steps, "stored_energy": _refund([0.1, 0.2])}
+    earlier = [
+        ({"triggered_at_utc": "2026-10-01T09:00:00Z"},
+         {"schedule": _steps("2026-10-01T09:00:00Z", 2, load, imp=1.0)}),
+    ]
+    plan_only = _payload({}, out, tz=timezone.utc)["days"][0]
+    no_refund = _payload({}, {"schedule": steps}, tz=timezone.utc)["days"][0]
+    today = _payload({}, out, tz=timezone.utc, earlier=earlier)["days"][0]
+    assert plan_only["summary"]["cash"] == pytest.approx(_raw_cash(steps) - 0.3)
+    assert plan_only["summary"]["saving"] == pytest.approx(no_refund["summary"]["saving"] + 0.3)
+    assert today["summary"]["rest_saving"] == pytest.approx(plan_only["summary"]["saving"])

@@ -271,3 +271,35 @@ def test_the_days_add_up_to_the_solvers_cost_and_saving(solved) -> None:
     assert sum(d["cash"] for d in days) == pytest.approx(result.optimised_cost_eur, abs=1e-3)
     saving = result.naive_cost_eur - (result.optimised_cost_eur - result.soc_credit_eur)
     assert sum(d["saving"] for d in days) == pytest.approx(saving, abs=1e-3)
+
+
+def _with_refund(bundle: SolveBundle) -> tuple[SolveBundle, MimirheimConfig]:
+    """The full case with the stored grid energy tax refund on the battery."""
+    config = json.loads(json.dumps(_CONFIG))
+    config["grid"]["stored_energy_tax_refund_eur_per_kwh"] = 0.1065
+    config["batteries"]["battery"]["stored_energy_tax_refund"] = True
+    data = bundle.model_dump()
+    data["battery_inputs"]["battery"]["grid_origin_kwh"] = 1.0
+    return SolveBundle.model_validate(data), MimirheimConfig.model_validate(config)
+
+
+@pytest.fixture(scope="module")
+def solved_with_refund(
+    tmp_path_factory: pytest.TempPathFactory,
+) -> tuple[SolveBundle, MimirheimConfig, SolveResult, dict]:
+    bundle, config = _with_refund(_bundle())
+    return _solve_and_render(bundle, config, tmp_path_factory.mktemp("dumps"))
+
+
+def test_the_days_add_up_to_the_solvers_cost_with_the_refund(solved_with_refund) -> None:
+    """With the refund on, per-day cash (refund subtracted per step) still sums
+    to optimised_cost_eur, which subtracts the same refund, across all three
+    days of the plan."""
+    _, _, result, payload = solved_with_refund
+    assert result.stored_energy is not None
+    assert result.stored_energy.refund_eur > 0.0
+    days = [d["summary"] for d in payload["days"]]
+    assert len(days) == 3
+    assert sum(d["cash"] for d in days) == pytest.approx(result.optimised_cost_eur, abs=1e-3)
+    saving = result.naive_cost_eur - (result.optimised_cost_eur - result.soc_credit_eur)
+    assert sum(d["saving"] for d in days) == pytest.approx(saving, abs=1e-3)
