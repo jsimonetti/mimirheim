@@ -15,8 +15,8 @@ capability/input/output sub-models, and every core config section. FormSpecs
 are defined bottom-up (innermost model first) so a later constant can
 reference an earlier one, and the same constant is reused wherever the same
 pydantic model is nested more than once (e.g. ``SOC_TOPIC_CONFIG_FORM_SPEC``
-under both battery and EV inputs, ``BATTERY_INPUTS_FORM_SPEC`` under both
-``BatteryConfig`` and ``HybridInverterConfig``, ``BUILDING_THERMAL_CONFIG_FORM_SPEC``
+under both battery and EV inputs, ``BATTERY_INPUTS_FORM_SPEC`` under
+``HybridInverterConfig`` and as the base of ``STORAGE_BATTERY_INPUTS_FORM_SPEC``, ``BUILDING_THERMAL_CONFIG_FORM_SPEC``
 under both space heating and combi heat pump) rather than re-authored per site.
 """
 
@@ -157,6 +157,22 @@ BATTERY_INPUTS_FORM_SPEC = FormSpec(
     }
 )
 
+STORAGE_BATTERY_INPUTS_FORM_SPEC = FormSpec(
+    fields={
+        **BATTERY_INPUTS_FORM_SPEC.fields,
+        # Always visible: visible_if is evaluated against this nested object
+        # only and cannot read the parent battery's stored_energy_tax_refund flag.
+        "grid_origin_energy": FieldSpec(
+            label="Grid-origin energy topic",
+            description=(
+                "MQTT topic with the measured grid-origin energy in the battery. "
+                "Used only when stored_energy_tax_refund is on."
+            ),
+            tier=Tier.EXPERT,
+        ),
+    }
+)
+
 BATTERY_CONFIG_FORM_SPEC = FormSpec(
     fields={
         "capacity_kwh": FieldSpec(
@@ -252,7 +268,16 @@ BATTERY_CONFIG_FORM_SPEC = FormSpec(
             label="Input topics",
             description="MQTT input topic configuration for battery state readings.",
             tier=Tier.EXPERT,
-            nested_form_spec=BATTERY_INPUTS_FORM_SPEC,
+            nested_form_spec=STORAGE_BATTERY_INPUTS_FORM_SPEC,
+        ),
+        "stored_energy_tax_refund": FieldSpec(
+            label="Stored grid energy tax refund",
+            description=(
+                "Your supplier measures this battery and does not charge energy tax on "
+                "grid electricity stored in it and fed back to the grid. Needs the "
+                "grid refund rate. Not for batteries behind a DC-coupled PV input."
+            ),
+            tier=Tier.EXPERT,
         ),
         "outputs": FieldSpec(
             label="Output topics",
@@ -929,6 +954,14 @@ GRID_CONFIG_FORM_SPEC = FormSpec(
         ),
         "export_limit_kw": FieldSpec(
             label="Export limit (kW)", description="Maximum grid export power in kW.", tier=Tier.BASIC
+        ),
+        "stored_energy_tax_refund_eur_per_kwh": FieldSpec(
+            label="Stored grid energy tax refund (€/kWh)",
+            description=(
+                "Energy tax per kWh, incl. VAT, that your supplier does not charge on grid "
+                "electricity stored in a battery and fed back to the grid. 0 disables it."
+            ),
+            tier=Tier.EXPERT,
         ),
     }
 )

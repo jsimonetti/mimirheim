@@ -229,3 +229,10 @@ def test_deferrable_recommended_start_topic() -> None:
         deferrable_recommended_start_topic("mimir", "washing_machine")
         == "mimir/output/deferrable/washing_machine/recommended_start"
     )
+
+
+def test_battery_grid_origin_topic() -> None:
+    assert (
+        topics.battery_grid_origin_topic("mimir", "home_battery")
+        == "mimir/input/battery/home_battery/grid_origin_kwh"
+    )
