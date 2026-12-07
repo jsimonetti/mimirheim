@@ -428,3 +428,29 @@ dc_to_ac[t] ≤ (max_discharge_kw + max_pv_kw) × eff_inv × (1 − inv_mode[t])
 ```
 
 This is a second, independent direction binary from the battery's `mode[t]`: the battery can be charging (`mode[t]=1`) while the inverter is in AC→DC mode supplying that charge from PV and the grid together, or while the inverter is idle on the AC side because PV alone covers the charge — the two binaries are not required to move together.
+
+## Stored grid energy tax refund
+
+Some suppliers do not charge energy tax on grid electricity that was only stored in a home battery and then fed back to the grid through the same connection. For a battery with `stored_energy_tax_refund` enabled, `Battery._add_grid_origin_pool` (`mimirheim/devices/battery.py`) tracks how much of the stored energy came from the grid, and `_add_grid_origin_coupling` (`mimirheim/core/model_builder.py`) ties that to the grid connection. See README.md's "Stored grid energy tax refund" section for the user-facing behaviour.
+
+**Variables, per step.** `grid_in[t]` (kW) is AC charge attributed to grid import; `grid_out[t]` (kW) is AC discharge drawn from the pool and attributed to grid export, which is what the objective credits; `grid_house[t]` (kW) is AC discharge drawn from the pool without credit; `grid_pool[t]` (kWh) is the grid-origin energy in the cells at the end of the step.
+
+```
+grid_in[t]                   ≤ charge_ac[t]
+grid_out[t] + grid_house[t]  ≤ discharge_ac[t]
+grid_pool[t] = grid_pool[t-1] + eta_c_min · dt · grid_in[t]
+                              − (dt / eta_d_min) · (grid_out[t] + grid_house[t])
+0 ≤ grid_pool[t] ≤ soc[t]
+Σ_batteries grid_in[t]  ≤ import[t]
+Σ_batteries grid_out[t] ≤ export[t]
+```
+
+`grid_pool[-1]` is `min(grid_origin_kwh, soc_kwh)`, computed once in `build_and_solve` and also used by the reported refund. `eta_c_min` and `eta_d_min` are the lowest charge and discharge efficiencies over the segments, or over the positive-power curve breakpoints (`core/stored_energy.efficiency_minima`), so the pool never claims more stored grid energy than any operating point could hold.
+
+**Why it is always feasible.** The pool constraints never restrict the battery's own dispatch. While charging, the pool grows by at most `eta_c_min · charge · dt`, which is no more than the SOC gain at any efficiency. While discharging, `grid_house` can drain the pool by up to `discharge · dt / eta_d_min`, which is at least the SOC loss, so `grid_pool ≤ soc` can always be kept. Minimum SOC, the ratchet floor and the full-charge target only bound `soc`, and the starting pool is at most the starting SOC. The coupling bounds only the attributed flows, which can always be zero.
+
+**Why the sums are fleet-wide.** The bounds compare the attributed flows of all flagged batteries together with the single grid connection. A per-battery bound would let one kWh of import be attributed to two batteries charging at once (one from the grid, one from PV). A step without import attributes no charge, so PV-only charging can never earn the credit.
+
+**Planning value versus reported refund.** These variables are a planning approximation. Within a step, attributing import to the battery before the house is optimistic compared with a supplier rule that serves the house from the grid first, and across steps the solver chooses which discharge drains the pool. The exact strict forms need `max(0, ·)` bounds, which cost a binary per step. The reported refund is therefore not read from these variables; it is recomputed after the solve with the reference rule in `core/stored_energy.reference_pool_step`, which drains the pool with house use first. With zero objective weight (zero confidence, or `cost_weight: 0`) the split between `grid_out` and `grid_house` is arbitrary, which is harmless because nothing reported depends on it.
+
+**Ordering with the care probe.** The pool and the coupling are added before `_probe_care_targets`, which solves the same model with a probe objective, so the probe sees the complete constraint set. The final strategy objective replaces the probe objective.

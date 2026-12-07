@@ -223,6 +223,36 @@ def _probe_care_targets(
     return elapsed
 
 
+def _add_grid_origin_coupling(ctx: ModelContext, grid: Grid, batteries: list[Battery]) -> None:
+    """Bound grid-attributed battery flows by the grid connection.
+
+    A battery's grid-origin pool may only grow with charge that is matched by
+    grid import in the same step, and only earn credit for discharge matched
+    by grid export in the same step. Summing over all flagged batteries keeps
+    one kWh of import from being attributed to two batteries at once; a step
+    without import (for example PV-only charging) attributes nothing. Nothing
+    is added when no battery has a grid-origin pool.
+
+    Args:
+        ctx: The current solve context.
+        grid: The grid device, owner of ``import_[t]`` and ``export_[t]``.
+        batteries: All battery devices; only those with a pool contribute.
+    """
+    pooled = [b for b in batteries if b.grid_pool]
+    if not pooled:
+        return
+    for t in ctx.T:
+        # Σ grid_in[t] (kW) <= import[t] (kW): charge can only count as grid
+        # energy when the grid supplies it in the same step. Summed over the
+        # fleet so one kW of import is never attributed to two batteries.
+        ctx.solver.add_constraint(sum(b.grid_in[t] for b in pooled) <= grid.import_[t])
+        # Σ grid_out[t] (kW) <= export[t] (kW): only discharge that leaves
+        # through the meter in the same step earns the credit; summed for the
+        # same reason. See IMPLEMENTATION_DETAILS.md §8, subsection "Stored
+        # grid energy tax refund".
+        ctx.solver.add_constraint(sum(b.grid_out[t] for b in pooled) <= grid.export_[t])
+
+
 def _dt_from_horizon(horizon: int) -> float:
     """Return the per-step duration in hours (always 0.25 — mimirheim uses 15-minute steps).
 
@@ -390,6 +420,10 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     # --- Add constraints ---
     grid.add_constraints(ctx, inputs=None)
 
+    # Starting grid-origin pool per flagged battery, capped at the measured SOC.
+    # Computed once here so the solver model and the reported refund
+    # (reference rule, computed after the solve) start from the same value.
+    grid_origin_pool0: dict[str, float] = {}
     for bat in batteries:
         bat_inputs = bundle.battery_inputs.get(bat.name)
         if bat_inputs is None:
@@ -406,10 +440,17 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
                 f"bundle.battery_inputs[{bat.name!r}].grid_origin_kwh is None. "
                 f"Set it explicitly (0.0 for an empty pool)."
             )
+        if bat.config.stored_energy_tax_refund:
+            grid_origin_pool0[bat.name] = min(
+                bat_inputs.grid_origin_kwh or 0.0, bat_inputs.soc_kwh
+            )
         # solve_time_utc is what turns the full-charge policy's interval into
         # a horizon step; without it the policy is skipped entirely.
         bat.add_constraints(
-            ctx, inputs=bat_inputs, solve_time_utc=bundle.solve_time_utc
+            ctx,
+            inputs=bat_inputs,
+            solve_time_utc=bundle.solve_time_utc,
+            grid_origin_pool_kwh=grid_origin_pool0.get(bat.name),
         )
 
     unknown_pv = set(bundle.pv_forecasts) - set(config.pv_arrays)
@@ -567,6 +608,10 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
             ctx.solver.add_constraint(grid_net == -device_net)
         else:
             ctx.solver.add_constraint(device_net + grid_net == 0)
+
+    # --- Grid-origin coupling (stored grid energy tax refund) ---
+    # Added before the care probe so the probe solves the complete model.
+    _add_grid_origin_coupling(ctx, grid, batteries)
 
     # --- Full-charge target ---
     # Added here, after every other constraint and before the objective, so
