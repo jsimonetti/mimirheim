@@ -397,6 +397,15 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
                 f"Battery {bat.name!r} appears in config but has no entry in "
                 f"bundle.battery_inputs."
             )
+        if bat.config.stored_energy_tax_refund and bat_inputs.grid_origin_kwh is None:
+            # Readiness always sets a value (0.0 when the measurement is missing),
+            # so None means a hand-built or replayed bundle. Assuming an empty
+            # pool there would hide the mistake.
+            raise ValueError(
+                f"Battery {bat.name!r} has stored_energy_tax_refund enabled but "
+                f"bundle.battery_inputs[{bat.name!r}].grid_origin_kwh is None. "
+                f"Set it explicitly (0.0 for an empty pool)."
+            )
         # solve_time_utc is what turns the full-charge policy's interval into
         # a horizon step; without it the policy is skipped entirely.
         bat.add_constraints(

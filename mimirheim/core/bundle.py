@@ -36,11 +36,26 @@ class BatteryInputs(BaseModel):
             that actually reached the threshold, never from a schedule that
             intended to. It survives restarts because it is republished to a
             retained topic and read back on startup.
+        grid_origin_kwh: Grid-origin energy in the battery at solve start, in
+            kWh, for the stored grid energy tax refund. Set by readiness for
+            batteries with ``stored_energy_tax_refund`` enabled (0.0 when the
+            measurement is missing or unusable); None otherwise. A flagged
+            battery with None is rejected by ``build_and_solve`` so a direct
+            solve cannot silently assume an empty pool.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     soc_kwh: float = Field(ge=0, description="State of charge in kWh.")
+    grid_origin_kwh: float | None = Field(
+        default=None,
+        ge=0.0,
+        allow_inf_nan=False,
+        description=(
+            "Grid-origin energy in the battery at solve start, in kWh. Only set for "
+            "batteries with stored_energy_tax_refund enabled."
+        ),
+    )
     last_full_utc: datetime | None = Field(
         default=None,
         description="UTC timestamp of the last measured full charge.",

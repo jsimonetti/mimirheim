@@ -59,6 +59,7 @@ from typing import Any, Callable
 from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.readiness import ReadinessState
 from mimirheim.io.input_parser import (
+    parse_grid_origin_energy,
     parse_battery_care,
     parse_battery_inputs,
     parse_combi_hp_sh_demand,
@@ -574,6 +575,17 @@ class MqttClient:
                 handlers[topic] = _make_bat_parser(
                     bat_cfg.capacity_kwh, bat_cfg.inputs.soc.unit
                 )
+
+        # Grid-origin energy per battery (stored grid energy tax refund).
+        # Subscribed only for batteries with the refund enabled; the topic is
+        # derived in config, so it is set whenever the flag is.
+        for bat_cfg in config.batteries.values():
+            if (
+                bat_cfg.stored_energy_tax_refund
+                and bat_cfg.inputs is not None
+                and bat_cfg.inputs.grid_origin_energy is not None
+            ):
+                handlers[bat_cfg.inputs.grid_origin_energy] = parse_grid_origin_energy
 
         # Battery full-charge policy status. mimirheim publishes this topic
         # itself, retained, and subscribes to its own output so the broker

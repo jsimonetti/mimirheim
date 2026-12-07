@@ -24,12 +24,20 @@ variables or constraints; the battery device and ``build_and_solve`` do that.
 from datetime import datetime, timedelta
 from enum import Enum
 import math
+import re
 
 from mimirheim.config.schema import EfficiencyBreakpoint, EfficiencySegment
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from mimirheim.config.schema import BatteryConfig
+
+# ISO 8601 date-time with a mandatory offset: YYYY-MM-DDTHH:MM[:SS[.fff]] then
+# Z or +HH:MM. datetime.fromisoformat alone accepts any separator between date
+# and time, so the text is checked first.
+_ISO_8601_WITH_OFFSET = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)"
+)
 
 # A reading timestamped further than this beyond the current time is treated as
 # invalid. Absorbs small clock differences between the counter and mimirheim.
@@ -49,6 +57,25 @@ class GridOriginReading(BaseModel):
 
     kwh: float = Field(ge=0.0, allow_inf_nan=False)
     ts: datetime
+
+    @field_validator("ts", mode="before")
+    @classmethod
+    def _require_iso_string(cls, value: object) -> object:
+        """Accept only ISO 8601 strings or datetimes, not epoch numbers.
+
+        Pydantic would otherwise read a number, or a numeric string, as Unix
+        time, which a counter publishing the wrong field could produce
+        silently. Strings are parsed here with ``datetime.fromisoformat`` so
+        only ISO 8601 text gets through.
+        """
+        if isinstance(value, datetime):
+            return value
+        if not isinstance(value, str) or not _ISO_8601_WITH_OFFSET.fullmatch(value):
+            raise ValueError("ts must be an ISO 8601 string with a timezone")
+        try:
+            return datetime.fromisoformat(value)
+        except ValueError as exc:
+            raise ValueError(f"ts is not ISO 8601: {value!r}") from exc
 
     @field_validator("ts")
     @classmethod
