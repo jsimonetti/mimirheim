@@ -54,6 +54,7 @@ _FIXTURE_TS = "2026-04-03T15-30-00Z"
 # behaviour; this covers report rendering, which needs one of everything:
 #
 #   home_battery  zero_exchange capability  -> zero_exchange_active, soc_kwh
+#                 stored grid energy refund -> stored_energy
 #   roof_pv       staged production         -> power_limit_kw, pv_is_curtailed
 #   garage_pv     on_off + zero_export      -> on_off_active
 #   car           v2h + loadbalance, plugged-> loadbalance_active, soc_kwh
@@ -72,7 +73,10 @@ _CONFIG: dict = {
         "schedule": "mimir/strategy/schedule", "current": "mimir/strategy/current",
         "last_solve": "mimir/status/last_solve", "availability": "mimir/status/availability",
     },
-    "grid": {"import_limit_kw": 17.0, "export_limit_kw": 17.0},
+    "grid": {
+        "import_limit_kw": 17.0, "export_limit_kw": 17.0,
+        "stored_energy_tax_refund_eur_per_kwh": 0.1065,
+    },
     "batteries": {
         "home_battery": {
             "capacity_kwh": 10.0, "min_soc_kwh": 1.0,
@@ -80,6 +84,7 @@ _CONFIG: dict = {
             "discharge_segments": [{"power_max_kw": 5.0, "efficiency": 0.95}],
             "capabilities": {"zero_exchange": True},
             "outputs": {"exchange_mode": "mimir/battery/home_battery/exchange_mode"},
+            "stored_energy_tax_refund": True,
         }
     },
     "pv_arrays": {
@@ -158,7 +163,7 @@ def _fixture_case() -> tuple[SolveBundle, MimirheimConfig]:
         "base_load_forecast": [
             round(0.35 + 0.25 * ((i % 12) / 12), 3) for i in range(_STEPS)
         ],
-        "battery_inputs": {"home_battery": {"soc_kwh": 4.6}},
+        "battery_inputs": {"home_battery": {"soc_kwh": 4.6, "grid_origin_kwh": 2.0}},
         "ev_inputs": {
             "car": {
                 "soc_kwh": 21.0,

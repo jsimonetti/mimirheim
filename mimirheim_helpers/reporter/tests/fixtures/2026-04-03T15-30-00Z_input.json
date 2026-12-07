@@ -693,7 +693,8 @@
   "static_load_forecasts": {},
   "battery_inputs": {
     "home_battery": {
-      "soc_kwh": 4.6
+      "soc_kwh": 4.6,
+      "grid_origin_kwh": 2.0
     }
   },
   "ev_inputs": {
@@ -743,7 +744,8 @@
           "soc": {
             "topic": "mimir/input/battery/home_battery/soc",
             "unit": "percent"
-          }
+          },
+          "grid_origin_energy": "mimir/input/battery/home_battery/grid_origin_kwh"
         },
         "outputs": {
           "exchange_mode": "mimir/battery/home_battery/exchange_mode",
@@ -758,7 +760,7 @@
           "target_pct": 100.0,
           "hold_hours": 2.0
         },
-        "stored_energy_tax_refund": false
+        "stored_energy_tax_refund": true
       }
     },
     "pv_arrays": {
@@ -861,7 +863,7 @@
     "grid": {
       "import_limit_kw": 17.0,
       "export_limit_kw": 17.0,
-      "stored_energy_tax_refund_eur_per_kwh": 0.0
+      "stored_energy_tax_refund_eur_per_kwh": 0.1065
     },
     "objectives": {
       "min_dispatch_gain_eur": 0.0,

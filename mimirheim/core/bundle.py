@@ -694,6 +694,36 @@ class BatteryCareStatus(BaseModel):
     )
 
 
+class StoredEnergyAccounting(BaseModel):
+    """Reported stored grid energy tax refund of one solved schedule.
+
+    Computed by ``build_and_solve`` with the reference rule
+    (``mimirheim.core.stored_energy.reference_accounting``) over the planned
+    grid and battery flows. It is an estimate of what a supplier would credit,
+    not the solver's internal attribution and not a guaranteed lower bound: the
+    supplier formula is unpublished. See IMPLEMENTATION_DETAILS §8, subsection
+    "Stored grid energy tax refund".
+
+    Attributes:
+        rate_eur_per_kwh: Refund rate from ``grid.stored_energy_tax_refund_eur_per_kwh``.
+        refund_eur: Total refund over the horizon in EUR.
+        refund_eur_per_step: Refund per schedule step in EUR, aligned with
+            ``SolveResult.schedule``.
+        pool_kwh: Grid-origin pool per flagged battery at the end of each step,
+            in kWh.
+        eligible_export_kwh: Export per flagged battery and step that
+            qualifies for the refund, in kWh.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    rate_eur_per_kwh: float
+    refund_eur: float
+    refund_eur_per_step: list[float]
+    pool_kwh: dict[str, list[float]]
+    eligible_export_kwh: dict[str, list[float]]
+
+
 class SolveResult(BaseModel):
     """Complete output of one mimirheim solve cycle.
 
@@ -743,8 +773,9 @@ class SolveResult(BaseModel):
         optimised_cost_eur: Raw grid cash flow in EUR of the solved schedule:
             import cost minus export revenue, with no adjustment for stored
             energy. Computed as
-            ``sum(grid_import[t] * import_price[t] * dt - grid_export[t] * export_price[t] * dt)``.
-            Zero for infeasible solves.
+            ``sum(grid_import[t] * import_price[t] * dt - grid_export[t] * export_price[t] * dt)``,
+            minus ``stored_energy.refund_eur`` when the stored grid energy tax
+            refund is enabled. Zero for infeasible solves.
         soc_credit_eur: Estimated future value in EUR of the net change in
             stored energy across all batteries, hybrid inverters and plugged-in
             V2H-capable EVs over the horizon. A charge-only EV (no discharge
@@ -764,6 +795,10 @@ class SolveResult(BaseModel):
             first step where the schedule assigns nonzero power to the load.
             Only present for loads that were actively optimised; absent for
             loads in running, committed, or unscheduled state.
+        stored_energy: Reported stored grid energy tax refund of the emitted
+            schedule. None when the feature is off, the solve is infeasible,
+            or dispatch was suppressed (an idle schedule exports nothing from
+            storage). Never part of the schedule or current MQTT payloads.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -833,5 +868,16 @@ class SolveResult(BaseModel):
         description=(
             "Full-charge policy status per battery, for batteries with soc_ratchet "
             "enabled. Empty when no battery configures the policy."
+        ),
+    )
+    # exclude_if: a result without the feature serializes exactly as it did
+    # before the field existed (golden files, MQTT payloads, debug dumps).
+    stored_energy: StoredEnergyAccounting | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "Reported stored grid energy tax refund of the emitted schedule. "
+            "None when the feature is off, the solve is infeasible or dispatch "
+            "was suppressed."
         ),
     )

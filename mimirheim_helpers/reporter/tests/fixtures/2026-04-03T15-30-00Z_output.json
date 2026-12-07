@@ -2,16 +2,318 @@
   "strategy": "minimize_cost",
   "strategy_degraded": false,
   "solve_time_utc": "2026-04-03T15:30:00Z",
-  "objective_value": -59.062134,
+  "objective_value": -74.50119,
   "solve_status": "optimal",
   "dispatch_suppressed": false,
   "naive_cost_eur": -4.692971,
-  "optimised_cost_eur": -1.1772,
-  "soc_credit_eur": 7.4429,
+  "optimised_cost_eur": -4.790618,
+  "soc_credit_eur": 7.427027,
   "deferrable_recommended_starts": {
     "dishwasher": "2026-04-03T19:00:00Z"
   },
   "battery_care": {},
+  "stored_energy": {
+    "rate_eur_per_kwh": 0.1065,
+    "refund_eur": 4.387936,
+    "refund_eur_per_step": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.033015,
+      0.133125,
+      0.133125,
+      0.133125,
+      0.133125,
+      0.133125,
+      0.040803,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.02797,
+      0.118268,
+      0.117709,
+      0.133125,
+      0.133125,
+      0.133125,
+      0.133125,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.096409,
+      0.123806,
+      0.133125,
+      0.133125,
+      0.133125,
+      0.133125,
+      0.063567,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.123247,
+      0.122688,
+      0.122156,
+      0.133125,
+      0.133125,
+      0.133125,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.00454,
+      0.122155,
+      0.121596,
+      0.132992,
+      0.133125,
+      0.133125,
+      0.133125,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.133125,
+      0.133125,
+      0.133125,
+      0.080551,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.007713
+    ],
+    "pool_kwh": {
+      "home_battery": [
+        3.1875,
+        4.375,
+        5.5625,
+        6.75,
+        7.4,
+        6.2125,
+        7.4,
+        6.982237,
+        5.666447,
+        4.350658,
+        3.034868,
+        1.719079,
+        0.403289,
+        0.0,
+        1.1875,
+        2.375,
+        3.5625,
+        4.75,
+        5.9375,
+        7.125,
+        8.3125,
+        7.894737,
+        6.578947,
+        5.263158,
+        3.947368,
+        2.631579,
+        1.315789,
+        0.0,
+        1.1875,
+        2.375,
+        3.5625,
+        4.75,
+        5.9375,
+        7.125,
+        8.3125,
+        7.207237,
+        5.891447,
+        4.575658,
+        3.259868,
+        1.944079,
+        0.628289,
+        0.0,
+        1.1875,
+        2.375,
+        3.5625,
+        4.75,
+        5.9375,
+        7.125,
+        8.3125,
+        6.996711,
+        5.680921,
+        4.365132,
+        3.049342,
+        1.733553,
+        0.417763,
+        1.605263,
+        2.792763,
+        3.980263,
+        5.167763,
+        6.355263,
+        7.542763,
+        8.730263,
+        8.582237,
+        7.266447,
+        5.950658,
+        4.634868,
+        3.319079,
+        2.003289,
+        0.6875,
+        1.51495,
+        2.26355,
+        2.937813,
+        3.482638,
+        3.96215,
+        4.3811,
+        4.743525,
+        4.743525,
+        3.427736,
+        2.111946,
+        0.796157,
+        0.0,
+        0.0,
+        0.0,
+        0.075525,
+        0.076238,
+        0.076238,
+        0.076238,
+        0.076238,
+        0.076238,
+        0.076238,
+        0.076238,
+        0.076238,
+        0.076238,
+        0.076238,
+        0.076238,
+        0.0
+      ]
+    },
+    "eligible_export_kwh": {
+      "home_battery": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.31,
+        1.25,
+        1.25,
+        1.25,
+        1.25,
+        1.25,
+        0.383125,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.262625,
+        1.1105,
+        1.10525,
+        1.25,
+        1.25,
+        1.25,
+        1.25,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.90525,
+        1.1625,
+        1.25,
+        1.25,
+        1.25,
+        1.25,
+        0.596875,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.15725,
+        1.152,
+        1.147,
+        1.25,
+        1.25,
+        1.25,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.042625,
+        1.147,
+        1.14175,
+        1.24875,
+        1.25,
+        1.25,
+        1.25,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.25,
+        1.25,
+        1.25,
+        0.756349,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.072426
+      ]
+    }
+  },
   "schedule": [
     {
       "t": "2026-04-03T15:30:00Z",
@@ -185,13 +487,13 @@
       "t": "2026-04-03T16:30:00Z",
       "import_price_eur_per_kwh": 0.1867,
       "export_price_eur_per_kwh": 0.1267,
-      "grid_import_kw": 7.308,
+      "grid_import_kw": 10.0448,
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": 0.0,
+          "kw": -2.7368,
           "type": "battery",
-          "soc_kwh": 9.35
+          "soc_kwh": 10.0
         },
         "roof_pv": {
           "kw": 3.0938,
@@ -231,9 +533,9 @@
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": 0.0,
+          "kw": 4.5125,
           "type": "battery",
-          "soc_kwh": 9.35
+          "soc_kwh": 8.8125
         },
         "roof_pv": {
           "kw": 2.9145,
@@ -249,11 +551,11 @@
           "pv_is_curtailed": false
         },
         "car": {
-          "kw": -3.432,
+          "kw": -7.9445,
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 34.5854
+          "soc_kwh": 35.6346
         },
         "dishwasher": {
           "kw": 0.0,
@@ -269,13 +571,13 @@
       "t": "2026-04-03T17:00:00Z",
       "import_price_eur_per_kwh": 0.21,
       "export_price_eur_per_kwh": 0.15,
-      "grid_import_kw": 0.0,
+      "grid_import_kw": 5.0,
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": 0.0,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 9.35
+          "soc_kwh": 10.0
         },
         "roof_pv": {
           "kw": 2.721,
@@ -295,7 +597,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 35.3185
+          "soc_kwh": 36.3677
         },
         "dishwasher": {
           "kw": 0.0,
@@ -312,12 +614,12 @@
       "import_price_eur_per_kwh": 0.2217,
       "export_price_eur_per_kwh": 0.1617,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 0.0,
+      "grid_export_kw": 1.24,
       "devices": {
         "home_battery": {
-          "kw": 0.0,
+          "kw": 1.5875,
           "type": "battery",
-          "soc_kwh": 9.35
+          "soc_kwh": 9.5822
         },
         "roof_pv": {
           "kw": 2.514,
@@ -333,11 +635,11 @@
           "pv_is_curtailed": false
         },
         "car": {
-          "kw": -2.856,
+          "kw": -3.2035,
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 35.9825
+          "soc_kwh": 37.1125
         },
         "dishwasher": {
           "kw": 0.0,
@@ -354,12 +656,12 @@
       "import_price_eur_per_kwh": 0.2333,
       "export_price_eur_per_kwh": 0.1733,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 0.0,
+      "grid_export_kw": 5.0,
       "devices": {
         "home_battery": {
-          "kw": 0.0,
+          "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 9.35
+          "soc_kwh": 8.2664
         },
         "roof_pv": {
           "kw": 2.292,
@@ -379,7 +681,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 36.5728
+          "soc_kwh": 37.7028
         },
         "dishwasher": {
           "kw": 0.0,
@@ -396,12 +698,12 @@
       "import_price_eur_per_kwh": 0.245,
       "export_price_eur_per_kwh": 0.185,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 0.0,
+      "grid_export_kw": 5.0,
       "devices": {
         "home_battery": {
-          "kw": 0.0,
+          "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 9.35
+          "soc_kwh": 6.9507
         },
         "roof_pv": {
           "kw": 2.055,
@@ -421,7 +723,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 37.085
+          "soc_kwh": 38.215
         },
         "dishwasher": {
           "kw": 0.0,
@@ -438,12 +740,12 @@
       "import_price_eur_per_kwh": 0.2567,
       "export_price_eur_per_kwh": 0.1967,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 1.848,
+      "grid_export_kw": 6.848,
       "devices": {
         "home_battery": {
-          "kw": 0.0,
+          "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 9.35
+          "soc_kwh": 5.6349
         },
         "roof_pv": {
           "kw": 1.8045,
@@ -463,7 +765,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 37.085
+          "soc_kwh": 38.215
         },
         "dishwasher": {
           "kw": 0.0,
@@ -485,7 +787,7 @@
         "home_battery": {
           "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 8.0342
+          "soc_kwh": 4.3191
         },
         "roof_pv": {
           "kw": 1.5397,
@@ -505,7 +807,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 37.085
+          "soc_kwh": 38.215
         },
         "dishwasher": {
           "kw": 0.0,
@@ -527,7 +829,7 @@
         "home_battery": {
           "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 6.7184
+          "soc_kwh": 3.0033
         },
         "roof_pv": {
           "kw": 1.2608,
@@ -547,7 +849,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 34.217
+          "soc_kwh": 35.347
         },
         "dishwasher": {
           "kw": 0.0,
@@ -569,7 +871,7 @@
         "home_battery": {
           "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 5.4026
+          "soc_kwh": 1.6875
         },
         "roof_pv": {
           "kw": 0.9667,
@@ -589,7 +891,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 31.26
+          "soc_kwh": 32.39
         },
         "dishwasher": {
           "kw": 0.0,
@@ -609,9 +911,9 @@
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": -4.686,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 6.5156
+          "soc_kwh": 2.875
         },
         "roof_pv": {
           "kw": 0.6585,
@@ -627,11 +929,11 @@
           "pv_is_curtailed": false
         },
         "car": {
-          "kw": -11.0,
+          "kw": -10.686,
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 33.8175
+          "soc_kwh": 34.8745
         },
         "dishwasher": {
           "kw": -1.8,
@@ -651,9 +953,9 @@
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": -4.237,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 7.5218
+          "soc_kwh": 4.0625
         },
         "roof_pv": {
           "kw": 0.3367,
@@ -669,11 +971,11 @@
           "pv_is_curtailed": false
         },
         "car": {
-          "kw": -11.0,
+          "kw": -10.237,
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 36.375
+          "soc_kwh": 37.2546
         },
         "dishwasher": {
           "kw": -1.8,
@@ -693,9 +995,9 @@
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": -4.967,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 8.7015
+          "soc_kwh": 5.25
         },
         "roof_pv": {
           "kw": 0.0,
@@ -711,11 +1013,11 @@
           "pv_is_curtailed": false
         },
         "car": {
-          "kw": -11.0,
+          "kw": -10.967,
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 38.9325
+          "soc_kwh": 39.8044
         },
         "dishwasher": {
           "kw": -0.6,
@@ -735,9 +1037,9 @@
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": -4.946,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 9.8762
+          "soc_kwh": 6.4375
         },
         "roof_pv": {
           "kw": 0.0,
@@ -753,11 +1055,11 @@
           "pv_is_curtailed": false
         },
         "car": {
-          "kw": -11.0,
+          "kw": -10.946,
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 41.49
+          "soc_kwh": 42.3494
         },
         "dishwasher": {
           "kw": -0.6,
@@ -773,13 +1075,13 @@
       "t": "2026-04-03T20:00:00Z",
       "import_price_eur_per_kwh": 0.19,
       "export_price_eur_per_kwh": 0.13,
-      "grid_import_kw": 8.552,
+      "grid_import_kw": 12.0482,
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": 0.0,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 9.8762
+          "soc_kwh": 7.625
         },
         "roof_pv": {
           "kw": 0.0,
@@ -795,11 +1097,11 @@
           "pv_is_curtailed": false
         },
         "car": {
-          "kw": -8.077,
+          "kw": -6.5732,
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 43.368
+          "soc_kwh": 43.8776
         },
         "dishwasher": {
           "kw": 0.0,
@@ -815,13 +1117,13 @@
       "t": "2026-04-03T20:15:00Z",
       "import_price_eur_per_kwh": 0.2017,
       "export_price_eur_per_kwh": 0.1417,
-      "grid_import_kw": 0.0,
+      "grid_import_kw": 5.496,
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": 0.496,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 9.7457
+          "soc_kwh": 8.8125
         },
         "roof_pv": {
           "kw": 0.0,
@@ -841,7 +1143,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 43.368
+          "soc_kwh": 43.8776
         },
         "dishwasher": {
           "kw": 0.0,
@@ -857,13 +1159,13 @@
       "t": "2026-04-03T20:30:00Z",
       "import_price_eur_per_kwh": 0.2133,
       "export_price_eur_per_kwh": 0.1533,
-      "grid_import_kw": 0.0,
+      "grid_import_kw": 5.517,
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": 0.517,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 9.6096
+          "soc_kwh": 10.0
         },
         "roof_pv": {
           "kw": 0.0,
@@ -883,7 +1185,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 43.368
+          "soc_kwh": 43.8776
         },
         "dishwasher": {
           "kw": 0.0,
@@ -900,12 +1202,12 @@
       "import_price_eur_per_kwh": 0.225,
       "export_price_eur_per_kwh": 0.165,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 0.0,
+      "grid_export_kw": 1.0505,
       "devices": {
         "home_battery": {
-          "kw": 0.537,
+          "kw": 1.5875,
           "type": "battery",
-          "soc_kwh": 9.4683
+          "soc_kwh": 9.5822
         },
         "roof_pv": {
           "kw": 0.0,
@@ -925,7 +1227,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 43.368
+          "soc_kwh": 43.8776
         },
         "dishwasher": {
           "kw": 0.0,
@@ -942,12 +1244,12 @@
       "import_price_eur_per_kwh": 0.2367,
       "export_price_eur_per_kwh": 0.1767,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 0.0,
+      "grid_export_kw": 4.442,
       "devices": {
         "home_battery": {
-          "kw": 0.558,
+          "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 9.3214
+          "soc_kwh": 8.2664
         },
         "roof_pv": {
           "kw": 0.0,
@@ -967,7 +1269,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 43.368
+          "soc_kwh": 43.8776
         },
         "dishwasher": {
           "kw": 0.0,
@@ -984,12 +1286,12 @@
       "import_price_eur_per_kwh": 0.2483,
       "export_price_eur_per_kwh": 0.1883,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 0.0,
+      "grid_export_kw": 4.421,
       "devices": {
         "home_battery": {
-          "kw": 0.579,
+          "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 9.1691
+          "soc_kwh": 6.9507
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1009,7 +1311,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 43.368
+          "soc_kwh": 43.8776
         },
         "dishwasher": {
           "kw": 0.0,
@@ -1026,12 +1328,12 @@
       "import_price_eur_per_kwh": 0.26,
       "export_price_eur_per_kwh": 0.2,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 3.2685,
+      "grid_export_kw": 5.0,
       "devices": {
         "home_battery": {
-          "kw": 3.6185,
+          "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 8.2168
+          "soc_kwh": 5.6349
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1047,11 +1349,11 @@
           "pv_is_curtailed": false
         },
         "car": {
-          "kw": 0.0,
+          "kw": 0.35,
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 43.368
+          "soc_kwh": 43.7835
         },
         "dishwasher": {
           "kw": 0.0,
@@ -1068,12 +1370,12 @@
       "import_price_eur_per_kwh": 0.2717,
       "export_price_eur_per_kwh": 0.2117,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 4.629,
+      "grid_export_kw": 5.0,
       "devices": {
         "home_battery": {
           "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 6.9011
+          "soc_kwh": 4.3191
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1089,11 +1391,11 @@
           "pv_is_curtailed": false
         },
         "car": {
-          "kw": 0.0,
+          "kw": 0.371,
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 43.368
+          "soc_kwh": 43.6838
         },
         "dishwasher": {
           "kw": 0.0,
@@ -1115,7 +1417,7 @@
         "home_battery": {
           "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 5.5853
+          "soc_kwh": 3.0033
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1135,7 +1437,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 40.411
+          "soc_kwh": 40.7268
         },
         "dishwasher": {
           "kw": 0.0,
@@ -1157,7 +1459,7 @@
         "home_battery": {
           "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 4.2695
+          "soc_kwh": 1.6875
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1177,7 +1479,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 37.454
+          "soc_kwh": 37.7698
         },
         "dishwasher": {
           "kw": 0.0,
@@ -1199,7 +1501,7 @@
         "home_battery": {
           "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 5.457
+          "soc_kwh": 2.875
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1219,7 +1521,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 40.0115
+          "soc_kwh": 40.3273
         },
         "dishwasher": {
           "kw": 0.0,
@@ -1241,7 +1543,7 @@
         "home_battery": {
           "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 6.6445
+          "soc_kwh": 4.0625
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1261,7 +1563,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 42.569
+          "soc_kwh": 42.8848
         },
         "dishwasher": {
           "kw": 0.0,
@@ -1283,7 +1585,7 @@
         "home_battery": {
           "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 7.832
+          "soc_kwh": 5.25
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1303,7 +1605,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 45.1265
+          "soc_kwh": 45.4423
         },
         "dishwasher": {
           "kw": 0.0,
@@ -1319,13 +1621,13 @@
       "t": "2026-04-03T23:15:00Z",
       "import_price_eur_per_kwh": 0.1817,
       "export_price_eur_per_kwh": 0.1217,
-      "grid_import_kw": 11.496,
+      "grid_import_kw": 16.496,
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": 0.0,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 7.832
+          "soc_kwh": 6.4375
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1345,7 +1647,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 47.684
+          "soc_kwh": 47.9998
         },
         "dishwasher": {
           "kw": 0.0,
@@ -1361,13 +1663,13 @@
       "t": "2026-04-03T23:30:00Z",
       "import_price_eur_per_kwh": 0.1933,
       "export_price_eur_per_kwh": 0.1333,
-      "grid_import_kw": 0.517,
+      "grid_import_kw": 5.517,
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": 0.0,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 7.832
+          "soc_kwh": 7.625
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1387,7 +1689,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 47.684
+          "soc_kwh": 47.9998
         },
         "dishwasher": {
           "kw": 0.0,
@@ -1403,13 +1705,13 @@
       "t": "2026-04-03T23:45:00Z",
       "import_price_eur_per_kwh": 0.205,
       "export_price_eur_per_kwh": 0.145,
-      "grid_import_kw": 0.0,
+      "grid_import_kw": 5.537,
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": 0.537,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 7.6907
+          "soc_kwh": 8.8125
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1429,7 +1731,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 47.684
+          "soc_kwh": 47.9998
         },
         "dishwasher": {
           "kw": 0.0,
@@ -1445,13 +1747,13 @@
       "t": "2026-04-04T00:00:00Z",
       "import_price_eur_per_kwh": 0.2167,
       "export_price_eur_per_kwh": 0.1567,
-      "grid_import_kw": 0.0,
+      "grid_import_kw": 5.558,
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": 0.558,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 7.5438
+          "soc_kwh": 10.0
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1471,7 +1773,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 47.684
+          "soc_kwh": 47.9998
         },
         "dishwasher": {
           "kw": 0.0,
@@ -1488,12 +1790,12 @@
       "import_price_eur_per_kwh": 0.2283,
       "export_price_eur_per_kwh": 0.1683,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 0.0,
+      "grid_export_kw": 3.621,
       "devices": {
         "home_battery": {
-          "kw": 0.579,
+          "kw": 4.2,
           "type": "battery",
-          "soc_kwh": 7.3914
+          "soc_kwh": 8.8947
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1513,7 +1815,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 47.684
+          "soc_kwh": 47.9998
         },
         "dishwasher": {
           "kw": 0.0,
@@ -1530,12 +1832,12 @@
       "import_price_eur_per_kwh": 0.24,
       "export_price_eur_per_kwh": 0.18,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 0.0,
+      "grid_export_kw": 4.65,
       "devices": {
         "home_battery": {
-          "kw": 0.35,
+          "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 7.2993
+          "soc_kwh": 7.5789
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1555,7 +1857,7 @@
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 47.684
+          "soc_kwh": 47.9998
         },
         "dishwasher": {
           "kw": 0.0,
@@ -1572,12 +1874,12 @@
       "import_price_eur_per_kwh": 0.2517,
       "export_price_eur_per_kwh": 0.1917,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 0.0,
+      "grid_export_kw": 5.0,
       "devices": {
         "home_battery": {
-          "kw": 0.371,
+          "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 7.2017
+          "soc_kwh": 6.2632
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1593,11 +1895,11 @@
           "pv_is_curtailed": false
         },
         "car": {
-          "kw": 0.0,
+          "kw": 0.371,
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 47.684
+          "soc_kwh": 47.9001
         },
         "dishwasher": {
           "kw": 0.0,
@@ -1614,12 +1916,12 @@
       "import_price_eur_per_kwh": 0.2633,
       "export_price_eur_per_kwh": 0.2033,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 4.608,
+      "grid_export_kw": 5.0,
       "devices": {
         "home_battery": {
           "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 5.8859
+          "soc_kwh": 4.9474
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1635,11 +1937,11 @@
           "pv_is_curtailed": false
         },
         "car": {
-          "kw": 0.0,
+          "kw": 0.392,
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 47.684
+          "soc_kwh": 47.7947
         },
         "dishwasher": {
           "kw": 0.0,
@@ -1656,12 +1958,12 @@
       "import_price_eur_per_kwh": 0.275,
       "export_price_eur_per_kwh": 0.215,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 4.588,
+      "grid_export_kw": 5.0,
       "devices": {
         "home_battery": {
           "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 4.5701
+          "soc_kwh": 3.6316
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1677,7 +1979,7 @@
           "pv_is_curtailed": false
         },
         "car": {
-          "kw": 0.0,
+          "kw": 0.412,
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
@@ -1703,7 +2005,7 @@
         "home_battery": {
           "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 3.2543
+          "soc_kwh": 2.3158
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1745,7 +2047,7 @@
         "home_battery": {
           "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 1.9386
+          "soc_kwh": 1.0
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1787,7 +2089,7 @@
         "home_battery": {
           "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 3.1261
+          "soc_kwh": 2.1875
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1829,7 +2131,7 @@
         "home_battery": {
           "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 4.3136
+          "soc_kwh": 3.375
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1871,7 +2173,7 @@
         "home_battery": {
           "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 5.5011
+          "soc_kwh": 4.5625
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1907,13 +2209,13 @@
       "t": "2026-04-04T02:45:00Z",
       "import_price_eur_per_kwh": 0.185,
       "export_price_eur_per_kwh": 0.125,
-      "grid_import_kw": 11.537,
+      "grid_import_kw": 16.537,
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": 0.0,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 5.5011
+          "soc_kwh": 5.75
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1949,13 +2251,13 @@
       "t": "2026-04-04T03:00:00Z",
       "import_price_eur_per_kwh": 0.1967,
       "export_price_eur_per_kwh": 0.1367,
-      "grid_import_kw": 0.558,
+      "grid_import_kw": 5.558,
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": 0.0,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 5.5011
+          "soc_kwh": 6.9375
         },
         "roof_pv": {
           "kw": 0.0,
@@ -1991,13 +2293,13 @@
       "t": "2026-04-04T03:15:00Z",
       "import_price_eur_per_kwh": 0.2083,
       "export_price_eur_per_kwh": 0.1483,
-      "grid_import_kw": 0.0,
+      "grid_import_kw": 5.579,
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": 0.579,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 5.3487
+          "soc_kwh": 8.125
         },
         "roof_pv": {
           "kw": 0.0,
@@ -2033,13 +2335,13 @@
       "t": "2026-04-04T03:30:00Z",
       "import_price_eur_per_kwh": 0.22,
       "export_price_eur_per_kwh": 0.16,
-      "grid_import_kw": 0.0,
+      "grid_import_kw": 5.35,
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": 0.35,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 5.2566
+          "soc_kwh": 9.3125
         },
         "roof_pv": {
           "kw": 0.0,
@@ -2076,12 +2378,12 @@
       "import_price_eur_per_kwh": 0.2317,
       "export_price_eur_per_kwh": 0.1717,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 0.0,
+      "grid_export_kw": 4.629,
       "devices": {
         "home_battery": {
-          "kw": 0.371,
+          "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 5.1589
+          "soc_kwh": 7.9967
         },
         "roof_pv": {
           "kw": 0.0,
@@ -2118,12 +2420,12 @@
       "import_price_eur_per_kwh": 0.2433,
       "export_price_eur_per_kwh": 0.1833,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 0.0,
+      "grid_export_kw": 4.608,
       "devices": {
         "home_battery": {
-          "kw": 0.392,
+          "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 5.0558
+          "soc_kwh": 6.6809
         },
         "roof_pv": {
           "kw": 0.0,
@@ -2160,12 +2462,12 @@
       "import_price_eur_per_kwh": 0.255,
       "export_price_eur_per_kwh": 0.195,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 0.0,
+      "grid_export_kw": 4.588,
       "devices": {
         "home_battery": {
-          "kw": 0.412,
+          "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 4.9474
+          "soc_kwh": 5.3651
         },
         "roof_pv": {
           "kw": 0.0,
@@ -2202,12 +2504,12 @@
       "import_price_eur_per_kwh": 0.2667,
       "export_price_eur_per_kwh": 0.2067,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 4.567,
+      "grid_export_kw": 5.0,
       "devices": {
         "home_battery": {
           "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 3.6316
+          "soc_kwh": 4.0493
         },
         "roof_pv": {
           "kw": 0.0,
@@ -2223,11 +2525,11 @@
           "pv_is_curtailed": false
         },
         "car": {
-          "kw": 0.0,
+          "kw": 0.433,
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 52.0
+          "soc_kwh": 51.8836
         },
         "dishwasher": {
           "kw": 0.0,
@@ -2244,12 +2546,12 @@
       "import_price_eur_per_kwh": 0.2783,
       "export_price_eur_per_kwh": 0.2183,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 4.546,
+      "grid_export_kw": 5.0,
       "devices": {
         "home_battery": {
           "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 2.3158
+          "soc_kwh": 2.7336
         },
         "roof_pv": {
           "kw": 0.0,
@@ -2265,11 +2567,11 @@
           "pv_is_curtailed": false
         },
         "car": {
-          "kw": 0.0,
+          "kw": 0.454,
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
-          "soc_kwh": 52.0
+          "soc_kwh": 51.7616
         },
         "dishwasher": {
           "kw": 0.0,
@@ -2286,12 +2588,12 @@
       "import_price_eur_per_kwh": 0.29,
       "export_price_eur_per_kwh": 0.23,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 14.0389,
+      "grid_export_kw": 13.1519,
       "devices": {
         "home_battery": {
           "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 1.0
+          "soc_kwh": 1.4178
         },
         "roof_pv": {
           "kw": 0.0,
@@ -2307,7 +2609,7 @@
           "pv_is_curtailed": false
         },
         "car": {
-          "kw": 9.5139,
+          "kw": 8.6269,
           "type": "ev_charger",
           "zero_exchange_active": false,
           "loadbalance_active": false,
@@ -2333,7 +2635,7 @@
         "home_battery": {
           "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 2.1875
+          "soc_kwh": 2.6053
         },
         "roof_pv": {
           "kw": 0.0,
@@ -2375,7 +2677,7 @@
         "home_battery": {
           "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 3.375
+          "soc_kwh": 3.7928
         },
         "roof_pv": {
           "kw": 0.0,
@@ -2417,7 +2719,7 @@
         "home_battery": {
           "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 4.5625
+          "soc_kwh": 4.9803
         },
         "roof_pv": {
           "kw": 0.0,
@@ -2459,7 +2761,7 @@
         "home_battery": {
           "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 5.75
+          "soc_kwh": 6.1678
         },
         "roof_pv": {
           "kw": 0.0,
@@ -2495,13 +2797,13 @@
       "t": "2026-04-04T06:15:00Z",
       "import_price_eur_per_kwh": 0.1883,
       "export_price_eur_per_kwh": 0.1283,
-      "grid_import_kw": 0.579,
+      "grid_import_kw": 5.579,
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": 0.0,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 5.75
+          "soc_kwh": 7.3553
         },
         "roof_pv": {
           "kw": 0.0,
@@ -2537,13 +2839,13 @@
       "t": "2026-04-04T06:30:00Z",
       "import_price_eur_per_kwh": 0.2,
       "export_price_eur_per_kwh": 0.14,
-      "grid_import_kw": 0.0,
+      "grid_import_kw": 5.35,
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": 0.35,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 5.6579
+          "soc_kwh": 8.5428
         },
         "roof_pv": {
           "kw": 0.0,
@@ -2579,13 +2881,13 @@
       "t": "2026-04-04T06:45:00Z",
       "import_price_eur_per_kwh": 0.2117,
       "export_price_eur_per_kwh": 0.1517,
-      "grid_import_kw": 0.0,
+      "grid_import_kw": 5.371,
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": 0.371,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 5.5603
+          "soc_kwh": 9.7303
         },
         "roof_pv": {
           "kw": 0.0,
@@ -2622,12 +2924,12 @@
       "import_price_eur_per_kwh": 0.2233,
       "export_price_eur_per_kwh": 0.1633,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 0.0,
+      "grid_export_kw": 0.1705,
       "devices": {
         "home_battery": {
-          "kw": 0.392,
+          "kw": 0.5625,
           "type": "battery",
-          "soc_kwh": 5.4571
+          "soc_kwh": 9.5822
         },
         "roof_pv": {
           "kw": 0.0,
@@ -2664,12 +2966,12 @@
       "import_price_eur_per_kwh": 0.235,
       "export_price_eur_per_kwh": 0.175,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 0.0,
+      "grid_export_kw": 4.588,
       "devices": {
         "home_battery": {
-          "kw": 0.412,
+          "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 5.3487
+          "soc_kwh": 8.2664
         },
         "roof_pv": {
           "kw": 0.0,
@@ -2706,12 +3008,12 @@
       "import_price_eur_per_kwh": 0.2467,
       "export_price_eur_per_kwh": 0.1867,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 0.0,
+      "grid_export_kw": 4.567,
       "devices": {
         "home_battery": {
-          "kw": 0.433,
+          "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 5.2347
+          "soc_kwh": 6.9507
         },
         "roof_pv": {
           "kw": 0.0,
@@ -2748,12 +3050,12 @@
       "import_price_eur_per_kwh": 0.2583,
       "export_price_eur_per_kwh": 0.1983,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 1.087,
+      "grid_export_kw": 4.995,
       "devices": {
         "home_battery": {
-          "kw": 1.092,
+          "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 4.9474
+          "soc_kwh": 5.6349
         },
         "roof_pv": {
           "kw": 0.3367,
@@ -2795,7 +3097,7 @@
         "home_battery": {
           "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 3.6316
+          "soc_kwh": 4.3191
         },
         "roof_pv": {
           "kw": 0.6585,
@@ -2837,7 +3139,7 @@
         "home_battery": {
           "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 2.3158
+          "soc_kwh": 3.0033
         },
         "roof_pv": {
           "kw": 0.9667,
@@ -2879,7 +3181,7 @@
         "home_battery": {
           "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 1.0
+          "soc_kwh": 1.6875
         },
         "roof_pv": {
           "kw": 1.2608,
@@ -2921,7 +3223,7 @@
         "home_battery": {
           "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 2.1875
+          "soc_kwh": 2.875
         },
         "roof_pv": {
           "kw": 1.5397,
@@ -2963,7 +3265,7 @@
         "home_battery": {
           "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 3.375
+          "soc_kwh": 4.0625
         },
         "roof_pv": {
           "kw": 1.8045,
@@ -2999,13 +3301,13 @@
       "t": "2026-04-04T09:15:00Z",
       "import_price_eur_per_kwh": 0.1683,
       "export_price_eur_per_kwh": 0.1083,
-      "grid_import_kw": 2.3456,
+      "grid_import_kw": 2.839,
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": -4.5066,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 4.4453
+          "soc_kwh": 5.25
         },
         "roof_pv": {
           "kw": 2.055,
@@ -3041,13 +3343,13 @@
       "t": "2026-04-04T09:30:00Z",
       "import_price_eur_per_kwh": 0.18,
       "export_price_eur_per_kwh": 0.12,
-      "grid_import_kw": 0.0,
+      "grid_import_kw": 2.294,
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": -2.706,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 5.088
+          "soc_kwh": 6.4375
         },
         "roof_pv": {
           "kw": 2.292,
@@ -3083,13 +3385,13 @@
       "t": "2026-04-04T09:45:00Z",
       "import_price_eur_per_kwh": 0.1917,
       "export_price_eur_per_kwh": 0.1317,
-      "grid_import_kw": 0.0,
+      "grid_import_kw": 2.019,
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": -2.981,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 5.796
+          "soc_kwh": 7.625
         },
         "roof_pv": {
           "kw": 2.514,
@@ -3125,13 +3427,13 @@
       "t": "2026-04-04T10:00:00Z",
       "import_price_eur_per_kwh": 0.2033,
       "export_price_eur_per_kwh": 0.1433,
-      "grid_import_kw": 0.0,
+      "grid_import_kw": 1.764,
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": -3.236,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 6.5645
+          "soc_kwh": 8.8125
         },
         "roof_pv": {
           "kw": 2.721,
@@ -3167,13 +3469,13 @@
       "t": "2026-04-04T10:15:00Z",
       "import_price_eur_per_kwh": 0.215,
       "export_price_eur_per_kwh": 0.155,
-      "grid_import_kw": 0.0,
+      "grid_import_kw": 1.526,
       "grid_export_kw": 0.0,
       "devices": {
         "home_battery": {
-          "kw": -3.474,
+          "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 7.3896
+          "soc_kwh": 10.0
         },
         "roof_pv": {
           "kw": 2.9145,
@@ -3210,12 +3512,12 @@
       "import_price_eur_per_kwh": 0.2267,
       "export_price_eur_per_kwh": 0.1667,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 0.0,
+      "grid_export_kw": 3.692,
       "devices": {
         "home_battery": {
-          "kw": -3.692,
+          "kw": 0.0,
           "type": "battery",
-          "soc_kwh": 8.2664
+          "soc_kwh": 10.0
         },
         "roof_pv": {
           "kw": 3.0938,
@@ -3252,12 +3554,12 @@
       "import_price_eur_per_kwh": 0.2383,
       "export_price_eur_per_kwh": 0.1783,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 3.891,
+      "grid_export_kw": 8.891,
       "devices": {
         "home_battery": {
-          "kw": 0.0,
+          "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 8.2664
+          "soc_kwh": 8.6842
         },
         "roof_pv": {
           "kw": 3.2588,
@@ -3299,7 +3601,7 @@
         "home_battery": {
           "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 6.9507
+          "soc_kwh": 7.3684
         },
         "roof_pv": {
           "kw": 3.4087,
@@ -3341,7 +3643,7 @@
         "home_battery": {
           "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 5.6349
+          "soc_kwh": 6.0526
         },
         "roof_pv": {
           "kw": 3.5453,
@@ -3383,7 +3685,7 @@
         "home_battery": {
           "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 4.3191
+          "soc_kwh": 4.7368
         },
         "roof_pv": {
           "kw": 3.6668,
@@ -3425,7 +3727,7 @@
         "home_battery": {
           "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 3.0033
+          "soc_kwh": 3.4211
         },
         "roof_pv": {
           "kw": 3.774,
@@ -3467,7 +3769,7 @@
         "home_battery": {
           "kw": 5.0,
           "type": "battery",
-          "soc_kwh": 1.6875
+          "soc_kwh": 2.1053
         },
         "roof_pv": {
           "kw": 3.867,
@@ -3509,7 +3811,7 @@
         "home_battery": {
           "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 2.875
+          "soc_kwh": 3.2928
         },
         "roof_pv": {
           "kw": 3.9458,
@@ -3551,7 +3853,7 @@
         "home_battery": {
           "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 4.0625
+          "soc_kwh": 4.4803
         },
         "roof_pv": {
           "kw": 4.0103,
@@ -3593,7 +3895,7 @@
         "home_battery": {
           "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 5.25
+          "soc_kwh": 5.6678
         },
         "roof_pv": {
           "kw": 4.0605,
@@ -3635,7 +3937,7 @@
         "home_battery": {
           "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 6.4375
+          "soc_kwh": 6.8553
         },
         "roof_pv": {
           "kw": 4.0965,
@@ -3677,7 +3979,7 @@
         "home_battery": {
           "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 7.625
+          "soc_kwh": 8.0428
         },
         "roof_pv": {
           "kw": 4.1175,
@@ -3719,7 +4021,7 @@
         "home_battery": {
           "kw": -5.0,
           "type": "battery",
-          "soc_kwh": 8.8125
+          "soc_kwh": 9.2303
         },
         "roof_pv": {
           "kw": 4.125,
@@ -3756,10 +4058,10 @@
       "import_price_eur_per_kwh": 0.2183,
       "export_price_eur_per_kwh": 0.1583,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 0.036,
+      "grid_export_kw": 1.795,
       "devices": {
         "home_battery": {
-          "kw": -5.0,
+          "kw": -3.241,
           "type": "battery",
           "soc_kwh": 10.0
         },
@@ -4008,12 +4310,12 @@
       "import_price_eur_per_kwh": 0.2883,
       "export_price_eur_per_kwh": 0.2283,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 4.453,
+      "grid_export_kw": 4.7427,
       "devices": {
         "home_battery": {
-          "kw": 0.0,
+          "kw": 0.2897,
           "type": "battery",
-          "soc_kwh": 10.0
+          "soc_kwh": 9.9238
         },
         "roof_pv": {
           "kw": 3.774,

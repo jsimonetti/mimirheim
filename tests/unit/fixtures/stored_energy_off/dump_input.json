@@ -1,0 +1,180 @@
+{
+  "strategy": "minimize_cost",
+  "solve_time_utc": "2027-01-05T12:00:00Z",
+  "triggered_at_utc": "2027-01-05T12:00:41Z",
+  "horizon_prices": [
+    0.1,
+    0.3,
+    0.12,
+    0.35
+  ],
+  "horizon_export_prices": [
+    0.05,
+    0.25,
+    0.06,
+    0.3
+  ],
+  "horizon_confidence": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+  ],
+  "pv_forecast": [
+    1.0,
+    2.0,
+    0.5,
+    0.0
+  ],
+  "pv_forecasts": {},
+  "base_load_forecast": [
+    0.5,
+    0.8,
+    0.6,
+    1.2
+  ],
+  "static_load_forecasts": {
+    "base": [
+      0.5,
+      0.8,
+      0.6,
+      1.2
+    ]
+  },
+  "battery_inputs": {
+    "home": {
+      "soc_kwh": 5.0
+    }
+  },
+  "ev_inputs": {},
+  "hybrid_inverter_inputs": {},
+  "thermal_boiler_inputs": {},
+  "space_heating_inputs": {},
+  "combi_hp_inputs": {},
+  "deferrable_windows": {},
+  "deferrable_start_times": {},
+  "config": {
+    "batteries": {
+      "home": {
+        "capacity_kwh": 10.0,
+        "min_soc_kwh": 1.0,
+        "charge_segments": [
+          {
+            "power_max_kw": 4.0,
+            "efficiency": 0.95
+          }
+        ],
+        "discharge_segments": [
+          {
+            "power_max_kw": 4.0,
+            "efficiency": 0.95
+          }
+        ],
+        "wear_cost_eur_per_kwh": 0.0,
+        "optimal_lower_soc_kwh": 0.0,
+        "soc_low_penalty_eur_per_kwh_h": 0.0,
+        "capabilities": {
+          "staged_power": false,
+          "zero_exchange": false
+        },
+        "inputs": {
+          "soc": {
+            "topic": "mimir/input/battery/home/soc",
+            "unit": "percent"
+          }
+        },
+        "outputs": {
+          "exchange_mode": "mimir/output/battery/home/exchange_mode",
+          "soc_ratchet": "mimir/status/battery/home/soc_ratchet"
+        },
+        "soc_ratchet": {
+          "enabled": false,
+          "target_interval_days": 7.0,
+          "full_threshold_pct": 97.0,
+          "step_pct": 5.0,
+          "cap_pct": 80.0,
+          "target_pct": 100.0,
+          "hold_hours": 2.0
+        }
+      }
+    },
+    "pv_arrays": {
+      "roof": {
+        "max_power_kw": 5.0,
+        "topic_forecast": "mimir/input/pv/roof/forecast",
+        "capabilities": {
+          "power_limit": false,
+          "zero_export": false,
+          "on_off": false
+        },
+        "outputs": {
+          "power_limit_kw": "mimir/output/pv/roof/power_limit_kw",
+          "zero_export_mode": "mimir/output/pv/roof/zero_export_mode",
+          "on_off_mode": "mimir/output/pv/roof/on_off_mode",
+          "is_curtailed": "mimir/output/pv/roof/is_curtailed"
+        }
+      }
+    },
+    "ev_chargers": {},
+    "deferrable_loads": {},
+    "static_loads": {
+      "base": {
+        "topic_forecast": "mimir/input/baseload/base/forecast"
+      }
+    },
+    "hybrid_inverters": {},
+    "thermal_boilers": {},
+    "space_heating_hps": {},
+    "combi_heat_pumps": {},
+    "grid": {
+      "import_limit_kw": 17.0,
+      "export_limit_kw": 17.0
+    },
+    "objectives": {
+      "min_dispatch_gain_eur": 0.0,
+      "exchange_shaping_weight": 0.0
+    },
+    "constraints": {},
+    "solver": {
+      "max_horizon_steps": 288,
+      "threads": -1,
+      "time_limit_seconds": 59.0
+    },
+    "readiness": {
+      "min_horizon_hours": 1.0,
+      "warn_below_hours": 8.0,
+      "max_gap_hours": 2.0
+    },
+    "outputs": {
+      "schedule": "mimir/strategy/schedule",
+      "current": "mimir/strategy/current",
+      "last_solve": "mimir/status/last_solve",
+      "availability": "mimir/status/availability"
+    },
+    "inputs": {
+      "prices": [
+        "mimir/input/prices"
+      ]
+    },
+    "homeassistant": {
+      "enabled": false,
+      "discovery_prefix": "homeassistant",
+      "device_name": "mimir"
+    },
+    "debug": {
+      "enabled": false,
+      "max_dumps": 50
+    },
+    "control": {
+      "exchange_epsilon_kw": 0.05,
+      "headroom_margin_kw": 0.1,
+      "switch_delta": 0.05,
+      "min_enforcer_dwell_steps": 2
+    },
+    "reporting": {
+      "enabled": false,
+      "max_dumps": 200,
+      "notify_topic": "mimir/status/dump_available"
+    }
+  }
+}

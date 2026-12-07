@@ -70,6 +70,19 @@ def test_golden_scenario(
     assert result.optimised_cost_eur == pytest.approx(golden.optimised_cost_eur, abs=1e-6)
     assert result.soc_credit_eur == pytest.approx(golden.soc_credit_eur, abs=1e-6)
 
+    # The stored grid energy tax refund is reported only by scenarios that
+    # enable it; every other scenario must keep reporting none.
+    if golden.stored_energy is None:
+        assert result.stored_energy is None
+    else:
+        assert result.stored_energy is not None
+        assert result.stored_energy.refund_eur == pytest.approx(
+            golden.stored_energy.refund_eur, abs=1e-4
+        )
+        assert result.stored_energy.refund_eur_per_step == pytest.approx(
+            golden.stored_energy.refund_eur_per_step, abs=1e-4
+        )
+
     # Compare schedule step-by-step.
     assert len(result.schedule) == len(golden.schedule)
     for step, g_step in zip(result.schedule, golden.schedule, strict=True):

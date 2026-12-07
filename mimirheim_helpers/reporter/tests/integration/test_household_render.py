@@ -394,7 +394,11 @@ def test_days_add_up_to_the_solvers_money(fixture_inp: dict, fixture_out: dict) 
     assert naive == pytest.approx(fixture_out["naive_cost_eur"], abs=1e-3)
     assert naive == pytest.approx(sum(_naive_per_step(fixture_inp, fixture_out, flexible)), abs=1e-3)
     cash = sum(d["summary"]["opt"] + d["summary"]["stored"] for d in days)
-    assert cash == pytest.approx(fixture_out["optimised_cost_eur"], abs=1e-3)
+    # optimised_cost_eur already subtracts the stored grid energy tax refund;
+    # the daily tallies do not count it yet.
+    refund = fixture_out["stored_energy"]["refund_eur"]
+    assert refund > 0.0
+    assert cash - refund == pytest.approx(fixture_out["optimised_cost_eur"], abs=1e-3)
 
 
 def test_day_baseline_follows_the_solver_step_by_step(fixture_inp: dict, fixture_out: dict) -> None:

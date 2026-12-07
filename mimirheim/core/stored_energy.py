@@ -9,7 +9,9 @@ connection. This module holds the plain-Python rules behind that credit:
 - the reference rule that tracks the grid-origin pool per quarter and decides
   which exported energy is eligible for the credit;
 - the split of a quarter's grid-attributed energy over several batteries;
-- the efficiency bounds the pool uses.
+- the efficiency bounds the pool uses;
+- the reference pass over a planned schedule that produces the reported
+  refund.
 
 The reference rule is deliberately stricter than the solver's planning model:
 battery energy used in the house drains the grid-origin pool before any of it
@@ -25,12 +27,12 @@ from datetime import datetime, timedelta
 from enum import Enum
 import math
 import re
-
-from mimirheim.config.schema import EfficiencyBreakpoint, EfficiencySegment
+from typing import NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from mimirheim.config.schema import BatteryConfig
+from mimirheim.config.schema import BatteryConfig, EfficiencyBreakpoint, EfficiencySegment
+from mimirheim.core.bundle import StoredEnergyAccounting
 
 # ISO 8601 date-time with a mandatory offset: YYYY-MM-DDTHH:MM[:SS[.fff]] then
 # Z or +HH:MM. datetime.fromisoformat alone accepts any separator between date
@@ -275,3 +277,84 @@ def allocate(total: float, parts: list[float]) -> list[float]:
     if total <= 0.0 or denominator <= 0.0 or not math.isfinite(denominator):
         return [0.0 for _ in parts]
     return [total * max(0.0, p) / denominator for p in parts]
+
+
+class BatteryFlows(NamedTuple):
+    """Planned flows of one flagged battery, as input to ``reference_accounting``.
+
+    Attributes:
+        pool0_kwh: Starting grid-origin pool in kWh, already capped at the SOC.
+        charge_kwh: AC charge energy per step in kWh.
+        discharge_kwh: AC discharge energy per step in kWh.
+        soc_after_kwh: State of charge at the end of each step in kWh.
+        eta_charge_min: Lowest charge efficiency of the battery.
+        eta_discharge_min: Lowest discharge efficiency of the battery.
+    """
+
+    pool0_kwh: float
+    charge_kwh: list[float]
+    discharge_kwh: list[float]
+    soc_after_kwh: list[float]
+    eta_charge_min: float
+    eta_discharge_min: float
+
+
+def reference_accounting(
+    rate_eur_per_kwh: float,
+    import_kwh: list[float],
+    export_kwh: list[float],
+    batteries: dict[str, BatteryFlows],
+) -> StoredEnergyAccounting:
+    """Apply the reference rule to a planned schedule and price the refund.
+
+    Per step, the grid-attributed charge ``min(import, sum of charge)`` and the
+    grid-attributed export ``min(export, sum of discharge)`` are split over the
+    flagged batteries with ``allocate``. Each battery's pool then advances with
+    ``reference_pool_step``. The result depends only on the planned flows, so
+    it is the same for any way the solver split its own attribution variables.
+
+    Args:
+        rate_eur_per_kwh: Refund per eligible exported kWh, in EUR.
+        import_kwh: Grid import energy per step in kWh.
+        export_kwh: Grid export energy per step in kWh.
+        batteries: Planned flows per flagged battery, each list aligned with
+            ``import_kwh``.
+
+    Returns:
+        The reported accounting, with per-step and total refund.
+    """
+    names = list(batteries)
+    pools = {name: batteries[name].pool0_kwh for name in names}
+    pool_kwh: dict[str, list[float]] = {name: [] for name in names}
+    eligible_kwh: dict[str, list[float]] = {name: [] for name in names}
+    refund_per_step: list[float] = []
+
+    for t, (imp, exp) in enumerate(zip(import_kwh, export_kwh, strict=True)):
+        charges = [batteries[name].charge_kwh[t] for name in names]
+        discharges = [batteries[name].discharge_kwh[t] for name in names]
+        in_shares = allocate(min(imp, sum(max(0.0, c) for c in charges)), charges)
+        out_shares = allocate(min(exp, sum(max(0.0, d) for d in discharges)), discharges)
+        step_eligible = 0.0
+        for i, name in enumerate(names):
+            flows = batteries[name]
+            pools[name], eligible = reference_pool_step(
+                pools[name],
+                in_shares[i],
+                out_shares[i],
+                max(0.0, discharges[i]),
+                flows.soc_after_kwh[t],
+                flows.eta_charge_min,
+                flows.eta_discharge_min,
+            )
+            pool_kwh[name].append(pools[name])
+            eligible_kwh[name].append(eligible)
+            step_eligible += eligible
+        refund_per_step.append(rate_eur_per_kwh * step_eligible)
+
+    return StoredEnergyAccounting(
+        rate_eur_per_kwh=rate_eur_per_kwh,
+        refund_eur=sum(refund_per_step),
+        refund_eur_per_step=refund_per_step,
+        pool_kwh=pool_kwh,
+        eligible_export_kwh=eligible_kwh,
+    )

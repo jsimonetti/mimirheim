@@ -210,7 +210,8 @@ def _build_idle_result(result: SolveResult) -> SolveResult:
     The ``naive_cost_eur`` and ``optimised_cost_eur`` fields from the original
     result are preserved. They represent what the solver found, not what the
     idle schedule costs. This gives operators visibility into the quantitative
-    reason for suppression on the status topic.
+    reason for suppression on the status topic. ``stored_energy`` is cleared:
+    it describes the emitted schedule, and the idle schedule earns no refund.
 
     Args:
         result: The original solved ``SolveResult``. Not mutated.
@@ -266,4 +267,7 @@ def _build_idle_result(result: SolveResult) -> SolveResult:
     return result.model_copy(update={
         "dispatch_suppressed": True,
         "schedule": idle_schedule,
+        # The refund accounting described the dispatched schedule. The idle
+        # schedule exports nothing from storage, so it has no refund.
+        "stored_energy": None,
     })
