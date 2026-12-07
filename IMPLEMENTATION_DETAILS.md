@@ -38,7 +38,7 @@ All runtime MQTT inputs as Pydantic models collected into `SolveBundle`; forecas
 
 ## 8. MIP model design: device contract, split variables, piecewise efficiency, and objective builder
 
-`ModelContext`, the device method contract, the `Grid` device, split charge/discharge variables, piecewise efficiency, wear cost, vendor capability flags, `ObjectiveBuilder`, the power balance constraint, and the thermal device models (boiler, space heating, combi heat pump, building thermal model). See [`IMPLEMENTATION_DETAILS/08_mip_model_design.md`](IMPLEMENTATION_DETAILS/08_mip_model_design.md).
+`ModelContext`, the device method contract, the `Grid` device, split charge/discharge variables, piecewise efficiency, wear cost, vendor capability flags, `ObjectiveBuilder`, the power balance constraint, and the thermal device models (boiler, space heating, combi heat pump, building thermal model), and the stored grid energy tax refund pool. See [`IMPLEMENTATION_DETAILS/08_mip_model_design.md`](IMPLEMENTATION_DETAILS/08_mip_model_design.md).
 
 ## 9. Arbitration engine and closed-loop enforcer selection
 
@@ -54,7 +54,7 @@ paho-mqtt background thread, main-thread solve loop, `ReadinessState` locking, s
 
 ## 12. Fault resilience
 
-Behaviour on infeasible solves, solver exceptions, stale inputs, MQTT disconnection, config load failure, and the `last_solve` status topic. See [`IMPLEMENTATION_DETAILS/12_fault_resilience.md`](IMPLEMENTATION_DETAILS/12_fault_resilience.md).
+Behaviour on infeasible solves, solver exceptions, stale inputs, a missing or stale grid-origin measurement, MQTT disconnection, config load failure, and the `last_solve` status topic. See [`IMPLEMENTATION_DETAILS/12_fault_resilience.md`](IMPLEMENTATION_DETAILS/12_fault_resilience.md).
 
 ## 13. Development environment and dependency management
 

@@ -140,6 +140,8 @@ Where:
 
 Confidence is applied to revenue/cost terms only, never to constraints. Physical feasibility always holds regardless of forecast confidence.
 
+When the stored grid energy tax refund is enabled, export that the solver attributes to grid electricity stored in a battery also earns the refund rate, with the same confidence weighting. See [Stored grid energy tax refund](#stored-grid-energy-tax-refund).
+
 ### Solver
 
 **CBC** (COIN-OR Branch and Cut, free, EPL 2.0, embedded via `python-mip`). The solver interface is abstracted behind a `SolverBackend` protocol; any compliant backend can be substituted. A wall-clock time limit prevents blocking, configurable via `solver.time_limit_seconds` (default 59 seconds). The `minimize_consumption` strategy solves twice and splits that budget across both phases, so the total never exceeds it. CBC is approximately 100× faster than HiGHS on this problem class due to aggressive Gomory cut generation on temperature-coupled binary variables.
@@ -343,6 +345,26 @@ Published retained. Required for each configured battery that has `inputs.soc` c
 ```
 
 Set `unit: percent` in config to publish a percentage (0–100); mimirheim converts using `capacity_kwh`.
+
+### Battery grid-origin energy - topic from `batteries.*.inputs.grid_origin_energy`
+
+Subscribed only for batteries with `stored_energy_tax_refund: true`. Published retained by an external counter that applies the [reference counter rule](#reference-counter-rule). Payload is a JSON object:
+
+```json
+{"kwh": 3.2, "ts": "2027-01-05T11:45:00+01:00"}
+```
+
+- `kwh`: grid-origin energy in the battery cells in kWh, finite and at least 0.
+- `ts`: end of the last quarter hour the counter included, as ISO 8601 text with a timezone offset.
+
+This topic never blocks a solve. At each solve the latest reading becomes the battery's starting grid-origin pool:
+
+- No message yet, or a malformed one: 0. A malformed message replaces an earlier valid one, so an outdated pool cannot survive it.
+- `ts` more than one minute in the future: 0.
+- `ts` before the start of the solve's quarter hour: reduced by the most the battery could have discharged since then (maximum discharge power times the elapsed hours, divided by the lowest discharge efficiency), floored at 0.
+- The result is capped at the measured SOC.
+
+Each of these cases is logged as a warning. A starting pool of 0 only forfeits the refund on energy already stored; grid charging planned within the horizon still counts.
 
 ### EV state — topic from `ev_chargers.*.inputs.soc.topic`
 
@@ -605,6 +627,8 @@ On success:
 }
 ```
 
+When the stored grid energy tax refund is enabled, the payload also carries `stored_energy_refund_eur`: the [reported refund](#stored-grid-energy-tax-refund) over the horizon in EUR, rounded to 4 decimals. It is 0.0 when the schedule earns no refund. The key is absent when the feature is off and when dispatch was suppressed (an idle schedule has no refund accounting). `optimised_cost_eur` already has the refund subtracted. The schedule and current payloads never carry refund data.
+
 On failure (infeasible, exception, stale inputs):
 ```json
 {
@@ -727,6 +751,7 @@ the derived default.
 |---|---|---|
 | `import_limit_kw` | float ≥ 0 | Maximum grid import, kW. Physical connection limit. |
 | `export_limit_kw` | float ≥ 0 | Maximum grid export, kW. |
+| `stored_energy_tax_refund_eur_per_kwh` | float ≥ 0 | Energy tax per kWh, including VAT, that your supplier does not charge on grid electricity that was stored in a battery and fed back to the grid. Default 0.0, which disables the feature. Requires at least one battery with `stored_energy_tax_refund: true`. See [Stored grid energy tax refund](#stored-grid-energy-tax-refund). |
 
 #### `batteries` (dict, keyed by device name)
 
@@ -742,6 +767,8 @@ the derived default.
 | `outputs.zero_export_mode` | string or null | null | MQTT topic for the zero-export mode flag. Only published when `capabilities.zero_export_mode` is true. |
 | `inputs.soc.topic` | string or null | derived | MQTT topic for SOC readings. Derived as `{prefix}/input/battery/{name}/soc` when absent. |
 | `inputs.soc.unit` | `kwh` or `percent` | — | Unit of the published SOC value. |
+| `stored_energy_tax_refund` | bool | false | Your supplier measures this battery's charge and discharge and applies the stored grid energy tax refund. Requires `grid.stored_energy_tax_refund_eur_per_kwh` > 0 and MQTT inputs. Hybrid inverters have no such setting. |
+| `inputs.grid_origin_energy` | string or null | derived | MQTT topic for the measured grid-origin energy. Derived as `{prefix}/input/battery/{name}/grid_origin_kwh` when `stored_energy_tax_refund` is true; unused otherwise. |
 | `outputs.soc_ratchet` | string or null | derived | MQTT topic for the full-charge policy status. Derived as `{prefix}/status/battery/{name}/soc_ratchet` when absent. Published retained and read back on startup. |
 | `soc_ratchet.enabled` | bool | false | Enable the periodic full-charge policy. When false nothing about the solve changes. |
 | `soc_ratchet.target_interval_days` | float > 0 | 7.0 | How long the battery may go without a measured full charge. The default is a convention; use the pack manufacturer's interval where one is specified. |
@@ -866,6 +893,43 @@ Each `charge_segments` / `discharge_segments` entry:
 |---|---|---|
 | `power_max_kw` | float > 0 | Power cap for this segment in kW. |
 | `efficiency` | float (0, 1] | Round-trip efficiency fraction. |
+
+#### Stored grid energy tax refund
+
+From 2027 a Dutch electricity supplier may leave the energy tax off grid electricity that was only stored in a home battery and then fed back to the grid through the same connection (Kamerbrief of 7 December 2026; the letter, the decision notes and the workshop report are published at [open.overheid.nl](https://open.overheid.nl/details/1370e6d1-ac14-4d65-a67c-0d9d442c7270)). The supplier works this out per quarter hour from the smart meter and separate battery measurements.
+
+This is not net metering. Only the energy tax is credited (about 0.1065 EUR/kWh including VAT in 2027), not the supply price. Suppliers are not obliged to apply it, each uses its own method, and the methods are not published. A quarter hour with missing measurements gets no correction.
+
+**Eligibility.** Enable `stored_energy_tax_refund` on a battery only when all of these hold:
+
+- the battery is AC-coupled, separately measured, and your supplier applies the correction to it;
+- the energy came from the grid: energy from solar panels does not qualify, because no energy tax was paid on it;
+- the battery is not behind a hybrid inverter with DC-coupled PV: its battery flow cannot be separated from the PV, so `hybrid_inverters` have no such setting;
+- it is not an EV: discharging a car to the grid (V2G) does not qualify.
+
+**Configuration.** Set `grid.stored_energy_tax_refund_eur_per_kwh` to the refunded energy tax and `stored_energy_tax_refund: true` on each eligible battery. Each flagged battery reads its measured grid-origin energy from [`inputs.grid_origin_energy`](#battery-grid-origin-energy---topic-from-batteriesinputsgrid_origin_energy).
+
+**Planning.** The solver tracks, per flagged battery, how much of the stored energy came from the grid (the grid-origin pool). Grid charge enters the pool at the battery's lowest charge efficiency and leaves it at the lowest discharge efficiency. Export the solver attributes to the pool earns the refund rate on top of the export price. Within a quarter hour the grid-attributed charge of all flagged batteries together is at most the grid import, and their credited export at most the grid export, so charging from PV earns nothing and two batteries cannot claim the same kWh.
+
+**Reported refund.** After the solve mimirheim recomputes the refund from the planned flows with the [reference counter rule](#reference-counter-rule). That figure is published as `stored_energy_refund_eur` on the status topic, subtracted from `optimised_cost_eur` (so it counts toward `min_dispatch_gain_eur`), and counted per day by the reporter. A suppressed (idle) schedule earns no refund.
+
+The supplier formula is unpublished, so the reported refund is an estimate, not a guaranteed lower bound:
+
+- **Conservative:** the lowest efficiencies are used in both directions; the refund is on exported kWh after losses; a missing, invalid or future measurement counts as an empty pool, and a stale one is reduced by the most the battery could have discharged since; the reported refund lets house use drain the pool before export; pool energy left at the end of the horizon gets no extra value beyond the existing terminal SOC value.
+- **Optimistic:** within a quarter hour, grid-to-battery is taken as the smaller of grid import and battery charge, and battery-to-grid as the smaller of grid export and battery discharge, summed over the flagged batteries. A supplier that attributes import to the house first would credit less. When planning, the solver also chooses which discharge drains the pool, while the reported refund drains it with house use first.
+
+##### Reference counter rule
+
+The external counter that publishes `grid_origin_kwh` should apply this rule, which is also what mimirheim uses for the reported refund. Per quarter hour, with energies in kWh: grid import and export and battery charge and discharge are AC-side energies, the pool and the SOC are cell-side energies. `eta_c_min` / `eta_d_min` are the battery's lowest charge and discharge efficiencies over its segments, or over its curve breakpoints with positive power (a breakpoint at 0 kW never carries power and is ignored):
+
+1. Grid-attributed charge is `min(grid import, total charge of the flagged batteries)`, split over the batteries in proportion to their charge. Grid-attributed export is `min(grid export, total discharge of the flagged batteries)`, split in proportion to their discharge.
+2. House use, the battery's discharge minus its attributed export, drains the pool first: `pool -= house_use / eta_d_min`, floored at 0.
+3. Eligible export is `min(attributed export, pool * eta_d_min)`; then `pool -= eligible / eta_d_min`.
+4. Charge adds `attributed_charge * eta_c_min` to the pool.
+5. The pool is capped at the SOC at the end of the quarter hour and floored at 0.
+6. A quarter hour with missing measurements resets the pool to 0.
+
+Publish the pool as `kwh` with `ts` set to the end of the quarter hour. Enable the battery flag only once your supplier confirms it applies the correction.
 
 #### `pv_arrays` (dict, keyed by device name)
 
@@ -1063,6 +1127,7 @@ a Home Assistant entity topic) or when sharing a topic between multiple instance
 | Config field | Derived topic |
 |---|---|
 | `batteries.{name}.inputs.soc.topic` | `{p}/input/battery/{name}/soc` |
+| `batteries.{name}.inputs.grid_origin_energy` | `{p}/input/battery/{name}/grid_origin_kwh` (only with `stored_energy_tax_refund: true`) |
 | `ev_chargers.{name}.inputs.soc.topic` | `{p}/input/ev/{name}/soc` |
 | `ev_chargers.{name}.inputs.plugged_in_topic` | `{p}/input/ev/{name}/plugged_in` |
 | `hybrid_inverters.{name}.inputs.soc.topic` | `{p}/input/hybrid/{name}/soc` |
