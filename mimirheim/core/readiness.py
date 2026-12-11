@@ -50,6 +50,11 @@ from typing import Any
 
 from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.battery_care import is_newer, is_older, track_full_charge
+from mimirheim.core.stored_energy import (
+    efficiency_minima,
+    max_discharge_kw,
+    starting_pool_kwh,
+)
 from mimirheim.devices.ev import max_charge_energy_kwh
 from mimirheim.core.bundle import (
     BatteryInputs,
@@ -177,6 +182,18 @@ class ReadinessState:
                 self._battery_soc_owner[bat_cfg.inputs.soc.topic] = name
             if bat_cfg.outputs.soc_ratchet is not None:
                 self._battery_care_owner[bat_cfg.outputs.soc_ratchet] = name
+
+        # Grid-origin energy (stored grid energy tax refund): deliberately NOT a
+        # sensor topic. A missing or unusable reading only empties the starting
+        # pool (no credit for energy already stored); blocking would stop all
+        # battery planning whenever the external counter is down.
+        self._grid_origin_topics: dict[str, str] = {
+            name: bat_cfg.inputs.grid_origin_energy
+            for name, bat_cfg in config.batteries.items()
+            if bat_cfg.stored_energy_tax_refund
+            and bat_cfg.inputs is not None
+            and bat_cfg.inputs.grid_origin_energy is not None
+        }
 
         for ev_cfg in config.ev_chargers.values():
             if ev_cfg.inputs is not None:
@@ -493,6 +510,47 @@ class ReadinessState:
                 )
             return ""
 
+    def _grid_origin_pool_locked(
+        self, name: str, soc_kwh: float, slot_start: datetime, now: datetime
+    ) -> float | None:
+        """Return the starting grid-origin pool for one battery, or None.
+
+        None for batteries without the stored grid energy tax refund. For
+        flagged batteries the stored reading (or its absence) is converted by
+        ``starting_pool_kwh``; any reduction is logged here, outside the solver.
+
+        Args:
+            name: Battery name.
+            soc_kwh: Measured state of charge in kWh.
+            slot_start: Start of the solve slot (UTC).
+            now: Current time (UTC).
+
+        Returns:
+            Starting pool in kWh, or None when the refund is not enabled.
+        """
+        topic = self._grid_origin_topics.get(name)
+        if topic is None:
+            return None
+        cfg = self._config.batteries[name]
+        entry = self._entries.get(topic)
+        _, eta_d = efficiency_minima(cfg)
+        pool, reason = starting_pool_kwh(
+            entry[0] if entry is not None else None,
+            slot_start_utc=slot_start,
+            now_utc=now,
+            soc_kwh=soc_kwh,
+            max_discharge_kw=max_discharge_kw(cfg),
+            eta_discharge_min=eta_d,
+        )
+        if reason is not None:
+            logger.warning(
+                "Battery %r grid-origin energy reading %s; starting pool %.3f kWh.",
+                name,
+                reason,
+                pool,
+            )
+        return pool
+
     def snapshot(self) -> SolveBundle:
         """Assemble and return a SolveBundle from the current state.
 
@@ -588,6 +646,9 @@ class ReadinessState:
                             soc_kwh=soc_kwh,
                             last_full_utc=self._last_full_utc.get(name),
                             care_since_utc=self._care_since_utc.get(name),
+                            grid_origin_kwh=self._grid_origin_pool_locked(
+                                name, soc_kwh, solve_start, now
+                            ),
                         )
 
             # EV inputs: combine the parsed EV state (SOC + optional

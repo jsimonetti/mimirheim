@@ -1,0 +1,55 @@
+# Stored grid energy tax refund: the credit makes exporting grid energy pay.
+#
+# Four hours from 15:00 local time, no house load and no PV. Each step is
+# priced differently, so the optimal dispatch is unique: full-power charge in
+# steps 0-5, idle in 6-12, full-power export in 13-15. Every step strictly
+# prefers that choice, and any schedule that drops one full-power step costs
+# at least 0.13 more in the objective (about 3%), far outside the solver's
+# 0.5% MIP gap. Partial-power variants arbitrarily close to the optimum exist,
+# as for every scenario; the golden tolerances cover the solver's usual
+# convergence to the vertex. (A house load would add 0.3 kW decisions worth
+# less than the gap; the house-first drain is covered by the unit tests.)
+#
+# Import falls from 0.200 to 0.175 EUR/kWh over steps 0-5, sits near 0.25 over
+# steps 6-9 and rises from 0.30 to 0.35 over steps 10-15. Export pays about
+# 0.08, 0.10, then 0.14 to 0.16 and 0.21 to 0.23. Round-trip efficiency is
+# 0.90 x 0.90.
+#
+# Without the refund holding energy for after the horizon (worth the average
+# import price, 0.254) beats any export (at most 0.23 x 0.90 per stored kWh),
+# so the battery charges and never exports. With 0.1065 EUR/kWh refunded on
+# exported grid-origin energy, steps 13-15 return (0.21 + 0.1065) x 0.90 =
+# 0.285 or more per stored kWh, so the battery charges in steps 0-5 and
+# exports there. Buying in the evening to export at once still loses (import
+# 0.30 or more against at most (0.23 + 0.1065) x 0.81 = 0.27).
+# tests/scenarios/test_stored_grid_energy_refund.py checks both sides.
+mqtt:
+  host: localhost
+  client_id: mimir-test
+
+outputs:
+  schedule: mimir/schedule
+  current: mimir/current
+  last_solve: mimir/status
+  availability: mimir/status/availability
+
+grid:
+  import_limit_kw: 10.0
+  export_limit_kw: 10.0
+  stored_energy_tax_refund_eur_per_kwh: 0.1065
+
+batteries:
+  bat:
+    capacity_kwh: 10.0
+    min_soc_kwh: 1.0
+    charge_segments:
+      - power_max_kw: 5.0
+        efficiency: 0.90
+    discharge_segments:
+      - power_max_kw: 5.0
+        efficiency: 0.90
+    wear_cost_eur_per_kwh: 0.01
+    stored_energy_tax_refund: true
+
+static_loads:
+  base: {}

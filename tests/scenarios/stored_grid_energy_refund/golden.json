@@ -1,0 +1,509 @@
+{
+  "strategy": "minimize_cost",
+  "strategy_degraded": false,
+  "solve_time_utc": "2027-01-05T14:00:00Z",
+  "objective_value": -3.8178125000000014,
+  "solve_status": "optimal",
+  "dispatch_suppressed": false,
+  "naive_cost_eur": 0.0,
+  "optimised_cost_eur": 0.18187499999999995,
+  "soc_credit_eur": 0.5906953125000008,
+  "schedule": [
+    {
+      "t": 0,
+      "grid_import_kw": 5.0,
+      "grid_export_kw": 0.0,
+      "devices": {
+        "bat": {
+          "kw": -5.0,
+          "type": "battery",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": 3.1250000000000013
+        },
+        "base": {
+          "kw": -0.0,
+          "type": "static_load",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": null
+        }
+      }
+    },
+    {
+      "t": 1,
+      "grid_import_kw": 5.0,
+      "grid_export_kw": 0.0,
+      "devices": {
+        "bat": {
+          "kw": -5.0,
+          "type": "battery",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": 4.250000000000001
+        },
+        "base": {
+          "kw": -0.0,
+          "type": "static_load",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": null
+        }
+      }
+    },
+    {
+      "t": 2,
+      "grid_import_kw": 5.0,
+      "grid_export_kw": 0.0,
+      "devices": {
+        "bat": {
+          "kw": -5.0,
+          "type": "battery",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": 5.375000000000001
+        },
+        "base": {
+          "kw": -0.0,
+          "type": "static_load",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": null
+        }
+      }
+    },
+    {
+      "t": 3,
+      "grid_import_kw": 5.0,
+      "grid_export_kw": 0.0,
+      "devices": {
+        "bat": {
+          "kw": -5.0,
+          "type": "battery",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": 6.500000000000002
+        },
+        "base": {
+          "kw": -0.0,
+          "type": "static_load",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": null
+        }
+      }
+    },
+    {
+      "t": 4,
+      "grid_import_kw": 5.0,
+      "grid_export_kw": 0.0,
+      "devices": {
+        "bat": {
+          "kw": -5.0,
+          "type": "battery",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": 7.625000000000001
+        },
+        "base": {
+          "kw": -0.0,
+          "type": "static_load",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": null
+        }
+      }
+    },
+    {
+      "t": 5,
+      "grid_import_kw": 5.0,
+      "grid_export_kw": 0.0,
+      "devices": {
+        "bat": {
+          "kw": -5.0,
+          "type": "battery",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": 8.750000000000002
+        },
+        "base": {
+          "kw": -0.0,
+          "type": "static_load",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": null
+        }
+      }
+    },
+    {
+      "t": 6,
+      "grid_import_kw": 0.0,
+      "grid_export_kw": 0.0,
+      "devices": {
+        "bat": {
+          "kw": 0.0,
+          "type": "battery",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": 8.750000000000002
+        },
+        "base": {
+          "kw": -0.0,
+          "type": "static_load",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": null
+        }
+      }
+    },
+    {
+      "t": 7,
+      "grid_import_kw": 0.0,
+      "grid_export_kw": 0.0,
+      "devices": {
+        "bat": {
+          "kw": 0.0,
+          "type": "battery",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": 8.750000000000002
+        },
+        "base": {
+          "kw": -0.0,
+          "type": "static_load",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": null
+        }
+      }
+    },
+    {
+      "t": 8,
+      "grid_import_kw": 0.0,
+      "grid_export_kw": 0.0,
+      "devices": {
+        "bat": {
+          "kw": 0.0,
+          "type": "battery",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": 8.750000000000002
+        },
+        "base": {
+          "kw": -0.0,
+          "type": "static_load",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": null
+        }
+      }
+    },
+    {
+      "t": 9,
+      "grid_import_kw": 0.0,
+      "grid_export_kw": 0.0,
+      "devices": {
+        "bat": {
+          "kw": 0.0,
+          "type": "battery",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": 8.750000000000002
+        },
+        "base": {
+          "kw": -0.0,
+          "type": "static_load",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": null
+        }
+      }
+    },
+    {
+      "t": 10,
+      "grid_import_kw": 0.0,
+      "grid_export_kw": 0.0,
+      "devices": {
+        "bat": {
+          "kw": 0.0,
+          "type": "battery",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": 8.750000000000002
+        },
+        "base": {
+          "kw": -0.0,
+          "type": "static_load",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": null
+        }
+      }
+    },
+    {
+      "t": 11,
+      "grid_import_kw": 0.0,
+      "grid_export_kw": 0.0,
+      "devices": {
+        "bat": {
+          "kw": 0.0,
+          "type": "battery",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": 8.750000000000002
+        },
+        "base": {
+          "kw": -0.0,
+          "type": "static_load",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": null
+        }
+      }
+    },
+    {
+      "t": 12,
+      "grid_import_kw": 0.0,
+      "grid_export_kw": 0.0,
+      "devices": {
+        "bat": {
+          "kw": 0.0,
+          "type": "battery",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": 8.750000000000002
+        },
+        "base": {
+          "kw": -0.0,
+          "type": "static_load",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": null
+        }
+      }
+    },
+    {
+      "t": 13,
+      "grid_import_kw": 0.0,
+      "grid_export_kw": 5.0,
+      "devices": {
+        "bat": {
+          "kw": 5.0,
+          "type": "battery",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": 7.361111111111113
+        },
+        "base": {
+          "kw": -0.0,
+          "type": "static_load",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": null
+        }
+      }
+    },
+    {
+      "t": 14,
+      "grid_import_kw": 0.0,
+      "grid_export_kw": 5.0,
+      "devices": {
+        "bat": {
+          "kw": 5.0,
+          "type": "battery",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": 5.972222222222225
+        },
+        "base": {
+          "kw": -0.0,
+          "type": "static_load",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": null
+        }
+      }
+    },
+    {
+      "t": 15,
+      "grid_import_kw": 0.0,
+      "grid_export_kw": 5.0,
+      "devices": {
+        "bat": {
+          "kw": 5.0,
+          "type": "battery",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": 4.583333333333337
+        },
+        "base": {
+          "kw": -0.0,
+          "type": "static_load",
+          "power_limit_kw": null,
+          "zero_exchange_active": null,
+          "on_off_active": null,
+          "loadbalance_active": null,
+          "pv_is_curtailed": null,
+          "soc_kwh": null
+        }
+      }
+    }
+  ],
+  "deferrable_recommended_starts": {},
+  "battery_care": {},
+  "stored_energy": {
+    "rate_eur_per_kwh": 0.1065,
+    "refund_eur": 0.399375,
+    "refund_eur_per_step": [
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.133125,
+      0.133125,
+      0.133125
+    ],
+    "pool_kwh": {
+      "bat": [
+        1.125,
+        2.25,
+        3.375,
+        4.5,
+        5.625,
+        6.75,
+        6.75,
+        6.75,
+        6.75,
+        6.75,
+        6.75,
+        6.75,
+        6.75,
+        5.361111111111111,
+        3.972222222222222,
+        2.583333333333333
+      ]
+    },
+    "eligible_export_kwh": {
+      "bat": [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        1.25,
+        1.25,
+        1.25
+      ]
+    }
+  }
+}

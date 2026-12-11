@@ -18,6 +18,10 @@ Three strategies are supported:
 - ``balanced``: weighted sum of cost and self-sufficiency objectives, blended
   according to ``config.objectives.balanced_weights``.
 
+When the stored grid energy tax refund is enabled, the cost expression of every
+strategy except phase 1 of ``minimize_consumption`` also credits the refund
+rate on each battery's credited export.
+
 This module imports from ``mimirheim.core`` and ``mimirheim.devices`` but never from
 ``mimirheim.io``. It does not read configuration files, connect to MQTT, or perform
 any I/O.
@@ -30,6 +34,7 @@ from mimirheim.config.schema import BalancedWeightsConfig, MimirheimConfig
 from mimirheim.core.bundle import SolveBundle
 from mimirheim.core.confidence import weight_by_confidence
 from mimirheim.core.context import ModelContext
+from mimirheim.devices.battery import Battery
 from mimirheim.devices.grid import Grid
 
 logger = logging.getLogger("mimirheim.solver")
@@ -196,8 +201,7 @@ class ObjectiveBuilder:
         terms: list[Any] = []
         for t in ctx.T:
             economic = weight_by_confidence(
-                bundle.horizon_prices[t] * grid.import_[t]
-                - bundle.horizon_export_prices[t] * grid.export_[t],
+                self._net_energy_cost(grid, devices, bundle, config, t),
                 bundle.horizon_confidence[t],
             )
             # weight_by_confidence returns Python int 0 when confidence == 0;
@@ -210,6 +214,47 @@ class ObjectiveBuilder:
         terms.extend(self._terminal_soc_terms(ctx, devices, bundle))
         terms.extend(self._exchange_shaping_terms(ctx, grid, config))
         return terms
+
+    @staticmethod
+    def _net_energy_cost(
+        grid: Grid,
+        devices: list[Any],
+        bundle: SolveBundle,
+        config: MimirheimConfig,
+        t: int,
+    ) -> Any:
+        """Return the unweighted net energy cost of step ``t`` in EUR per hour.
+
+        Import cost minus export revenue, both price times kW. When the stored
+        grid energy tax refund is enabled, the refund rate times each flagged
+        battery's credited export (``Battery.grid_out``, kW) is subtracted as
+        well: the supplier does not charge energy tax on that energy, so it
+        lowers the bill exactly like export revenue and gets the same
+        confidence weighting. With the feature off the expression is built
+        exactly as before, so existing objectives are unchanged.
+
+        Args:
+            grid: Grid device providing import and export variables.
+            devices: Non-grid devices; flagged batteries contribute the credit.
+            bundle: Runtime inputs with import and export prices.
+            config: Static configuration holding the refund rate.
+            t: Time step index.
+
+        Returns:
+            A linear expression in EUR per hour of step ``t``.
+        """
+        cost = (
+            bundle.horizon_prices[t] * grid.import_[t]
+            - bundle.horizon_export_prices[t] * grid.export_[t]
+        )
+        rate = config.grid.stored_energy_tax_refund_eur_per_kwh
+        credited = [d.grid_out[t] for d in devices if isinstance(d, Battery) and d.grid_out]
+        if rate > 0.0 and credited:
+            # Credit on export the battery delivers from its grid-origin pool.
+            # See IMPLEMENTATION_DETAILS.md §8, subsection "Stored grid energy
+            # tax refund".
+            cost = cost - rate * sum(credited)
+        return cost
 
     @staticmethod
     def _wear_terms(device: Any, t: int) -> list[Any]:
@@ -488,8 +533,7 @@ class ObjectiveBuilder:
         cost_terms: list[Any] = []
         for t in ctx.T:
             economic = weight_by_confidence(
-                bundle.horizon_prices[t] * grid.import_[t]
-                - bundle.horizon_export_prices[t] * grid.export_[t],
+                self._net_energy_cost(grid, devices, bundle, config, t),
                 bundle.horizon_confidence[t],
             )
             # weight_by_confidence returns Python int 0 when confidence==0;

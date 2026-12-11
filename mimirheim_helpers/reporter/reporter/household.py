@@ -221,8 +221,13 @@ def _days(
     so "today" covers the whole day. ``past_from`` is the first of those.
 
     Money per day:
-        - cash: the plan's grid cash flow over the day's steps, exactly the
-          per-step terms of the solver's ``optimised_cost_eur``.
+        - cash: the plan's grid cash flow over the day's steps, minus the
+          stored grid energy tax refund of those steps
+          (``stored_energy.refund_eur_per_step``), exactly the per-step terms
+          of the solver's ``optimised_cost_eur``. A suppressed plan carries no
+          refund, so its cash is the idle schedule's; its
+          ``optimised_cost_eur`` still describes the original solution and
+          is not expected to match.
         - ``naive``: the solver's no-storage baseline per step (base load plus
           flexible loads run the naive way, minus clipped PV, at the import or
           export price), so without ``earlier`` the days add up to the
@@ -252,9 +257,11 @@ def _days(
     history_overrides, plan_overrides = naive_overrides(
         [(step, pinp, pout) for _, step, pinp, pout in history], inp, out, step_h, breaks,
     )
+    # Each earlier quarter keeps the refund of the plan's first step, the one
+    # that was acted on. Older, disabled and suppressed dumps carry none.
     past = [
-        (step, pinp, over)
-        for (t, step, pinp, _), over in zip(history, history_overrides, strict=True)
+        (step, pinp, over, _refund_per_step(pout, 1))
+        for (t, step, pinp, pout), over in zip(history, history_overrides, strict=True)
         if t.date() == local[0].date()
     ]
     naive_steps = _naive_steps(
@@ -265,12 +272,13 @@ def _days(
     capacity = _storage_capacity_kwh(inp)
     total_capacity = sum(capacity.values())
     confidence = inp.get("horizon_confidence") or []
+    refund = _refund_per_step(out, len(schedule))
 
     days = []
     for k, (i0, i1) in enumerate(ranges):
         tally = _tally(
             schedule[i0:i1], splits[i0:i1], naive_steps[i0:i1],
-            _inp_at(inp, schedule, i0), step_h,
+            _inp_at(inp, schedule, i0), step_h, refund[i0:i1],
         )
         soc_start = _soc_before(inp, schedule, i0)
         soc_end = _soc_before(inp, schedule, i1)
@@ -282,10 +290,11 @@ def _days(
         )
         day_start = soc_start
         if k == 0 and past:
-            for step, pinp, over in past:
+            for step, pinp, over, step_refund in past:
                 _add(tally, _tally(
                     [step], hybrid_splits([step], pinp),
                     _naive_steps(pinp, [step], step_h, {}, over), pinp, step_h,
+                    step_refund,
                 ))
             day_start = _soc_before(past[0][1], [], 0)
         stored = _stored_eur(day_start, soc_end, discharge, avg_price)
@@ -335,11 +344,14 @@ def _tally(
     naive: list[float],
     inp: dict[str, Any],
     step_h: float,
+    refund: list[float],
 ) -> dict[str, float]:
     """Energy and money totals over consecutive steps of one plan.
 
     ``inp`` must carry the storage state just before the first step (see
     ``_inp_at``), so ``metrics`` splits the hybrid inverters correctly.
+    ``refund`` is the stored grid energy tax refund of each step in EUR; it
+    lowers the cash like export revenue does.
     """
     m = compute_schedule_metrics(steps, inp)
     flows = [_step_flows(s, h) for s, h in zip(steps, splits, strict=True)]
@@ -349,7 +361,7 @@ def _tally(
              - _num(s.get("grid_export_kw")) * _num(s.get("export_price_eur_per_kwh")))
             * step_h
             for s in steps
-        ),
+        ) - sum(refund),
         "naive": sum(naive),
         "import": m.grid_import_kwh,
         "export": m.grid_export_kwh,
@@ -361,6 +373,17 @@ def _tally(
         "oth": sum(f["other_home"] * step_h for f in flows),
         "grid": sum(f["grid_home"] * step_h for f in flows),
     }
+
+
+def _refund_per_step(out: dict[str, Any], n: int) -> list[float]:
+    """The stored grid energy tax refund of a plan's first ``n`` steps, in EUR.
+
+    Read from ``stored_energy.refund_eur_per_step``. A dump without it (the
+    feature off, a suppressed plan, or a dump older than the feature) gives
+    zeros.
+    """
+    per_step = (out.get("stored_energy") or {}).get("refund_eur_per_step") or []
+    return [_num(per_step[i]) if i < len(per_step) else 0.0 for i in range(n)]
 
 
 def _add(into: dict[str, float], more: dict[str, float]) -> None:

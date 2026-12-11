@@ -16,6 +16,17 @@ Sensor inputs (battery SOC, EV state) use a presence-only readiness model. mimir
 
 Retain is required on all sensor topics. This ensures mimirheim receives the last known value immediately on (re)connect and is never blocked waiting for the next state change after a restart.
 
+## Grid-origin measurement missing, invalid or stale
+
+The measured grid-origin energy of a battery with `stored_energy_tax_refund` is not a required input: readiness never waits for it, so a counter outage cannot stop battery planning. Instead the reading degrades the starting pool. `ReadinessState` stores the latest reading, or an invalid sentinel when a message fails validation (`input_parser.parse_grid_origin_energy` never raises, so the sentinel replaces any earlier valid reading). At snapshot time `core/stored_energy.starting_pool_kwh` turns it into `BatteryInputs.grid_origin_kwh`:
+
+- missing or invalid: 0;
+- timestamped more than one minute in the future: 0;
+- older than the start of the solve's quarter hour: reduced by the most the battery could have discharged since (maximum discharge power times the elapsed hours, divided by the lowest discharge efficiency), floored at 0;
+- capped at the measured SOC.
+
+Each reduction is logged at WARNING on `mimirheim.readiness`. A pool of 0 only forfeits the refund on energy already stored; grid charging within the horizon still earns it. `build_and_solve` rejects a flagged battery whose `grid_origin_kwh` is None, so a hand-built or replayed bundle cannot assume an empty pool silently.
+
 ## MQTT disconnection
 
 paho's `loop_start()` reconnects automatically with exponential backoff. Retained topics on the broker are preserved across disconnections — downstream consumers see no interruption. mimirheim will republish the latest schedule on reconnect via paho's `on_connect` callback, which should call `publisher.republish_last_result()` if a prior result exists. This ensures the retained topics are current even if the broker restarted and lost its retained state.

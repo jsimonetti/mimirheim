@@ -182,6 +182,22 @@ def battery_soc_topic(prefix: str, name: str) -> str:
     return f"{prefix}/input/battery/{name}/soc"
 
 
+def battery_grid_origin_topic(prefix: str, name: str) -> str:
+    """Return the topic for the measured grid-origin energy stored in a battery.
+
+    Corresponds to ``batteries.{name}.inputs.grid_origin_energy``. Only used
+    when the battery has ``stored_energy_tax_refund`` enabled.
+
+    Args:
+        prefix: The ``mqtt.topic_prefix`` value from mimirheim config.
+        name: The battery device name as it appears in ``batteries:`` in mimirheim config.
+
+    Returns:
+        e.g. ``"mimir/input/battery/home_battery/grid_origin_kwh"``.
+    """
+    return f"{prefix}/input/battery/{name}/grid_origin_kwh"
+
+
 def ev_soc_topic(prefix: str, name: str) -> str:
     """Return the topic for EV state-of-charge readings.
 

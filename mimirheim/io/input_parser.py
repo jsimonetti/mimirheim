@@ -4,7 +4,8 @@ This module contains pure parsing functions that take raw bytes or a string
 payload from an MQTT topic and return a validated Python object. Functions in
 this module have no side effects: they do not read from the network, update
 state, or log. They raise ``ValueError`` on invalid JSON and
-``pydantic.ValidationError`` on schema violations.
+``pydantic.ValidationError`` on schema violations, except
+``parse_grid_origin_energy``, which returns a sentinel instead (see below).
 
 Each function corresponds to one logical MQTT input category:
 
@@ -15,6 +16,10 @@ Each function corresponds to one logical MQTT input category:
 - ``parse_power_forecast``: hourly (or arbitrary-resolution) power forecast
   (used for both PV generation and static load forecasts).
 - ``parse_strategy``: optimisation strategy selection.
+- ``parse_grid_origin_energy``: measured grid-origin energy in a battery. The
+  one parser that never raises: it returns ``INVALID_READING`` instead, so a
+  malformed message replaces the previous reading rather than leaving it in
+  place.
 
 The ``mqtt_client`` module calls these functions from within the ``on_message``
 callback and passes the results to ``ReadinessState.update()``.
@@ -29,7 +34,14 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from pydantic import ValidationError
+
 from mimirheim.core.bundle import PowerForecastStep, PriceStep
+from mimirheim.core.stored_energy import (
+    INVALID_READING,
+    GridOriginReading,
+    InvalidReading,
+)
 
 _VALID_STRATEGIES = {"minimize_cost", "minimize_consumption", "balanced"}
 
@@ -641,3 +653,39 @@ def parse_outdoor_temp_forecast(payload: bytes | str) -> list[float]:
             ) from exc
 
     return result
+
+
+def parse_grid_origin_energy(payload: bytes | str) -> GridOriginReading | InvalidReading:
+    """Parse a measured grid-origin energy payload for one battery.
+
+    The payload is a JSON object ``{"kwh": <float>, "ts": "<ISO 8601>"}``:
+    ``kwh`` is the grid-origin energy in the battery (finite, >= 0) and ``ts``
+    the end of the last quarter the external counter included, with a timezone.
+
+    Unlike the other parsers this function never raises. The MQTT client keeps
+    the previous value of a topic when its parser raises; for this input an
+    outdated pool could earn credit for energy that has already left the
+    battery. Every expected failure therefore returns ``INVALID_READING``,
+    which readiness stores and later turns into an empty starting pool.
+
+    Args:
+        payload: Raw MQTT payload.
+
+    Returns:
+        The validated reading, or ``INVALID_READING`` when the payload is not
+        valid UTF-8, not valid JSON, not an object, misses or adds keys, or
+        carries an invalid ``kwh`` or ``ts``.
+    """
+    try:
+        data = json.loads(_decode(payload))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        # json.JSONDecodeError is a ValueError subclass; ValueError also covers
+        # an integer literal over Python's digit limit, and RecursionError a
+        # deeply nested document.
+        return INVALID_READING
+    if not isinstance(data, dict):
+        return INVALID_READING
+    try:
+        return GridOriginReading.model_validate(data)
+    except (ValidationError, ValueError, TypeError):
+        return INVALID_READING

@@ -205,7 +205,10 @@ class MqttPublisher:
         # field. We inject a 'ts' key (ISO UTC string) on each step so that
         # downstream consumers (e.g. HA json_attributes_template for apexcharts)
         # have a time axis without needing to compute offsets themselves.
-        schedule_dict = result.model_dump(mode="json")
+        # stored_energy is reporting data for the status summary and the
+        # reporter; the schedule payload keeps its schema whether or not the
+        # stored grid energy tax refund is enabled.
+        schedule_dict = result.model_dump(mode="json", exclude={"stored_energy"})
         if not schedule_dict.get("battery_care"):
             # An installation with no full-charge policy configured must see
             # the payload it saw before the policy existed. An always-present
@@ -693,7 +696,7 @@ class MqttPublisher:
             })
         else:
             summary = _schedule_summary(result.schedule)
-            payload = json.dumps({
+            status_payload: dict[str, object] = {
                 "status": "ok",
                 "solve_status": result.solve_status,
                 # Without this, a cost-optimal schedule produced by the
@@ -709,7 +712,13 @@ class MqttPublisher:
                 "grid_export_kwh": summary["grid_export_kwh"],
                 "self_sufficiency_pct": summary["self_sufficiency_pct"],
                 "generated_at": datetime.now(UTC).isoformat(),
-            })
+            }
+            if result.stored_energy is not None:
+                # Present only when the stored grid energy tax refund is
+                # enabled and the emitted schedule earns one, so the summary
+                # of an installation without the feature is unchanged.
+                status_payload["stored_energy_refund_eur"] = round(result.stored_energy.refund_eur, 4)
+            payload = json.dumps(status_payload)
 
         self._client.publish(
             self._config.outputs.last_solve,

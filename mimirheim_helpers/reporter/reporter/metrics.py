@@ -317,7 +317,9 @@ class EconomicMetrics:
 
     Attributes:
         naive_cost_eur: Total cost under the naive (no-storage) baseline.
-        optimised_cost_eur: Raw optimised cost before SOC terminal credit.
+        optimised_cost_eur: Raw optimised cost before SOC terminal credit,
+            with the stored grid energy tax refund already subtracted when
+            the solver had it enabled.
         soc_credit_eur: SOC terminal-state credit subtracted from the raw cost
             to account for residual battery charge at the horizon end.
         effective_cost_eur: Net optimised cost after deducting the SOC credit

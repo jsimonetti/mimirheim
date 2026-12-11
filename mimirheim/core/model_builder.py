@@ -31,10 +31,12 @@ from mimirheim.core.bundle import (
     ScheduleStep,
     SolveBundle,
     SolveResult,
+    StoredEnergyAccounting,
 )
 from mimirheim.core.context import ModelContext
 from mimirheim.core.objective import ObjectiveBuilder
 from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.stored_energy import BatteryFlows, efficiency_minima, reference_accounting
 from mimirheim.devices.battery import Battery
 from mimirheim.devices.deferrable_load import DeferrableLoad
 from mimirheim.devices.ev import EvDevice, charge_derate_line, max_charge_energy_kwh
@@ -223,6 +225,36 @@ def _probe_care_targets(
     return elapsed
 
 
+def _add_grid_origin_coupling(ctx: ModelContext, grid: Grid, batteries: list[Battery]) -> None:
+    """Bound grid-attributed battery flows by the grid connection.
+
+    A battery's grid-origin pool may only grow with charge that is matched by
+    grid import in the same step, and only earn credit for discharge matched
+    by grid export in the same step. Summing over all flagged batteries keeps
+    one kWh of import from being attributed to two batteries at once; a step
+    without import (for example PV-only charging) attributes nothing. Nothing
+    is added when no battery has a grid-origin pool.
+
+    Args:
+        ctx: The current solve context.
+        grid: The grid device, owner of ``import_[t]`` and ``export_[t]``.
+        batteries: All battery devices; only those with a pool contribute.
+    """
+    pooled = [b for b in batteries if b.grid_pool]
+    if not pooled:
+        return
+    for t in ctx.T:
+        # Σ grid_in[t] (kW) <= import[t] (kW): charge can only count as grid
+        # energy when the grid supplies it in the same step. Summed over the
+        # fleet so one kW of import is never attributed to two batteries.
+        ctx.solver.add_constraint(sum(b.grid_in[t] for b in pooled) <= grid.import_[t])
+        # Σ grid_out[t] (kW) <= export[t] (kW): only discharge that leaves
+        # through the meter in the same step earns the credit; summed for the
+        # same reason. See IMPLEMENTATION_DETAILS.md §8, subsection "Stored
+        # grid energy tax refund".
+        ctx.solver.add_constraint(sum(b.grid_out[t] for b in pooled) <= grid.export_[t])
+
+
 def _dt_from_horizon(horizon: int) -> float:
     """Return the per-step duration in hours (always 0.25 — mimirheim uses 15-minute steps).
 
@@ -390,6 +422,10 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     # --- Add constraints ---
     grid.add_constraints(ctx, inputs=None)
 
+    # Starting grid-origin pool per flagged battery, capped at the measured SOC.
+    # Computed once here so the solver model and the reported refund
+    # (reference rule, computed after the solve) start from the same value.
+    grid_origin_pool0: dict[str, float] = {}
     for bat in batteries:
         bat_inputs = bundle.battery_inputs.get(bat.name)
         if bat_inputs is None:
@@ -397,10 +433,26 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
                 f"Battery {bat.name!r} appears in config but has no entry in "
                 f"bundle.battery_inputs."
             )
+        if bat.config.stored_energy_tax_refund and bat_inputs.grid_origin_kwh is None:
+            # Readiness always sets a value (0.0 when the measurement is missing),
+            # so None means a hand-built or replayed bundle. Assuming an empty
+            # pool there would hide the mistake.
+            raise ValueError(
+                f"Battery {bat.name!r} has stored_energy_tax_refund enabled but "
+                f"bundle.battery_inputs[{bat.name!r}].grid_origin_kwh is None. "
+                f"Set it explicitly (0.0 for an empty pool)."
+            )
+        if bat.config.stored_energy_tax_refund:
+            grid_origin_pool0[bat.name] = min(
+                bat_inputs.grid_origin_kwh or 0.0, bat_inputs.soc_kwh
+            )
         # solve_time_utc is what turns the full-charge policy's interval into
         # a horizon step; without it the policy is skipped entirely.
         bat.add_constraints(
-            ctx, inputs=bat_inputs, solve_time_utc=bundle.solve_time_utc
+            ctx,
+            inputs=bat_inputs,
+            solve_time_utc=bundle.solve_time_utc,
+            grid_origin_pool_kwh=grid_origin_pool0.get(bat.name),
         )
 
     unknown_pv = set(bundle.pv_forecasts) - set(config.pv_arrays)
@@ -558,6 +610,10 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
             ctx.solver.add_constraint(grid_net == -device_net)
         else:
             ctx.solver.add_constraint(device_net + grid_net == 0)
+
+    # --- Grid-origin coupling (stored grid energy tax refund) ---
+    # Added before the care probe so the probe solves the complete model.
+    _add_grid_origin_coupling(ctx, grid, batteries)
 
     # --- Full-charge target ---
     # Added here, after every other constraint and before the objective, so
@@ -805,6 +861,12 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
                 deferrable_recommended_starts[dl.name] = recommended_dt
                 break
 
+    # Reported stored grid energy tax refund: the reference rule over the
+    # planned flows, starting from the same pool0 the solver model used.
+    stored_energy = _stored_energy_accounting(
+        ctx, batteries, grid_origin_pool0, schedule, config, dt
+    )
+
     return SolveResult(
         strategy=bundle.strategy,
         strategy_degraded=strategy_degraded,
@@ -827,11 +889,68 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
                 bundle, config, schedule, deferrable_recommended_starts, dt
             ),
         ),
-        optimised_cost_eur=_compute_optimised_cost(bundle, schedule, dt),
+        optimised_cost_eur=_compute_optimised_cost(
+            bundle,
+            schedule,
+            dt,
+            refund_eur=stored_energy.refund_eur if stored_energy is not None else 0.0,
+        ),
         soc_credit_eur=_compute_soc_credit(bundle, schedule, config),
         schedule=schedule,
         deferrable_recommended_starts=deferrable_recommended_starts,
         battery_care=battery_care,
+        stored_energy=stored_energy,
+    )
+
+
+def _stored_energy_accounting(
+    ctx: ModelContext,
+    batteries: list[Battery],
+    grid_origin_pool0: dict[str, float],
+    schedule: list[ScheduleStep],
+    config: MimirheimConfig,
+    dt: float,
+) -> StoredEnergyAccounting | None:
+    """Compute the reported stored grid energy tax refund after the final solve.
+
+    Reads each flagged battery's planned AC charge, AC discharge and SOC from
+    the solver and applies the reference rule. The solver's own attribution
+    variables are not used, so the reported refund is deterministic for a
+    given dispatch. See IMPLEMENTATION_DETAILS §8, subsection "Stored grid
+    energy tax refund".
+
+    Args:
+        ctx: Model context after the final solve.
+        batteries: All battery devices; only those in ``grid_origin_pool0``
+            take part.
+        grid_origin_pool0: Starting pool per flagged battery, capped at SOC.
+        schedule: Extracted schedule providing grid import and export.
+        config: Static configuration holding the refund rate.
+        dt: Step duration in hours.
+
+    Returns:
+        The accounting, or None when no battery is flagged.
+    """
+    if not grid_origin_pool0:
+        return None
+    flows: dict[str, BatteryFlows] = {}
+    for bat in batteries:
+        if bat.name not in grid_origin_pool0:
+            continue
+        eta_c, eta_d = efficiency_minima(bat.config)
+        flows[bat.name] = BatteryFlows(
+            pool0_kwh=grid_origin_pool0[bat.name],
+            charge_kwh=[_eval_net_power(ctx, bat.charge_ac_kw(t)) * dt for t in ctx.T],
+            discharge_kwh=[_eval_net_power(ctx, bat.discharge_ac_kw(t)) * dt for t in ctx.T],
+            soc_after_kwh=[ctx.solver.var_value(bat.soc[t]) for t in ctx.T],
+            eta_charge_min=eta_c,
+            eta_discharge_min=eta_d,
+        )
+    return reference_accounting(
+        config.grid.stored_energy_tax_refund_eur_per_kwh,
+        [step.grid_import_kw * dt for step in schedule],
+        [step.grid_export_kw * dt for step in schedule],
+        flows,
     )
 
 
@@ -1009,14 +1128,15 @@ def _naive_flexible_load_kw(
 
 
 def _compute_optimised_cost(
-    bundle: SolveBundle, schedule: list[ScheduleStep], dt: float
+    bundle: SolveBundle, schedule: list[ScheduleStep], dt: float, refund_eur: float
 ) -> float:
     """Compute the raw grid cash flow of the optimised schedule in EUR.
 
     Returns import cost minus export revenue across the horizon, with no
     adjustment for changes in stored energy. This is the number that appears
     on the electricity bill if storage were to remain frozen at its current
-    state.
+    state. The reported stored grid energy tax refund lowers that bill, so it
+    is subtracted; it is 0.0 when the feature is off.
 
     Use ``soc_credit_eur`` to compare this figure fairly against
     ``naive_cost_eur``: ``effective_cost = optimised_cost_eur - soc_credit_eur``.
@@ -1025,15 +1145,21 @@ def _compute_optimised_cost(
         bundle: Solve inputs providing prices.
         schedule: Assembled schedule from the solver.
         dt: Step duration in hours (always 0.25 for 15-minute steps).
+        refund_eur: Reported stored grid energy tax refund in EUR.
 
     Returns:
-        Raw grid cash flow in EUR.
+        Raw grid cash flow in EUR, minus the refund.
     """
-    return sum(
+    cash = sum(
         step.grid_import_kw * bundle.horizon_prices[step.t] * dt
         - step.grid_export_kw * bundle.horizon_export_prices[step.t] * dt
         for step in schedule
     )
+    if refund_eur == 0.0:
+        # Feature off: return the cash flow untouched, so existing results
+        # stay bit-identical.
+        return cash
+    return cash - refund_eur
 
 
 def _avg_discharge_efficiency(
@@ -1229,6 +1355,33 @@ def _round_floats(value: Any, rounder: Callable[[float], float]) -> Any:
     return value
 
 
+def _config_dump_exclude(config: MimirheimConfig) -> dict[str, Any]:
+    """Return the ``exclude`` argument for the config section of the input dump.
+
+    The mqtt section is always excluded: it may contain credentials. The
+    stored grid energy tax refund fields are excluded while they hold their
+    disabled defaults, so the dump of a configuration that does not use the
+    feature is identical to the dump before the feature existed.
+
+    Args:
+        config: Static configuration being dumped.
+
+    Returns:
+        A nested exclude mapping for ``model_dump``.
+    """
+    exclude: dict[str, Any] = {"mqtt": True}
+    if config.grid.stored_energy_tax_refund_eur_per_kwh == 0.0:
+        exclude["grid"] = {"stored_energy_tax_refund_eur_per_kwh": True}
+    unflagged = {
+        name: {"stored_energy_tax_refund": True}
+        for name, bat in config.batteries.items()
+        if not bat.stored_energy_tax_refund
+    }
+    if unflagged:
+        exclude["batteries"] = unflagged
+    return exclude
+
+
 def debug_dump(
     bundle: SolveBundle,
     result: SolveResult,
@@ -1298,7 +1451,7 @@ def debug_dump(
     # needed for post-hoc analysis.
     input_dict = json.loads(bundle.model_dump_json(exclude_none=True))
     input_dict["config"] = config.model_dump(
-        exclude={"mqtt": True}, exclude_none=True
+        exclude=_config_dump_exclude(config), exclude_none=True
     )
     (dump_dir / f"{ts}_input.json").write_text(
         json.dumps(input_dict, indent=2, default=str)

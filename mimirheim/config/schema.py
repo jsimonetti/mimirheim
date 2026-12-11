@@ -70,12 +70,28 @@ class GridConfig(BaseModel):
             Determined by the DNO connection agreement or main fuse rating.
         export_limit_kw: Maximum power that can be fed into the grid, in kW.
             May be zero if the connection agreement forbids export.
+        stored_energy_tax_refund_eur_per_kwh: Energy tax per kWh, including
+            VAT, that the supplier does not charge on grid electricity that was
+            stored in a battery and later fed back to the grid. Applies only to
+            batteries with ``stored_energy_tax_refund`` enabled. 0.0 disables
+            the feature. See README "Stored grid energy tax refund".
     """
 
     model_config = ConfigDict(extra="forbid")
 
     import_limit_kw: float = Field(ge=0, description="Maximum grid import power in kW.")
     export_limit_kw: float = Field(ge=0, description="Maximum grid export power in kW.")
+    stored_energy_tax_refund_eur_per_kwh: float = Field(
+        default=0.0,
+        ge=0.0,
+        allow_inf_nan=False,
+        description=(
+            "Energy tax per kWh, including VAT, that your supplier does not charge on "
+            "grid electricity that was stored in a battery and fed back to the grid. "
+            "Applies only to batteries with stored_energy_tax_refund enabled. "
+            "0.0 (default) disables the feature."
+        ),
+    )
 
 # ---------------------------------------------------------------------------
 # Strategy, objective, and solver configuration
@@ -696,6 +712,35 @@ class BatteryInputsConfig(BaseModel):
         description="Battery state-of-charge MQTT topic configuration. Defaults to derived topic with percent unit.",
     )
 
+
+class StorageBatteryInputsConfig(BatteryInputsConfig):
+    """MQTT input topic configuration for a stand-alone (AC-coupled) battery.
+
+    Extends the SOC-only ``BatteryInputsConfig`` with the grid-origin energy
+    input used by the stored grid energy tax refund. Hybrid inverters keep the
+    SOC-only base model: batteries behind a DC-coupled PV input do not qualify
+    for the refund, so they cannot be given the input.
+
+    Attributes:
+        grid_origin_energy: Topic carrying the measured grid-origin energy in
+            the battery, as JSON ``{"kwh": <float>, "ts": "<ISO 8601>"}``.
+            Derived from the topic prefix when the battery has
+            ``stored_energy_tax_refund`` enabled and no topic is set. Unused
+            otherwise.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    grid_origin_energy: str | None = Field(
+        default=None,
+        description=(
+            "MQTT topic with the measured grid-origin energy in the battery "
+            '(JSON {"kwh": <float>, "ts": "<ISO 8601>"}). Used only when '
+            "stored_energy_tax_refund is enabled. Defaults to "
+            "'{mqtt.topic_prefix}/input/battery/{name}/grid_origin_kwh' in that case."
+        ),
+    )
+
 class BatteryCapabilitiesConfig(BaseModel):
     """Hardware capability flags for a battery inverter.
 
@@ -1144,8 +1189,8 @@ class BatteryConfig(BaseModel):
         default_factory=BatteryCapabilitiesConfig,
         description="Hardware capability flags.",
     )
-    inputs: BatteryInputsConfig | None = Field(
-        default_factory=BatteryInputsConfig,
+    inputs: StorageBatteryInputsConfig | None = Field(
+        default_factory=StorageBatteryInputsConfig,
         description="MQTT input topic configuration for battery state readings. Defaults to an empty model so topics are derived with percent unit. Set to null to opt out of MQTT inputs entirely.",
     )
     outputs: BatteryOutputsConfig = Field(
@@ -1180,6 +1225,46 @@ class BatteryConfig(BaseModel):
             "Default None = no floor applied."
         ),
     )
+
+    stored_energy_tax_refund: bool = Field(
+        default=False,
+        description=(
+            "Your supplier measures this battery's charge and discharge and does not "
+            "charge energy tax on grid electricity that was stored in it and fed back "
+            "to the grid. Requires grid.stored_energy_tax_refund_eur_per_kwh > 0. "
+            "Batteries behind a DC-coupled PV input do not qualify."
+        ),
+    )
+
+    @field_validator("inputs", mode="before")
+    @classmethod
+    def _upgrade_soc_only_inputs(cls, value: object) -> object:
+        """Accept a SOC-only ``BatteryInputsConfig`` instance for ``inputs``.
+
+        ``inputs`` is typed as the battery-specific subclass, but code built
+        before the subclass existed passes the shared base model. Its fields
+        are a subset, so it is converted rather than rejected.
+        """
+        if isinstance(value, BatteryInputsConfig) and not isinstance(
+            value, StorageBatteryInputsConfig
+        ):
+            return StorageBatteryInputsConfig.model_validate(value.model_dump())
+        return value
+
+    @model_validator(mode="after")
+    def _validate_stored_energy_tax_refund_inputs(self) -> "BatteryConfig":
+        """Reject the refund flag on a battery without MQTT inputs.
+
+        The refund needs the measured grid-origin energy, which arrives through
+        the battery's inputs. Readiness skips batteries with ``inputs: null``,
+        so the flag would silently never apply.
+        """
+        if self.stored_energy_tax_refund and self.inputs is None:
+            raise ValueError(
+                "stored_energy_tax_refund requires battery inputs; "
+                "inputs: null is not allowed when the refund is enabled."
+            )
+        return self
 
     @model_validator(mode="after")
     def _validate_efficiency_models(self) -> "BatteryConfig":
@@ -2984,6 +3069,30 @@ class MimirheimConfig(BaseModel):
         return self
 
     @model_validator(mode="after")
+    def _validate_stored_energy_tax_refund(self) -> "MimirheimConfig":
+        """Require the refund rate and the battery flags to be set together.
+
+        A flagged battery without a positive rate, or a positive rate without
+        any flagged battery, is a configuration mistake: either way the refund
+        would silently not apply.
+        """
+        rate = self.grid.stored_energy_tax_refund_eur_per_kwh
+        flagged = [n for n, b in self.batteries.items() if b.stored_energy_tax_refund]
+        if flagged and rate <= 0.0:
+            raise ValueError(
+                f"Batteries {sorted(flagged)} have stored_energy_tax_refund enabled, but "
+                "grid.stored_energy_tax_refund_eur_per_kwh is 0. Set the rate or disable "
+                "the flag."
+            )
+        if rate > 0.0 and not flagged:
+            raise ValueError(
+                "grid.stored_energy_tax_refund_eur_per_kwh is set, but no battery has "
+                "stored_energy_tax_refund enabled. Enable it on the eligible battery or "
+                "set the rate to 0."
+            )
+        return self
+
+    @model_validator(mode="after")
     def _set_client_id_default(self) -> "MimirheimConfig":
         """Set the default MQTT client identifier when not explicitly configured."""
         if not self.mqtt.client_id:
@@ -3027,15 +3136,24 @@ class MimirheimConfig(BaseModel):
         Topic strings are derived from mqtt.topic_prefix and the device name
         using the convention documented in IMPLEMENTATION_DETAILS §14.
 
-        After this validator, no topic field on any configured device is None.
-        Output topics are derived regardless of whether the related capability
-        is enabled; they are simply never published for disabled capabilities.
+        After this validator, no topic field on any configured device is None,
+        with one exception: a battery's ``inputs.grid_origin_energy`` is only
+        derived when ``stored_energy_tax_refund`` is enabled and stays None
+        otherwise, because nothing subscribes to it then. Output topics are
+        derived regardless of whether the related capability is enabled; they
+        are simply never published for disabled capabilities.
         """
         p = self.mqtt.topic_prefix
 
         for name, cfg in self.batteries.items():
             if cfg.inputs is not None and cfg.inputs.soc.topic is None:
                 cfg.inputs.soc.topic = _topics.battery_soc_topic(p, name)
+            if (
+                cfg.stored_energy_tax_refund
+                and cfg.inputs is not None
+                and cfg.inputs.grid_origin_energy is None
+            ):
+                cfg.inputs.grid_origin_energy = _topics.battery_grid_origin_topic(p, name)
             if cfg.outputs.exchange_mode is None:
                 cfg.outputs.exchange_mode = _topics.battery_exchange_mode_topic(p, name)
             if cfg.outputs.soc_ratchet is None:

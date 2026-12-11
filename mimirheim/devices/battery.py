@@ -18,6 +18,7 @@ from mimirheim.config.schema import BatteryConfig
 from mimirheim.core.battery_care import CarePlan, care_plan
 from mimirheim.core.bundle import BatteryInputs
 from mimirheim.core.context import ModelContext
+from mimirheim.core.stored_energy import efficiency_minima
 from mimirheim.devices.derating import charge_ceiling_line, discharge_ceiling_line
 
 
@@ -104,6 +105,16 @@ class Battery:
         self._charge_dc_expr: dict[int, Any] = {}
         self._discharge_ac_expr: dict[int, Any] = {}
         self._discharge_dc_expr: dict[int, Any] = {}
+        # Grid-origin pool for the stored grid energy tax refund. Populated by
+        # add_constraints only when the battery has stored_energy_tax_refund
+        # enabled and build_and_solve passes a starting pool. Planning
+        # variables only: the reported refund is recomputed by the reference
+        # rule in core/stored_energy.py. See IMPLEMENTATION_DETAILS.md §8,
+        # subsection "Stored grid energy tax refund".
+        self.grid_in: dict[int, Any] = {}
+        self.grid_out: dict[int, Any] = {}
+        self.grid_house: dict[int, Any] = {}
+        self.grid_pool: dict[int, Any] = {}
 
     def add_variables(self, ctx: ModelContext) -> None:
         """Declare all MIP variables for this battery.
@@ -291,6 +302,7 @@ class Battery:
         ctx: ModelContext,
         inputs: BatteryInputs,
         solve_time_utc: datetime | None = None,
+        grid_origin_pool_kwh: float | None = None,
     ) -> None:
         """Add SOC tracking and mode-guard constraints.
 
@@ -340,6 +352,11 @@ class Battery:
                 Required by the full-charge policy to turn its interval into a
                 horizon step. When None the policy is skipped, which is what
                 the solver-only unit tests rely on.
+            grid_origin_pool_kwh: Starting grid-origin pool in kWh, already
+                capped at the measured SOC by ``build_and_solve``. When given
+                and the battery has ``stored_energy_tax_refund`` enabled, the
+                grid-origin pool variables and constraints are added (see
+                ``_add_grid_origin_pool``). None adds nothing.
         """
         max_charge_kw = self._max_charge_kw()
         max_discharge_kw = self._max_discharge_kw()
@@ -507,6 +524,74 @@ class Battery:
                 )
 
         self._add_care_constraints(ctx, inputs, solve_time_utc)
+
+        if self.config.stored_energy_tax_refund and grid_origin_pool_kwh is not None:
+            self._add_grid_origin_pool(
+                ctx, grid_origin_pool_kwh, max_charge_kw, max_discharge_kw
+            )
+
+    def _add_grid_origin_pool(
+        self,
+        ctx: ModelContext,
+        pool0_kwh: float,
+        max_charge_kw: float,
+        max_discharge_kw: float,
+    ) -> None:
+        """Track how much of the stored energy came from the grid.
+
+        Some suppliers do not charge energy tax on grid electricity that was
+        only stored in this battery and later fed back to the grid. To value
+        that, the model tracks a grid-origin pool next to the SOC. The pool
+        only grows with charge attributed to grid import and is capped by the
+        SOC, so it can never claim solar energy or more than is stored.
+
+        The coupling to the grid connection (attributed charge at most the
+        import, attributed export at most the export, summed over batteries)
+        is added by ``build_and_solve``, which owns the grid. The credit for
+        ``grid_out`` is added by the objective builder. See
+        IMPLEMENTATION_DETAILS.md §8, subsection "Stored grid energy tax
+        refund", for the feasibility argument.
+
+        Args:
+            ctx: The current solve context.
+            pool0_kwh: Grid-origin pool at the start of step 0, in kWh, at most
+                the measured SOC.
+            max_charge_kw: Maximum AC charge power, used as a variable bound.
+            max_discharge_kw: Maximum AC discharge power, used as a variable bound.
+        """
+        eta_c, eta_d = efficiency_minima(self.config)
+        for t in ctx.T:
+            # grid_in[t]: AC charge power attributed to grid import, kW. At most
+            # the battery's own AC charge; the import bound is system level.
+            self.grid_in[t] = ctx.solver.add_var(lb=0.0, ub=max_charge_kw)
+            # grid_out[t]: AC discharge power drawn from the pool and attributed
+            # to grid export, kW. This is the quantity the credit applies to.
+            self.grid_out[t] = ctx.solver.add_var(lb=0.0, ub=max_discharge_kw)
+            # grid_house[t]: AC discharge power drawn from the pool without
+            # credit (house use), kW. Lets the pool shrink with the SOC.
+            self.grid_house[t] = ctx.solver.add_var(lb=0.0, ub=max_discharge_kw)
+            # grid_pool[t]: grid-origin energy in the cells at the end of step
+            # t, kWh. Upper bound by capacity; the SOC bound is a constraint.
+            self.grid_pool[t] = ctx.solver.add_var(lb=0.0, ub=self.config.capacity_kwh)
+
+            # Attributed charge cannot exceed the battery's actual AC charge.
+            ctx.solver.add_constraint(self.grid_in[t] <= self.charge_ac_kw(t))
+            # Pool discharge, credited or not, cannot exceed actual AC discharge.
+            ctx.solver.add_constraint(
+                self.grid_out[t] + self.grid_house[t] <= self.discharge_ac_kw(t)
+            )
+            # Pool balance: in at the lowest charge efficiency, out at the lowest
+            # discharge efficiency, so the pool never outgrows what any
+            # operating point could have stored.
+            pool_prev = pool0_kwh if t == 0 else self.grid_pool[t - 1]
+            ctx.solver.add_constraint(
+                self.grid_pool[t]
+                - eta_c * ctx.dt * self.grid_in[t]
+                + (ctx.dt / eta_d) * (self.grid_out[t] + self.grid_house[t])
+                == pool_prev
+            )
+            # The pool is part of the stored energy, never more than all of it.
+            ctx.solver.add_constraint(self.grid_pool[t] <= self.soc[t])
 
     def _add_care_constraints(
         self,

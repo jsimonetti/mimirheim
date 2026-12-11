@@ -18,6 +18,12 @@
 grid:
   import_limit_kw: 17.0    # maximum power you can draw from the grid
   export_limit_kw: 17.0    # maximum power you can feed into the grid; set 0.0 to forbid export
+  # Energy tax per kWh, including VAT, that your supplier does not charge on grid
+  # electricity that was stored in a battery and fed back to the grid (the Dutch
+  # rule from 2027; about 0.1065 in 2027). Only energy tax, not the supply price.
+  # 0.0 (the default) disables it. Requires a battery with
+  # stored_energy_tax_refund: true. See README "Stored grid energy tax refund".
+  # stored_energy_tax_refund_eur_per_kwh: 0.1065
 
 # ---------------------------------------------------------------------------
 # Batteries
@@ -64,6 +70,14 @@ batteries:
     # Prevents the solver from cycling to exploit tiny price spreads that do not
     # justify the wear. Typical range: 0.02 – 0.05 EUR/kWh.
     wear_cost_eur_per_kwh: 0.02
+
+    # Stored grid energy tax refund. Set true only when this battery is
+    # AC-coupled, separately measured, and your supplier applies the correction
+    # to it. Requires grid.stored_energy_tax_refund_eur_per_kwh > 0. mimirheim
+    # then reads the battery's measured grid-origin energy from
+    # {prefix}/input/battery/<name>/grid_origin_kwh (override with
+    # inputs.grid_origin_energy). Hybrid inverters have no such setting.
+    # stored_energy_tax_refund: true
 
     # --- SOC penalty (plan 21) ---
     # Preferred minimum SOC. When SOC falls below this level, the solver
