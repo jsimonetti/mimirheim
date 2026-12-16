@@ -249,19 +249,6 @@ wheels = [
 ]
 
 [[package]]
-name = "beautifulsoup4"
-version = "4.14.3"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "soupsieve" },
-    { name = "typing-extensions" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/c3/b0/1c6a16426d389813b48d95e26898aff79abbde42ad353958ad95cc8c9b21/beautifulsoup4-4.14.3.tar.gz", hash = "sha256:6292b1c5186d356bba669ef9f7f051757099565ad9ada5dd630bd9de5fa7fb86", size = 627737, upload-time = "2025-11-30T15:08:26.084Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/1a/39/47f9197bdd44df24d67ac8893641e16f386c984a0619ef2ee4c51fbbc019/beautifulsoup4-4.14.3-py3-none-any.whl", hash = "sha256:0918bfe44902e6ad8d57732ba310582e98da931428d231a5ecb9e7c703a735bb", size = 107721, upload-time = "2025-11-30T15:08:24.087Z" },
-]
-
-[[package]]
 name = "cbcbox"
 version = "2.937"
 source = { registry = "https://pypi.org/simple" }
@@ -529,20 +516,6 @@ wheels = [
 ]
 
 [[package]]
-name = "knmi-py"
-version = "0.2.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "beautifulsoup4" },
-    { name = "pandas" },
-    { name = "requests" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/98/4b/624f1690239a8a8bf4588f6bece506929ad2d85e9a199bf46cd08f461d80/knmi_py-0.2.0.tar.gz", hash = "sha256:c659e634dfddf30df369a26e9273b74c3eaedf2043d16eee499687ed0293deb6", size = 107639, upload-time = "2025-05-15T12:39:27.012Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/11/d4/8ab31ec7ad87bc9c38727aad07eae7a9aefa7e64c869aa432ebe0959db1d/knmi_py-0.2.0-py3-none-any.whl", hash = "sha256:302994b23c683b6174b077c92d29d793e4eaa16df7a21c2272f2900f53fb15c8", size = 10608, upload-time = "2025-05-15T12:39:23.908Z" },
-]
-
-[[package]]
 name = "markdown-it-py"
 version = "4.0.0"
 source = { registry = "https://pypi.org/simple" }
@@ -625,12 +598,12 @@ epexpredictor = [
     { name = "requests" },
 ]
 helpers = [
+    { name = "aiohttp" },
     { name = "apscheduler" },
     { name = "forecast-solar" },
     { name = "httpx" },
     { name = "jinja2" },
     { name = "joblib" },
-    { name = "knmi-py" },
     { name = "open-meteo-solar-forecast" },
     { name = "pandas" },
     { name = "plotly" },
@@ -648,9 +621,8 @@ pv-fetcher = [
     { name = "forecast-solar" },
 ]
 pv-ml-learner = [
-    { name = "httpx" },
+    { name = "aiohttp" },
     { name = "joblib" },
-    { name = "knmi-py" },
     { name = "pandas" },
     { name = "scikit-learn" },
     { name = "sqlalchemy" },
@@ -691,13 +663,12 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aiohttp", marker = "extra == 'pv-ml-learner'", specifier = ">=3.14.5" },
     { name = "apscheduler", marker = "extra == 'scheduler'", specifier = ">=3.11.3,<4.0" },
     { name = "forecast-solar", marker = "extra == 'pv-fetcher'", specifier = ">=6.0.0" },
     { name = "httpx", marker = "extra == 'baseload-ha'", specifier = ">=0.29.0" },
-    { name = "httpx", marker = "extra == 'pv-ml-learner'", specifier = ">=0.29.0" },
     { name = "jinja2", marker = "extra == 'config-editor'", specifier = ">=3.0" },
     { name = "joblib", marker = "extra == 'pv-ml-learner'", specifier = ">=1.6.0" },
-    { name = "knmi-py", marker = "extra == 'pv-ml-learner'", specifier = ">=0.2" },
     { name = "mimirheim", extras = ["baseload-ha"], marker = "extra == 'helpers'" },
     { name = "mimirheim", extras = ["baseload-ha-db"], marker = "extra == 'helpers'" },
     { name = "mimirheim", extras = ["config-editor"], marker = "extra == 'helpers'" },
@@ -1522,15 +1493,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/94/e7/b2c673351809dca68a0e064b6af791aa332cf192da575fd474ed7d6f16a2/six-1.17.0.tar.gz", hash = "sha256:ff70335d468e7eb6ec65b95b99d3a2836546063f63acc5171de367e834932a81", size = 34031, upload-time = "2024-12-04T17:35:28.174Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b7/ce/149a00dd41f10bc29e5921b496af8b574d8413afcd5e30dfa0ed46c2cc5e/six-1.17.0-py2.py3-none-any.whl", hash = "sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274", size = 11050, upload-time = "2024-12-04T17:35:26.475Z" },
-]
-
-[[package]]
-name = "soupsieve"
-version = "4.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/7d/5e/19b7c5d20bc2f226c44f33a9d9aab9740efed7555b96e656231fd564e514/soupsieve-4.0.tar.gz", hash = "sha256:ccd6470b256394ac44b08b86fd94b30a17d335a5335c8a3d15565f7b03d3c8cf", size = 151929, upload-time = "2026-11-03T14:28:55.388Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/4f/18/d24df2f733ee0655c58717d51add4118a70e64692d0e47d403b9aac4cf98/soupsieve-4.0-py3-none-any.whl", hash = "sha256:5e7494bfce90e06676cfb4c5c2cf22243e98e5cf24646bb1ecdda46d318550a0", size = 50158, upload-time = "2026-11-03T14:28:53.988Z" },
 ]
 
 [[package]]

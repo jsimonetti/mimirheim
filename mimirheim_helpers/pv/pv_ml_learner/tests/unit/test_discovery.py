@@ -21,12 +21,7 @@ def _base_config_dict(*, ha_enabled: bool = True, device_name: str = "PV ML Lear
             "client_id": "pv-learner-test",
         },
         "signal_mimir": False,
-        "knmi": {"station_id": 260},
-        "meteoserver": {
-            "api_key": "test-key",
-            "latitude": 52.10,
-            "longitude": 5.18,
-        },
+        "site": {"latitude": 52.10, "longitude": 5.18},
         "homeassistant": {
             "db_url": "sqlite:////config/home-assistant_v2.db",
         },

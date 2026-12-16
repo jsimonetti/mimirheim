@@ -97,7 +97,7 @@ Four things that are easy to get wrong:
 
 **Do not catch broadly in `_run_cycle`.** The base class already catches, logs the full traceback, and records `CycleResult(success=False)`. Swallowing an exception yourself turns a failed cycle into a silently successful one. Let specific exceptions propagate.
 
-**Quiet chatty third-party loggers.** `httpx` logs a line per request at INFO, which for `pv_ml_learner` would also put the Meteoserver API key in the log because it travels in the URL.
+**Quiet chatty third-party loggers.** `httpx` logs a line per request at INFO, including the full URL, so any API key passed as a query parameter ends up in the log. `baseload_ha` sets the `httpx` logger to WARNING for this reason.
 
 **Register any new extra in two places.** The tool's own entry under `[project.optional-dependencies]`, and the `helpers` meta-extra that the container build installs.
 

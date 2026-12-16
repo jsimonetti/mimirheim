@@ -26,7 +26,7 @@ from freezegun import freeze_time
 from helper_common.cycle import CycleResult
 from pv_openmeteo.__main__ import PvOpenMeteoDaemon
 from pv_openmeteo.config import PvOpenMeteoConfig
-from pv_openmeteo.fetcher import FetchError, RatelimitError
+from helper_common.open_meteo_http import FetchError, RatelimitError
 
 _NOW = datetime.now(tz=timezone.utc)
 _CONFIG_PATH = Path("/tmp/pv-openmeteo-test-config.yaml")

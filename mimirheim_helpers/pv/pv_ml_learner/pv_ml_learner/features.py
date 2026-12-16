@@ -1,14 +1,14 @@
 """Feature engineering for PV production forecasting.
 
 This module converts ``TrainingRow`` dataclasses into a pandas DataFrame/Series
-pair ready for XGBoost training, and converts a single Meteoserver forecast step
+pair ready for XGBoost training, and converts a single forecast step
 into an equivalent inference row.
 
 The feature set is identical at training and inference time.  Optional columns
 (``wind_ms``, ``temp_c``) are excluded from the feature matrix when they are
 absent from all training rows, and the same feature list must be passed to
 ``build_inference_row`` at inference time.  Mismatches between the saved feature
-list and the columns available in the Meteoserver row raise ``ValueError``.
+list and the columns available in the forecast row raise ``ValueError``.
 
 This module does not read from or write to disk, perform network I/O, or
 interact with the database.
@@ -22,7 +22,7 @@ import logging
 import pandas as pd
 
 from pv_ml_learner.dataset_builder import TrainingRow
-from pv_ml_learner.storage import McRow
+from pv_ml_learner.storage import ForecastRow
 
 logger = logging.getLogger(__name__)
 
@@ -86,10 +86,10 @@ def build_training_matrix(
 
 def build_inference_row(
     step_ts: datetime.datetime,
-    mc_row: McRow,
+    forecast_row: ForecastRow,
     feature_list: list[str],
 ) -> pd.DataFrame:
-    """Build a single-row feature DataFrame for one Meteoserver forecast step.
+    """Build a single-row feature DataFrame for one forecast step.
 
     The returned DataFrame has exactly the columns in ``feature_list``, which
     must match the columns produced by ``build_training_matrix`` for the current
@@ -98,7 +98,7 @@ def build_inference_row(
 
     Args:
         step_ts: UTC-aware datetime of the forecast step.
-        mc_row: Meteoserver forecast data for the step.
+        forecast_row: Forecast data for the step.
         feature_list: Ordered list of column names produced during training.
             Determines which optional columns are included.
 
@@ -107,16 +107,16 @@ def build_inference_row(
 
     Raises:
         ValueError: If a column in ``feature_list`` cannot be derived from
-            ``mc_row`` or ``step_ts``.
+            ``forecast_row`` or ``step_ts``.
     """
     week_nr = step_ts.isocalendar()[1]
     quarter = (step_ts.month - 1) // 3 + 1
 
     available: dict[str, object] = {
-        "ghi_wm2": mc_row.ghi_wm2,
-        "wind_ms": mc_row.wind_ms,
-        "temp_c": mc_row.temp_c,
-        "rain_mm": mc_row.rain_mm,
+        "ghi_wm2": forecast_row.ghi_wm2,
+        "wind_ms": forecast_row.wind_ms,
+        "temp_c": forecast_row.temp_c,
+        "rain_mm": forecast_row.rain_mm,
         "hour": step_ts.hour,
         "month": step_ts.month,
         "week_nr": week_nr,
@@ -127,7 +127,7 @@ def build_inference_row(
     if missing:
         raise ValueError(
             f"Inference feature list contains columns that cannot be derived "
-            f"from the Meteoserver row: {missing}."
+            f"from the forecast row: {missing}."
         )
 
     record = {col: available[col] for col in feature_list}

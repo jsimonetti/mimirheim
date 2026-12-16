@@ -8,15 +8,22 @@ runs as its own daemon process communicating over MQTT.
 
 ## Source of truth
 
-**`../../../plans/41_pv_ml_forecast_helper.md`** is the authoritative specification
-for this tool: architecture, module boundaries, data flow, KNMI and Meteoserver API
-details, configuration schema, and the full 12-step implementation sequence.
+Read these before making any changes to this tool:
 
-Read that file in full before making any changes to this tool.
-
-The wiki provides supplementary user-facing documentation for this tool:
-- [wiki/Helpers/PV-ML-Learner.md](../../../wiki/Helpers/PV-ML-Learner.md) — setup guide, training/inference scheduling, hyperparameter tuning.
+- [GLOSSARY.md](GLOSSARY.md) — the domain terms (weather history, forecast
+  snapshot, weather model, PV actuals, training cycle, inference cycle). Code,
+  comments, and docs use these names.
+- [wiki/Helpers/PV-ML-Learner.md](../../../wiki/Helpers/PV-ML-Learner.md) —
+  setup guide, scheduling, and the weather data: why training uses archived
+  forecasts, the variable mapping, and the ingest window.
+- `.scratch/pv-ml-learner-open-meteo/spec.md`, when present in your checkout
+  — the full specification for using Open-Meteo, including HTTP mechanics. It
+  lives in the local issue tracker (see `docs/agents/issue-tracker.md`) and is
+  not committed; where it and the wiki disagree, the code and the wiki win.
 - [wiki/Developer/Helper-API.md](../../../wiki/Developer/Helper-API.md) — MQTT contract for all mimirheim input topics.
+
+The original design in `plans/done/41_pv_ml_forecast_helper.md` is historical.
+Its KNMI and Meteoserver sections no longer apply.
 
 ---
 
@@ -31,10 +38,13 @@ Runtime dependencies belong in the root `pyproject.toml`, under this tool's extr
 ```toml
 [project.optional-dependencies]
 pv-ml-learner = [
-    "httpx>=0.27", "knmi-py>=0.2", "sqlalchemy>=2.0.52",
-    "xgboost>=3.4.1", "scikit-learn>=1.9.0", "joblib>=1.3", "pandas>=3.0.5",
+    "sqlalchemy>=2.1.8", "xgboost>=3.4.1", "scikit-learn>=1.9.1",
+    "joblib>=1.6.0", "pandas>=3.1.1", "aiohttp>=3.14.5",
 ]
 ```
+
+`aiohttp` is required because `open_meteo_fetcher.py` imports
+`helper_common.open_meteo_http`, and `aiohttp` is not a core dependency.
 
 Anything added there must also be added to the `helpers` meta-extra, which the
 container build and full developer environments install.
@@ -72,11 +82,10 @@ container's s6 service invokes it the same way.
 
 - `config.py` — Pydantic schema only. No imports from any other pv_ml_learner module.
 - `storage.py` — SQLAlchemy Core schema and repository functions. No MQTT, no HTTP.
-- `knmi_fetcher.py` — KNMI data only. No Meteoserver, no HA, no MQTT.
-- `meteoserver_fetcher.py` — Meteoserver data only. No KNMI, no HA, no MQTT.
+- `open_meteo_fetcher.py` — Open-Meteo weather history and forecast snapshots only. No HA, no MQTT.
 - `ha_actuals.py` — Home Assistant database reader. Read-only. No MQTT.
 - `dataset_builder.py` — Joins storage data into training rows. No I/O.
-- `features.py` — Builds feature matrices from training rows and McRow objects. No I/O.
+- `features.py` — Builds feature matrices from training rows and ForecastRow objects. No I/O.
 - `trainer.py` — XGBoost training. Reads from storage, writes model file. No MQTT.
 - `predictor.py` — Loads model, produces forecast steps. No MQTT.
 - `publisher.py` — Publishes forecast via MQTT. No training, no DB writes.
@@ -98,14 +107,6 @@ All rules from the root `AGENTS.md` apply here:
 
 ## Testing discipline
 
-Follow the TDD workflow from plan 41: write the test first, confirm it fails,
-implement, confirm it passes. Do not proceed to the next step until the current
-step's tests are green.
-
-Test commands:
-
-```bash
-uv run pytest tests/unit/ -q          # unit tests only
-uv run pytest tests/integration/ -q   # integration tests only
-uv run pytest -q                      # all tests
-```
+Write the test first, confirm it fails, implement, confirm it passes. Keep the
+suite green before moving on to further changes. Run the commands listed under
+"Environment" from the repo root.

@@ -4,14 +4,14 @@
 to one of two cycles when a message arrives:
 
 - **Training cycle** (triggered by ``config.training.train_trigger_topic``):
-  Ingests new HA PV actuals for every configured array, then fetches new KNMI
-  observations for the timeframe not yet stored. Builds per-array training
+  Ingests new HA PV actuals for every configured array, then fetches Open-Meteo
+  weather history for the ingest window. Builds per-array training
   datasets and retrains XGBoost models when enough calendar months of data are
   available. On success, immediately runs the inference cycle to publish fresh
   forecasts.
 
 - **Inference cycle** (triggered by ``config.training.inference_trigger_topic``):
-  Fetches a fresh Meteoserver weather forecast, generates per-hour PV output
+  Fetches an Open-Meteo forecast snapshot, generates per-hour PV output
   predictions for every configured array, and publishes retained MQTT payloads.
 
 Scheduling (cron, Home Assistant automation, Node-RED, etc.) is the
@@ -54,22 +54,25 @@ from pv_ml_learner.config import ArrayConfig, PvLearnerConfig
 from pv_ml_learner.dataset_builder import build_training_rows
 from pv_ml_learner.formspec import PV_LEARNER_CONFIG_FORM_SPEC
 from pv_ml_learner.ha_actuals import build_ha_engine, compute_hourly_kwh
-from pv_ml_learner.knmi_fetcher import FetchError as KnmiFetchError
-from pv_ml_learner.knmi_fetcher import fetch_knmi_hours
-from pv_ml_learner.meteoserver_fetcher import FetchError as McFetchError
-from pv_ml_learner.meteoserver_fetcher import fetch_meteoserver_forecast
+from pv_ml_learner.open_meteo_fetcher import (
+    ConfigurationError,
+    FetchError,
+    fetch_forecast_snapshot,
+    fetch_weather_history_ranges,
+)
 from pv_ml_learner.predictor import ModelNotReadyError, predict_forecast
 from pv_ml_learner.publisher import publish_forecast
 from pv_ml_learner.storage import (
+    ForecastRow,
     create_schema,
     get_earliest_actuals_ts,
-    get_knmi_range,
+    get_weather_history_range,
     get_latest_actuals_ts,
-    get_latest_knmi_ts,
+    get_latest_weather_history_ts,
     get_pv_actuals_range,
-    insert_meteoserver_fetch,
-    prune_meteoserver,
-    upsert_knmi_hours,
+    insert_forecast_snapshot,
+    prune_forecast_snapshots,
+    upsert_weather_history,
     upsert_pv_actuals,
 )
 from pv_ml_learner.trainer import InsufficientDataError, train_model
@@ -120,57 +123,81 @@ def _ingest_pv_actuals_from_ha(
         )
 
 
-# KNMI data is typically published 24–48 hours after the observation time.
-# Requesting data up to this offset before "now" avoids requesting hours that
-# have not yet been published by KNMI.
-_KNMI_PUBLICATION_DELAY_SECONDS = 48 * 3600
+_HOUR_S = 3600
 
-# How far back to fetch KNMI history on the very first run (2 years).
-_KNMI_INITIAL_LOOKBACK_SECONDS = 2 * 365 * 24 * 3600
+# Open-Meteo stitches the final model runs into the Historical Forecast API
+# within about a day, so the ingest window ends 24 h before now.
+_HISTORY_END_DELAY_S = 24 * _HOUR_S
 
-# The KNMI hourly data API silently truncates responses at roughly 10 000 rows.
-# With ~50 % of hours being night (Q == -1, dropped), the effective cap is about
-# 5 000–8 000 usable rows — roughly one year of data. Chunking by this many
-# seconds ensures each API call stays well within the limit.
-_KNMI_CHUNK_SECONDS = 365 * 24 * 3600  # one year per request
+# Each incremental fetch re-reads the last 48 h already stored, so hours that
+# were ingested before their final model runs were stitched get rewritten.
+_HISTORY_OVERLAP_S = 48 * _HOUR_S
+
+# The window never starts more than two years before now, also when PV
+# actuals or stored history reach further back.
+_HISTORY_MAX_LOOKBACK_S = 2 * 365 * 24 * _HOUR_S
+
+# Each Historical Forecast API request covers at most one year, which keeps
+# every response to a few hundred kilobytes.
+_HISTORY_CHUNK_S = 365 * 24 * _HOUR_S
 
 
-def _fetch_knmi_chunked(
-    station_id: int,
-    start_ts: int,
-    end_ts: int,
-) -> list:
-    """Fetch KNMI observations in year-sized chunks to stay within the API row limit.
+def _floor_hour(ts: int) -> int:
+    """Return the start of the UTC hour containing ``ts``."""
+    return ts - ts % _HOUR_S
 
-    The KNMI hourly data API silently truncates responses when the requested
-    range produces more than roughly 10 000 rows. A multi-year fetch without
-    chunking therefore returns an incomplete dataset without any error or
-    warning. This function splits the range into one-year slices and
-    concatenates the results.
+
+def _weather_history_window(
+    latest_history_ts: int | None,
+    earliest_pv_ts: int | None,
+    now_ts: int,
+) -> tuple[int, int] | None:
+    """Return the hour range of weather history to fetch in a training cycle.
 
     Args:
-        station_id: KNMI station number (e.g. 260 for De Bilt).
-        start_ts: Start of the window as a UTC Unix timestamp (inclusive).
-        end_ts: End of the window as a UTC Unix timestamp (inclusive).
+        latest_history_ts: Latest stored weather history hour, or None on a
+            first run.
+        earliest_pv_ts: Earliest stored PV actual of any array, or None.
+        now_ts: Current UTC Unix timestamp.
 
     Returns:
-        Combined list of ``KnmiRow`` objects from all chunks, sorted by
-        ``hour_utc`` ascending.
-
-    Raises:
-        FetchError: If any individual chunk fetch fails.
+        ``(start_ts, end_ts)``, both hour starts and inclusive, or None when the
+        window is empty. Incremental runs start 48 h before the latest stored
+        hour; a first run starts at the earliest PV actual. The start is never
+        more than two years before now, and the end is 24 h before now.
     """
-    all_rows = []
+    end = _floor_hour(now_ts - _HISTORY_END_DELAY_S)
+    earliest_allowed = _floor_hour(now_ts - _HISTORY_MAX_LOOKBACK_S)
+    if latest_history_ts is not None:
+        start = latest_history_ts - _HISTORY_OVERLAP_S
+    elif earliest_pv_ts is not None:
+        start = earliest_pv_ts
+    else:
+        start = earliest_allowed
+    start = max(_floor_hour(start), earliest_allowed)
+    if start > end:
+        return None
+    return start, end
+
+
+def _split_into_chunks(start_ts: int, end_ts: int) -> list[tuple[int, int]]:
+    """Split an inclusive hour range into consecutive ranges of at most one year.
+
+    Args:
+        start_ts: First hour start, inclusive.
+        end_ts: Last hour start, inclusive.
+
+    Returns:
+        Inclusive ``(start, end)`` hour ranges covering ``start_ts``..``end_ts``
+        without gaps or overlap, in ascending order.
+    """
+    chunks: list[tuple[int, int]] = []
     chunk_start = start_ts
-    while chunk_start < end_ts:
-        chunk_end = min(chunk_start + _KNMI_CHUNK_SECONDS - 1, end_ts)
-        rows = fetch_knmi_hours(station_id, chunk_start, chunk_end)
-        all_rows.extend(rows)
-        logger.debug(
-            "KNMI chunk %d–%d: fetched %d rows.", chunk_start, chunk_end, len(rows)
-        )
-        chunk_start = chunk_end + 1
-    return all_rows
+    while chunk_start <= end_ts:
+        chunk_end = min(chunk_start + _HISTORY_CHUNK_S - _HOUR_S, end_ts)
+        chunks.append((chunk_start, chunk_end))
+        chunk_start = chunk_end + _HOUR_S
+    return chunks
 
 
 class PvLearnerDaemon(MqttDaemon):
@@ -394,23 +421,25 @@ class PvLearnerDaemon(MqttDaemon):
     # ------------------------------------------------------------------
 
     def run_training_cycle(self, client: mqtt.Client) -> int | None:
-        """Ingest new HA actuals and KNMI observations, then retrain all arrays.
+        """Ingest new HA actuals and weather history, then retrain all arrays.
 
         Steps:
 
         1. Ingest new HA PV actuals for every configured array. This must happen
-           before the KNMI step so that the KNMI fetch start can be aligned to
-           the actual PV data history rather than an arbitrary lookback window.
-        2. Fetch KNMI observations for the range not yet stored. The lower bound
-           is determined by what is already held (never backfills). On a first
-           run the lower bound is aligned to the earliest PV actual in the
-           database.
+           before the weather history step so that a first run can align the
+           weather history start to the PV actuals history.
+        2. Fetch weather history from Open-Meteo for the ingest window (see
+           ``_weather_history_window``) in chunks of at most one year, and
+           upsert it.
         3. Retrain each array using the combined data now in local storage.
         4. Run the inference cycle to publish fresh forecasts.
 
-        If the dataset for an array spans fewer calendar months than
-        ``config.training.min_months_required``, that array's training step is
-        skipped and its current model (if any) is left unchanged.
+        A failed weather history fetch, including one Open-Meteo rejects as a
+        configuration error, is logged and training continues with the data
+        already stored. If the dataset for an array spans fewer calendar
+        months than ``config.training.min_months_required``, that array's
+        training step is skipped and its current model (if any) is left
+        unchanged.
 
         Args:
             client: Connected paho MQTT client, passed through to the
@@ -423,68 +452,53 @@ class PvLearnerDaemon(MqttDaemon):
         cfg = self._config
         now_ts = int(time.time())
 
-        # -----------------------------------------------------------------
         # 1. Ingest new HA PV actuals for every configured array.
-        #    Must happen before the KNMI step so the KNMI fetch start can
-        #    be aligned to the PV actuals history.
-        # -----------------------------------------------------------------
         for array_name, array_cfg in cfg.arrays.items():
             self._ingest_array_actuals(array_name, array_cfg)
 
-        # -----------------------------------------------------------------
-        # 2. Fetch KNMI observations for the range not yet stored.
-        #    Lower bound: the hour immediately after the latest KNMI row we
-        #    already hold — never backfill or re-fetch existing data.
-        #    On a first run (no KNMI stored yet), start from the earliest PV
-        #    actual so that KNMI coverage aligns with the PV history.
-        #    Upper bound: now minus the KNMI publication delay.
-        # -----------------------------------------------------------------
+        # 2. Fetch and upsert weather history for the ingest window.
         try:
             with self._engine.connect() as conn:
-                latest_knmi = get_latest_knmi_ts(conn)
+                latest_history_ts = get_latest_weather_history_ts(conn)
                 earliest_pv_ts = get_earliest_actuals_ts(conn)
 
-            if latest_knmi is not None:
-                # Extend forward only — never go back before what we already have.
-                knmi_start = latest_knmi + 3600
-            elif earliest_pv_ts is not None:
-                # First run: align KNMI history to the start of PV actuals.
-                knmi_start = earliest_pv_ts
-            else:
-                # No PV data at all yet; fall back to the standard lookback.
-                knmi_start = now_ts - _KNMI_INITIAL_LOOKBACK_SECONDS
-
-            knmi_end = now_ts - _KNMI_PUBLICATION_DELAY_SECONDS
-
-            if knmi_start < knmi_end:
+            window = _weather_history_window(latest_history_ts, earliest_pv_ts, now_ts)
+            if window is not None:
+                chunks = _split_into_chunks(*window)
                 logger.info(
-                    "Fetching KNMI observations for station %d from %d to %d.",
-                    cfg.knmi.station_id,
-                    knmi_start,
-                    knmi_end,
+                    "Fetching weather history from %d to %d in %d request(s).",
+                    window[0],
+                    window[1],
+                    len(chunks),
                 )
-                knmi_rows = _fetch_knmi_chunked(cfg.knmi.station_id, knmi_start, knmi_end)
+                history_rows = fetch_weather_history_ranges(
+                    api=cfg.open_meteo, site=cfg.site, ranges=chunks
+                )
                 with self._engine.begin() as conn:
-                    n = upsert_knmi_hours(conn, knmi_rows)
-                logger.info("Upserted %d KNMI rows.", n)
+                    n = upsert_weather_history(conn, history_rows)
+                logger.info("Upserted %d weather history rows.", n)
             else:
-                logger.info("KNMI data is already up to date.")
-        except KnmiFetchError:
+                logger.info("Weather history is already up to date.")
+        except ConfigurationError as exc:
+            # Retrying cannot help, so no traceback: the message names the
+            # setting Open-Meteo rejected.
             logger.error(
-                "KNMI fetch failed; continuing with existing data.\n%s",
+                "Weather history fetch rejected; check the open_meteo configuration. "
+                "Continuing with existing data. %s",
+                exc,
+            )
+        except FetchError:
+            logger.error(
+                "Weather history fetch failed; continuing with existing data.\n%s",
                 traceback.format_exc(),
             )
 
-        # -----------------------------------------------------------------
-        # 3. Retrain each array using the combined KNMI + PV actuals now in
-        #    the database.
-        # -----------------------------------------------------------------
+        # 3. Retrain each array using the weather history and PV actuals now
+        #    in the database.
         for array_name, array_cfg in cfg.arrays.items():
             self._retrain_array(array_name, array_cfg, now_ts)
 
-        # -----------------------------------------------------------------
         # 4. Publish fresh forecasts using the new (or unchanged) models.
-        # -----------------------------------------------------------------
         return self.run_inference_cycle(client)
 
     def _ingest_array_actuals(self, array_name: str, array_cfg: ArrayConfig) -> None:
@@ -520,7 +534,7 @@ class PvLearnerDaemon(MqttDaemon):
     def _retrain_array(self, array_name: str, array_cfg: ArrayConfig, now_ts: int) -> None:
         """Retrain the model for a single array using data already in local storage.
 
-        Queries the full KNMI and PV actuals history from the database (no I/O),
+        Queries the full weather history and PV actuals from the database (no I/O),
         builds training rows, and calls ``train_model``. If fewer calendar months
         than ``config.training.min_months_required`` are available, training is
         skipped and the existing model file (if any) is left unchanged.
@@ -533,15 +547,16 @@ class PvLearnerDaemon(MqttDaemon):
         cfg = self._config
         try:
             with self._engine.connect() as conn:
-                knmi_all = get_knmi_range(conn, 0, now_ts)
+                history_all = get_weather_history_range(conn, 0, now_ts)
                 pv_all = get_pv_actuals_range(conn, array_name, 0, now_ts)
 
-            training_rows = build_training_rows(knmi_all, pv_all)
+            training_rows = build_training_rows(history_all, pv_all)
             logger.info(
-                "Array %s: built %d training rows from %d KNMI + %d PV actuals.",
+                "Array %s: built %d training rows from %d weather history hours "
+                "and %d PV actuals.",
                 array_name,
                 len(training_rows),
-                len(knmi_all),
+                len(history_all),
                 len(pv_all),
             )
 
@@ -550,6 +565,7 @@ class PvLearnerDaemon(MqttDaemon):
                 cfg.training,
                 array_cfg.model_path,
                 array_cfg.metadata_path,
+                weather_model=cfg.open_meteo.effective_weather_model,
             )
             logger.info("Array %s: model training complete.", array_name)
 
@@ -567,14 +583,17 @@ class PvLearnerDaemon(MqttDaemon):
     # ------------------------------------------------------------------
 
     def run_inference_cycle(self, client: mqtt.Client) -> int | None:
-        """Fetch a fresh Meteoserver forecast, predict for all arrays, and publish.
+        """Fetch a forecast snapshot, predict for all arrays, and publish.
 
-        Fetches one Meteoserver forecast (shared across all arrays), then for
-        each configured array: loads the trained model, generates per-hour
-        predictions, and publishes to the array's configured output topic.
+        Fetches one Open-Meteo forecast snapshot (shared across all arrays),
+        stores it, then for each configured array: loads the trained model,
+        generates per-hour predictions, and publishes to the array's
+        configured output topic.
 
         Skips publishing for any array whose model is not ready, but continues
-        with remaining arrays.
+        with remaining arrays. A failed snapshot fetch, including one
+        Open-Meteo rejects as a configuration error, is logged and skips the
+        whole cycle.
 
         Args:
             client: Connected paho MQTT client used to publish each forecast.
@@ -582,32 +601,36 @@ class PvLearnerDaemon(MqttDaemon):
         Returns:
             The number of hourly forecast steps published by the array with the
             most steps, or ``None`` if no array produced a forecast (e.g. all
-            models not yet trained).
+            models not yet trained, or the snapshot fetch failed).
         """
         cfg = self._config
 
         try:
-            mc_rows = fetch_meteoserver_forecast(
-                api_key=cfg.meteoserver.api_key,
-                latitude=cfg.meteoserver.latitude,
-                longitude=cfg.meteoserver.longitude,
-                horizon_hours=cfg.meteoserver.forecast_horizon_hours,
-            )
-        except McFetchError:
+            forecast_rows = fetch_forecast_snapshot(api=cfg.open_meteo, site=cfg.site)
+        except ConfigurationError as exc:
+            # Retrying cannot help, so no traceback: the message names the
+            # setting Open-Meteo rejected.
             logger.error(
-                "Meteoserver fetch failed; skipping this inference cycle.\n%s",
+                "Forecast snapshot fetch rejected; check the open_meteo configuration. "
+                "Skipping this inference cycle. %s",
+                exc,
+            )
+            return None
+        except FetchError:
+            logger.error(
+                "Forecast snapshot fetch failed; skipping this inference cycle.\n%s",
                 traceback.format_exc(),
             )
-            return
+            return None
 
         fetch_ts = int(time.time())
         with self._engine.begin() as conn:
-            insert_meteoserver_fetch(conn, fetch_ts, mc_rows)
-            prune_meteoserver(conn)
+            insert_forecast_snapshot(conn, fetch_ts, forecast_rows)
+            prune_forecast_snapshots(conn)
 
         max_steps: int | None = None
         for array_name, array_cfg in cfg.arrays.items():
-            n = self._run_array_inference(client, array_name, array_cfg, mc_rows)
+            n = self._run_array_inference(client, array_name, array_cfg, forecast_rows)
             if n is not None and (max_steps is None or n > max_steps):
                 max_steps = n
 
@@ -630,7 +653,7 @@ class PvLearnerDaemon(MqttDaemon):
         client: mqtt.Client,
         array_name: str,
         array_cfg: ArrayConfig,
-        mc_rows: list,
+        forecast_rows: list[ForecastRow],
     ) -> int | None:
         """Run inference and publish the forecast for a single array.
 
@@ -638,7 +661,7 @@ class PvLearnerDaemon(MqttDaemon):
             client: Connected paho MQTT client.
             array_name: The array's key from the ``arrays`` map.
             array_cfg: Configuration for the array to predict and publish.
-            mc_rows: Meteoserver forecast rows fetched this cycle.
+            forecast_rows: Forecast snapshot steps fetched this cycle.
 
         Returns:
             Number of hourly forecast steps published, or ``None`` if the
@@ -646,7 +669,7 @@ class PvLearnerDaemon(MqttDaemon):
         """
         try:
             steps = predict_forecast(
-                mc_rows,
+                forecast_rows,
                 array_cfg.model_path,
                 array_cfg.metadata_path,
                 peak_power_kwp=array_cfg.peak_power_kwp,
@@ -666,9 +689,14 @@ class PvLearnerDaemon(MqttDaemon):
             )
             return None
 
+        output_topic = array_cfg.output_topic
+        # PvLearnerConfig._derive_mimir_topics fills every unset output_topic
+        # during validation, so None cannot occur here.
+        assert output_topic is not None
+
         publish_forecast(
             client,
-            array_cfg.output_topic,
+            output_topic,
             steps,
             signal_mimir=False,  # mimirheim signal is sent once per cycle after all arrays
             mimir_trigger_topic=None,
@@ -677,7 +705,7 @@ class PvLearnerDaemon(MqttDaemon):
             "Array %s: published %d forecast steps to %s.",
             array_name,
             len(steps),
-            array_cfg.output_topic,
+            output_topic,
         )
         return len(steps)
 
@@ -696,8 +724,8 @@ def main() -> None:
     """Parse CLI arguments, load config, and start the daemon."""
     parser = argparse.ArgumentParser(
         description=(
-            "mimirheim PV ML learner — train an XGBoost PV forecast model on KNMI "
-            "and HA data, and publish forecasts via MQTT."
+            "mimirheim PV ML learner — train an XGBoost PV forecast model on "
+            "Open-Meteo weather history and HA data, and publish forecasts via MQTT."
         )
     )
     parser.add_argument(
@@ -712,9 +740,6 @@ def main() -> None:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    # httpx logs full request URLs at INFO level, which would expose the
-    # Meteoserver API key in log files.  Suppress it to WARNING.
-    logging.getLogger("httpx").setLevel(logging.WARNING)
 
     config = load_helper_config(
         args.config,

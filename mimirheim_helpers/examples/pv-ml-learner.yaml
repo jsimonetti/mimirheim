@@ -16,21 +16,23 @@ signal_mimir: false
 # Change only when mimirheim uses a non-default topic prefix.
 # mimir_topic_prefix: mimir  # default
 
-knmi:
-  # KNMI station ID. 260 = De Bilt. Use the nearest station to your location.
-  # Full station list: https://www.knmi.nl/kennis-en-datacentrum/achtergrond/data-ophalen-vanuit-de-automatische-weersstations
-  # No API key required — knmi-py uses the public KNMI script endpoint.
-  # KNMI history is backfilled automatically to cover the full HA actuals window.
-  station_id: 260
+open_meteo:
+  # Open-Meteo supplies both the weather history used for training (archived
+  # model runs from the Historical Forecast API) and the forecast used for
+  # inference. All fields are optional; the block can be omitted entirely.
+  # API key for a commercial subscription. Null = the free public endpoint.
+  api_key: null
+  # base_url: https://api.open-meteo.com
+  # historical_base_url: https://historical-forecast-api.open-meteo.com
+  # Weather model for training and inference. Null = Open-Meteo best_match.
+  weather_model: null
+  # Number of hourly forecast steps to fetch and use (1-384). 48 h is a good default.
+  forecast_horizon_hours: 48
 
-meteoserver:
-  # Register at https://meteoserver.nl to obtain a free API key.
-  api_key: "your-meteoserver-api-key"
+site:
   # GPS coordinates of the PV installation (decimal degrees).
   latitude: 52.10
   longitude: 5.18
-  # Number of hourly forecast steps to fetch and use (1–54). 48 h is a good default.
-  forecast_horizon_hours: 48
 
 homeassistant:
   # SQLAlchemy URL for the Home Assistant recorder database. A bare filesystem
@@ -73,7 +75,8 @@ arrays:
     # inverter was actively limiting production (export cap, grid protection).
     # Any training hour where any of these sensors reads True or > 0 is excluded
     # from training. Hours with no recorded value are included normally.
-    # See Critical Concern 7 in plans/41_pv_ml_forecast_helper.md for rationale.
+    # Clipped hours would teach the model a production ceiling that the weather
+    # does not explain.
     # exclude_limiting_entity_ids:
     #   - binary_sensor.solaredge_export_limited
 
@@ -87,20 +90,20 @@ arrays:
   #   metadata_path: /data/pv_ml_learner_east_meta.json
 
 storage:
-  # Shared SQLite database for KNMI observations, Meteoserver forecasts, and
-  # all PV actuals (keyed by array name). Must be on a persistent volume.
+  # Shared SQLite database for Open-Meteo weather history, forecast snapshots,
+  # and all PV actuals (keyed by array name). Must be on a persistent volume.
   db_path: /data/pv_ml_learner.db
 
 training:
-  # MQTT topic that triggers a full training cycle: ingest new KNMI and HA data
-  # for all arrays, retrain, then immediately run an inference cycle.
+  # MQTT topic that triggers a full training cycle: ingest new Open-Meteo
+  # weather history and HA data for all arrays, retrain, then immediately run
+  # an inference cycle.
   # Publish any message here from an external scheduler (HA automation, cron,
   # Node-RED) to trigger training. Recommended: once daily at 03:00 UTC.
   train_trigger_topic: mimir/input/tools/pv_ml_learner/train
 
-  # MQTT topic that triggers an inference-only cycle: fetch a fresh Meteoserver
-  # forecast, run all arrays, publish. Recommended: fire shortly after each
-  # Meteoserver model update (~04:05, 10:05, 16:05 UTC).
+  # MQTT topic that triggers an inference-only cycle: fetch a fresh Open-Meteo
+  # forecast, run all arrays, publish. Recommended: hourly.
   inference_trigger_topic: mimir/input/tools/pv_ml_learner/infer
 
   # Minimum number of distinct calendar months required before training proceeds.

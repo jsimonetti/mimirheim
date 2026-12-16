@@ -15,8 +15,8 @@ re-authoring its labels. ``ha_discovery`` nests ``pv_ml_learner``'s own
 ``HaDiscoveryConfig``, a subclass of ``helper_common``'s
 ``HomeAssistantConfig`` that only changes a default value and adds no new
 fields, so the shared ``HOME_ASSISTANT_CONFIG_FORM_SPEC`` still applies.
-``pv_ml_learner`` nests several of its own models -- ``KnmiConfig``,
-``MeteoserverConfig``, ``HomeAssistantConfig``, ``ArrayConfig`` (a Named
+``pv_ml_learner`` nests several of its own models -- ``OpenMeteoConfig``,
+``SiteConfig``, ``HomeAssistantConfig``, ``ArrayConfig`` (a Named
 Collection, one entry per PV array per ADR-0008), ``StorageConfig``,
 ``TrainingConfig`` (which itself nests ``HyperparamConfig``) -- so their
 FormSpecs are authored here. Per ADR-0006,
@@ -30,37 +30,50 @@ from helper_common.formspec import HOME_ASSISTANT_CONFIG_FORM_SPEC, MQTT_CONFIG_
 from mimirheim_shared.formspec import FieldSpec, FormSpec, Tier
 from mimirheim_shared.visibility import Comparison, ComparisonOperator
 
-KNMI_CONFIG_FORM_SPEC = FormSpec(
+OPEN_METEO_CONFIG_FORM_SPEC = FormSpec(
     fields={
-        "station_id": FieldSpec(
-            label="KNMI station ID",
-            description="KNMI station ID. 260 = De Bilt.",
-            tier=Tier.BASIC,
+        "api_key": FieldSpec(
+            label="API key",
+            description="Open-Meteo API key for a commercial subscription. Leave unset for the free public endpoint.",
+            tier=Tier.EXPERT,
+        ),
+        "base_url": FieldSpec(
+            label="API base URL",
+            description="API base URL. Change for a commercial or self-hosted endpoint.",
+            tier=Tier.EXPERT,
+        ),
+        "historical_base_url": FieldSpec(
+            label="Historical API base URL",
+            description="Historical Forecast API base URL, used to fetch training data.",
+            tier=Tier.EXPERT,
+        ),
+        "weather_model": FieldSpec(
+            label="Weather model",
+            description=(
+                "Open-Meteo weather model name, used for training and inference. "
+                "Leave unset to let Open-Meteo choose per location."
+            ),
+            tier=Tier.EXPERT,
+        ),
+        "forecast_horizon_hours": FieldSpec(
+            label="Forecast horizon (h)",
+            description="Number of hourly forecast steps to use (1-384).",
+            tier=Tier.EXPERT,
         ),
     }
 )
 
-METEOSERVER_CONFIG_FORM_SPEC = FormSpec(
+SITE_CONFIG_FORM_SPEC = FormSpec(
     fields={
-        "api_key": FieldSpec(
-            label="API key",
-            description="Meteoserver API key.",
-            tier=Tier.BASIC,
-        ),
         "latitude": FieldSpec(
             label="Latitude",
-            description="Site latitude in decimal degrees.",
+            description="Site latitude in decimal degrees (positive = north).",
             tier=Tier.BASIC,
         ),
         "longitude": FieldSpec(
             label="Longitude",
-            description="Site longitude in decimal degrees.",
+            description="Site longitude in decimal degrees (positive = east).",
             tier=Tier.BASIC,
-        ),
-        "forecast_horizon_hours": FieldSpec(
-            label="Forecast horizon (h)",
-            description="Number of hourly forecast steps to use (1-54).",
-            tier=Tier.EXPERT,
         ),
     }
 )
@@ -192,19 +205,19 @@ TRAINING_CONFIG_FORM_SPEC = FormSpec(
 
 PV_LEARNER_CONFIG_FORM_SPEC = FormSpec(
     fields={
-        "knmi": FieldSpec(
-            label="KNMI",
-            description="KNMI weather station configuration.",
+        "open_meteo": FieldSpec(
+            label="Open-Meteo",
+            description="Open-Meteo API configuration for weather history and forecasts.",
             tab="Weather data",
             tier=Tier.BASIC,
-            nested_form_spec=KNMI_CONFIG_FORM_SPEC,
+            nested_form_spec=OPEN_METEO_CONFIG_FORM_SPEC,
         ),
-        "meteoserver": FieldSpec(
-            label="Meteoserver",
-            description="Meteoserver hourly weather forecast API configuration.",
+        "site": FieldSpec(
+            label="Site",
+            description="Geographic location of the installation.",
             tab="Weather data",
             tier=Tier.BASIC,
-            nested_form_spec=METEOSERVER_CONFIG_FORM_SPEC,
+            nested_form_spec=SITE_CONFIG_FORM_SPEC,
         ),
         "homeassistant": FieldSpec(
             label="Home Assistant",
