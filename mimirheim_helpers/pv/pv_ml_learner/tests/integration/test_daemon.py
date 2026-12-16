@@ -24,7 +24,7 @@ from pv_ml_learner.config import (
     StorageConfig,
     TrainingConfig,
 )
-from pv_ml_learner.storage import KnmiRow, McRow, PvActualRow
+from pv_ml_learner.storage import ForecastRow, PvActualRow, WeatherHistoryRow
 
 
 def _ts(year: int, month: int, day: int, hour: int) -> int:
@@ -36,17 +36,17 @@ def _ts(year: int, month: int, day: int, hour: int) -> int:
 # ---------------------------------------------------------------------------
 
 
-def _knmi_row(hour_utc: int, ghi: float = 200.0) -> KnmiRow:
-    return KnmiRow(
-        hour_utc=hour_utc, station_id=260, ghi_wm2=ghi,
+def _knmi_row(hour_utc: int, ghi: float = 200.0) -> WeatherHistoryRow:
+    return WeatherHistoryRow(
+        hour_utc=hour_utc, ghi_wm2=ghi,
         wind_ms=3.0, temp_c=12.0, rain_mm=0.5,
     )
 
 
-def _mc_row(step_ts: int, ghi: float = 200.0) -> McRow:
-    return McRow(
+def _mc_row(step_ts: int, ghi: float = 200.0) -> ForecastRow:
+    return ForecastRow(
         step_ts=step_ts, ghi_wm2=ghi, temp_c=12.0, wind_ms=3.0,
-        rain_mm=0.5, cloud_pct=40.0,
+        rain_mm=0.5,
     )
 
 
@@ -61,7 +61,7 @@ def _pv_actual(
 # ---------------------------------------------------------------------------
 
 
-def _synthetic_knmi_rows(n_months: int = 3) -> list[KnmiRow]:
+def _synthetic_knmi_rows(n_months: int = 3) -> list[WeatherHistoryRow]:
     rows = []
     for month in range(1, n_months + 1):
         for day in range(1, 4):
@@ -87,7 +87,7 @@ def _synthetic_pv_rows(
     return rows
 
 
-def _synthetic_mc_rows(n: int = 48) -> list[McRow]:
+def _synthetic_mc_rows(n: int = 48) -> list[ForecastRow]:
     base = _ts(2024, 7, 1, 0)
     return [_mc_row(base + i * 3600) for i in range(n)]
 

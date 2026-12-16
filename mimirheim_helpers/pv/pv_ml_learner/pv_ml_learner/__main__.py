@@ -63,13 +63,13 @@ from pv_ml_learner.publisher import publish_forecast
 from pv_ml_learner.storage import (
     create_schema,
     get_earliest_actuals_ts,
-    get_knmi_range,
+    get_weather_history_range,
     get_latest_actuals_ts,
-    get_latest_knmi_ts,
+    get_latest_weather_history_ts,
     get_pv_actuals_range,
-    insert_meteoserver_fetch,
-    prune_meteoserver,
-    upsert_knmi_hours,
+    insert_forecast_snapshot,
+    prune_forecast_snapshots,
+    upsert_weather_history,
     upsert_pv_actuals,
 )
 from pv_ml_learner.trainer import InsufficientDataError, train_model
@@ -154,7 +154,7 @@ def _fetch_knmi_chunked(
         end_ts: End of the window as a UTC Unix timestamp (inclusive).
 
     Returns:
-        Combined list of ``KnmiRow`` objects from all chunks, sorted by
+        Combined list of ``WeatherHistoryRow`` objects from all chunks, sorted by
         ``hour_utc`` ascending.
 
     Raises:
@@ -441,7 +441,7 @@ class PvLearnerDaemon(MqttDaemon):
         # -----------------------------------------------------------------
         try:
             with self._engine.connect() as conn:
-                latest_knmi = get_latest_knmi_ts(conn)
+                latest_knmi = get_latest_weather_history_ts(conn)
                 earliest_pv_ts = get_earliest_actuals_ts(conn)
 
             if latest_knmi is not None:
@@ -465,7 +465,7 @@ class PvLearnerDaemon(MqttDaemon):
                 )
                 knmi_rows = _fetch_knmi_chunked(cfg.knmi.station_id, knmi_start, knmi_end)
                 with self._engine.begin() as conn:
-                    n = upsert_knmi_hours(conn, knmi_rows)
+                    n = upsert_weather_history(conn, knmi_rows)
                 logger.info("Upserted %d KNMI rows.", n)
             else:
                 logger.info("KNMI data is already up to date.")
@@ -533,7 +533,7 @@ class PvLearnerDaemon(MqttDaemon):
         cfg = self._config
         try:
             with self._engine.connect() as conn:
-                knmi_all = get_knmi_range(conn, 0, now_ts)
+                knmi_all = get_weather_history_range(conn, 0, now_ts)
                 pv_all = get_pv_actuals_range(conn, array_name, 0, now_ts)
 
             training_rows = build_training_rows(knmi_all, pv_all)
@@ -602,8 +602,8 @@ class PvLearnerDaemon(MqttDaemon):
 
         fetch_ts = int(time.time())
         with self._engine.begin() as conn:
-            insert_meteoserver_fetch(conn, fetch_ts, mc_rows)
-            prune_meteoserver(conn)
+            insert_forecast_snapshot(conn, fetch_ts, mc_rows)
+            prune_forecast_snapshots(conn)
 
         max_steps: int | None = None
         for array_name, array_cfg in cfg.arrays.items():

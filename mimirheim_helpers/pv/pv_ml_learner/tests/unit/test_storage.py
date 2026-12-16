@@ -23,12 +23,11 @@ def conn():
 
 
 @pytest.fixture()
-def knmi_row():
-    from pv_ml_learner.storage import KnmiRow
+def history_row():
+    from pv_ml_learner.storage import WeatherHistoryRow
 
-    return KnmiRow(
+    return WeatherHistoryRow(
         hour_utc=1_700_000_000,
-        station_id=260,
         ghi_wm2=150.0,
         wind_ms=3.5,
         temp_c=12.0,
@@ -37,16 +36,15 @@ def knmi_row():
 
 
 @pytest.fixture()
-def mc_row():
-    from pv_ml_learner.storage import McRow
+def forecast_row():
+    from pv_ml_learner.storage import ForecastRow
 
-    return McRow(
+    return ForecastRow(
         step_ts=1_700_010_000,
         ghi_wm2=200.0,
         temp_c=14.0,
         wind_ms=4.0,
         rain_mm=0.5,
-        cloud_pct=30.0,
     )
 
 
@@ -57,140 +55,184 @@ def pv_row():
     return PvActualRow(array_name="main", hour_utc=1_700_000_000, kwh=2.5)
 
 
-class TestKnmiUpsert:
-    def test_insert_and_retrieve(self, conn, knmi_row) -> None:
-        from pv_ml_learner.storage import upsert_knmi_hours, get_knmi_range
+class TestWeatherHistory:
+    def test_insert_and_retrieve(self, conn, history_row) -> None:
+        from pv_ml_learner.storage import upsert_weather_history, get_weather_history_range
 
-        upsert_knmi_hours(conn, [knmi_row])
+        upsert_weather_history(conn, [history_row])
         conn.commit()
-        rows = get_knmi_range(conn, knmi_row.hour_utc - 1, knmi_row.hour_utc + 1)
+        rows = get_weather_history_range(
+            conn, history_row.hour_utc - 1, history_row.hour_utc + 1
+        )
         assert len(rows) == 1
         assert rows[0].ghi_wm2 == pytest.approx(150.0)
 
-    def test_upsert_is_idempotent(self, conn, knmi_row) -> None:
-        from pv_ml_learner.storage import upsert_knmi_hours, get_knmi_range
-
-        upsert_knmi_hours(conn, [knmi_row])
-        conn.commit()
-        # Insert again with updated value — should overwrite, not raise.
-        from pv_ml_learner.storage import KnmiRow
-
-        updated = KnmiRow(
-            hour_utc=knmi_row.hour_utc,
-            station_id=260,
-            ghi_wm2=200.0,
-            wind_ms=knmi_row.wind_ms,
-            temp_c=knmi_row.temp_c,
-            rain_mm=knmi_row.rain_mm,
+    def test_upsert_overwrites_existing_hour(self, conn, history_row) -> None:
+        """Re-ingesting an hour (the 48 h overlap) replaces the stored values."""
+        from pv_ml_learner.storage import (
+            WeatherHistoryRow,
+            get_weather_history_range,
+            upsert_weather_history,
         )
-        upsert_knmi_hours(conn, [updated])
+
+        upsert_weather_history(conn, [history_row])
         conn.commit()
-        rows = get_knmi_range(conn, knmi_row.hour_utc - 1, knmi_row.hour_utc + 1)
+        updated = WeatherHistoryRow(
+            hour_utc=history_row.hour_utc,
+            ghi_wm2=200.0,
+            wind_ms=history_row.wind_ms,
+            temp_c=history_row.temp_c,
+            rain_mm=history_row.rain_mm,
+        )
+        upsert_weather_history(conn, [updated])
+        conn.commit()
+        rows = get_weather_history_range(
+            conn, history_row.hour_utc - 1, history_row.hour_utc + 1
+        )
         assert len(rows) == 1
         assert rows[0].ghi_wm2 == pytest.approx(200.0)
 
-    def test_get_knmi_range_filters_correctly(self, conn) -> None:
-        from pv_ml_learner.storage import upsert_knmi_hours, get_knmi_range, KnmiRow
+    def test_range_filters_correctly(self, conn) -> None:
+        from pv_ml_learner.storage import (
+            WeatherHistoryRow,
+            get_weather_history_range,
+            upsert_weather_history,
+        )
 
         base = 1_700_000_000
         rows = [
-            KnmiRow(hour_utc=base + i * 3600, station_id=260,
-                    ghi_wm2=float(i * 10), wind_ms=None, temp_c=None, rain_mm=0.0)
+            WeatherHistoryRow(hour_utc=base + i * 3600, ghi_wm2=float(i * 10),
+                              wind_ms=None, temp_c=None, rain_mm=0.0)
             for i in range(5)
         ]
-        upsert_knmi_hours(conn, rows)
+        upsert_weather_history(conn, rows)
         conn.commit()
 
-        # Request only middle three
-        result = get_knmi_range(conn, base + 3600, base + 3 * 3600)
+        result = get_weather_history_range(conn, base + 3600, base + 3 * 3600)
         assert len(result) == 3
         assert result[0].hour_utc == base + 3600
         assert result[-1].hour_utc == base + 3 * 3600
 
-    def test_get_latest_knmi_ts_empty_returns_none(self, conn) -> None:
-        from pv_ml_learner.storage import get_latest_knmi_ts
+    def test_latest_ts_empty_returns_none(self, conn) -> None:
+        from pv_ml_learner.storage import get_latest_weather_history_ts
 
-        assert get_latest_knmi_ts(conn) is None
+        assert get_latest_weather_history_ts(conn) is None
 
-    def test_get_latest_knmi_ts_returns_max(self, conn) -> None:
-        from pv_ml_learner.storage import upsert_knmi_hours, get_latest_knmi_ts, KnmiRow
+    def test_latest_ts_returns_max(self, conn) -> None:
+        from pv_ml_learner.storage import (
+            WeatherHistoryRow,
+            get_latest_weather_history_ts,
+            upsert_weather_history,
+        )
 
         base = 1_700_000_000
         rows = [
-            KnmiRow(hour_utc=base + i * 3600, station_id=260,
-                    ghi_wm2=10.0, wind_ms=None, temp_c=None, rain_mm=0.0)
+            WeatherHistoryRow(hour_utc=base + i * 3600, ghi_wm2=10.0,
+                              wind_ms=None, temp_c=None, rain_mm=0.0)
             for i in range(3)
         ]
-        upsert_knmi_hours(conn, rows)
+        upsert_weather_history(conn, rows)
         conn.commit()
-        assert get_latest_knmi_ts(conn) == base + 2 * 3600
+        assert get_latest_weather_history_ts(conn) == base + 2 * 3600
 
     def test_nullable_wind_and_temp(self, conn) -> None:
-        from pv_ml_learner.storage import upsert_knmi_hours, get_knmi_range, KnmiRow
-
-        row = KnmiRow(
-            hour_utc=1_700_000_000, station_id=260,
-            ghi_wm2=50.0, wind_ms=None, temp_c=None, rain_mm=0.1,
+        from pv_ml_learner.storage import (
+            WeatherHistoryRow,
+            get_weather_history_range,
+            upsert_weather_history,
         )
-        upsert_knmi_hours(conn, [row])
+
+        row = WeatherHistoryRow(
+            hour_utc=1_700_000_000, ghi_wm2=50.0, wind_ms=None, temp_c=None, rain_mm=0.1,
+        )
+        upsert_weather_history(conn, [row])
         conn.commit()
-        result = get_knmi_range(conn, row.hour_utc - 1, row.hour_utc + 1)
+        result = get_weather_history_range(conn, row.hour_utc - 1, row.hour_utc + 1)
         assert result[0].wind_ms is None
         assert result[0].temp_c is None
 
 
-class TestMeteoserverFetch:
-    def test_insert_and_retrieve_latest(self, conn, mc_row) -> None:
-        from pv_ml_learner.storage import insert_meteoserver_fetch, get_latest_meteoserver_fetch
+class TestForecastSnapshot:
+    def test_insert_and_retrieve_latest(self, conn, forecast_row) -> None:
+        from pv_ml_learner.storage import get_latest_forecast_snapshot, insert_forecast_snapshot
 
-        insert_meteoserver_fetch(conn, fetch_ts=1_700_000_000, rows=[mc_row])
+        insert_forecast_snapshot(conn, fetch_ts=1_700_000_000, rows=[forecast_row])
         conn.commit()
-        result = get_latest_meteoserver_fetch(conn)
+        result = get_latest_forecast_snapshot(conn)
         assert result is not None
         assert len(result) == 1
         assert result[0].ghi_wm2 == pytest.approx(200.0)
 
-    def test_get_latest_returns_most_recent_fetch(self, conn, mc_row) -> None:
-        from pv_ml_learner.storage import insert_meteoserver_fetch, get_latest_meteoserver_fetch, McRow
+    def test_get_latest_returns_most_recent_fetch(self, conn) -> None:
+        from pv_ml_learner.storage import (
+            ForecastRow,
+            get_latest_forecast_snapshot,
+            insert_forecast_snapshot,
+        )
 
-        old_row = McRow(step_ts=1_700_010_000, ghi_wm2=100.0,
-                        temp_c=10.0, wind_ms=2.0, rain_mm=0.0, cloud_pct=50.0)
-        new_row = McRow(step_ts=1_700_010_000, ghi_wm2=250.0,
-                        temp_c=15.0, wind_ms=5.0, rain_mm=0.0, cloud_pct=20.0)
+        old_row = ForecastRow(step_ts=1_700_010_000, ghi_wm2=100.0,
+                              temp_c=10.0, wind_ms=2.0, rain_mm=0.0)
+        new_row = ForecastRow(step_ts=1_700_010_000, ghi_wm2=250.0,
+                              temp_c=15.0, wind_ms=5.0, rain_mm=0.0)
 
-        insert_meteoserver_fetch(conn, fetch_ts=1_700_000_000, rows=[old_row])
+        insert_forecast_snapshot(conn, fetch_ts=1_700_000_000, rows=[old_row])
         conn.commit()
-        insert_meteoserver_fetch(conn, fetch_ts=1_700_004_000, rows=[new_row])
+        insert_forecast_snapshot(conn, fetch_ts=1_700_004_000, rows=[new_row])
         conn.commit()
 
-        result = get_latest_meteoserver_fetch(conn)
+        result = get_latest_forecast_snapshot(conn)
         assert result is not None
         assert result[0].ghi_wm2 == pytest.approx(250.0)
 
     def test_get_latest_returns_none_when_empty(self, conn) -> None:
-        from pv_ml_learner.storage import get_latest_meteoserver_fetch
+        from pv_ml_learner.storage import get_latest_forecast_snapshot
 
-        assert get_latest_meteoserver_fetch(conn) is None
+        assert get_latest_forecast_snapshot(conn) is None
 
-    def test_prune_keeps_most_recent_fetches(self, conn, mc_row) -> None:
-        from pv_ml_learner.storage import insert_meteoserver_fetch, prune_meteoserver
-        import sqlalchemy as sa
+    def test_prune_keeps_most_recent_fetches(self, conn) -> None:
+        from pv_ml_learner.storage import (
+            ForecastRow,
+            insert_forecast_snapshot,
+            prune_forecast_snapshots,
+        )
 
         for i in range(5):
-            from pv_ml_learner.storage import McRow
-            row = McRow(step_ts=1_700_010_000 + i, ghi_wm2=float(i * 10),
-                        temp_c=10.0, wind_ms=2.0, rain_mm=0.0, cloud_pct=30.0)
-            insert_meteoserver_fetch(conn, fetch_ts=1_700_000_000 + i * 1000, rows=[row])
+            row = ForecastRow(step_ts=1_700_010_000 + i, ghi_wm2=float(i * 10),
+                              temp_c=10.0, wind_ms=2.0, rain_mm=0.0)
+            insert_forecast_snapshot(conn, fetch_ts=1_700_000_000 + i * 1000, rows=[row])
         conn.commit()
 
-        prune_meteoserver(conn, keep_fetches=2)
+        prune_forecast_snapshots(conn, keep_fetches=2)
         conn.commit()
 
-        # Only the 2 most recent fetches should remain.
         result = conn.execute(sa.select(sa.func.count()).select_from(
-            sa.text("meteoserver_forecast")
+            sa.text("weather_forecast")
         )).scalar_one()
         assert result == 2
+
+
+class TestCreateSchema:
+    def test_drops_legacy_tables(self) -> None:
+        """A database from the KNMI/Meteoserver era is migrated on startup."""
+        from pv_ml_learner.storage import create_schema
+
+        engine = sa.create_engine("sqlite:///:memory:")
+        with engine.connect() as c:
+            c.execute(sa.text(
+                "CREATE TABLE knmi_radiation (id INTEGER PRIMARY KEY, hour_utc INTEGER)"
+            ))
+            c.execute(sa.text(
+                "CREATE TABLE meteoserver_forecast (id INTEGER PRIMARY KEY, fetch_ts INTEGER)"
+            ))
+            c.commit()
+
+            create_schema(c)
+            c.commit()
+
+            tables = set(sa.inspect(c).get_table_names())
+            assert "knmi_radiation" not in tables
+            assert "meteoserver_forecast" not in tables
+            assert {"weather_history", "weather_forecast", "pv_actuals"} <= tables
 
 
 class TestPvActuals:

@@ -67,7 +67,6 @@ class TestSuccessfulFetch:
         assert first.temp_c == pytest.approx(8.0)
         assert first.wind_ms == pytest.approx(4.0)
         assert first.rain_mm == pytest.approx(0.5)
-        assert first.cloud_pct == pytest.approx(70.0)
 
     @respx.mock
     def test_capped_at_horizon_hours(self) -> None:

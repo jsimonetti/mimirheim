@@ -8,7 +8,7 @@ import datetime
 import pytest
 
 from pv_ml_learner.dataset_builder import TrainingRow
-from pv_ml_learner.storage import McRow
+from pv_ml_learner.storage import ForecastRow
 
 
 def _ts(year: int, month: int, day: int, hour: int) -> int:
@@ -43,15 +43,14 @@ def _row(
     )
 
 
-def _mc_row(step_ts: int, ghi: float = 200.0, temp: float = 12.0,
-            wind: float = 3.0, rain: float = 0.5, cloud: float = 60.0) -> McRow:
-    return McRow(
+def _forecast_row(step_ts: int, ghi: float = 200.0, temp: float = 12.0,
+                  wind: float = 3.0, rain: float = 0.5) -> ForecastRow:
+    return ForecastRow(
         step_ts=step_ts,
         ghi_wm2=ghi,
         temp_c=temp,
         wind_ms=wind,
         rain_mm=rain,
-        cloud_pct=cloud,
     )
 
 
@@ -89,7 +88,7 @@ class TestBuildTrainingMatrix:
         assert "temp_c" not in X.columns
 
     def test_rain_mm_always_present(self) -> None:
-        """rain_mm is always included because KNMI trace is already 0.0."""
+        """rain_mm is always included because the weather model always reports it."""
         from pv_ml_learner.features import build_training_matrix
 
         ts = _ts(2024, 6, 15, 10)
@@ -140,7 +139,7 @@ class TestBuildInferenceRow:
         feature_list = list(X_train.columns)
 
         step_ts = datetime.datetime(2024, 6, 16, 10, tzinfo=datetime.timezone.utc)
-        X_inf = build_inference_row(step_ts, _mc_row(int(step_ts.timestamp())),
+        X_inf = build_inference_row(step_ts, _forecast_row(int(step_ts.timestamp())),
                                     feature_list)
 
         assert list(X_inf.columns) == feature_list
@@ -155,7 +154,7 @@ class TestBuildInferenceRow:
         feature_list = list(X_train.columns)
 
         step_ts = datetime.datetime(2024, 6, 16, 10, tzinfo=datetime.timezone.utc)
-        X_inf = build_inference_row(step_ts, _mc_row(int(step_ts.timestamp())),
+        X_inf = build_inference_row(step_ts, _forecast_row(int(step_ts.timestamp())),
                                     feature_list)
 
         assert "wind_ms" not in X_inf.columns
@@ -170,7 +169,7 @@ class TestBuildInferenceRow:
         feature_list = list(X_train.columns)
 
         step_ts = datetime.datetime(2024, 10, 15, 10, tzinfo=datetime.timezone.utc)
-        X_inf = build_inference_row(step_ts, _mc_row(int(step_ts.timestamp())),
+        X_inf = build_inference_row(step_ts, _forecast_row(int(step_ts.timestamp())),
                                     feature_list)
 
         assert X_inf["quarter"].iloc[0] == 4

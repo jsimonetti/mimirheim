@@ -6,7 +6,7 @@ Meteoserver forecast steps, predicts AC output in kW, applies output clamping,
 and attaches calibrated confidence values.
 
 It does not write to disk, perform network I/O, or interact with MQTT.  The
-caller supplies already-fetched ``McRow`` instances and configuration paths.
+caller supplies already-fetched ``ForecastRow`` instances and configuration paths.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ import joblib
 
 # predictor has no config imports needed beyond standard library
 from pv_ml_learner.features import build_inference_row
-from pv_ml_learner.storage import McRow
+from pv_ml_learner.storage import ForecastRow
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +103,7 @@ def _compute_confidence(
 
 
 def predict_forecast(
-    mc_rows: list[McRow],
+    mc_rows: list[ForecastRow],
     model_path: str,
     metadata_path: str,
     peak_power_kwp: float,
@@ -111,7 +111,7 @@ def predict_forecast(
     """Produce an hourly PV output forecast from Meteoserver weather steps.
 
     Loads the trained model and metadata from ``model_path`` and
-    ``metadata_path``, converts each ``McRow`` into the feature representation
+    ``metadata_path``, converts each ``ForecastRow`` into the feature representation
     used during training, calls the model, and returns ``ForecastStep`` objects.
 
     Steps with GHI <= 5 W/m2 receive ``kw = 0.0``.  All ``kw`` values are

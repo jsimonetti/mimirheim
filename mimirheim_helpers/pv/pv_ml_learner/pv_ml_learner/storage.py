@@ -23,21 +23,24 @@ import sqlalchemy as sa
 
 
 @dataclass
-class KnmiRow:
-    """One hour of KNMI measured weather data.
+class WeatherHistoryRow:
+    """One hour of weather history from the Open-Meteo Historical Forecast API.
+
+    Weather history is archived forecast-model output, not station
+    measurements. Training uses it so that training and inference inputs are
+    the same kind of data.
 
     Attributes:
-        hour_utc: Unix timestamp truncated to the start of the hour (UTC).
-        station_id: KNMI station number.
-        ghi_wm2: Global horizontal irradiance in W/m² (converted from J/cm²/h).
-        wind_ms: Mean hourly wind speed in m/s. None if the station did not
-            report this variable for the hour.
-        temp_c: Temperature at 1.5m in °C. None if not reported.
-        rain_mm: Precipitation in mm. 0.0 for trace amounts (KNMI RH == -1).
+        hour_utc: Unix timestamp of the start of the hour (UTC).
+        ghi_wm2: Mean global horizontal irradiance over the hour in W/m².
+        wind_ms: Wind speed in m/s. None if the weather model did not
+            report it.
+        temp_c: Air temperature at 2 m in °C. None if the weather model
+            did not report it.
+        rain_mm: Precipitation over the hour in mm.
     """
 
     hour_utc: int
-    station_id: int
     ghi_wm2: float
     wind_ms: float | None
     temp_c: float | None
@@ -45,16 +48,15 @@ class KnmiRow:
 
 
 @dataclass
-class McRow:
-    """One hourly step from a Meteoserver forecast fetch.
+class ForecastRow:
+    """One hourly step from an Open-Meteo forecast snapshot.
 
     Attributes:
-        step_ts: UTC Unix timestamp of this forecast step (from ``tijd``).
-        ghi_wm2: Global horizontal irradiance in W/m² (from ``gr``).
-        temp_c: Temperature in °C (from ``temp``).
-        wind_ms: Wind speed in m/s (from ``winds``).
-        rain_mm: Precipitation in mm (from ``neersl``).
-        cloud_pct: Total cloud cover in % 0–100 (from ``tw``).
+        step_ts: Unix timestamp of the start of the forecast hour (UTC).
+        ghi_wm2: Mean global horizontal irradiance over the hour in W/m².
+        temp_c: Air temperature at 2 m in °C.
+        wind_ms: Wind speed in m/s.
+        rain_mm: Precipitation over the hour in mm.
     """
 
     step_ts: int
@@ -62,7 +64,6 @@ class McRow:
     temp_c: float
     wind_ms: float
     rain_mm: float
-    cloud_pct: float
 
 
 @dataclass
@@ -86,20 +87,19 @@ class PvActualRow:
 
 _metadata = sa.MetaData()
 
-knmi_radiation = sa.Table(
-    "knmi_radiation",
+weather_history = sa.Table(
+    "weather_history",
     _metadata,
     sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
     sa.Column("hour_utc", sa.Integer, nullable=False, unique=True),
-    sa.Column("station_id", sa.Integer, nullable=False),
     sa.Column("ghi_wm2", sa.Float, nullable=False),
     sa.Column("wind_ms", sa.Float, nullable=True),
     sa.Column("temp_c", sa.Float, nullable=True),
     sa.Column("rain_mm", sa.Float, nullable=False),
 )
 
-meteoserver_forecast = sa.Table(
-    "meteoserver_forecast",
+weather_forecast = sa.Table(
+    "weather_forecast",
     _metadata,
     sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
     sa.Column("fetch_ts", sa.Integer, nullable=False),
@@ -108,9 +108,8 @@ meteoserver_forecast = sa.Table(
     sa.Column("temp_c", sa.Float, nullable=False),
     sa.Column("wind_ms", sa.Float, nullable=False),
     sa.Column("rain_mm", sa.Float, nullable=False),
-    sa.Column("cloud_pct", sa.Float, nullable=False),
-    sa.Index("ms_fetch", "fetch_ts"),
-    sa.Index("ms_step", "step_ts"),
+    sa.Index("wf_fetch", "fetch_ts"),
+    sa.Index("wf_step", "step_ts"),
 )
 
 pv_actuals = sa.Table(
@@ -129,34 +128,44 @@ pv_actuals = sa.Table(
 # ---------------------------------------------------------------------------
 
 
-def create_schema(conn: sa.Connection) -> None:
-    """Create all tables if they do not already exist.
+# Tables from the KNMI and Meteoserver data sources, replaced by
+# weather_history and weather_forecast. They are dropped on startup.
+_LEGACY_TABLES = ("knmi_radiation", "meteoserver_forecast")
 
-    Safe to call on every startup — uses ``CREATE TABLE IF NOT EXISTS``
-    semantics via SQLAlchemy's ``checkfirst=True``.
+
+def create_schema(conn: sa.Connection) -> None:
+    """Create all tables if they do not already exist and drop legacy tables.
+
+    Safe to call on every startup. Tables are created with
+    ``CREATE TABLE IF NOT EXISTS`` semantics via SQLAlchemy's
+    ``checkfirst=True``. The legacy ``knmi_radiation`` and
+    ``meteoserver_forecast`` tables are dropped if present; their data is not
+    migrated because it came from different sources.
 
     Args:
         conn: An open SQLAlchemy connection. The caller is responsible for
             committing after this call.
     """
+    for name in _LEGACY_TABLES:
+        conn.execute(sa.text(f"DROP TABLE IF EXISTS {name}"))
     _metadata.create_all(conn, checkfirst=True)
 
 
 # ---------------------------------------------------------------------------
-# KNMI repository
+# Weather history repository
 # ---------------------------------------------------------------------------
 
 
-def upsert_knmi_hours(conn: sa.Connection, rows: list[KnmiRow]) -> int:
-    """Insert or replace KNMI hourly rows into ``knmi_radiation``.
+def upsert_weather_history(conn: sa.Connection, rows: list[WeatherHistoryRow]) -> int:
+    """Insert or replace hourly rows into ``weather_history``.
 
     Uses SQLite's ``INSERT OR REPLACE`` semantics: if a row with the same
-    ``hour_utc`` already exists it is overwritten. This is safe to call
-    repeatedly on the same data.
+    ``hour_utc`` already exists it is overwritten. The ingest window overlaps
+    the previously stored data, so re-ingested hours must replace, not fail.
 
     Args:
         conn: An open SQLAlchemy connection.
-        rows: KNMI rows to upsert.
+        rows: Weather history rows to upsert.
 
     Returns:
         The number of rows affected.
@@ -166,7 +175,6 @@ def upsert_knmi_hours(conn: sa.Connection, rows: list[KnmiRow]) -> int:
     data = [
         {
             "hour_utc": r.hour_utc,
-            "station_id": r.station_id,
             "ghi_wm2": r.ghi_wm2,
             "wind_ms": r.wind_ms,
             "temp_c": r.temp_c,
@@ -175,18 +183,18 @@ def upsert_knmi_hours(conn: sa.Connection, rows: list[KnmiRow]) -> int:
         for r in rows
     ]
     stmt = sa.text(
-        "INSERT OR REPLACE INTO knmi_radiation "
-        "(hour_utc, station_id, ghi_wm2, wind_ms, temp_c, rain_mm) "
-        "VALUES (:hour_utc, :station_id, :ghi_wm2, :wind_ms, :temp_c, :rain_mm)"
+        "INSERT OR REPLACE INTO weather_history "
+        "(hour_utc, ghi_wm2, wind_ms, temp_c, rain_mm) "
+        "VALUES (:hour_utc, :ghi_wm2, :wind_ms, :temp_c, :rain_mm)"
     )
     result = conn.execute(stmt, data)
     return result.rowcount
 
 
-def get_knmi_range(
+def get_weather_history_range(
     conn: sa.Connection, start_ts: int, end_ts: int
-) -> list[KnmiRow]:
-    """Return KNMI rows where ``start_ts <= hour_utc <= end_ts``.
+) -> list[WeatherHistoryRow]:
+    """Return weather history rows where ``start_ts <= hour_utc <= end_ts``.
 
     Args:
         conn: An open SQLAlchemy connection.
@@ -194,18 +202,18 @@ def get_knmi_range(
         end_ts: Inclusive end Unix timestamp.
 
     Returns:
-        List of matching ``KnmiRow`` objects ordered by ``hour_utc`` ascending.
+        List of matching ``WeatherHistoryRow`` objects ordered by ``hour_utc``
+        ascending.
     """
     stmt = (
-        sa.select(knmi_radiation)
-        .where(knmi_radiation.c.hour_utc >= start_ts)
-        .where(knmi_radiation.c.hour_utc <= end_ts)
-        .order_by(knmi_radiation.c.hour_utc)
+        sa.select(weather_history)
+        .where(weather_history.c.hour_utc >= start_ts)
+        .where(weather_history.c.hour_utc <= end_ts)
+        .order_by(weather_history.c.hour_utc)
     )
     return [
-        KnmiRow(
+        WeatherHistoryRow(
             hour_utc=row.hour_utc,
-            station_id=row.station_id,
             ghi_wm2=row.ghi_wm2,
             wind_ms=row.wind_ms,
             temp_c=row.temp_c,
@@ -215,8 +223,8 @@ def get_knmi_range(
     ]
 
 
-def get_latest_knmi_ts(conn: sa.Connection) -> int | None:
-    """Return the most recent ``hour_utc`` in ``knmi_radiation``, or None.
+def get_latest_weather_history_ts(conn: sa.Connection) -> int | None:
+    """Return the most recent ``hour_utc`` in ``weather_history``, or None.
 
     Args:
         conn: An open SQLAlchemy connection.
@@ -224,24 +232,24 @@ def get_latest_knmi_ts(conn: sa.Connection) -> int | None:
     Returns:
         The maximum ``hour_utc`` value, or None if the table is empty.
     """
-    result = conn.execute(
-        sa.select(sa.func.max(knmi_radiation.c.hour_utc))
+    return conn.execute(
+        sa.select(sa.func.max(weather_history.c.hour_utc))
     ).scalar_one_or_none()
-    return result
 
 
 # ---------------------------------------------------------------------------
-# Meteoserver repository
+# Forecast snapshot repository
 # ---------------------------------------------------------------------------
 
 
-def insert_meteoserver_fetch(
-    conn: sa.Connection, fetch_ts: int, rows: list[McRow]
+def insert_forecast_snapshot(
+    conn: sa.Connection, fetch_ts: int, rows: list[ForecastRow]
 ) -> None:
-    """Insert one Meteoserver forecast fetch into ``meteoserver_forecast``.
+    """Insert one forecast snapshot into ``weather_forecast``.
 
     Each call stores a complete forecast snapshot keyed by ``fetch_ts``.
-    Old fetches are not removed here; use ``prune_meteoserver`` separately.
+    Old snapshots are not removed here; use ``prune_forecast_snapshots``
+    separately.
 
     Args:
         conn: An open SQLAlchemy connection.
@@ -258,72 +266,69 @@ def insert_meteoserver_fetch(
             "temp_c": r.temp_c,
             "wind_ms": r.wind_ms,
             "rain_mm": r.rain_mm,
-            "cloud_pct": r.cloud_pct,
         }
         for r in rows
     ]
-    conn.execute(meteoserver_forecast.insert(), data)
+    conn.execute(weather_forecast.insert(), data)
 
 
-def get_latest_meteoserver_fetch(conn: sa.Connection) -> list[McRow] | None:
-    """Return rows from the most recent Meteoserver fetch, or None.
+def get_latest_forecast_snapshot(conn: sa.Connection) -> list[ForecastRow] | None:
+    """Return rows from the most recent forecast snapshot, or None.
 
-    If multiple fetches exist, only the rows belonging to the highest
+    If multiple snapshots exist, only the rows belonging to the highest
     ``fetch_ts`` are returned.
 
     Args:
         conn: An open SQLAlchemy connection.
 
     Returns:
-        List of ``McRow`` from the latest fetch, ordered by ``step_ts``.
-        None if no data has been stored yet.
+        List of ``ForecastRow`` from the latest snapshot, ordered by
+        ``step_ts``. None if no data has been stored yet.
     """
     max_fetch = conn.execute(
-        sa.select(sa.func.max(meteoserver_forecast.c.fetch_ts))
+        sa.select(sa.func.max(weather_forecast.c.fetch_ts))
     ).scalar_one_or_none()
     if max_fetch is None:
         return None
     stmt = (
-        sa.select(meteoserver_forecast)
-        .where(meteoserver_forecast.c.fetch_ts == max_fetch)
-        .order_by(meteoserver_forecast.c.step_ts)
+        sa.select(weather_forecast)
+        .where(weather_forecast.c.fetch_ts == max_fetch)
+        .order_by(weather_forecast.c.step_ts)
     )
     rows = [
-        McRow(
+        ForecastRow(
             step_ts=row.step_ts,
             ghi_wm2=row.ghi_wm2,
             temp_c=row.temp_c,
             wind_ms=row.wind_ms,
             rain_mm=row.rain_mm,
-            cloud_pct=row.cloud_pct,
         )
         for row in conn.execute(stmt)
     ]
     return rows if rows else None
 
 
-def prune_meteoserver(conn: sa.Connection, keep_fetches: int = 10) -> None:
-    """Remove all but the ``keep_fetches`` most recent Meteoserver fetches.
+def prune_forecast_snapshots(conn: sa.Connection, keep_fetches: int = 10) -> None:
+    """Remove all but the ``keep_fetches`` most recent forecast snapshots.
 
-    This prevents unbounded growth of the ``meteoserver_forecast`` table.
-    The most recent ``keep_fetches`` distinct ``fetch_ts`` values are retained;
-    all others are deleted.
+    This prevents unbounded growth of the ``weather_forecast`` table. The most
+    recent ``keep_fetches`` distinct ``fetch_ts`` values are retained; all
+    others are deleted.
 
     Args:
         conn: An open SQLAlchemy connection.
-        keep_fetches: Number of most-recent fetches to keep. Default 10.
+        keep_fetches: Number of most-recent snapshots to keep. Default 10.
     """
-    # Find the cutoff: the (keep_fetches+1)-th most recent fetch_ts from the top.
     subq = (
-        sa.select(meteoserver_forecast.c.fetch_ts)
+        sa.select(weather_forecast.c.fetch_ts)
         .distinct()
-        .order_by(meteoserver_forecast.c.fetch_ts.desc())
+        .order_by(weather_forecast.c.fetch_ts.desc())
         .limit(keep_fetches)
         .subquery()
     )
     conn.execute(
-        meteoserver_forecast.delete().where(
-            meteoserver_forecast.c.fetch_ts.notin_(sa.select(subq))
+        weather_forecast.delete().where(
+            weather_forecast.c.fetch_ts.notin_(sa.select(subq))
         )
     )
 
@@ -407,10 +412,10 @@ def get_latest_actuals_ts(conn: sa.Connection, array_name: str) -> int | None:
 def get_earliest_actuals_ts(conn: sa.Connection) -> int | None:
     """Return the oldest ``hour_utc`` across all arrays in ``pv_actuals``, or None.
 
-    Used to align the KNMI fetch start with the beginning of the PV actuals
-    history rather than an arbitrary lookback window. Because KNMI data is
-    shared across all arrays, this queries the global minimum rather than a
-    per-array minimum.
+    Used to align the weather history ingest start with the beginning of the PV
+    actuals history rather than an arbitrary lookback window. Because weather
+    history is shared across all arrays, this queries the global minimum rather
+    than a per-array minimum.
 
     Args:
         conn: An open SQLAlchemy connection.

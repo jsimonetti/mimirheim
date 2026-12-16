@@ -2,7 +2,7 @@
 
 This module provides a single public function, ``fetch_meteoserver_forecast``,
 which performs one HTTPS request to the Meteoserver uurverwachting endpoint and
-returns a list of ``McRow`` dataclass instances ready for storage.
+returns a list of ``ForecastRow`` dataclass instances ready for storage.
 
 It does not schedule fetches, write to the database, or publish MQTT messages.
 Callers are responsible for passing correct credentials and for persisting the
@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 import httpx
 
-from pv_ml_learner.storage import McRow
+from pv_ml_learner.storage import ForecastRow
 
 logger = logging.getLogger(__name__)
 
@@ -42,11 +42,11 @@ def fetch_meteoserver_forecast(
     latitude: float,
     longitude: float,
     horizon_hours: int,
-) -> list[McRow]:
+) -> list[ForecastRow]:
     """Fetch hourly weather forecast steps from the Meteoserver API.
 
     Sends a single GET request to the Meteoserver uurverwachting endpoint and
-    parses the response into ``McRow`` dataclass instances.  The result is
+    parses the response into ``ForecastRow`` dataclass instances.  The result is
     truncated to at most ``horizon_hours`` steps.
 
     Args:
@@ -57,7 +57,7 @@ def fetch_meteoserver_forecast(
             from the API response are discarded.
 
     Returns:
-        A list of ``McRow`` instances in ascending ``step_ts`` order, containing
+        A list of ``ForecastRow`` instances in ascending ``step_ts`` order, containing
         at most ``horizon_hours`` entries.
 
     Raises:
@@ -98,16 +98,15 @@ def fetch_meteoserver_forecast(
         )
 
     steps: list[dict] = payload["data"][:horizon_hours]
-    rows: list[McRow] = []
+    rows: list[ForecastRow] = []
     for step in steps:
         rows.append(
-            McRow(
+            ForecastRow(
                 step_ts=int(step["tijd"]),
                 ghi_wm2=float(step["gr_w"]),  # W/m² — matches KNMI training unit
                 temp_c=float(step["temp"]),
                 wind_ms=float(step["winds"]),
                 rain_mm=float(step["neersl"]),
-                cloud_pct=float(step["tw"]),
             )
         )
 

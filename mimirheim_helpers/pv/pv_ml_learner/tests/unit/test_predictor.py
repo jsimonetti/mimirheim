@@ -10,7 +10,7 @@ import pytest
 
 from pv_ml_learner.config import HyperparamConfig, TrainingConfig
 from pv_ml_learner.dataset_builder import TrainingRow
-from pv_ml_learner.storage import McRow
+from pv_ml_learner.storage import ForecastRow
 
 
 def _ts(year: int, month: int, day: int, hour: int) -> int:
@@ -34,14 +34,13 @@ def _make_training_row(hour_utc: int, kwh: float = 1.5) -> TrainingRow:
     )
 
 
-def _make_mc_row(step_ts: int, ghi: float = 200.0) -> McRow:
-    return McRow(
+def _make_mc_row(step_ts: int, ghi: float = 200.0) -> ForecastRow:
+    return ForecastRow(
         step_ts=step_ts,
         ghi_wm2=ghi,
         temp_c=12.0,
         wind_ms=3.0,
         rain_mm=0.5,
-        cloud_pct=40.0,
     )
 
 
