@@ -56,6 +56,8 @@ When a `unit` override is set in the entity config (see below), that value takes
 
 An entity whose unit is not in either table raises an error that names the unsupported unit.
 
+An entity that is absent from `statistics_meta` is skipped and logged at WARNING level. This usually means the entity ID is misspelled, the sensor was renamed, or the sensor has no `state_class` and therefore no long-term statistics. A skipped entity contributes nothing to the formula, so a missing battery or export term can distort the profile or drive hours negative.
+
 ### Outlier detection
 
 After extracting values, each entity's readings are passed through a **P99-based outlier filter** before being averaged:

@@ -171,6 +171,24 @@ class TestFetchStatisticsPowerSensors:
         )
         assert result["sensor.does_not_exist"] == []
 
+    def test_unknown_entity_logs_warning(
+        self, db_url: str, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        # A misspelled or renamed entity silently removes its term from the
+        # net load formula, so it must be visible at the default log level.
+        with caplog.at_level("WARNING", logger="baseload_ha_db.fetcher"):
+            fetch_statistics(
+                db_url=db_url,
+                entity_ids=["sensor.power_l1_w", "sensor.does_not_exist"],
+                lookback_days=30,
+            )
+        warnings = [
+            r for r in caplog.records
+            if r.levelname == "WARNING" and "statistics_meta" in r.getMessage()
+        ]
+        assert len(warnings) == 1
+        assert "sensor.does_not_exist" in warnings[0].getMessage()
+
     def test_start_field_is_iso8601_utc_string(self, db_url: str) -> None:
         result = fetch_statistics(
             db_url=db_url,

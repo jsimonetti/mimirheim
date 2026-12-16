@@ -301,7 +301,8 @@ def fetch_statistics(
         Dict mapping each entity ID to a list of hourly reading dicts. Each
         reading dict has a ``"start"`` key (ISO 8601 string, UTC) and a
         ``"mean"`` key (float, in kWh/h). Entity IDs that have no rows in the
-        database are returned as empty lists.
+        database are returned as empty lists; entities missing from
+        ``statistics_meta`` are also logged at WARNING level.
 
     Raises:
         FetchError: If the engine cannot be created (e.g. missing driver),
@@ -372,7 +373,16 @@ def fetch_statistics(
                     unit = row[0] if row is not None else None
 
                 if unit is None:
-                    logger.debug("Entity %s has no rows in statistics_meta; skipping.", eid)
+                    # Usually a misspelled or renamed entity. Skipping it drops
+                    # its term from the net load formula, which can push the
+                    # profile negative, so it must be visible by default.
+                    logger.warning(
+                        "Entity %s not found in statistics_meta; it is excluded "
+                        "from the baseload calculation. Check the entity ID and "
+                        "that the sensor has a state_class so HA records "
+                        "long-term statistics.",
+                        eid,
+                    )
                     continue
 
                 # Raises FetchError for unrecognised units.
