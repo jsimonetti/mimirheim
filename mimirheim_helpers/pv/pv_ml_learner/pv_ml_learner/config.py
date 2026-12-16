@@ -67,6 +67,11 @@ class OpenMeteoConfig(BaseModel):
         description="Number of hourly forecast steps to use (1-384)."
     )
 
+    @property
+    def effective_weather_model(self) -> str:
+        """The weather model Open-Meteo serves: ``weather_model``, or ``best_match`` when unset."""
+        return self.weather_model or "best_match"
+
 
 class SiteConfig(BaseModel):
     """Geographic location of the installation.

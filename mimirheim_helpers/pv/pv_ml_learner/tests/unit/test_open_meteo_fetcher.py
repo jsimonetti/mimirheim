@@ -99,14 +99,16 @@ def _serve(*script: Any) -> _FakeClientSession:
 
 
 def _history(fake: _FakeClientSession, api: OpenMeteoConfig | None = None, **kwargs: Any):
-    from pv_ml_learner.open_meteo_fetcher import fetch_weather_history
+    from pv_ml_learner.open_meteo_fetcher import fetch_weather_history_ranges
 
     with patch("pv_ml_learner.open_meteo_fetcher.ClientSession", new=fake):
-        return fetch_weather_history(
+        return fetch_weather_history_ranges(
             api=api or OpenMeteoConfig(),
             site=_SITE,
-            start_ts=kwargs.get("start_ts", _TS_2026_05_31_23),
-            end_ts=kwargs.get("end_ts", _TS_2026_06_01_22),
+            ranges=[(
+                kwargs.get("start_ts", _TS_2026_05_31_23),
+                kwargs.get("end_ts", _TS_2026_06_01_22),
+            )],
         )
 
 
@@ -186,6 +188,35 @@ class TestWeatherHistory:
         params = fake.calls[0][2]["params"]
         assert params["models"] == "icon_seamless"
         assert params["apikey"] == "secret"
+
+
+class TestWeatherHistoryRanges:
+    def test_consecutive_ranges_are_spaced_and_combined(self) -> None:
+        from helper_common.open_meteo_http import REQUEST_SPACING_S
+
+        from pv_ml_learner.open_meteo_fetcher import fetch_weather_history_ranges
+
+        fake = _serve((200, _recorded()), (200, _recorded()))
+        sleep = AsyncMock()
+        with (
+            patch("helper_common.open_meteo_http._sleep", new=sleep),
+            patch("pv_ml_learner.open_meteo_fetcher.ClientSession", new=fake),
+        ):
+            rows = fetch_weather_history_ranges(
+                api=OpenMeteoConfig(),
+                site=_SITE,
+                ranges=[
+                    (_TS_2026_05_31_23, _TS_2026_06_01_08),
+                    (_TS_2026_06_01_08 + 3600, _TS_2026_06_01_22),
+                ],
+            )
+
+        assert len(fake.calls) == 2
+        # One gap between the two requests, none before the first.
+        assert [call.args for call in sleep.await_args_list] == [(REQUEST_SPACING_S,)]
+        assert [row.hour_utc for row in rows] == [
+            _TS_2026_05_31_23 + i * 3600 for i in range(24)
+        ]
 
 
 def _snapshot(

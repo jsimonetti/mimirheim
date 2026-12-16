@@ -128,26 +128,19 @@ pv_actuals = sa.Table(
 # ---------------------------------------------------------------------------
 
 
-# Tables from the KNMI and Meteoserver data sources, replaced by
-# weather_history and weather_forecast. They are dropped on startup.
-_LEGACY_TABLES = ("knmi_radiation", "meteoserver_forecast")
-
-
 def create_schema(conn: sa.Connection) -> None:
-    """Create all tables if they do not already exist and drop legacy tables.
+    """Create all tables if they do not already exist.
 
     Safe to call on every startup. Tables are created with
     ``CREATE TABLE IF NOT EXISTS`` semantics via SQLAlchemy's
-    ``checkfirst=True``. The legacy ``knmi_radiation`` and
-    ``meteoserver_forecast`` tables are dropped if present; their data is not
-    migrated because it came from different sources.
+    ``checkfirst=True``. No table is ever dropped: ``storage.db_path`` is
+    user-configured and may point at a file shared with other data. Tables
+    from retired weather sources stay in place, unused.
 
     Args:
         conn: An open SQLAlchemy connection. The caller is responsible for
             committing after this call.
     """
-    for name in _LEGACY_TABLES:
-        conn.execute(sa.text(f"DROP TABLE IF EXISTS {name}"))
     _metadata.create_all(conn, checkfirst=True)
 
 

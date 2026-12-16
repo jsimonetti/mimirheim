@@ -47,6 +47,8 @@ def train_model(
     training_config: TrainingConfig,
     model_path: str,
     metadata_path: str,
+    *,
+    weather_model: str,
 ) -> None:
     """Train an XGBoost regression model and persist the result to disk.
 
@@ -60,13 +62,17 @@ def train_model(
     4. Refit the best estimator on the entire training set.
     5. Write the model to ``model_path`` via ``joblib.dump``.
     6. Write a JSON metadata file to ``metadata_path`` containing
-       training timestamp, validation MAE, distinct month count, and feature list.
+       training timestamp, validation MAE, distinct month count, feature list,
+       and the weather model the training data came from.
 
     Args:
         rows: Filtered training rows from ``dataset_builder.build_training_rows``.
         training_config: Scheduling and hyperparameter configuration.
         model_path: File path where the serialised model is written.
         metadata_path: File path where the JSON metadata is written.
+        weather_model: Effective Open-Meteo weather model of the weather
+            history in ``rows`` (``best_match`` when none is configured).
+            Recorded in the metadata only; it does not affect training.
 
     Raises:
         InsufficientDataError: If the dataset covers fewer calendar months than
@@ -146,6 +152,7 @@ def train_model(
         "feature_list": feature_list,
         "best_params": search.best_params_,
         "n_training_rows": len(rows),
+        "weather_model": weather_model,
     }
     metadata_path_obj = Path(metadata_path)
     metadata_path_obj.parent.mkdir(parents=True, exist_ok=True)

@@ -2,7 +2,7 @@
 
 This module provides ``predict_forecast``, which loads the serialised XGBoost
 model and metadata from disk, builds inference feature rows from a list of
-Meteoserver forecast steps, predicts AC output in kW, applies output clamping,
+Open-Meteo forecast snapshot steps, predicts AC output in kW, applies output clamping,
 and attaches calibrated confidence values.
 
 It does not write to disk, perform network I/O, or interact with MQTT.  The
@@ -25,7 +25,7 @@ from pv_ml_learner.storage import ForecastRow
 
 logger = logging.getLogger(__name__)
 
-# Hours with Meteoserver GHI at or below this threshold are treated as
+# Hours with forecast GHI at or below this threshold are treated as
 # night-time.  The model may not have reliable estimates at these irradiance
 # levels, and a forced zero is more useful than a tiny noisy prediction.
 _NIGHT_GHI_THRESHOLD_WM2 = 5.0
@@ -103,12 +103,12 @@ def _compute_confidence(
 
 
 def predict_forecast(
-    mc_rows: list[ForecastRow],
+    forecast_rows: list[ForecastRow],
     model_path: str,
     metadata_path: str,
     peak_power_kwp: float,
 ) -> list[ForecastStep]:
-    """Produce an hourly PV output forecast from Meteoserver weather steps.
+    """Produce an hourly PV output forecast from a forecast snapshot.
 
     Loads the trained model and metadata from ``model_path`` and
     ``metadata_path``, converts each ``ForecastRow`` into the feature representation
@@ -118,7 +118,7 @@ def predict_forecast(
     clamped to [0, ``peak_power_kwp`` * 1.1].
 
     Args:
-        mc_rows: Meteoserver forecast steps in ascending ``step_ts`` order.
+        forecast_rows: Forecast snapshot steps in ascending ``step_ts`` order.
         model_path: File path to the serialised joblib model.
         metadata_path: File path to the JSON metadata written alongside the model.
         peak_power_kwp: Nameplate DC capacity of the PV array in kWp.
@@ -146,15 +146,15 @@ def predict_forecast(
     max_kw = peak_power_kwp * 1.1
     steps: list[ForecastStep] = []
 
-    for idx, mc_row in enumerate(mc_rows):
-        ts = datetime.datetime.fromtimestamp(mc_row.step_ts, tz=datetime.timezone.utc)
+    for idx, forecast_row in enumerate(forecast_rows):
+        ts = datetime.datetime.fromtimestamp(forecast_row.step_ts, tz=datetime.timezone.utc)
         confidence = _compute_confidence(idx, validation_mae, mean_daylight_kwh)
 
-        if mc_row.ghi_wm2 <= _NIGHT_GHI_THRESHOLD_WM2:
+        if forecast_row.ghi_wm2 <= _NIGHT_GHI_THRESHOLD_WM2:
             steps.append(ForecastStep(ts=ts, kw=0.0, confidence=confidence))
             continue
 
-        X = build_inference_row(ts, mc_row, feature_list)
+        X = build_inference_row(ts, forecast_row, feature_list)
         raw_kw: float = float(model.predict(X)[0])
         kw = max(0.0, min(raw_kw, max_kw))
 

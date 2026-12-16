@@ -212,27 +212,42 @@ class TestForecastSnapshot:
 
 
 class TestCreateSchema:
-    def test_drops_legacy_tables(self) -> None:
-        """A database from the KNMI/Meteoserver era is migrated on startup."""
+    def test_leaves_tables_it_does_not_define_untouched(self) -> None:
+        """create_schema never drops a table, so a shared or older database keeps its data."""
         from pv_ml_learner.storage import create_schema
 
         engine = sa.create_engine("sqlite:///:memory:")
         with engine.connect() as c:
-            c.execute(sa.text(
-                "CREATE TABLE knmi_radiation (id INTEGER PRIMARY KEY, hour_utc INTEGER)"
-            ))
-            c.execute(sa.text(
-                "CREATE TABLE meteoserver_forecast (id INTEGER PRIMARY KEY, fetch_ts INTEGER)"
-            ))
+            c.execute(sa.text("CREATE TABLE other_data (id INTEGER PRIMARY KEY)"))
+            c.execute(sa.text("INSERT INTO other_data (id) VALUES (1)"))
             c.commit()
 
             create_schema(c)
             c.commit()
 
             tables = set(sa.inspect(c).get_table_names())
-            assert "knmi_radiation" not in tables
-            assert "meteoserver_forecast" not in tables
-            assert {"weather_history", "weather_forecast", "pv_actuals"} <= tables
+            assert tables == {"other_data", "weather_history", "weather_forecast", "pv_actuals"}
+            assert c.execute(sa.text("SELECT count(*) FROM other_data")).scalar_one() == 1
+
+    def test_keeps_current_tables_and_their_rows(self, pv_row) -> None:
+        """Calling create_schema on an existing database leaves its data intact."""
+        from pv_ml_learner.storage import (
+            create_schema,
+            get_pv_actuals_range,
+            upsert_pv_actuals,
+        )
+
+        engine = sa.create_engine("sqlite:///:memory:")
+        with engine.connect() as c:
+            create_schema(c)
+            upsert_pv_actuals(c, [pv_row])
+            c.commit()
+
+            create_schema(c)
+            c.commit()
+
+            rows = get_pv_actuals_range(c, pv_row.array_name, 0, pv_row.hour_utc + 1)
+            assert rows == [pv_row]
 
 
 class TestPvActuals:

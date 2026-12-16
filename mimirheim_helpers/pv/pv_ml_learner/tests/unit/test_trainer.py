@@ -74,7 +74,7 @@ class TestInsufficientData:
         )
         model_path, metadata_path = _paths(tmp_path)
         with pytest.raises(InsufficientDataError):
-            train_model(rows, tc, model_path, metadata_path)
+            train_model(rows, tc, model_path, metadata_path, weather_model="best_match")
 
     def test_threshold_met_does_not_raise(self, tmp_path: object) -> None:
         from pv_ml_learner.trainer import train_model
@@ -86,7 +86,7 @@ class TestInsufficientData:
         )
         model_path, metadata_path = _paths(tmp_path)
         # Should not raise
-        train_model(rows, tc, model_path, metadata_path)
+        train_model(rows, tc, model_path, metadata_path, weather_model="best_match")
 
 
 class TestSuccessfulTraining:
@@ -101,7 +101,7 @@ class TestSuccessfulTraining:
             min_months_required=3, n_cv_splits=2, hyperparams=_fast_grid(),
             train_trigger_topic="t/train", inference_trigger_topic="t/infer",
         )
-        train_model(rows, tc, model_path, metadata_path)
+        train_model(rows, tc, model_path, metadata_path, weather_model="best_match")
         assert Path(model_path).exists()
 
     def test_metadata_has_required_keys(self, tmp_path: object) -> None:
@@ -115,13 +115,31 @@ class TestSuccessfulTraining:
             min_months_required=3, n_cv_splits=2, hyperparams=_fast_grid(),
             train_trigger_topic="t/train", inference_trigger_topic="t/infer",
         )
-        train_model(rows, tc, model_path, metadata_path)
+        train_model(rows, tc, model_path, metadata_path, weather_model="best_match")
 
         meta = json.loads(Path(metadata_path).read_text())
         assert "trained_at_utc" in meta
         assert "validation_mae_kwh" in meta
         assert "distinct_months" in meta
         assert meta["distinct_months"] == 3
+
+    def test_metadata_records_weather_model(self, tmp_path: object) -> None:
+        from pathlib import Path
+
+        from pv_ml_learner.trainer import train_model
+
+        model_path, metadata_path = _paths(tmp_path)
+        tc = TrainingConfig(
+            min_months_required=3, n_cv_splits=2, hyperparams=_fast_grid(),
+            train_trigger_topic="t/train", inference_trigger_topic="t/infer",
+        )
+        train_model(
+            _make_rows(n_months=3), tc, model_path, metadata_path,
+            weather_model="icon_seamless",
+        )
+
+        meta = json.loads(Path(metadata_path).read_text())
+        assert meta["weather_model"] == "icon_seamless"
 
     def test_second_training_run_overwrites_model(self, tmp_path: object) -> None:
         from pathlib import Path
@@ -134,13 +152,13 @@ class TestSuccessfulTraining:
             train_trigger_topic="t/train", inference_trigger_topic="t/infer",
         )
         rows = _make_rows(n_months=3)
-        train_model(rows, tc, model_path, metadata_path)
+        train_model(rows, tc, model_path, metadata_path, weather_model="best_match")
         mtime_first = Path(model_path).stat().st_mtime
 
         import time as _time
         _time.sleep(0.05)  # ensure mtime differs
 
-        train_model(rows, tc, model_path, metadata_path)
+        train_model(rows, tc, model_path, metadata_path, weather_model="best_match")
         mtime_second = Path(model_path).stat().st_mtime
 
         assert mtime_second > mtime_first
@@ -161,7 +179,7 @@ class TestSuccessfulTraining:
             min_months_required=3, n_cv_splits=2, hyperparams=_fast_grid(),
             train_trigger_topic="t/train", inference_trigger_topic="t/infer",
         )
-        train_model(rows, tc, model_path, metadata_path)
+        train_model(rows, tc, model_path, metadata_path, weather_model="best_match")
 
         meta = json.loads(Path(metadata_path).read_text())
         X, _y = build_training_matrix(rows)

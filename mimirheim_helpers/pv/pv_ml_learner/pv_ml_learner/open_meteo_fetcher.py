@@ -2,8 +2,9 @@
 
 This module provides two synchronous functions:
 
-- ``fetch_weather_history`` reads archived model runs from the Open-Meteo
-  Historical Forecast API for a time range. Training uses these rows.
+- ``fetch_weather_history_ranges`` reads archived model runs from the
+  Open-Meteo Historical Forecast API for one or more time ranges, spacing the
+  requests through one session. Training uses these rows.
 - ``fetch_forecast_snapshot`` reads the current forecast from the Open-Meteo
   Forecast API for the configured horizon. Inference uses these rows.
 
@@ -13,7 +14,7 @@ with ``asyncio.run``. Open-Meteo labels each hourly value with the end of the
 hour it describes; every row is shifted by -1 h so it is keyed by hour start.
 
 What this module does not do:
-- It does not chunk long ranges or choose the ingest window. The daemon does.
+- It does not choose the ingest window or split it into chunks. The daemon does.
 - It does not write to the database or publish MQTT messages.
 """
 
@@ -24,6 +25,7 @@ import calendar
 import json
 import logging
 from datetime import datetime, timezone
+from collections.abc import Sequence
 from typing import Any, NamedTuple
 
 from aiohttp import ClientError as AiohttpClientError
@@ -46,7 +48,7 @@ __all__ = [
     "FetchError",
     "RatelimitError",
     "fetch_forecast_snapshot",
-    "fetch_weather_history",
+    "fetch_weather_history_ranges",
 ]
 
 logger = logging.getLogger(__name__)
@@ -90,62 +92,71 @@ class ConfigurationError(Exception):
     """
 
 
-def fetch_weather_history(
+def fetch_weather_history_ranges(
     *,
     api: OpenMeteoConfig,
     site: SiteConfig,
-    start_ts: int,
-    end_ts: int,
+    ranges: Sequence[tuple[int, int]],
 ) -> list[WeatherHistoryRow]:
-    """Fetch weather history for an hour range from the Historical Forecast API.
+    """Fetch weather history from the Historical Forecast API, one request per range.
+
+    All requests go through one ``RetryingSession``, so consecutive requests
+    are spaced by ``REQUEST_SPACING_S``. The daemon uses this to fetch a long
+    ingest window in chunks without sending them back to back.
 
     Args:
         api: Open-Meteo settings. ``historical_base_url``, ``weather_model``
             and ``api_key`` are used.
         site: Location to fetch weather for.
-        start_ts: First hour start to return, as a UTC Unix timestamp.
-        end_ts: Last hour start to return, as a UTC Unix timestamp (inclusive).
+        ranges: ``(start_ts, end_ts)`` pairs of hour starts as UTC Unix
+            timestamps, both inclusive, requested in the given order.
 
     Returns:
-        ``WeatherHistoryRow`` instances in ascending ``hour_utc`` order, keyed
-        by hour start and limited to ``start_ts``..``end_ts``. Hours without
-        radiation or precipitation are dropped; a missing temperature or wind
-        speed becomes None. May be empty.
+        ``WeatherHistoryRow`` instances keyed by hour start: each range's rows
+        in ascending ``hour_utc`` order and limited to that range, ranges
+        concatenated in request order. Hours without radiation or
+        precipitation are dropped; a missing temperature or wind speed
+        becomes None. May be empty.
 
     Raises:
         RatelimitError: If Open-Meteo returns HTTP 429.
         ConfigurationError: If Open-Meteo rejects the request parameters
             (HTTP 400 with a ``reason``) or the API key (HTTP 401 or 403).
         FetchError: For any other HTTP error, a network failure or timeout, or
-            a response body that is not the expected shape.
+            a response body that is not the expected shape. Rows from ranges
+            fetched before the failure are discarded.
     """
-    params = _base_params(api, site)
-    # The label for hour start H is H + 1 h, so the last day requested is the
-    # day of end_ts + 1 h. Extra hours on either side are filtered out below.
-    params["start_date"] = _utc_date(start_ts)
-    params["end_date"] = _utc_date(end_ts - _LABEL_TO_HOUR_START_S)
+    requests: list[dict[str, str]] = []
+    for start_ts, end_ts in ranges:
+        params = _base_params(api, site)
+        # The label for hour start H is H + 1 h, so the last day requested is
+        # the day of end_ts + 1 h. Extra hours on either side are filtered out.
+        params["start_date"] = _utc_date(start_ts)
+        params["end_date"] = _utc_date(end_ts - _LABEL_TO_HOUR_START_S)
+        requests.append(params)
 
-    hourly = asyncio.run(_get_hourly(f"{api.historical_base_url}/v1/forecast", params))
+    responses = asyncio.run(_get_hourly(f"{api.historical_base_url}/v1/forecast", requests))
 
     rows: list[WeatherHistoryRow] = []
     dropped = 0
-    for hour in hourly:
-        if not start_ts <= hour.hour_start <= end_ts:
-            continue
-        # Radiation is the target's main driver and precipitation is stored
-        # as NOT NULL, so an hour missing either is unusable for training.
-        if hour.ghi is None or hour.rain is None:
-            dropped += 1
-            continue
-        rows.append(
-            WeatherHistoryRow(
-                hour_utc=hour.hour_start,
-                ghi_wm2=float(hour.ghi),
-                wind_ms=_optional(hour.wind),
-                temp_c=_optional(hour.temp),
-                rain_mm=float(hour.rain),
+    for (start_ts, end_ts), hourly in zip(ranges, responses, strict=True):
+        for hour in hourly:
+            if not start_ts <= hour.hour_start <= end_ts:
+                continue
+            # Radiation is the target's main driver and precipitation is stored
+            # as NOT NULL, so an hour missing either is unusable for training.
+            if hour.ghi is None or hour.rain is None:
+                dropped += 1
+                continue
+            rows.append(
+                WeatherHistoryRow(
+                    hour_utc=hour.hour_start,
+                    ghi_wm2=float(hour.ghi),
+                    wind_ms=_optional(hour.wind),
+                    temp_c=_optional(hour.temp),
+                    rain_mm=float(hour.rain),
+                )
             )
-        )
     if dropped:
         logger.info(
             "Open-Meteo weather history: dropped %d hour(s) without radiation "
@@ -192,7 +203,7 @@ def fetch_forecast_snapshot(
     # the previous hour, so one extra step is needed to fill the horizon.
     params["forecast_hours"] = str(horizon + 1)
 
-    hourly = asyncio.run(_get_hourly(f"{api.base_url}/v1/forecast", params))
+    [hourly] = asyncio.run(_get_hourly(f"{api.base_url}/v1/forecast", [params]))
 
     rows: list[ForecastRow] = []
     for hour in hourly:
@@ -236,15 +247,19 @@ def _optional(value: Any) -> float | None:
     return None if value is None else float(value)
 
 
-async def _get_hourly(url: str, params: dict[str, str]) -> list[_Hour]:
-    """Send one request and return its hourly rows keyed by hour start.
+async def _get_hourly(url: str, requests: Sequence[dict[str, str]]) -> list[list[_Hour]]:
+    """Send one request per parameter set through one session.
+
+    Sharing the ``RetryingSession`` spaces consecutive requests by
+    ``REQUEST_SPACING_S``. Requests are sent in order; the first failure stops
+    the sequence.
 
     Args:
         url: Absolute endpoint URL.
-        params: Query parameters.
+        requests: Query parameters, one dict per request.
 
     Returns:
-        One ``_Hour`` per hourly label, in response order.
+        For each request, one ``_Hour`` per hourly label, in response order.
 
     Raises:
         RatelimitError: On HTTP 429.
@@ -252,24 +267,27 @@ async def _get_hourly(url: str, params: dict[str, str]) -> list[_Hour]:
         FetchError: On any other error status, a network failure or timeout
             after retries, or an unexpected body.
     """
+    results: list[list[_Hour]] = []
     try:
         async with ClientSession(timeout=_REQUEST_TIMEOUT) as http:
-            response = await RetryingSession(http).request("GET", url, params=params)
-            try:
-                status = response.status
-                text = await response.text()
-            finally:
-                response.release()
+            session = RetryingSession(http)
+            for params in requests:
+                response = await session.request("GET", url, params=params)
+                try:
+                    status = response.status
+                    text = await response.text()
+                finally:
+                    response.release()
+                if status >= 400:
+                    raise _status_error(status, text)
+                results.append(_parse_hourly(text))
     except AiohttpClientError as exc:
         raise FetchError(f"Open-Meteo request failed: {exc!r}") from exc
     except TimeoutError as exc:
         # A total-request timeout raises the builtin TimeoutError, which is not
         # an aiohttp.ClientError. It surfaces here once its retries run out.
         raise FetchError(f"Open-Meteo request timed out: {exc!r}") from exc
-
-    if status >= 400:
-        raise _status_error(status, text)
-    return _parse_hourly(text)
+    return results
 
 
 def _status_error(status: int, text: str) -> Exception:
