@@ -18,49 +18,75 @@ from helper_common.config import HomeAssistantConfig as _HelperHaDiscoveryConfig
 import helper_common.topics as _topics
 
 
-class KnmiConfig(BaseModel):
-    """KNMI weather station configuration.
+class OpenMeteoConfig(BaseModel):
+    """Open-Meteo API parameters for weather history and forecasts.
 
-    knmi-py does not require an API key. The public KNMI script endpoint is
-    used directly. History is backfilled automatically to cover the full HA
-    actuals window.
+    Field names and semantics mirror ``pv_openmeteo``'s ``OpenMeteoApiConfig``
+    where the two overlap. Training reads archived model runs from the
+    Historical Forecast API at ``historical_base_url``; inference reads the
+    current forecast from ``base_url``.
 
     Attributes:
-        station_id: KNMI station number. 260 = De Bilt. Use the nearest
-            station that provides Q, FH, T, and RH columns.
+        api_key: API key for a commercial Open-Meteo subscription. When None
+            (the default), the free public endpoints are used.
+        base_url: Forecast API base URL. Point this at
+            ``https://customer-api.open-meteo.com`` for a commercial
+            subscription, or at a self-hosted Open-Meteo instance.
+        historical_base_url: Historical Forecast API base URL, used to fetch
+            archived forecasts for training.
+        weather_model: Name of the Open-Meteo weather model to request, for
+            example ``icon_seamless``. When None, Open-Meteo picks the best
+            available model per location (``best_match``). The same model is
+            used for training and inference.
+        forecast_horizon_hours: Number of hourly forecast steps to store and
+            use for inference. The API supports up to 16 days (384 hours).
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    station_id: int = Field(
-        description="KNMI station ID. 260 = De Bilt."
+    api_key: str | None = Field(
+        default=None,
+        description="Open-Meteo API key. Null = the free public endpoint."
     )
-
-
-class MeteoserverConfig(BaseModel):
-    """Meteoserver hourly weather forecast API configuration.
-
-    The endpoint is:
-        https://data.meteoserver.nl/api/uurverwachting.php?lat=LAT&long=LON&key=KEY
-
-    Attributes:
-        api_key: Meteoserver API key (query-string authentication).
-        latitude: Site latitude in decimal degrees.
-        longitude: Site longitude in decimal degrees.
-        forecast_horizon_hours: Number of hourly steps to store and use for
-            inference. The API returns up to ~54 hours; the tail is discarded.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    api_key: str = Field(description="Meteoserver API key.")
-    latitude: float = Field(description="Site latitude in decimal degrees.")
-    longitude: float = Field(description="Site longitude in decimal degrees.")
+    base_url: str = Field(
+        default="https://api.open-meteo.com",
+        description="API base URL. Change for a commercial or self-hosted endpoint."
+    )
+    historical_base_url: str = Field(
+        default="https://historical-forecast-api.open-meteo.com",
+        description="Historical Forecast API base URL, used for training data."
+    )
+    weather_model: str | None = Field(
+        default=None,
+        description="Open-Meteo weather model name. Null lets Open-Meteo choose per location."
+    )
     forecast_horizon_hours: int = Field(
         default=48,
         ge=1,
-        le=54,
-        description="Number of hourly forecast steps to use (1–54)."
+        le=384,
+        description="Number of hourly forecast steps to use (1-384)."
+    )
+
+
+class SiteConfig(BaseModel):
+    """Geographic location of the installation.
+
+    Attributes:
+        latitude: Site latitude in decimal degrees (positive = north).
+        longitude: Site longitude in decimal degrees (positive = east).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    latitude: float = Field(
+        ge=-90.0,
+        le=90.0,
+        description="Site latitude in decimal degrees."
+    )
+    longitude: float = Field(
+        ge=-180.0,
+        le=180.0,
+        description="Site longitude in decimal degrees."
     )
 
 
@@ -170,8 +196,8 @@ class StorageConfig(BaseModel):
     """Path for the shared persistent SQLite database.
 
     Model and metadata paths are configured per-array in ArrayConfig.
-    The SQLite database (KNMI observations, Meteoserver forecasts, and all
-    PV actuals keyed by array name) is shared across all arrays.
+    The SQLite database (Open-Meteo weather history, forecast snapshots, and
+    all PV actuals keyed by array name) is shared across all arrays.
 
     Attributes:
         db_path: Path to the SQLite database.
@@ -215,11 +241,11 @@ class TrainingConfig(BaseModel):
 
     Attributes:
         train_trigger_topic: MQTT topic that triggers a full training cycle:
-            ingest new KNMI and HA data, retrain all arrays, then immediately
+            ingest new Open-Meteo weather history and HA data, retrain all arrays, then immediately
             run an inference cycle. Defaults to the canonical helper trigger
             topic derived from ``mimir_topic_prefix``.
         inference_trigger_topic: MQTT topic that triggers an inference-only
-            cycle: fetch a fresh Meteoserver forecast, run all arrays, publish.
+            cycle: fetch a fresh Open-Meteo forecast, run all arrays, publish.
             Defaults to the canonical helper trigger topic derived from
             ``mimir_topic_prefix``.
         min_months_required: Minimum distinct calendar months required to
@@ -277,8 +303,8 @@ class PvLearnerConfig(BaseModel):
             after each complete forecast publish cycle (all arrays done).
         mimir_trigger_topic: mimirheim trigger topic. Required when signal_mimir is
             True.
-        knmi: KNMI station configuration (shared across all arrays).
-        meteoserver: Meteoserver API configuration.
+        open_meteo: Open-Meteo API configuration (shared across all arrays).
+        site: Geographic location of the installation.
         homeassistant: Home Assistant database configuration.
         arrays: One or more PV array configurations. Each array is trained,
             predicted, and published independently.
@@ -304,8 +330,11 @@ class PvLearnerConfig(BaseModel):
         default=None,
         description="mimirheim trigger topic. Defaults to '{mimir_topic_prefix}/input/trigger'."
     )
-    knmi: KnmiConfig = Field(description="KNMI weather station configuration.")
-    meteoserver: MeteoserverConfig = Field(description="Meteoserver API configuration.")
+    open_meteo: OpenMeteoConfig = Field(
+        default_factory=OpenMeteoConfig,
+        description="Open-Meteo API configuration for weather history and forecasts."
+    )
+    site: SiteConfig = Field(description="Geographic location of the installation.")
     homeassistant: HomeAssistantConfig = Field(description="Home Assistant database configuration.")
     arrays: dict[str, ArrayConfig] = Field(
         min_length=1,

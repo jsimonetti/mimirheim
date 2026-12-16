@@ -25,10 +25,9 @@ from pv_ml_learner.config import (
     ArrayConfig,
     HaDiscoveryConfig,
     HomeAssistantConfig,
-    KnmiConfig,
-    MeteoserverConfig,
     MqttConfig,
     PvLearnerConfig,
+    SiteConfig,
     StorageConfig,
     TrainingConfig,
 )
@@ -46,8 +45,7 @@ def _reason(code: int):
 def _make_daemon(tmp_path: Path) -> PvLearnerDaemon:
     config = PvLearnerConfig(
         mqtt=MqttConfig(host="localhost", client_id="test"),
-        knmi=KnmiConfig(station_id=260),
-        meteoserver=MeteoserverConfig(api_key="test-key", latitude=52.1, longitude=5.2),
+        site=SiteConfig(latitude=52.1, longitude=5.2),
         homeassistant=HomeAssistantConfig(db_url="sqlite:////config/home-assistant_v2.db"),
         arrays={
             "main": ArrayConfig(

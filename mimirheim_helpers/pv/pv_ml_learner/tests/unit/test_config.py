@@ -21,14 +21,13 @@ def _valid_config() -> dict:
             "password": None,
         },
         "signal_mimir": False,
-        "knmi": {
-            "station_id": 260,
+        "open_meteo": {
+            "api_key": None,
+            "forecast_horizon_hours": 48,
         },
-        "meteoserver": {
-            "api_key": "test-key",
+        "site": {
             "latitude": 52.10,
             "longitude": 5.18,
-            "forecast_horizon_hours": 48,
         },
         "homeassistant": {
             "db_url": "sqlite:////config/home-assistant_v2.db",
@@ -62,9 +61,34 @@ class TestValidConfig:
         from pv_ml_learner.config import PvLearnerConfig
 
         cfg = PvLearnerConfig.model_validate(_valid_config())
-        assert cfg.meteoserver.api_key == "test-key"
-        assert cfg.knmi.station_id == 260
+        assert cfg.site.latitude == 52.10
+        assert cfg.site.longitude == 5.18
+        assert cfg.open_meteo.forecast_horizon_hours == 48
         assert cfg.training.min_months_required == 12
+
+    def test_open_meteo_block_omitted_uses_defaults(self) -> None:
+        from pv_ml_learner.config import PvLearnerConfig
+
+        raw = _valid_config()
+        del raw["open_meteo"]
+        cfg = PvLearnerConfig.model_validate(raw)
+        assert cfg.open_meteo.api_key is None
+        assert cfg.open_meteo.base_url == "https://api.open-meteo.com"
+        assert (
+            cfg.open_meteo.historical_base_url
+            == "https://historical-forecast-api.open-meteo.com"
+        )
+        assert cfg.open_meteo.weather_model is None
+        assert cfg.open_meteo.forecast_horizon_hours == 48
+
+    @pytest.mark.parametrize("hours", [1, 384])
+    def test_forecast_horizon_hours_bounds_accepted(self, hours: int) -> None:
+        from pv_ml_learner.config import PvLearnerConfig
+
+        raw = _valid_config()
+        raw["open_meteo"]["forecast_horizon_hours"] = hours
+        cfg = PvLearnerConfig.model_validate(raw)
+        assert cfg.open_meteo.forecast_horizon_hours == hours
 
     def test_exclude_limiting_entity_ids_absent_defaults_to_empty_list(self) -> None:
         """When exclude_limiting_entity_ids is omitted from an array it defaults to []."""
@@ -104,11 +128,32 @@ class TestRejectedConfig:
         with pytest.raises(ValidationError):
             PvLearnerConfig.model_validate(raw)
 
-    def test_missing_meteoserver_api_key_rejected(self) -> None:
+    def test_missing_site_rejected(self) -> None:
         from pv_ml_learner.config import PvLearnerConfig
 
         raw = _valid_config()
-        del raw["meteoserver"]["api_key"]
+        del raw["site"]
+        with pytest.raises(ValidationError):
+            PvLearnerConfig.model_validate(raw)
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [("latitude", -90.1), ("latitude", 90.1), ("longitude", -180.1), ("longitude", 180.1)],
+    )
+    def test_out_of_range_site_coordinate_rejected(self, field: str, value: float) -> None:
+        from pv_ml_learner.config import PvLearnerConfig
+
+        raw = _valid_config()
+        raw["site"][field] = value
+        with pytest.raises(ValidationError):
+            PvLearnerConfig.model_validate(raw)
+
+    @pytest.mark.parametrize("hours", [0, 385])
+    def test_out_of_range_forecast_horizon_hours_rejected(self, hours: int) -> None:
+        from pv_ml_learner.config import PvLearnerConfig
+
+        raw = _valid_config()
+        raw["open_meteo"]["forecast_horizon_hours"] = hours
         with pytest.raises(ValidationError):
             PvLearnerConfig.model_validate(raw)
 

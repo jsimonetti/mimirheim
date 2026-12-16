@@ -18,9 +18,9 @@ from pv_ml_learner.config import (
     HaDiscoveryConfig,
     HomeAssistantConfig,
     HyperparamConfig,
-    KnmiConfig,
-    MeteoserverConfig,
+    OpenMeteoConfig,
     PvLearnerConfig,
+    SiteConfig,
     StorageConfig,
     TrainingConfig,
 )
@@ -127,11 +127,8 @@ def _make_config(
     return PvLearnerConfig(
         mqtt=_MqttConfig(host="localhost", port=1883, client_id="pv-learner"),
         signal_mimir=False,
-        knmi=KnmiConfig(station_id=260),
-        meteoserver=MeteoserverConfig(
-            api_key="test-key", latitude=52.1, longitude=5.2,
-            forecast_horizon_hours=48,
-        ),
+        open_meteo=OpenMeteoConfig(forecast_horizon_hours=48),
+        site=SiteConfig(latitude=52.1, longitude=5.2),
         homeassistant=HomeAssistantConfig(db_url="sqlite:////config/home-assistant_v2.db"),
         arrays=arrays,
         storage=StorageConfig(db_path=str(tmp_path / "pv_ml_learner.db")),
