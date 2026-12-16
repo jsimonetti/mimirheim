@@ -31,10 +31,13 @@ Runtime dependencies belong in the root `pyproject.toml`, under this tool's extr
 ```toml
 [project.optional-dependencies]
 pv-ml-learner = [
-    "httpx>=0.27", "knmi-py>=0.2", "sqlalchemy>=2.0.52",
-    "xgboost>=3.4.1", "scikit-learn>=1.9.0", "joblib>=1.3", "pandas>=3.0.5",
+    "sqlalchemy>=2.1.8", "xgboost>=3.4.1", "scikit-learn>=1.9.1",
+    "joblib>=1.6.0", "pandas>=3.1.1", "aiohttp>=3.14.5",
 ]
 ```
+
+`aiohttp` is required because `open_meteo_fetcher.py` imports
+`helper_common.open_meteo_http`, and `aiohttp` is not a core dependency.
 
 Anything added there must also be added to the `helpers` meta-extra, which the
 container build and full developer environments install.
@@ -72,8 +75,7 @@ container's s6 service invokes it the same way.
 
 - `config.py` — Pydantic schema only. No imports from any other pv_ml_learner module.
 - `storage.py` — SQLAlchemy Core schema and repository functions. No MQTT, no HTTP.
-- `knmi_fetcher.py` — KNMI data only. No Meteoserver, no HA, no MQTT.
-- `meteoserver_fetcher.py` — Meteoserver data only. No KNMI, no HA, no MQTT.
+- `open_meteo_fetcher.py` — Open-Meteo weather history and forecast snapshots only. No HA, no MQTT.
 - `ha_actuals.py` — Home Assistant database reader. Read-only. No MQTT.
 - `dataset_builder.py` — Joins storage data into training rows. No I/O.
 - `features.py` — Builds feature matrices from training rows and ForecastRow objects. No I/O.

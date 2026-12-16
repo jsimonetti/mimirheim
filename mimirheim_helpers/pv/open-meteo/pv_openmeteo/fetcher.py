@@ -36,7 +36,11 @@ from datetime import datetime, timezone
 
 from aiohttp import ClientError as AiohttpClientError
 from aiohttp import ClientSession
-from helper_common.open_meteo_http import RATELIMIT_BACKOFF, RetryingSession
+from helper_common.open_meteo_http import (
+    FetchError,
+    RetryingSession,
+    ratelimit_error,
+)
 from open_meteo_solar_forecast import OpenMeteoSolarForecast
 from open_meteo_solar_forecast.exceptions import (
     OpenMeteoSolarForecastError,
@@ -49,30 +53,6 @@ from pv_openmeteo.config import ArrayConfig, OpenMeteoApiConfig
 # only read for planes with use_horizon set, but the argument is a parallel
 # list, so every plane needs an entry of the right shape.
 _NO_HORIZON: tuple[tuple[float, float], ...] = ((0.0, 0.0), (360.0, 0.0))
-
-
-class FetchError(Exception):
-    """Raised when the Open-Meteo API call fails for any reason.
-
-    Wraps every open_meteo_solar_forecast exception so callers need to catch
-    only one type. The original exception is stored as ``__cause__``.
-    """
-
-
-class RatelimitError(FetchError):
-    """Raised when Open-Meteo rejects the request with a rate-limit response.
-
-    A subclass of ``FetchError`` so existing callers keep working. Callers that
-    handle rate limiting specifically catch this first and use ``reset_at`` to
-    suppress further triggers.
-
-    Attributes:
-        reset_at: UTC datetime after which the next request may be sent.
-    """
-
-    def __init__(self, message: str, reset_at: datetime) -> None:
-        super().__init__(message)
-        self.reset_at = reset_at
 
 
 async def fetch_array(
@@ -146,10 +126,7 @@ async def fetch_array(
                 estimate = await forecast.estimate()
                 energy_wh = estimate.wh_period_15m
     except OpenMeteoSolarForecastRatelimitError as exc:
-        raise RatelimitError(
-            f"Rate limit exceeded: {exc}",
-            reset_at=datetime.now(tz=timezone.utc) + RATELIMIT_BACKOFF,
-        ) from exc
+        raise ratelimit_error(f"Rate limit exceeded: {exc}") from exc
     except OpenMeteoSolarForecastError as exc:
         raise FetchError(f"API error: {exc}") from exc
     except AiohttpClientError as exc:

@@ -54,10 +54,11 @@ from pv_ml_learner.config import ArrayConfig, PvLearnerConfig
 from pv_ml_learner.dataset_builder import build_training_rows
 from pv_ml_learner.formspec import PV_LEARNER_CONFIG_FORM_SPEC
 from pv_ml_learner.ha_actuals import build_ha_engine, compute_hourly_kwh
-from pv_ml_learner.knmi_fetcher import FetchError as KnmiFetchError
-from pv_ml_learner.knmi_fetcher import fetch_knmi_hours
-from pv_ml_learner.meteoserver_fetcher import FetchError as McFetchError
-from pv_ml_learner.meteoserver_fetcher import fetch_meteoserver_forecast
+from pv_ml_learner.open_meteo_fetcher import (
+    FetchError,
+    fetch_forecast_snapshot,
+    fetch_weather_history,
+)
 from pv_ml_learner.predictor import ModelNotReadyError, predict_forecast
 from pv_ml_learner.publisher import publish_forecast
 from pv_ml_learner.storage import (
@@ -136,20 +137,14 @@ _KNMI_CHUNK_SECONDS = 365 * 24 * 3600  # one year per request
 
 
 def _fetch_knmi_chunked(
-    station_id: int,
+    cfg: PvLearnerConfig,
     start_ts: int,
     end_ts: int,
 ) -> list:
-    """Fetch KNMI observations in year-sized chunks to stay within the API row limit.
-
-    The KNMI hourly data API silently truncates responses when the requested
-    range produces more than roughly 10 000 rows. A multi-year fetch without
-    chunking therefore returns an incomplete dataset without any error or
-    warning. This function splits the range into one-year slices and
-    concatenates the results.
+    """Fetch weather history in year-sized chunks.
 
     Args:
-        station_id: KNMI station number (e.g. 260 for De Bilt).
+        cfg: Validated configuration; ``open_meteo`` and ``site`` are used.
         start_ts: Start of the window as a UTC Unix timestamp (inclusive).
         end_ts: End of the window as a UTC Unix timestamp (inclusive).
 
@@ -164,7 +159,9 @@ def _fetch_knmi_chunked(
     chunk_start = start_ts
     while chunk_start < end_ts:
         chunk_end = min(chunk_start + _KNMI_CHUNK_SECONDS - 1, end_ts)
-        rows = fetch_knmi_hours(station_id, chunk_start, chunk_end)
+        rows = fetch_weather_history(
+            api=cfg.open_meteo, site=cfg.site, start_ts=chunk_start, end_ts=chunk_end
+        )
         all_rows.extend(rows)
         logger.debug(
             "KNMI chunk %d–%d: fetched %d rows.", chunk_start, chunk_end, len(rows)
@@ -458,18 +455,17 @@ class PvLearnerDaemon(MqttDaemon):
 
             if knmi_start < knmi_end:
                 logger.info(
-                    "Fetching KNMI observations for station %d from %d to %d.",
-                    cfg.knmi.station_id,
+                    "Fetching weather history from %d to %d.",
                     knmi_start,
                     knmi_end,
                 )
-                knmi_rows = _fetch_knmi_chunked(cfg.knmi.station_id, knmi_start, knmi_end)
+                knmi_rows = _fetch_knmi_chunked(cfg, knmi_start, knmi_end)
                 with self._engine.begin() as conn:
                     n = upsert_weather_history(conn, knmi_rows)
                 logger.info("Upserted %d KNMI rows.", n)
             else:
                 logger.info("KNMI data is already up to date.")
-        except KnmiFetchError:
+        except FetchError:
             logger.error(
                 "KNMI fetch failed; continuing with existing data.\n%s",
                 traceback.format_exc(),
@@ -587,13 +583,8 @@ class PvLearnerDaemon(MqttDaemon):
         cfg = self._config
 
         try:
-            mc_rows = fetch_meteoserver_forecast(
-                api_key=cfg.meteoserver.api_key,
-                latitude=cfg.meteoserver.latitude,
-                longitude=cfg.meteoserver.longitude,
-                horizon_hours=cfg.meteoserver.forecast_horizon_hours,
-            )
-        except McFetchError:
+            mc_rows = fetch_forecast_snapshot(api=cfg.open_meteo, site=cfg.site)
+        except FetchError:
             logger.error(
                 "Meteoserver fetch failed; skipping this inference cycle.\n%s",
                 traceback.format_exc(),
@@ -712,9 +703,6 @@ def main() -> None:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    # httpx logs full request URLs at INFO level, which would expose the
-    # Meteoserver API key in log files.  Suppress it to WARNING.
-    logging.getLogger("httpx").setLevel(logging.WARNING)
 
     config = load_helper_config(
         args.config,

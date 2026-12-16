@@ -38,8 +38,8 @@ core dependency, and no module here other than `open_meteo_http.py` may import
 it; `helper_common/__init__.py` does not, so the core install still imports
 cleanly. A helper that imports `open_meteo_http` must make sure its extra
 installs `aiohttp`. `pv-openmeteo` gets it transitively through
-`open-meteo-solar-forecast`; any other helper declares `aiohttp` in its own
-extra.
+`open-meteo-solar-forecast`; `pv-ml-learner` declares `aiohttp` in its own
+extra, as must any other helper.
 
 ---
 
@@ -70,7 +70,7 @@ mimirheim_helpers/common/
     cycle.py           # CycleResult, the return type of _run_cycle
     daemon.py          # MqttDaemon and HelperDaemon
     discovery.py       # HA MQTT discovery payloads
-    open_meteo_http.py # RetryingSession for Open-Meteo calls (needs aiohttp)
+    open_meteo_http.py # RetryingSession, FetchError, RatelimitError for Open-Meteo (needs aiohttp)
     publish.py         # publish_checked and PublishError
     topics.py          # canonical topic names, one function per topic
   tests/

@@ -4,7 +4,10 @@ Open-Meteo's free API answers a share of requests with ``503 The service is
 overloaded``, and a retry a few seconds later usually succeeds. This module
 provides ``RetryingSession``, a stand-in for ``aiohttp.ClientSession`` that
 retries transient failures per request and spaces consecutive requests apart,
-plus the constants that tune it and the rate-limit back-off its callers apply.
+plus the constants that tune it. It also defines the ``FetchError`` and
+``RatelimitError`` types both Open-Meteo helpers raise, and
+``ratelimit_error``, which applies ``RATELIMIT_BACKOFF`` to a rate-limit
+response.
 
 The module imports ``aiohttp``, which is not a core mimirheim dependency. It is
 imported only by helpers whose extra installs ``aiohttp``; ``helper_common``
@@ -13,9 +16,9 @@ itself never imports it, so the core install does not need it.
 What this module does not do:
 - It does not create or close the underlying ``aiohttp.ClientSession``. The
   caller owns it.
-- It does not retry or raise on a rate-limit (429) response. The caller maps
-  that to its own error and applies ``RATELIMIT_BACKOFF``.
-- It does not define the callers' error types or parse successful responses.
+- It does not retry or raise on a rate-limit (429) response. The caller
+  detects it and raises the result of ``ratelimit_error``.
+- It does not map other statuses to errors or parse successful responses.
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ import asyncio
 import json
 import logging
 import random
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from aiohttp import ClientConnectionError, ClientResponse, ClientSession
@@ -59,6 +62,45 @@ REQUEST_SPACING_S = 1.0
 
 # Indirection so tests can skip the waits without patching asyncio globally.
 _sleep = asyncio.sleep
+
+
+class FetchError(Exception):
+    """Raised when an Open-Meteo request fails for any reason.
+
+    Callers need to catch only this type. The original exception, if any, is
+    stored as ``__cause__``.
+    """
+
+
+class RatelimitError(FetchError):
+    """Raised when Open-Meteo rejects a request with a rate-limit response.
+
+    A subclass of ``FetchError`` so callers that do not handle rate limiting
+    specifically still catch it. Callers that do catch this first and use
+    ``reset_at`` to suppress further triggers.
+
+    Attributes:
+        reset_at: UTC datetime after which the next request may be sent.
+    """
+
+    def __init__(self, message: str, reset_at: datetime) -> None:
+        super().__init__(message)
+        self.reset_at = reset_at
+
+
+def ratelimit_error(message: str) -> RatelimitError:
+    """Build the ``RatelimitError`` for a rate-limit response received now.
+
+    Args:
+        message: Human-readable description of the rejected request.
+
+    Returns:
+        A ``RatelimitError`` whose ``reset_at`` is ``RATELIMIT_BACKOFF`` from
+        the current time. The caller raises it.
+    """
+    return RatelimitError(
+        message, reset_at=datetime.now(tz=timezone.utc) + RATELIMIT_BACKOFF
+    )
 
 
 class RetryingSession:

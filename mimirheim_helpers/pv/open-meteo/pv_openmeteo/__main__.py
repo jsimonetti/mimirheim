@@ -37,9 +37,10 @@ from helper_common.config_owner import ConfigOwnerSupport
 from helper_common.cycle import CycleResult
 from helper_common.daemon import HelperDaemon
 from helper_common.discovery import publish_trigger_discovery
+from helper_common.open_meteo_http import FetchError, RatelimitError
 
 from pv_openmeteo.config import PvOpenMeteoConfig
-from pv_openmeteo.fetcher import FetchError, RatelimitError, fetch_array
+from pv_openmeteo.fetcher import fetch_array
 from pv_openmeteo.formspec import PV_OPENMETEO_CONFIG_FORM_SPEC
 from pv_openmeteo.publisher import publish_forecast, publish_trigger
 from pv_openmeteo.series import ConfidenceDecay, apply_confidence, trim_history

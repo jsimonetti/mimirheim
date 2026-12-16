@@ -31,7 +31,8 @@ import pytest
 from helper_common.open_meteo_http import REQUEST_ATTEMPTS
 
 from pv_openmeteo.config import ArrayConfig, OpenMeteoApiConfig
-from pv_openmeteo.fetcher import FetchError, RatelimitError, fetch_array
+from helper_common.open_meteo_http import FetchError, RatelimitError
+from pv_openmeteo.fetcher import fetch_array
 
 _DAY = int(datetime(2026, 10, 17, tzinfo=timezone.utc).timestamp())
 _NOON = _DAY + 12 * 3600

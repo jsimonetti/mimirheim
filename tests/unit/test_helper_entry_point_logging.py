@@ -173,27 +173,26 @@ class TestThirdPartyLoggersAreQuiet:
         "relpath",
         [
             "mimirheim_helpers/baseload/homeassistant/baseload_ha/__main__.py",
-            "mimirheim_helpers/pv/pv_ml_learner/pv_ml_learner/__main__.py",
         ],
-        ids=["baseload_ha", "pv_ml_learner"],
+        ids=["baseload_ha"],
     )
     def test_httpx_is_set_to_warning(self, relpath: str) -> None:
         source = (_REPO_ROOT / relpath).read_text()
 
         assert 'logging.getLogger("httpx").setLevel(logging.WARNING)' in source, (
             f"{relpath} uses httpx but does not quiet it. httpx logs every "
-            "request at INFO, which for pv_ml_learner would also put the "
-            "Meteoserver API key in the log."
+            "request at INFO, including the full URL and any credentials in "
+            "its query string."
         )
 
     def test_every_httpx_user_is_covered_by_the_test_above(self) -> None:
-        """Guard against a third httpx helper appearing without being quieted."""
+        """Guard against another httpx helper appearing without being quieted."""
         users = {
             path.parts[-2]
             for path in _REPO_ROOT.glob("mimirheim_helpers/**/*.py")
             if "/tests/" not in str(path) and "import httpx" in path.read_text()
         }
-        assert users == {"baseload_ha", "pv_ml_learner"}, (
+        assert users == {"baseload_ha"}, (
             f"httpx importers changed to {sorted(users)}; update the "
             "parametrised test above."
         )

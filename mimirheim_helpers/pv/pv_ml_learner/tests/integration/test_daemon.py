@@ -168,7 +168,7 @@ class TestTrainingCycle:
                 return_value=pv_rows,
             ),
             patch(
-                "pv_ml_learner.__main__.fetch_meteoserver_forecast",
+                "pv_ml_learner.__main__.fetch_forecast_snapshot",
                 return_value=mc_rows,
             ),
             patch("pv_ml_learner.__main__.publish_forecast"),
@@ -197,7 +197,7 @@ class TestTrainingCycle:
                 return_value=pv_rows,
             ),
             patch(
-                "pv_ml_learner.__main__.fetch_meteoserver_forecast",
+                "pv_ml_learner.__main__.fetch_forecast_snapshot",
                 return_value=mc_rows,
             ),
             patch("pv_ml_learner.__main__.publish_forecast"),
@@ -233,7 +233,7 @@ class TestTrainingCycle:
                 side_effect=_fake_ingest,
             ),
             patch(
-                "pv_ml_learner.__main__.fetch_meteoserver_forecast",
+                "pv_ml_learner.__main__.fetch_forecast_snapshot",
                 return_value=mc_rows,
             ),
             patch("pv_ml_learner.__main__.publish_forecast"),
@@ -277,7 +277,7 @@ class TestInferenceCycle:
 
         with (
             patch(
-                "pv_ml_learner.__main__.fetch_meteoserver_forecast",
+                "pv_ml_learner.__main__.fetch_forecast_snapshot",
                 return_value=mc_rows,
             ),
             patch("pv_ml_learner.__main__.publish_forecast", side_effect=_fake_publish),
@@ -290,7 +290,7 @@ class TestInferenceCycle:
     def test_meteoserver_failure_skips_publishing(self, tmp_path: Path) -> None:
         """A Meteoserver fetch failure causes the inference cycle to return early."""
         from pv_ml_learner.__main__ import PvLearnerDaemon
-        from pv_ml_learner.meteoserver_fetcher import FetchError
+        from pv_ml_learner.open_meteo_fetcher import FetchError
 
         cfg = _make_config(tmp_path)
         daemon = PvLearnerDaemon(cfg, tmp_path / "config.yaml")
@@ -298,7 +298,7 @@ class TestInferenceCycle:
 
         with (
             patch(
-                "pv_ml_learner.__main__.fetch_meteoserver_forecast",
+                "pv_ml_learner.__main__.fetch_forecast_snapshot",
                 side_effect=FetchError("network error"),
             ),
             patch("pv_ml_learner.__main__.publish_forecast") as mock_pub,
@@ -337,7 +337,7 @@ class TestInferenceCycle:
 
         with (
             patch(
-                "pv_ml_learner.__main__.fetch_meteoserver_forecast",
+                "pv_ml_learner.__main__.fetch_forecast_snapshot",
                 return_value=mc_rows,
             ),
             patch("pv_ml_learner.__main__.publish_forecast", side_effect=_fake_publish),
