@@ -9,8 +9,10 @@ import time
 
 import pytest
 
-from pv_ml_learner.config import HyperparamConfig, TrainingConfig
+from pv_ml_learner.config import HyperparamConfig, SiteConfig, TrainingConfig
 from pv_ml_learner.dataset_builder import TrainingRow
+
+_SITE = SiteConfig(latitude=52.1, longitude=5.18)
 
 
 def _ts(year: int, month: int, day: int, hour: int) -> int:
@@ -26,10 +28,12 @@ def _make_row(hour_utc: int, ghi: float = 200.0, kwh: float = 1.5) -> TrainingRo
         wind_ms=3.0,
         temp_c=12.0,
         rain_mm=0.5,
-        hour_of_day=t.tm_hour,
+        direct_wm2=120.0,
+        diffuse_wm2=80.0,
+        snowfall_cm=0.0,
+        snow_depth_m=0.0,
         month=t.tm_mon,
         week_nr=d.isocalendar()[1],
-        quarter=(t.tm_mon - 1) // 3 + 1,
         kwh_actual=kwh,
     )
 
@@ -74,7 +78,7 @@ class TestInsufficientData:
         )
         model_path, metadata_path = _paths(tmp_path)
         with pytest.raises(InsufficientDataError):
-            train_model(rows, tc, model_path, metadata_path, weather_model="best_match")
+            train_model(rows, tc, model_path, metadata_path, weather_model="best_match", site=_SITE)
 
     def test_threshold_met_does_not_raise(self, tmp_path: object) -> None:
         from pv_ml_learner.trainer import train_model
@@ -86,7 +90,7 @@ class TestInsufficientData:
         )
         model_path, metadata_path = _paths(tmp_path)
         # Should not raise
-        train_model(rows, tc, model_path, metadata_path, weather_model="best_match")
+        train_model(rows, tc, model_path, metadata_path, weather_model="best_match", site=_SITE)
 
 
 class TestSuccessfulTraining:
@@ -101,7 +105,7 @@ class TestSuccessfulTraining:
             min_months_required=3, n_cv_splits=2, hyperparams=_fast_grid(),
             train_trigger_topic="t/train", inference_trigger_topic="t/infer",
         )
-        train_model(rows, tc, model_path, metadata_path, weather_model="best_match")
+        train_model(rows, tc, model_path, metadata_path, weather_model="best_match", site=_SITE)
         assert Path(model_path).exists()
 
     def test_metadata_has_required_keys(self, tmp_path: object) -> None:
@@ -115,7 +119,7 @@ class TestSuccessfulTraining:
             min_months_required=3, n_cv_splits=2, hyperparams=_fast_grid(),
             train_trigger_topic="t/train", inference_trigger_topic="t/infer",
         )
-        train_model(rows, tc, model_path, metadata_path, weather_model="best_match")
+        train_model(rows, tc, model_path, metadata_path, weather_model="best_match", site=_SITE)
 
         meta = json.loads(Path(metadata_path).read_text())
         assert "trained_at_utc" in meta
@@ -136,6 +140,7 @@ class TestSuccessfulTraining:
         train_model(
             _make_rows(n_months=3), tc, model_path, metadata_path,
             weather_model="icon_seamless",
+            site=_SITE,
         )
 
         meta = json.loads(Path(metadata_path).read_text())
@@ -152,13 +157,13 @@ class TestSuccessfulTraining:
             train_trigger_topic="t/train", inference_trigger_topic="t/infer",
         )
         rows = _make_rows(n_months=3)
-        train_model(rows, tc, model_path, metadata_path, weather_model="best_match")
+        train_model(rows, tc, model_path, metadata_path, weather_model="best_match", site=_SITE)
         mtime_first = Path(model_path).stat().st_mtime
 
         import time as _time
         _time.sleep(0.05)  # ensure mtime differs
 
-        train_model(rows, tc, model_path, metadata_path, weather_model="best_match")
+        train_model(rows, tc, model_path, metadata_path, weather_model="best_match", site=_SITE)
         mtime_second = Path(model_path).stat().st_mtime
 
         assert mtime_second > mtime_first
@@ -179,8 +184,8 @@ class TestSuccessfulTraining:
             min_months_required=3, n_cv_splits=2, hyperparams=_fast_grid(),
             train_trigger_topic="t/train", inference_trigger_topic="t/infer",
         )
-        train_model(rows, tc, model_path, metadata_path, weather_model="best_match")
+        train_model(rows, tc, model_path, metadata_path, weather_model="best_match", site=_SITE)
 
         meta = json.loads(Path(metadata_path).read_text())
-        X, _y = build_training_matrix(rows)
+        X, _y = build_training_matrix(rows, _SITE)
         assert meta["feature_list"] == list(X.columns)

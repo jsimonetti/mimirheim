@@ -22,7 +22,7 @@ import joblib
 from sklearn.model_selection import GridSearchCV, TimeSeriesSplit
 from xgboost import XGBRegressor
 
-from pv_ml_learner.config import TrainingConfig
+from pv_ml_learner.config import SiteConfig, TrainingConfig
 from pv_ml_learner.dataset_builder import TrainingRow
 from pv_ml_learner.features import build_training_matrix
 
@@ -51,6 +51,7 @@ def train_model(
     metadata_path: str,
     *,
     weather_model: str,
+    site: SiteConfig,
 ) -> None:
     """Train an XGBoost regression model and persist the result to disk.
 
@@ -75,6 +76,8 @@ def train_model(
         weather_model: Effective Open-Meteo weather model of the weather
             history in ``rows`` (``best_match`` when none is configured).
             Recorded in the metadata only; it does not affect training.
+        site: Location of the installation, used for the sun geometry
+            features.
 
     Raises:
         InsufficientDataError: If the dataset covers fewer calendar months than
@@ -90,7 +93,7 @@ def train_model(
             f"Need {missing} more month(s) of PV actuals before training can proceed."
         )
 
-    X, y = build_training_matrix(rows)
+    X, y = build_training_matrix(rows, site)
     feature_list = list(X.columns)
 
     hp = training_config.hyperparams

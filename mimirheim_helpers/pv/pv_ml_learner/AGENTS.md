@@ -86,6 +86,7 @@ container's s6 service invokes it the same way.
 - `ha_actuals.py` — Home Assistant database reader. Read-only. No MQTT.
 - `dataset_builder.py` — Joins storage data into training rows. No I/O.
 - `features.py` — Builds feature matrices from training rows and ForecastRow objects. No I/O.
+- `solar_position.py` — Sun elevation and azimuth for a site and instant. Pure computation, no imports from other pv_ml_learner modules.
 - `trainer.py` — XGBoost training. Reads from storage, writes model file. No MQTT.
 - `predictor.py` — Loads model, produces forecast steps. No MQTT.
 - `publisher.py` — Publishes forecast via MQTT. No training, no DB writes.

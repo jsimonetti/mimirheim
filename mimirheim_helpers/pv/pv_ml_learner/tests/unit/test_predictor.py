@@ -8,9 +8,11 @@ import time
 
 import pytest
 
-from pv_ml_learner.config import HyperparamConfig, TrainingConfig
+from pv_ml_learner.config import HyperparamConfig, SiteConfig, TrainingConfig
 from pv_ml_learner.dataset_builder import TrainingRow
 from pv_ml_learner.storage import ForecastRow
+
+_SITE = SiteConfig(latitude=52.1, longitude=5.18)
 
 
 def _ts(year: int, month: int, day: int, hour: int) -> int:
@@ -26,10 +28,12 @@ def _make_training_row(hour_utc: int, kwh: float = 1.5) -> TrainingRow:
         wind_ms=3.0,
         temp_c=12.0,
         rain_mm=0.5,
-        hour_of_day=t.tm_hour,
+        direct_wm2=120.0,
+        diffuse_wm2=80.0,
+        snowfall_cm=0.0,
+        snow_depth_m=0.0,
         month=t.tm_mon,
         week_nr=d.isocalendar()[1],
-        quarter=(t.tm_mon - 1) // 3 + 1,
         kwh_actual=kwh,
     )
 
@@ -77,7 +81,8 @@ def trained_model(tmp_path):
         train_trigger_topic="t/train", inference_trigger_topic="t/infer",
     )
     train_model(
-        _make_rows(n_months=3), tc, model_path, metadata_path, weather_model="best_match"
+        _make_rows(n_months=3), tc, model_path, metadata_path, weather_model="best_match",
+        site=_SITE,
     )
     return model_path, metadata_path
 
@@ -92,7 +97,7 @@ class TestModelNotReady:
         forecast_rows = [_make_forecast_row(base_ts + i * 3600, ghi=200.0) for i in range(5)]
 
         with pytest.raises(ModelNotReadyError):
-            predict_forecast(forecast_rows, model_path, metadata_path, peak_power_kwp=10.0)
+            predict_forecast(forecast_rows, model_path, metadata_path, peak_power_kwp=10.0, site=_SITE)
 
 
 class TestPredictions:
@@ -107,7 +112,7 @@ class TestPredictions:
             _make_forecast_row(base_ts + 3600, ghi=3.0),  # night — below threshold
             _make_forecast_row(base_ts + 7200, ghi=200.0),  # day
         ]
-        steps = predict_forecast(forecast_rows, model_path, metadata_path, peak_power_kwp=10.0)
+        steps = predict_forecast(forecast_rows, model_path, metadata_path, peak_power_kwp=10.0, site=_SITE)
         assert len(steps) == 3
         assert steps[0].kw == pytest.approx(0.0)
         assert steps[1].kw == pytest.approx(0.0)
@@ -119,7 +124,7 @@ class TestPredictions:
         model_path, metadata_path = trained_model
         base_ts = _ts(2024, 6, 15, 10)
         forecast_rows = [_make_forecast_row(base_ts + i * 3600, ghi=200.0) for i in range(5)]
-        steps = predict_forecast(forecast_rows, model_path, metadata_path, peak_power_kwp=10.0)
+        steps = predict_forecast(forecast_rows, model_path, metadata_path, peak_power_kwp=10.0, site=_SITE)
         assert all(s.kw >= 0.0 for s in steps)
 
     def test_predictions_clamped_at_peak_power(self, trained_model) -> None:
@@ -130,7 +135,7 @@ class TestPredictions:
         base_ts = _ts(2024, 6, 15, 10)
         peak = 5.0
         forecast_rows = [_make_forecast_row(base_ts + i * 3600, ghi=200.0) for i in range(5)]
-        steps = predict_forecast(forecast_rows, model_path, metadata_path, peak_power_kwp=peak)
+        steps = predict_forecast(forecast_rows, model_path, metadata_path, peak_power_kwp=peak, site=_SITE)
         assert all(s.kw <= peak * 1.1 + 1e-9 for s in steps)
 
     def test_output_count_matches_input(self, trained_model) -> None:
@@ -139,7 +144,7 @@ class TestPredictions:
         model_path, metadata_path = trained_model
         base_ts = _ts(2024, 6, 15, 6)
         forecast_rows = [_make_forecast_row(base_ts + i * 3600, ghi=200.0) for i in range(12)]
-        steps = predict_forecast(forecast_rows, model_path, metadata_path, peak_power_kwp=10.0)
+        steps = predict_forecast(forecast_rows, model_path, metadata_path, peak_power_kwp=10.0, site=_SITE)
         assert len(steps) == 12
 
     def test_confidence_within_bounds(self, trained_model) -> None:
@@ -149,7 +154,7 @@ class TestPredictions:
         model_path, metadata_path = trained_model
         base_ts = _ts(2024, 6, 15, 6)
         forecast_rows = [_make_forecast_row(base_ts + i * 3600, ghi=200.0) for i in range(48)]
-        steps = predict_forecast(forecast_rows, model_path, metadata_path, peak_power_kwp=10.0)
+        steps = predict_forecast(forecast_rows, model_path, metadata_path, peak_power_kwp=10.0, site=_SITE)
         for step in steps:
             assert 0.30 <= step.confidence <= 0.95, (
                 f"confidence {step.confidence} out of [0.30, 0.95]"
@@ -161,7 +166,7 @@ class TestPredictions:
         model_path, metadata_path = trained_model
         base_ts = _ts(2024, 6, 15, 10)
         forecast_rows = [_make_forecast_row(base_ts)]
-        steps = predict_forecast(forecast_rows, model_path, metadata_path, peak_power_kwp=10.0)
+        steps = predict_forecast(forecast_rows, model_path, metadata_path, peak_power_kwp=10.0, site=_SITE)
         assert steps[0].ts.tzinfo == datetime.timezone.utc
 
 
@@ -180,7 +185,7 @@ class TestModelTrainedBeforeOpenMeteo:
 
         base_ts = _ts(2024, 6, 15, 10)
         forecast_rows = [_make_forecast_row(base_ts + i * 3600) for i in range(3)]
-        steps = predict_forecast(forecast_rows, model_path, metadata_path, peak_power_kwp=10.0)
+        steps = predict_forecast(forecast_rows, model_path, metadata_path, peak_power_kwp=10.0, site=_SITE)
 
         assert len(steps) == 3
         assert all(step.kw > 0.0 for step in steps)

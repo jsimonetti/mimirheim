@@ -73,14 +73,13 @@ class TestBuildTrainingRows:
     def test_correct_temporal_features(self) -> None:
         from pv_ml_learner.dataset_builder import build_training_rows
 
-        # 2024-07-15 14:00 UTC → month=7, hour=14, week≈29, quarter=3
+        # 2024-07-15 14:00 UTC → month=7, ISO week 29.
         ts = _ts(2024, 7, 15, 14)
         history_rows = [_history(ts, ghi=300.0)]
         pv_rows = [_pv(ts, 2.0)]
         rows = build_training_rows(history_rows, pv_rows)
-        assert rows[0].hour_of_day == 14
         assert rows[0].month == 7
-        assert rows[0].quarter == 3
+        assert rows[0].week_nr == 29
 
     def test_hour_with_no_weather_history_is_excluded(self) -> None:
         """Hours present in PV actuals but absent from weather history produce no training row."""

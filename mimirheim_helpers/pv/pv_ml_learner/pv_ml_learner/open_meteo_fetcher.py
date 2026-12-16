@@ -58,13 +58,17 @@ _GHI = "shortwave_radiation"
 _TEMP = "temperature_2m"
 _WIND = "wind_speed_10m"
 _RAIN = "precipitation"
-_VARIABLES = (_GHI, _TEMP, _WIND, _RAIN)
+_DIRECT = "direct_radiation"
+_DIFFUSE = "diffuse_radiation"
+_SNOWFALL = "snowfall"
+_SNOW_DEPTH = "snow_depth"
+_VARIABLES = (_GHI, _TEMP, _WIND, _RAIN, _DIRECT, _DIFFUSE, _SNOWFALL, _SNOW_DEPTH)
 
 # Each value is labelled with the end of the hour it describes; keys are hour
 # starts, matching Home Assistant long_term_statistics.start_ts.
 _LABEL_TO_HOUR_START_S = -3600
 
-# A year of hourly data for four variables is a few hundred kilobytes, so a
+# A year of hourly data for eight variables is under a megabyte, so a
 # minute is generous even on a slow link. Retries apply per attempt.
 _REQUEST_TIMEOUT = ClientTimeout(total=60)
 
@@ -80,6 +84,10 @@ class _Hour(NamedTuple):
     temp: float | None
     wind: float | None
     rain: float | None
+    direct: float | None
+    diffuse: float | None
+    snowfall: float | None
+    snow_depth: float | None
 
 
 class ConfigurationError(Exception):
@@ -115,8 +123,8 @@ def fetch_weather_history_ranges(
         ``WeatherHistoryRow`` instances keyed by hour start: each range's rows
         in ascending ``hour_utc`` order and limited to that range, ranges
         concatenated in request order. Hours without radiation or
-        precipitation are dropped; a missing temperature or wind speed
-        becomes None. May be empty.
+        precipitation are dropped; any other missing variable becomes None.
+        May be empty.
 
     Raises:
         RatelimitError: If Open-Meteo returns HTTP 429.
@@ -155,8 +163,13 @@ def fetch_weather_history_ranges(
                     wind_ms=_optional(hour.wind),
                     temp_c=_optional(hour.temp),
                     rain_mm=float(hour.rain),
+                    direct_wm2=_optional(hour.direct),
+                    diffuse_wm2=_optional(hour.diffuse),
+                    snowfall_cm=_optional(hour.snowfall),
+                    snow_depth_m=_optional(hour.snow_depth),
                 )
             )
+
     if dropped:
         logger.info(
             "Open-Meteo weather history: dropped %d hour(s) without radiation "
@@ -184,8 +197,9 @@ def fetch_forecast_snapshot(
     Returns:
         ``ForecastRow`` instances in ascending ``step_ts`` order, keyed by hour
         start, from the current hour up to ``forecast_horizon_hours`` steps.
-        Steps with any null variable are dropped, typically at the end of a
-        weather model's range. May be empty.
+        Steps missing radiation, temperature, wind speed or precipitation are
+        dropped, typically at the end of a weather model's range. A missing
+        radiation split or snow variable becomes None. May be empty.
 
     Raises:
         RatelimitError: If Open-Meteo returns HTTP 429.
@@ -218,6 +232,10 @@ def fetch_forecast_snapshot(
                 temp_c=float(hour.temp),
                 wind_ms=float(hour.wind),
                 rain_mm=float(hour.rain),
+                direct_wm2=_optional(hour.direct),
+                diffuse_wm2=_optional(hour.diffuse),
+                snowfall_cm=_optional(hour.snowfall),
+                snow_depth_m=_optional(hour.snow_depth),
             )
         )
     logger.debug("Fetched %d Open-Meteo forecast steps.", len(rows))
@@ -320,7 +338,9 @@ def _parse_hourly(text: str) -> list[_Hour]:
         hourly = json.loads(text)["hourly"]
         # Read every series up front so a missing variable fails even when
         # the response has no hours.
-        ghi, temp, wind, rain = (hourly[name] for name in _VARIABLES)
+        ghi, temp, wind, rain, direct, diffuse, snowfall, snow_depth = (
+            hourly[name] for name in _VARIABLES
+        )
         return [
             _Hour(
                 hour_start=_label_ts(label) + _LABEL_TO_HOUR_START_S,
@@ -328,6 +348,10 @@ def _parse_hourly(text: str) -> list[_Hour]:
                 temp=temp[index],
                 wind=wind[index],
                 rain=rain[index],
+                direct=direct[index],
+                diffuse=diffuse[index],
+                snowfall=snowfall[index],
+                snow_depth=snow_depth[index],
             )
             for index, label in enumerate(hourly["time"])
         ]

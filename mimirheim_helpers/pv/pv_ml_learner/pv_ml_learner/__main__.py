@@ -224,7 +224,14 @@ class PvLearnerDaemon(MqttDaemon):
             connect_args={"check_same_thread": False},
         )
         with self._engine.begin() as conn:
-            create_schema(conn)
+            upgraded_tables = create_schema(conn)
+        if upgraded_tables:
+            logger.info(
+                "Upgraded weather table(s) %s with the radiation split and snow "
+                "columns and cleared them; the next training cycle re-fetches "
+                "the full weather history.",
+                ", ".join(upgraded_tables),
+            )
 
         # Per-topic debounce: keyed by topic string.
         self._last_trigger_at: dict[str, float] = {}
@@ -566,6 +573,7 @@ class PvLearnerDaemon(MqttDaemon):
                 array_cfg.model_path,
                 array_cfg.metadata_path,
                 weather_model=cfg.open_meteo.effective_weather_model,
+                site=cfg.site,
             )
             logger.info("Array %s: model training complete.", array_name)
 
@@ -673,6 +681,7 @@ class PvLearnerDaemon(MqttDaemon):
                 array_cfg.model_path,
                 array_cfg.metadata_path,
                 peak_power_kwp=array_cfg.peak_power_kwp,
+                site=self._config.site,
             )
         except ModelNotReadyError as exc:
             logger.warning(

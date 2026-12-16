@@ -38,6 +38,14 @@ class WeatherHistoryRow:
         temp_c: Air temperature at 2 m in °C. None if the weather model
             did not report it.
         rain_mm: Precipitation over the hour in mm.
+        direct_wm2: Mean direct (beam) radiation on a horizontal plane over
+            the hour in W/m². None if the weather model did not report it.
+        diffuse_wm2: Mean diffuse radiation over the hour in W/m². None if
+            the weather model did not report it.
+        snowfall_cm: Snowfall over the hour in cm. None if the weather model
+            did not report it.
+        snow_depth_m: Snow depth at the end of the hour in m. None if the
+            weather model did not report it.
     """
 
     hour_utc: int
@@ -45,6 +53,10 @@ class WeatherHistoryRow:
     wind_ms: float | None
     temp_c: float | None
     rain_mm: float
+    direct_wm2: float | None = None
+    diffuse_wm2: float | None = None
+    snowfall_cm: float | None = None
+    snow_depth_m: float | None = None
 
 
 @dataclass
@@ -57,6 +69,14 @@ class ForecastRow:
         temp_c: Air temperature at 2 m in °C.
         wind_ms: Wind speed in m/s.
         rain_mm: Precipitation over the hour in mm.
+        direct_wm2: Mean direct (beam) radiation on a horizontal plane over
+            the hour in W/m². None if the weather model did not report it.
+        diffuse_wm2: Mean diffuse radiation over the hour in W/m². None if
+            the weather model did not report it.
+        snowfall_cm: Snowfall over the hour in cm. None if the weather model
+            did not report it.
+        snow_depth_m: Snow depth at the end of the hour in m. None if the
+            weather model did not report it.
     """
 
     step_ts: int
@@ -64,6 +84,10 @@ class ForecastRow:
     temp_c: float
     wind_ms: float
     rain_mm: float
+    direct_wm2: float | None = None
+    diffuse_wm2: float | None = None
+    snowfall_cm: float | None = None
+    snow_depth_m: float | None = None
 
 
 @dataclass
@@ -87,6 +111,16 @@ class PvActualRow:
 
 _metadata = sa.MetaData()
 
+# Weather columns added after the first Open-Meteo release. They are nullable
+# because not every weather model reports them, and so that ``create_schema``
+# can add them to an existing table with ``ALTER TABLE ... ADD COLUMN``.
+_WEATHER_FEATURE_COLUMNS = ("direct_wm2", "diffuse_wm2", "snowfall_cm", "snow_depth_m")
+
+
+def _weather_feature_columns() -> list[sa.Column]:
+    return [sa.Column(name, sa.Float, nullable=True) for name in _WEATHER_FEATURE_COLUMNS]
+
+
 weather_history = sa.Table(
     "weather_history",
     _metadata,
@@ -96,6 +130,7 @@ weather_history = sa.Table(
     sa.Column("wind_ms", sa.Float, nullable=True),
     sa.Column("temp_c", sa.Float, nullable=True),
     sa.Column("rain_mm", sa.Float, nullable=False),
+    *_weather_feature_columns(),
 )
 
 weather_forecast = sa.Table(
@@ -108,6 +143,7 @@ weather_forecast = sa.Table(
     sa.Column("temp_c", sa.Float, nullable=False),
     sa.Column("wind_ms", sa.Float, nullable=False),
     sa.Column("rain_mm", sa.Float, nullable=False),
+    *_weather_feature_columns(),
     sa.Index("wf_fetch", "fetch_ts"),
     sa.Index("wf_step", "step_ts"),
 )
@@ -128,8 +164,8 @@ pv_actuals = sa.Table(
 # ---------------------------------------------------------------------------
 
 
-def create_schema(conn: sa.Connection) -> None:
-    """Create all tables if they do not already exist.
+def create_schema(conn: sa.Connection) -> list[str]:
+    """Create all tables if they do not already exist, and upgrade old ones.
 
     Safe to call on every startup. Tables are created with
     ``CREATE TABLE IF NOT EXISTS`` semantics via SQLAlchemy's
@@ -137,11 +173,43 @@ def create_schema(conn: sa.Connection) -> None:
     user-configured and may point at a file shared with other data. Tables
     from retired weather sources stay in place, unused.
 
+    A weather table created before the radiation split and snow columns
+    existed gets those columns added, and its rows are deleted. Stored weather
+    history would otherwise train with the new features missing; with the
+    table empty, the next training cycle re-fetches the full ingest window.
+
     Args:
         conn: An open SQLAlchemy connection. The caller is responsible for
             committing after this call.
+
+    Returns:
+        Names of the weather tables that were upgraded and cleared, empty
+        when the schema was already current.
     """
+    inspector = sa.inspect(conn)
+    existing_tables = set(inspector.get_table_names())
+    upgraded: list[str] = []
+    for table in (weather_history, weather_forecast):
+        if table.name not in existing_tables:
+            continue
+        present = {column["name"] for column in inspector.get_columns(table.name)}
+        missing = [column for column in table.columns if column.name not in present]
+        if not missing:
+            continue
+        # Delete before altering: the DELETE makes the SQLite driver open the
+        # transaction, so the ALTERs join it and an interrupted upgrade rolls
+        # back as a whole. ALTERs issued first would commit on their own, and
+        # a failure before the DELETE commits would leave stale rows that the
+        # next start no longer detects.
+        conn.execute(table.delete())
+        for column in missing:
+            column_type = column.type.compile(dialect=conn.dialect)
+            conn.execute(
+                sa.text(f"ALTER TABLE {table.name} ADD COLUMN {column.name} {column_type}")
+            )
+        upgraded.append(table.name)
     _metadata.create_all(conn, checkfirst=True)
+    return upgraded
 
 
 # ---------------------------------------------------------------------------
@@ -172,13 +240,19 @@ def upsert_weather_history(conn: sa.Connection, rows: list[WeatherHistoryRow]) -
             "wind_ms": r.wind_ms,
             "temp_c": r.temp_c,
             "rain_mm": r.rain_mm,
+            "direct_wm2": r.direct_wm2,
+            "diffuse_wm2": r.diffuse_wm2,
+            "snowfall_cm": r.snowfall_cm,
+            "snow_depth_m": r.snow_depth_m,
         }
         for r in rows
     ]
     stmt = sa.text(
         "INSERT OR REPLACE INTO weather_history "
-        "(hour_utc, ghi_wm2, wind_ms, temp_c, rain_mm) "
-        "VALUES (:hour_utc, :ghi_wm2, :wind_ms, :temp_c, :rain_mm)"
+        "(hour_utc, ghi_wm2, wind_ms, temp_c, rain_mm, "
+        "direct_wm2, diffuse_wm2, snowfall_cm, snow_depth_m) "
+        "VALUES (:hour_utc, :ghi_wm2, :wind_ms, :temp_c, :rain_mm, "
+        ":direct_wm2, :diffuse_wm2, :snowfall_cm, :snow_depth_m)"
     )
     result = conn.execute(stmt, data)
     return result.rowcount
@@ -211,6 +285,10 @@ def get_weather_history_range(
             wind_ms=row.wind_ms,
             temp_c=row.temp_c,
             rain_mm=row.rain_mm,
+            direct_wm2=row.direct_wm2,
+            diffuse_wm2=row.diffuse_wm2,
+            snowfall_cm=row.snowfall_cm,
+            snow_depth_m=row.snow_depth_m,
         )
         for row in conn.execute(stmt)
     ]
@@ -259,6 +337,10 @@ def insert_forecast_snapshot(
             "temp_c": r.temp_c,
             "wind_ms": r.wind_ms,
             "rain_mm": r.rain_mm,
+            "direct_wm2": r.direct_wm2,
+            "diffuse_wm2": r.diffuse_wm2,
+            "snowfall_cm": r.snowfall_cm,
+            "snow_depth_m": r.snow_depth_m,
         }
         for r in rows
     ]
@@ -295,6 +377,10 @@ def get_latest_forecast_snapshot(conn: sa.Connection) -> list[ForecastRow] | Non
             temp_c=row.temp_c,
             wind_ms=row.wind_ms,
             rain_mm=row.rain_mm,
+            direct_wm2=row.direct_wm2,
+            diffuse_wm2=row.diffuse_wm2,
+            snowfall_cm=row.snowfall_cm,
+            snow_depth_m=row.snow_depth_m,
         )
         for row in conn.execute(stmt)
     ]
