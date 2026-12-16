@@ -8,15 +8,22 @@ runs as its own daemon process communicating over MQTT.
 
 ## Source of truth
 
-**`../../../plans/41_pv_ml_forecast_helper.md`** is the authoritative specification
-for this tool: architecture, module boundaries, data flow, KNMI and Meteoserver API
-details, configuration schema, and the full 12-step implementation sequence.
+Read these before making any changes to this tool:
 
-Read that file in full before making any changes to this tool.
-
-The wiki provides supplementary user-facing documentation for this tool:
-- [wiki/Helpers/PV-ML-Learner.md](../../../wiki/Helpers/PV-ML-Learner.md) — setup guide, training/inference scheduling, hyperparameter tuning.
+- [GLOSSARY.md](GLOSSARY.md) — the domain terms (weather history, forecast
+  snapshot, weather model, PV actuals, training cycle, inference cycle). Code,
+  comments, and docs use these names.
+- [wiki/Helpers/PV-ML-Learner.md](../../../wiki/Helpers/PV-ML-Learner.md) —
+  setup guide, scheduling, and the weather data: why training uses archived
+  forecasts, the variable mapping, and the ingest window.
+- `.scratch/pv-ml-learner-open-meteo/spec.md`, when present in your checkout
+  — the full specification for using Open-Meteo, including HTTP mechanics. It
+  lives in the local issue tracker (see `docs/agents/issue-tracker.md`) and is
+  not committed; where it and the wiki disagree, the code and the wiki win.
 - [wiki/Developer/Helper-API.md](../../../wiki/Developer/Helper-API.md) — MQTT contract for all mimirheim input topics.
+
+The original design in `plans/done/41_pv_ml_forecast_helper.md` is historical.
+Its KNMI and Meteoserver sections no longer apply.
 
 ---
 
@@ -100,14 +107,6 @@ All rules from the root `AGENTS.md` apply here:
 
 ## Testing discipline
 
-Follow the TDD workflow from plan 41: write the test first, confirm it fails,
-implement, confirm it passes. Do not proceed to the next step until the current
-step's tests are green.
-
-Test commands:
-
-```bash
-uv run pytest tests/unit/ -q          # unit tests only
-uv run pytest tests/integration/ -q   # integration tests only
-uv run pytest -q                      # all tests
-```
+Write the test first, confirm it fails, implement, confirm it passes. Keep the
+suite green before moving on to further changes. Run the commands listed under
+"Environment" from the repo root.

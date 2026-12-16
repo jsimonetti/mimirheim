@@ -75,7 +75,8 @@ arrays:
     # inverter was actively limiting production (export cap, grid protection).
     # Any training hour where any of these sensors reads True or > 0 is excluded
     # from training. Hours with no recorded value are included normally.
-    # See Critical Concern 7 in plans/41_pv_ml_forecast_helper.md for rationale.
+    # Clipped hours would teach the model a production ceiling that the weather
+    # does not explain.
     # exclude_limiting_entity_ids:
     #   - binary_sensor.solaredge_export_limited
 
