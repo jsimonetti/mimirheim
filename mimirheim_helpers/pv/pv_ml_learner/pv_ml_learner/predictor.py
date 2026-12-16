@@ -19,7 +19,7 @@ from pathlib import Path
 
 import joblib
 
-# predictor has no config imports needed beyond standard library
+from pv_ml_learner.config import SiteConfig
 from pv_ml_learner.features import build_inference_row
 from pv_ml_learner.storage import ForecastRow
 
@@ -107,6 +107,7 @@ def predict_forecast(
     model_path: str,
     metadata_path: str,
     peak_power_kwp: float,
+    site: SiteConfig,
 ) -> list[ForecastStep]:
     """Produce an hourly PV output forecast from a forecast snapshot.
 
@@ -122,6 +123,8 @@ def predict_forecast(
         model_path: File path to the serialised joblib model.
         metadata_path: File path to the JSON metadata written alongside the model.
         peak_power_kwp: Nameplate DC capacity of the PV array in kWp.
+        site: Location of the installation, used for the sun geometry
+            features.
 
     Returns:
         A list of ``ForecastStep`` objects, one per input row, in the same order.
@@ -154,7 +157,7 @@ def predict_forecast(
             steps.append(ForecastStep(ts=ts, kw=0.0, confidence=confidence))
             continue
 
-        X = build_inference_row(ts, forecast_row, feature_list)
+        X = build_inference_row(ts, forecast_row, feature_list, site)
         raw_kw: float = float(model.predict(X)[0])
         kw = max(0.0, min(raw_kw, max_kw))
 

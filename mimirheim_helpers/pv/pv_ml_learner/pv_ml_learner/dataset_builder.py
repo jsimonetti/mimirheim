@@ -40,10 +40,16 @@ class TrainingRow:
             weather model did not report this variable for the hour.
         rain_mm: Precipitation in mm from weather history.  Always ``0.0`` or
             positive.
-        hour_of_day: UTC hour component, 0–23.
+        direct_wm2: Direct (beam) radiation on a horizontal plane in W/m².
+            ``None`` when the weather model did not report it.
+        diffuse_wm2: Diffuse radiation in W/m².  ``None`` when the weather
+            model did not report it.
+        snowfall_cm: Snowfall over the hour in cm.  ``None`` when the weather
+            model did not report it.
+        snow_depth_m: Snow depth at the end of the hour in m.  ``None`` when
+            the weather model did not report it.
         month: UTC month component, 1–12.
         week_nr: ISO week number, 1–53.
-        quarter: Calendar quarter, 1–4.
         kwh_actual: Measured PV production for the hour in kWh.
     """
 
@@ -52,10 +58,12 @@ class TrainingRow:
     wind_ms: float | None
     temp_c: float | None
     rain_mm: float
-    hour_of_day: int
+    direct_wm2: float | None
+    diffuse_wm2: float | None
+    snowfall_cm: float | None
+    snow_depth_m: float | None
     month: int
     week_nr: int
-    quarter: int
     kwh_actual: float
 
 
@@ -130,10 +138,12 @@ def build_training_rows(
                 wind_ms=weather.wind_ms,
                 temp_c=weather.temp_c,
                 rain_mm=weather.rain_mm,
-                hour_of_day=t.tm_hour,
+                direct_wm2=weather.direct_wm2,
+                diffuse_wm2=weather.diffuse_wm2,
+                snowfall_cm=weather.snowfall_cm,
+                snow_depth_m=weather.snow_depth_m,
                 month=t.tm_mon,
                 week_nr=_iso_week(t),
-                quarter=(t.tm_mon - 1) // 3 + 1,
                 kwh_actual=kwh,
             )
         )

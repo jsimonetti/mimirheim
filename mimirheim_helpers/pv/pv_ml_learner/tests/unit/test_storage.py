@@ -211,7 +211,103 @@ class TestForecastSnapshot:
         assert result == 2
 
 
+class TestWeatherFeatureColumns:
+    def test_weather_history_round_trips_radiation_split_and_snow(self, conn) -> None:
+        from pv_ml_learner.storage import (
+            WeatherHistoryRow,
+            get_weather_history_range,
+            upsert_weather_history,
+        )
+
+        row = WeatherHistoryRow(
+            hour_utc=1_700_000_000, ghi_wm2=400.0, wind_ms=2.0, temp_c=-1.0, rain_mm=0.2,
+            direct_wm2=250.0, diffuse_wm2=150.0, snowfall_cm=0.7, snow_depth_m=0.05,
+        )
+        upsert_weather_history(conn, [row])
+        conn.commit()
+
+        assert get_weather_history_range(conn, row.hour_utc, row.hour_utc) == [row]
+
+    def test_forecast_snapshot_round_trips_radiation_split_and_snow(self, conn) -> None:
+        from pv_ml_learner.storage import (
+            ForecastRow,
+            get_latest_forecast_snapshot,
+            insert_forecast_snapshot,
+        )
+
+        row = ForecastRow(
+            step_ts=1_700_010_000, ghi_wm2=300.0, temp_c=0.5, wind_ms=3.0, rain_mm=0.0,
+            direct_wm2=None, diffuse_wm2=120.0, snowfall_cm=0.0, snow_depth_m=None,
+        )
+        insert_forecast_snapshot(conn, fetch_ts=1_700_000_000, rows=[row])
+        conn.commit()
+
+        assert get_latest_forecast_snapshot(conn) == [row]
+
+
 class TestCreateSchema:
+    def test_upgrades_weather_tables_from_before_the_radiation_split(self, pv_row) -> None:
+        """Old weather rows lack the new columns, so they are cleared for a full re-fetch."""
+        from pv_ml_learner.storage import (
+            WeatherHistoryRow,
+            create_schema,
+            get_latest_forecast_snapshot,
+            get_latest_weather_history_ts,
+            get_pv_actuals_range,
+            get_weather_history_range,
+            upsert_pv_actuals,
+            upsert_weather_history,
+        )
+
+        engine = sa.create_engine("sqlite:///:memory:")
+        with engine.connect() as c:
+            # The schema as shipped before the radiation split and snow columns.
+            c.execute(sa.text(
+                "CREATE TABLE weather_history (id INTEGER PRIMARY KEY, "
+                "hour_utc INTEGER NOT NULL UNIQUE, ghi_wm2 FLOAT NOT NULL, "
+                "wind_ms FLOAT, temp_c FLOAT, rain_mm FLOAT NOT NULL)"
+            ))
+            c.execute(sa.text(
+                "CREATE TABLE weather_forecast (id INTEGER PRIMARY KEY, "
+                "fetch_ts INTEGER NOT NULL, step_ts INTEGER NOT NULL, "
+                "ghi_wm2 FLOAT NOT NULL, temp_c FLOAT NOT NULL, "
+                "wind_ms FLOAT NOT NULL, rain_mm FLOAT NOT NULL)"
+            ))
+            c.execute(sa.text(
+                "INSERT INTO weather_history (hour_utc, ghi_wm2, rain_mm) VALUES (1700000000, 100, 0)"
+            ))
+            c.execute(sa.text(
+                "INSERT INTO weather_forecast (fetch_ts, step_ts, ghi_wm2, temp_c, wind_ms, rain_mm) "
+                "VALUES (1700000000, 1700003600, 100, 10, 2, 0)"
+            ))
+            c.execute(sa.text(
+                "CREATE TABLE pv_actuals (id INTEGER PRIMARY KEY, array_name TEXT NOT NULL, "
+                "hour_utc INTEGER NOT NULL, kwh FLOAT NOT NULL, "
+                "CONSTRAINT uq_pv_actuals_array_hour UNIQUE (array_name, hour_utc))"
+            ))
+            upsert_pv_actuals(c, [pv_row])
+            c.commit()
+
+            create_schema(c)
+            c.commit()
+
+            assert get_latest_weather_history_ts(c) is None
+            assert get_latest_forecast_snapshot(c) is None
+            assert get_pv_actuals_range(c, pv_row.array_name, 0, pv_row.hour_utc + 1) == [pv_row]
+
+            row = WeatherHistoryRow(
+                hour_utc=1_700_000_000, ghi_wm2=100.0, wind_ms=None, temp_c=None,
+                rain_mm=0.0, direct_wm2=60.0, diffuse_wm2=40.0,
+            )
+            upsert_weather_history(c, [row])
+            c.commit()
+
+            # An upgraded database is current: a further call keeps its rows.
+            create_schema(c)
+            c.commit()
+
+            assert get_weather_history_range(c, row.hour_utc, row.hour_utc) == [row]
+
     def test_leaves_tables_it_does_not_define_untouched(self) -> None:
         """create_schema never drops a table, so a shared or older database keeps its data."""
         from pv_ml_learner.storage import create_schema

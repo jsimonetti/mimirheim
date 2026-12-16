@@ -126,6 +126,27 @@ class TestWeatherHistory:
             wind_ms=2.4,
             temp_c=20.3,
             rain_mm=0.0,
+            direct_wm2=427.1,
+            diffuse_wm2=186.9,
+            snowfall_cm=0.0,
+            snow_depth_m=0.0,
+        )
+
+    def test_missing_radiation_split_and_snow_become_none(self, no_sleep) -> None:
+        payload = copy.deepcopy(_recorded())
+        hourly = payload["hourly"]
+        # Label T09:00 is keyed at 08:00.
+        for name in ("direct_radiation", "diffuse_radiation", "snowfall", "snow_depth"):
+            hourly[name][9] = None
+
+        rows = _history(_serve((200, payload)))
+
+        eight = {row.hour_utc: row for row in rows}[_TS_2026_06_01_08]
+        assert (eight.direct_wm2, eight.diffuse_wm2, eight.snowfall_cm, eight.snow_depth_m) == (
+            None,
+            None,
+            None,
+            None,
         )
 
     def test_drops_hours_without_radiation_and_keeps_missing_optionals_as_none(
@@ -174,7 +195,8 @@ class TestWeatherHistory:
         assert params["start_date"] == "2026-05-31"
         assert params["end_date"] == "2026-06-01"
         assert params["hourly"] == (
-            "shortwave_radiation,temperature_2m,wind_speed_10m,precipitation"
+            "shortwave_radiation,temperature_2m,wind_speed_10m,precipitation,"
+            "direct_radiation,diffuse_radiation,snowfall,snow_depth"
         )
         assert params["timezone"] == "UTC"
         assert params["wind_speed_unit"] == "ms"
@@ -247,7 +269,22 @@ class TestForecastSnapshot:
             temp_c=20.3,
             wind_ms=2.4,
             rain_mm=0.0,
+            direct_wm2=427.1,
+            diffuse_wm2=186.9,
+            snowfall_cm=0.0,
+            snow_depth_m=0.0,
         )
+
+    def test_keeps_steps_with_missing_radiation_split_or_snow(self, no_sleep) -> None:
+        payload = copy.deepcopy(_recorded())
+        # Label T10:00 is keyed at 09:00, the second step of the snapshot.
+        payload["hourly"]["snow_depth"][10] = None
+        payload["hourly"]["direct_radiation"][10] = None
+
+        rows = _snapshot(_serve((200, payload)))
+
+        nine = {row.step_ts: row for row in rows}[_TS_2026_06_01_08 + 3600]
+        assert (nine.snow_depth_m, nine.direct_wm2, nine.diffuse_wm2) == (None, None, 260.5)
 
     def test_drops_steps_with_any_null_variable(self, no_sleep) -> None:
         payload = copy.deepcopy(_recorded())

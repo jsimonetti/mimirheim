@@ -271,6 +271,7 @@ class TestInferenceCycle:
                 array_cfg.model_path,
                 array_cfg.metadata_path,
                 weather_model="best_match",
+                site=cfg.site,
             )
 
         forecast_rows = _synthetic_forecast_rows()
@@ -332,6 +333,7 @@ class TestInferenceCycle:
             east_cfg.model_path,
             east_cfg.metadata_path,
             weather_model="best_match",
+            site=cfg.site,
         )
 
         forecast_rows = _synthetic_forecast_rows()

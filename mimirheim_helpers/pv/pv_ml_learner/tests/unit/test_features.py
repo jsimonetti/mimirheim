@@ -4,172 +4,183 @@ from __future__ import annotations
 
 import calendar
 import datetime
+import math
 
 import pytest
 
+from pv_ml_learner.config import SiteConfig
 from pv_ml_learner.dataset_builder import TrainingRow
 from pv_ml_learner.storage import ForecastRow
+
+_SITE = SiteConfig(latitude=52.21, longitude=5.97)
+
+# pvlib NREL SPA for _SITE at 2026-06-21 11:30 UTC, the middle of the 11:00 hour.
+_SPA_ELEVATION_11_30 = 61.19
+_SPA_AZIMUTH_11_30 = 176.22
+
+_OPTIONAL_WEATHER = ("wind_ms", "temp_c", "direct_wm2", "diffuse_wm2", "snowfall_cm", "snow_depth_m")
 
 
 def _ts(year: int, month: int, day: int, hour: int) -> int:
     return int(calendar.timegm((year, month, day, hour, 0, 0, 0, 0, 0)))
 
 
-def _row(
-    hour_utc: int,
-    ghi: float = 200.0,
-    wind: float | None = 3.0,
-    temp: float | None = 12.0,
-    rain: float = 0.5,
-    kwh: float = 1.5,
-) -> TrainingRow:
-    import time
-
-    t = time.gmtime(hour_utc)
-    import datetime as _dt
-
-    week_nr = _dt.date(t.tm_year, t.tm_mon, t.tm_mday).isocalendar()[1]
+def _row(hour_utc: int, **weather: float | None) -> TrainingRow:
+    date = datetime.datetime.fromtimestamp(hour_utc, tz=datetime.timezone.utc)
+    values: dict[str, float | None] = {
+        "ghi_wm2": 200.0,
+        "wind_ms": 3.0,
+        "temp_c": 12.0,
+        "rain_mm": 0.5,
+        "direct_wm2": 120.0,
+        "diffuse_wm2": 80.0,
+        "snowfall_cm": 0.0,
+        "snow_depth_m": 0.0,
+    }
+    values.update(weather)
     return TrainingRow(
         hour_utc=hour_utc,
-        ghi_wm2=ghi,
-        wind_ms=wind,
-        temp_c=temp,
-        rain_mm=rain,
-        hour_of_day=t.tm_hour,
-        month=t.tm_mon,
-        week_nr=week_nr,
-        quarter=(t.tm_mon - 1) // 3 + 1,
-        kwh_actual=kwh,
+        month=date.month,
+        week_nr=date.isocalendar()[1],
+        kwh_actual=1.5,
+        **values,  # type: ignore[arg-type]
     )
 
 
-def _forecast_row(step_ts: int, ghi: float = 200.0, temp: float = 12.0,
-                  wind: float = 3.0, rain: float = 0.5) -> ForecastRow:
-    return ForecastRow(
-        step_ts=step_ts,
-        ghi_wm2=ghi,
-        temp_c=temp,
-        wind_ms=wind,
-        rain_mm=rain,
-    )
+def _forecast_row(step_ts: int, **weather: float | None) -> ForecastRow:
+    values: dict[str, float | None] = {
+        "ghi_wm2": 200.0,
+        "temp_c": 12.0,
+        "wind_ms": 3.0,
+        "rain_mm": 0.5,
+        "direct_wm2": 120.0,
+        "diffuse_wm2": 80.0,
+        "snowfall_cm": 0.0,
+        "snow_depth_m": 0.0,
+    }
+    values.update(weather)
+    return ForecastRow(step_ts=step_ts, **values)  # type: ignore[arg-type]
+
+
+def _step(year: int, month: int, day: int, hour: int) -> datetime.datetime:
+    return datetime.datetime(year, month, day, hour, tzinfo=datetime.timezone.utc)
 
 
 class TestBuildTrainingMatrix:
     def test_expected_columns_with_all_features(self) -> None:
-        """When wind and temp are present, all expected columns appear."""
         from pv_ml_learner.features import build_training_matrix
 
-        ts = _ts(2024, 6, 15, 10)
-        rows = [_row(ts)]
-        X, y = build_training_matrix(rows)
+        X, y = build_training_matrix([_row(_ts(2026, 6, 15, 10))], _SITE)
 
         assert set(X.columns) == {
-            "ghi_wm2", "wind_ms", "temp_c", "rain_mm",
-            "hour", "month", "week_nr", "quarter",
+            "ghi_wm2", "rain_mm", "sun_elevation_deg", "sun_azimuth_deg", "month", "week_nr",
+            "wind_ms", "temp_c", "direct_wm2", "diffuse_wm2", "snowfall_cm", "snow_depth_m",
         }
         assert y.iloc[0] == pytest.approx(1.5)
 
-    def test_wind_absent_when_all_none(self) -> None:
-        """When all training rows have wind_ms=None, the column is excluded."""
+    @pytest.mark.parametrize("column", _OPTIONAL_WEATHER)
+    def test_optional_weather_column_absent_when_all_none(self, column: str) -> None:
         from pv_ml_learner.features import build_training_matrix
 
-        ts = _ts(2024, 6, 15, 10)
-        rows = [_row(ts, wind=None)]
-        X, _y = build_training_matrix(rows)
-        assert "wind_ms" not in X.columns
+        X, _y = build_training_matrix([_row(_ts(2026, 6, 15, 10), **{column: None})], _SITE)
 
-    def test_temp_absent_when_all_none(self) -> None:
-        """When all training rows have temp_c=None, the column is excluded."""
+        assert column not in X.columns
+
+    def test_optional_weather_column_kept_as_nan_when_partly_none(self) -> None:
         from pv_ml_learner.features import build_training_matrix
 
-        ts = _ts(2024, 6, 15, 10)
-        rows = [_row(ts, temp=None)]
-        X, _y = build_training_matrix(rows)
-        assert "temp_c" not in X.columns
+        rows = [_row(_ts(2026, 6, 15, 10)), _row(_ts(2026, 6, 15, 11), snow_depth_m=None)]
+        X, _y = build_training_matrix(rows, _SITE)
 
-    def test_rain_mm_always_present(self) -> None:
-        """rain_mm is always included because the weather model always reports it."""
+        assert X["snow_depth_m"].iloc[0] == 0.0
+        assert math.isnan(X["snow_depth_m"].iloc[1])
+
+    def test_solar_position_is_taken_at_the_middle_of_the_hour(self) -> None:
         from pv_ml_learner.features import build_training_matrix
 
-        ts = _ts(2024, 6, 15, 10)
-        rows = [_row(ts)]
-        X, _y = build_training_matrix(rows)
-        assert "rain_mm" in X.columns
+        X, _y = build_training_matrix([_row(_ts(2026, 6, 21, 11))], _SITE)
 
-    def test_quarter_values(self) -> None:
-        """quarter is 1 for January, 2 for April, 3 for July, 4 for October."""
-        from pv_ml_learner.features import build_training_matrix
-
-        months_expected = [(1, 1), (4, 2), (7, 3), (10, 4)]
-        for month, expected_quarter in months_expected:
-            ts = _ts(2024, month, 15, 10)
-            rows = [_row(ts)]
-            X, _y = build_training_matrix(rows)
-            assert X["quarter"].iloc[0] == expected_quarter, (
-                f"month {month} → quarter should be {expected_quarter}"
-            )
+        assert X["sun_elevation_deg"].iloc[0] == pytest.approx(_SPA_ELEVATION_11_30, abs=0.05)
+        assert X["sun_azimuth_deg"].iloc[0] == pytest.approx(_SPA_AZIMUTH_11_30, abs=0.05)
 
     def test_week_nr_year_boundary(self) -> None:
-        """ISO week numbers around year-end are handled correctly."""
         from pv_ml_learner.features import build_training_matrix
 
-        # 2024-12-30 is ISO week 1 of 2025
-        ts = _ts(2024, 12, 30, 10)
-        rows = [_row(ts)]
-        X, _y = build_training_matrix(rows)
+        # 2024-12-30 is ISO week 1 of 2025.
+        X, _y = build_training_matrix([_row(_ts(2024, 12, 30, 10))], _SITE)
+
         assert X["week_nr"].iloc[0] == 1
 
     def test_multiple_rows_shape(self) -> None:
         from pv_ml_learner.features import build_training_matrix
 
-        rows = [_row(_ts(2024, 6, 15, h)) for h in range(6, 20)]
-        X, y = build_training_matrix(rows)
+        rows = [_row(_ts(2026, 6, 15, h)) for h in range(6, 20)]
+        X, y = build_training_matrix(rows, _SITE)
+
         assert X.shape[0] == 14
         assert y.shape[0] == 14
 
 
 class TestBuildInferenceRow:
     def test_columns_match_training_with_all_features(self) -> None:
-        """Inference row has the same columns as training matrix."""
-        from pv_ml_learner.features import build_training_matrix, build_inference_row
+        from pv_ml_learner.features import build_inference_row, build_training_matrix
 
-        ts = _ts(2024, 6, 15, 10)
-        train_rows = [_row(ts)]
-        X_train, _y = build_training_matrix(train_rows)
+        X_train, _y = build_training_matrix([_row(_ts(2026, 6, 15, 10))], _SITE)
         feature_list = list(X_train.columns)
+        step = _step(2026, 6, 16, 10)
 
-        step_ts = datetime.datetime(2024, 6, 16, 10, tzinfo=datetime.timezone.utc)
-        X_inf = build_inference_row(step_ts, _forecast_row(int(step_ts.timestamp())),
-                                    feature_list)
+        X_inf = build_inference_row(step, _forecast_row(int(step.timestamp())), feature_list, _SITE)
 
         assert list(X_inf.columns) == feature_list
 
-    def test_columns_match_when_wind_absent(self) -> None:
-        """When training excluded wind_ms, inference row also omits it."""
-        from pv_ml_learner.features import build_training_matrix, build_inference_row
+    def test_columns_match_when_an_optional_column_was_absent_in_training(self) -> None:
+        from pv_ml_learner.features import build_inference_row, build_training_matrix
 
-        ts = _ts(2024, 6, 15, 10)
-        train_rows = [_row(ts, wind=None)]
-        X_train, _y = build_training_matrix(train_rows)
+        X_train, _y = build_training_matrix(
+            [_row(_ts(2026, 6, 15, 10), direct_wm2=None)], _SITE
+        )
         feature_list = list(X_train.columns)
+        step = _step(2026, 6, 16, 10)
 
-        step_ts = datetime.datetime(2024, 6, 16, 10, tzinfo=datetime.timezone.utc)
-        X_inf = build_inference_row(step_ts, _forecast_row(int(step_ts.timestamp())),
-                                    feature_list)
+        X_inf = build_inference_row(step, _forecast_row(int(step.timestamp())), feature_list, _SITE)
 
-        assert "wind_ms" not in X_inf.columns
+        assert "direct_wm2" not in X_inf.columns
         assert list(X_inf.columns) == feature_list
 
-    def test_quarter_computed_correctly_in_inference(self) -> None:
-        from pv_ml_learner.features import build_training_matrix, build_inference_row
+    def test_missing_optional_forecast_value_becomes_nan(self) -> None:
+        from pv_ml_learner.features import build_inference_row, build_training_matrix
 
-        ts = _ts(2024, 7, 15, 10)
-        train_rows = [_row(ts)]
-        X_train, _y = build_training_matrix(train_rows)
-        feature_list = list(X_train.columns)
+        X_train, _y = build_training_matrix([_row(_ts(2026, 6, 15, 10))], _SITE)
+        step = _step(2026, 6, 16, 10)
 
-        step_ts = datetime.datetime(2024, 10, 15, 10, tzinfo=datetime.timezone.utc)
-        X_inf = build_inference_row(step_ts, _forecast_row(int(step_ts.timestamp())),
-                                    feature_list)
+        X_inf = build_inference_row(
+            step,
+            _forecast_row(int(step.timestamp()), snow_depth_m=None),
+            list(X_train.columns),
+            _SITE,
+        )
 
-        assert X_inf["quarter"].iloc[0] == 4
+        assert math.isnan(X_inf["snow_depth_m"].iloc[0])
+
+    def test_solar_position_is_taken_at_the_middle_of_the_hour(self) -> None:
+        from pv_ml_learner.features import build_inference_row, build_training_matrix
+
+        X_train, _y = build_training_matrix([_row(_ts(2026, 6, 15, 10))], _SITE)
+        step = _step(2026, 6, 21, 11)
+
+        X_inf = build_inference_row(
+            step, _forecast_row(int(step.timestamp())), list(X_train.columns), _SITE
+        )
+
+        assert X_inf["sun_elevation_deg"].iloc[0] == pytest.approx(_SPA_ELEVATION_11_30, abs=0.05)
+        assert X_inf["sun_azimuth_deg"].iloc[0] == pytest.approx(_SPA_AZIMUTH_11_30, abs=0.05)
+        assert X_inf["month"].iloc[0] == 6
+        assert X_inf["week_nr"].iloc[0] == 25
+
+    def test_unknown_feature_raises(self) -> None:
+        from pv_ml_learner.features import build_inference_row
+
+        step = _step(2026, 6, 16, 10)
+
+        with pytest.raises(ValueError, match="quarter"):
+            build_inference_row(step, _forecast_row(int(step.timestamp())), ["quarter"], _SITE)
