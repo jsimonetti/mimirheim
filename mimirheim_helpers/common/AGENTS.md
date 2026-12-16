@@ -33,6 +33,14 @@ Do not add a dependency here that only one helper needs. A dependency in
 `helper_common` is installed for everyone, including users who enabled a single
 extra; that is what the per-helper extras exist to avoid.
 
+The one exception is `open_meteo_http.py`, which imports `aiohttp`. It is not a
+core dependency, and no module here other than `open_meteo_http.py` may import
+it; `helper_common/__init__.py` does not, so the core install still imports
+cleanly. A helper that imports `open_meteo_http` must make sure its extra
+installs `aiohttp`. `pv-openmeteo` gets it transitively through
+`open-meteo-solar-forecast`; any other helper declares `aiohttp` in its own
+extra.
+
 ---
 
 ## Environment
@@ -62,6 +70,7 @@ mimirheim_helpers/common/
     cycle.py           # CycleResult, the return type of _run_cycle
     daemon.py          # MqttDaemon and HelperDaemon
     discovery.py       # HA MQTT discovery payloads
+    open_meteo_http.py # RetryingSession for Open-Meteo calls (needs aiohttp)
     publish.py         # publish_checked and PublishError
     topics.py          # canonical topic names, one function per topic
   tests/
@@ -70,6 +79,7 @@ mimirheim_helpers/common/
       test_daemon_lifecycle.py
       test_discovery.py
       test_load_helper_config.py
+      test_open_meteo_http.py
       test_publish.py
       test_topics.py
 ```
