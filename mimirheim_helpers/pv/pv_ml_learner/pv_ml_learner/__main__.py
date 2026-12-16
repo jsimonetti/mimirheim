@@ -689,9 +689,14 @@ class PvLearnerDaemon(MqttDaemon):
             )
             return None
 
+        output_topic = array_cfg.output_topic
+        # PvLearnerConfig._derive_mimir_topics fills every unset output_topic
+        # during validation, so None cannot occur here.
+        assert output_topic is not None
+
         publish_forecast(
             client,
-            array_cfg.output_topic,
+            output_topic,
             steps,
             signal_mimir=False,  # mimirheim signal is sent once per cycle after all arrays
             mimir_trigger_topic=None,
@@ -700,7 +705,7 @@ class PvLearnerDaemon(MqttDaemon):
             "Array %s: published %d forecast steps to %s.",
             array_name,
             len(steps),
-            array_cfg.output_topic,
+            output_topic,
         )
         return len(steps)
 

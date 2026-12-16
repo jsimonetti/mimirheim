@@ -14,7 +14,9 @@ from __future__ import annotations
 import datetime
 import json
 import logging
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import joblib
 from sklearn.model_selection import GridSearchCV, TimeSeriesSplit
@@ -160,7 +162,7 @@ def train_model(
     logger.info("Metadata written to %s.", metadata_path_obj)
 
 
-def _iter_combinations(param_grid: dict[str, list]) -> object:
+def _iter_combinations(param_grid: dict[str, list]) -> Iterator[dict[str, Any]]:
     """Yield one item per parameter combination (for logging purposes only)."""
     from itertools import product
 
