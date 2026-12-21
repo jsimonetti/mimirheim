@@ -12,14 +12,16 @@ There is one `pyproject.toml`, at the repo root. This tool has no
 `pyproject.toml` of its own and must not be given one.
 
 Runtime dependencies belong in the root `pyproject.toml`, under this tool's
-extra `baseload-weather` (SQLAlchemy, httpx, tzdata), which is also part of the
+extra `baseload-weather` (SQLAlchemy, aiohttp, tzdata), which is also part of the
 `helpers` meta-extra. The optional database drivers are in
 `baseload-weather-postgres` and `baseload-weather-mysql`.
 
 The only helper package this tool imports is `helper_common`. It deliberately
 does not import `baseload_ha_db` or `pv_openmeteo`, even where they do similar
-work: helpers may only depend on `helper_common`, so the recorder and
-Open-Meteo access are local implementations.
+work: helpers may only depend on `helper_common`, so the recorder and the
+temperature request are local implementations. The Open-Meteo HTTP retries and
+error types come from `helper_common.open_meteo_http`, which needs `aiohttp`;
+that is why this tool's extra declares it.
 
 ---
 
@@ -85,7 +87,7 @@ mimirheim_helpers/baseload/weather_regression/
     config.py          # Pydantic config schema
     formspec.py        # Config Service FormSpec (ADR-0002, 0006, 0007)
     recorder.py        # HA recorder statistics: energy deltas, temperature means
-    openmeteo.py       # Open-Meteo hourly temperature client with retries
+    openmeteo.py       # Open-Meteo hourly temperature client (shared RetryingSession)
     model.py           # training data, fit levels, T_base search, forecast
     publisher.py       # MQTT publishing of forecast and model statistics
   tests/

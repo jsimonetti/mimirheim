@@ -163,7 +163,7 @@ In the container the service is `baseload-weather`, enabled with `ENABLE_BASELOA
 A failure before the forecast is published leaves the retained forecast unchanged and is recorded as a failed cycle:
 
 - **Recorder**: unreachable database, SQL error, an entity without long-term statistics, or an unsupported unit. Errors never contain database credentials.
-- **Weather forecast**: on HTTP 502, 503, 504 and network errors the request is attempted up to four times, with exponential back-off and jitter between attempts. HTTP 429 suppresses triggers for 15 minutes. A response that does not cover every hour of the horizon, or holds a non-finite value, fails the cycle. Nothing is cached.
+- **Weather forecast**: on HTTP 502, 503, 504, network errors and timeouts the request is attempted up to four times, with exponential back-off and jitter between attempts (the retry policy shared by the Open-Meteo helpers). HTTP 429 suppresses triggers for 15 minutes. A response that does not cover every hour of the horizon, or holds a non-finite value, fails the cycle. Nothing is cached.
 - **Model**: no usable training hour at all.
 
 Short history is not a failure: cells fall back to coarser fit levels, down to the plain mean.

@@ -592,7 +592,7 @@ baseload-ha-db-postgres = [
     { name = "psycopg2-binary" },
 ]
 baseload-weather = [
-    { name = "httpx" },
+    { name = "aiohttp" },
     { name = "sqlalchemy" },
     { name = "tzdata" },
 ]
@@ -675,11 +675,11 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aiohttp", marker = "extra == 'baseload-weather'", specifier = ">=3.14.5" },
     { name = "aiohttp", marker = "extra == 'pv-ml-learner'", specifier = ">=3.14.5" },
     { name = "apscheduler", marker = "extra == 'scheduler'", specifier = ">=3.11.3,<4.0" },
     { name = "forecast-solar", marker = "extra == 'pv-fetcher'", specifier = ">=6.0.0" },
     { name = "httpx", marker = "extra == 'baseload-ha'", specifier = ">=0.29.0" },
-    { name = "httpx", marker = "extra == 'baseload-weather'", specifier = ">=0.27" },
     { name = "jinja2", marker = "extra == 'config-editor'", specifier = ">=3.0" },
     { name = "joblib", marker = "extra == 'pv-ml-learner'", specifier = ">=1.6.0" },
     { name = "mimirheim", extras = ["baseload-ha"], marker = "extra == 'helpers'" },

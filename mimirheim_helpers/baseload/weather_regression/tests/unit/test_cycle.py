@@ -26,7 +26,7 @@ from baseload_weather.__main__ import WeatherBaseloadDaemon
 from baseload_weather.config import WeatherBaseloadConfig
 from helper_common.publish import PublishError
 from baseload_weather.model import history_window
-from baseload_weather.openmeteo import RateLimitError, WeatherForecastError
+from baseload_weather.openmeteo import FetchError, RatelimitError
 from baseload_weather.recorder import RecorderError, RecorderHistory
 
 NOW = datetime(2026, 1, 20, 12, 7, tzinfo=UTC)
@@ -146,13 +146,13 @@ def test_signal_mimir_after_forecast(daemon_factory: DaemonFactory) -> None:
     "recorder_exc,forecast_exc",
     [
         (RecorderError("db down"), None),
-        (None, WeatherForecastError("bad body")),
+        (None, FetchError("bad body")),
     ],
 )
 def test_fetch_failures_publish_nothing(
     daemon_factory: DaemonFactory,
     recorder_exc: RecorderError | None,
-    forecast_exc: WeatherForecastError | None,
+    forecast_exc: FetchError | None,
 ) -> None:
     daemon = daemon_factory(_config(model_stats_topic="m/stats", signal_mimir=True))
     client = _client()
@@ -171,7 +171,7 @@ def test_rate_limit_suppresses_until_reset(daemon_factory: DaemonFactory) -> Non
     client = _client()
     reset = NOW + timedelta(minutes=15)
     with patch.object(main_mod, "fetch_history", side_effect=_fake_history), patch.object(
-        main_mod, "fetch_hourly_temperature", side_effect=RateLimitError("429", reset)
+        main_mod, "fetch_hourly_temperature", side_effect=RatelimitError("429", reset)
     ):
         result = daemon._run_cycle(client)
     assert result is not None and result.success is False
@@ -193,16 +193,6 @@ def test_model_failure_publishes_nothing(daemon_factory: DaemonFactory) -> None:
         result = daemon._run_cycle(client)
     assert result is not None and result.success is False
     client.publish.assert_not_called()
-
-
-def test_main_quiets_httpx(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    import logging
-
-    logging.getLogger("httpx").setLevel(logging.NOTSET)
-    monkeypatch.setattr("sys.argv", ["baseload_weather", "--config", str(tmp_path / "absent.yaml")])
-    with patch.object(main_mod, "load_helper_config", side_effect=SystemExit(1)), pytest.raises(SystemExit):
-        main_mod.main()
-    assert logging.getLogger("httpx").level == logging.WARNING
 
 
 @freeze_time(NOW)

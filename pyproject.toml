@@ -73,7 +73,7 @@ baseload-ha-db-mysql = [
 ]
 baseload-weather = [
     "sqlalchemy>=2.1.8",
-    "httpx>=0.27",
+    "aiohttp>=3.14.5",
     # zoneinfo needs a time zone database; the container base image ships one,
     # other installs (notably Windows) may not.
     "tzdata>=2024.1",

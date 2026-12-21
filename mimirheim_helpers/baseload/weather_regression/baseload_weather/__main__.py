@@ -37,7 +37,7 @@ from helper_common.publish import PublishError
 from baseload_weather.config import WeatherBaseloadConfig
 from baseload_weather.formspec import WEATHER_BASELOAD_CONFIG_FORM_SPEC
 from baseload_weather.model import ModelError, build_forecast, history_window
-from baseload_weather.openmeteo import RateLimitError, WeatherForecastError, fetch_hourly_temperature
+from baseload_weather.openmeteo import FetchError, RatelimitError, fetch_hourly_temperature
 from baseload_weather.publisher import publish_forecast, publish_model_stats
 from baseload_weather.recorder import RecorderError, fetch_history
 
@@ -131,10 +131,10 @@ class WeatherBaseloadDaemon(HelperDaemon):
 
         try:
             forecast_temps = fetch_hourly_temperature(config.weather_forecast, start=start, end=end)
-        except RateLimitError as exc:
+        except RatelimitError as exc:
             logger.warning("%s", exc)
             return CycleResult(success=False, suppress_until=exc.reset_at)
-        except WeatherForecastError:
+        except FetchError:
             logger.exception(
                 "Temperature forecast failed; retaining existing payload on %s", config.output_topic
             )
@@ -193,8 +193,6 @@ def main() -> None:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    # httpx logs every request at INFO; keep it quiet like the other helpers.
-    logging.getLogger("httpx").setLevel(logging.WARNING)
 
     WeatherBaseloadDaemon(
         load_helper_config(

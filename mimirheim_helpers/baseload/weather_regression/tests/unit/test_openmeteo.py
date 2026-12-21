@@ -1,25 +1,24 @@
 """Unit tests for baseload_weather.openmeteo.
 
-All HTTP traffic is mocked with respx; no real API calls are made. Retry
-back-off sleeps are replaced so the tests run instantly.
+A scripted fake replaces ``aiohttp.ClientSession`` at the HTTP boundary, so no
+real API calls are made, and ``helper_common.open_meteo_http._sleep`` is
+patched so retries do not wait. The retry policy itself is tested in
+``helper_common``; these tests cover how this client uses it.
 """
 
 from __future__ import annotations
 
+import json
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import AsyncMock, patch
 
-import httpx
+import aiohttp
 import pytest
-import respx
 
-from baseload_weather import openmeteo
 from baseload_weather.config import WeatherForecastConfig
-from baseload_weather.openmeteo import (
-    RateLimitError,
-    WeatherForecastError,
-    fetch_hourly_temperature,
-)
+from baseload_weather.openmeteo import FetchError, RatelimitError, fetch_hourly_temperature
 
 URL = "https://api.open-meteo.com/v1/forecast"
 S = datetime(2026, 1, 10, 12, tzinfo=UTC)
@@ -27,12 +26,73 @@ E = S + timedelta(hours=4)
 CFG = WeatherForecastConfig(latitude=52.0, longitude=5.1)
 
 
+class _FakeResponse:
+    """The subset of aiohttp.ClientResponse the client and session read."""
+
+    def __init__(self, status: int, body: Any) -> None:
+        self.status = status
+        if isinstance(body, bytes):
+            self._raw = body
+        else:
+            self._raw = (body if isinstance(body, str) else json.dumps(body)).encode()
+
+    async def text(self, errors: str = "strict") -> str:
+        return self._raw.decode("utf-8", errors=errors)
+
+    def release(self) -> None:
+        pass
+
+
+class _FakeClientSession:
+    """Replays one scripted outcome per request.
+
+    Each script entry is a ``(status, body)`` tuple or an exception instance.
+    """
+
+    def __init__(self, script: list[Any]) -> None:
+        self._script = list(script)
+        self.calls: list[tuple[str, str, dict[str, Any]]] = []
+        self.session_kwargs: dict[str, Any] = {}
+
+    def __call__(self, *args: Any, **kwargs: Any) -> _FakeClientSession:
+        self.session_kwargs = kwargs
+        return self
+
+    async def __aenter__(self) -> _FakeClientSession:
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        return None
+
+    async def request(self, method: str, url: str, **kwargs: Any) -> _FakeResponse:
+        self.calls.append((method, url, kwargs))
+        outcome = self._script.pop(0)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        status, body = outcome
+        return _FakeResponse(status, body)
+
+
 @pytest.fixture(autouse=True)
-def _no_sleep(monkeypatch: pytest.MonkeyPatch) -> list[float]:
-    """Record back-off delays instead of sleeping."""
-    delays: list[float] = []
-    monkeypatch.setattr(openmeteo, "_sleep", delays.append)
-    return delays
+def _no_sleep() -> Iterator[AsyncMock]:
+    with patch("helper_common.open_meteo_http._sleep", new=AsyncMock()) as sleep:
+        yield sleep
+
+
+def _fetch(
+    *script: Any, config: WeatherForecastConfig = CFG, start: datetime = S, end: datetime = E
+) -> tuple[dict[int, float], _FakeClientSession]:
+    fake = _FakeClientSession(list(script))
+    with patch("baseload_weather.openmeteo.ClientSession", new=fake):
+        return fetch_hourly_temperature(config, start=start, end=end), fake
+
+
+def _fails(*script: Any) -> _FakeClientSession:
+    """Run a fetch that must raise; return the fake for call inspection."""
+    fake = _FakeClientSession(list(script))
+    with patch("baseload_weather.openmeteo.ClientSession", new=fake):
+        fetch_hourly_temperature(CFG, start=S, end=E)
+    return fake
 
 
 def _body(start: datetime, values: list[float | None]) -> dict[str, Any]:
@@ -47,11 +107,11 @@ def _full_body() -> dict[str, Any]:
     return _body(start, [float(i) for i in range(29)])
 
 
-@respx.mock
 def test_request_parameters() -> None:
-    route = respx.get(URL).mock(return_value=httpx.Response(200, json=_full_body()))
-    fetch_hourly_temperature(CFG, start=S, end=E)
-    params = route.calls.last.request.url.params
+    _, fake = _fetch((200, _full_body()))
+    method, url, kwargs = fake.calls[-1]
+    params = kwargs["params"]
+    assert (method, url) == ("GET", URL)
     assert params["latitude"] == "52.0"
     assert params["longitude"] == "5.1"
     assert params["hourly"] == "temperature_2m"
@@ -61,10 +121,8 @@ def test_request_parameters() -> None:
     assert params["end_hour"] == "2026-01-10T16:00"
 
 
-@respx.mock
 def test_returns_hours_keyed_by_utc_epoch_including_lag_window() -> None:
-    respx.get(URL).mock(return_value=httpx.Response(200, json=_full_body()))
-    temps = fetch_hourly_temperature(CFG, start=S, end=E)
+    temps, _ = _fetch((200, _full_body()))
     first = int((S - timedelta(hours=24)).timestamp())
     assert temps[first] == 0.0
     assert temps[int(S.timestamp())] == 24.0
@@ -72,42 +130,37 @@ def test_returns_hours_keyed_by_utc_epoch_including_lag_window() -> None:
     assert len(temps) == 29
 
 
-@respx.mock
 def test_custom_base_url() -> None:
     cfg = WeatherForecastConfig(latitude=1.0, longitude=2.0, base_url="http://meteo.local:8080/")
-    route = respx.get("http://meteo.local:8080/v1/forecast").mock(
-        return_value=httpx.Response(200, json=_full_body())
-    )
-    fetch_hourly_temperature(cfg, start=S, end=E)
-    assert route.called
+    _, fake = _fetch((200, _full_body()), config=cfg)
+    assert fake.calls[-1][1] == "http://meteo.local:8080/v1/forecast"
 
 
-@respx.mock
+def test_configured_timeout_applies_to_the_session() -> None:
+    cfg = WeatherForecastConfig(latitude=52.0, longitude=5.1, timeout_s=7.0)
+    _, fake = _fetch((200, _full_body()), config=cfg)
+    assert fake.session_kwargs["timeout"] == aiohttp.ClientTimeout(total=7.0)
+
+
 def test_null_in_lag_window_is_skipped() -> None:
     body = _full_body()
     body["hourly"]["temperature_2m"][0] = None
-    respx.get(URL).mock(return_value=httpx.Response(200, json=body))
-    temps = fetch_hourly_temperature(CFG, start=S, end=E)
+    temps, _ = _fetch((200, body))
     assert int((S - timedelta(hours=24)).timestamp()) not in temps
 
 
-@respx.mock
 def test_missing_hour_in_horizon_raises() -> None:
     body = _full_body()
     body["hourly"]["temperature_2m"][26] = None  # S + 2 h
-    respx.get(URL).mock(return_value=httpx.Response(200, json=body))
-    with pytest.raises(WeatherForecastError, match="cover"):
-        fetch_hourly_temperature(CFG, start=S, end=E)
+    with pytest.raises(FetchError, match="cover"):
+        _fails((200, body))
 
 
-@respx.mock
 def test_short_response_raises() -> None:
-    respx.get(URL).mock(return_value=httpx.Response(200, json=_body(S - timedelta(hours=24), [1.0] * 27)))
-    with pytest.raises(WeatherForecastError, match="cover"):
-        fetch_hourly_temperature(CFG, start=S, end=E)
+    with pytest.raises(FetchError, match="cover"):
+        _fails((200, _body(S - timedelta(hours=24), [1.0] * 27)))
 
 
-@respx.mock
 @pytest.mark.parametrize(
     "payload",
     [
@@ -120,73 +173,84 @@ def test_short_response_raises() -> None:
     ],
 )
 def test_malformed_body_raises(payload: Any) -> None:
-    respx.get(URL).mock(return_value=httpx.Response(200, json=payload))
-    with pytest.raises(WeatherForecastError):
-        fetch_hourly_temperature(CFG, start=S, end=E)
+    with pytest.raises(FetchError):
+        _fails((200, payload))
 
 
-@respx.mock
 def test_non_json_body_raises() -> None:
-    respx.get(URL).mock(return_value=httpx.Response(200, text="<html>"))
-    with pytest.raises(WeatherForecastError):
-        fetch_hourly_temperature(CFG, start=S, end=E)
+    with pytest.raises(FetchError, match="not JSON"):
+        _fails((200, "<html>"))
 
 
-@respx.mock
 @pytest.mark.parametrize("status", [502, 503, 504])
-def test_transient_status_retried_then_succeeds(status: int, _no_sleep: list[float]) -> None:
-    route = respx.get(URL).mock(
-        side_effect=[httpx.Response(status), httpx.Response(status), httpx.Response(200, json=_full_body())]
-    )
-    temps = fetch_hourly_temperature(CFG, start=S, end=E)
-    assert route.call_count == 3
+def test_transient_status_retried_then_succeeds(status: int) -> None:
+    temps, fake = _fetch((status, ""), (status, ""), (200, _full_body()))
+    assert len(fake.calls) == 3
     assert len(temps) == 29
-    assert len(_no_sleep) == 2
-    assert _no_sleep[1] > _no_sleep[0] * 1.0  # exponential growth (jitter is additive and bounded)
 
 
-@respx.mock
 def test_transient_status_gives_up_after_four_attempts() -> None:
-    route = respx.get(URL).mock(return_value=httpx.Response(503))
-    with pytest.raises(WeatherForecastError, match="503"):
+    fake = _FakeClientSession([(503, {"reason": "The service is overloaded"})] * 4)
+    with (
+        patch("baseload_weather.openmeteo.ClientSession", new=fake),
+        pytest.raises(FetchError, match="503.*overloaded"),
+    ):
         fetch_hourly_temperature(CFG, start=S, end=E)
-    assert route.call_count == 4
+    assert len(fake.calls) == 4
 
 
-@respx.mock
-def test_transport_error_retried() -> None:
-    route = respx.get(URL).mock(
-        side_effect=[httpx.ConnectTimeout("slow"), httpx.Response(200, json=_full_body())]
-    )
-    fetch_hourly_temperature(CFG, start=S, end=E)
-    assert route.call_count == 2
+def test_connection_error_retried() -> None:
+    _, fake = _fetch(aiohttp.ClientConnectionError("down"), (200, _full_body()))
+    assert len(fake.calls) == 2
 
 
-@respx.mock
-def test_transport_error_gives_up() -> None:
-    respx.get(URL).mock(side_effect=httpx.ConnectError("down"))
-    with pytest.raises(WeatherForecastError):
-        fetch_hourly_temperature(CFG, start=S, end=E)
+def test_connection_error_gives_up() -> None:
+    with pytest.raises(FetchError, match="request failed"):
+        _fails(*[aiohttp.ClientConnectionError("down")] * 4)
 
 
-@respx.mock
+def test_timeout_gives_up() -> None:
+    with pytest.raises(FetchError, match="timed out"):
+        _fails(*[TimeoutError()] * 4)
+
+
 def test_rate_limit_not_retried_and_reports_reset() -> None:
-    route = respx.get(URL).mock(return_value=httpx.Response(429))
-    now = datetime(2026, 1, 10, 12, 5, tzinfo=UTC)
-    with pytest.raises(RateLimitError) as excinfo:
-        fetch_hourly_temperature(CFG, start=S, end=E, now=now)
-    assert route.call_count == 1
-    assert excinfo.value.reset_at == now + timedelta(minutes=15)
-
-
-@respx.mock
-def test_client_error_reports_api_reason_without_retry() -> None:
-    route = respx.get(URL).mock(
-        return_value=httpx.Response(400, json={"error": True, "reason": "Latitude must be in range"})
-    )
-    with pytest.raises(WeatherForecastError, match="Latitude must be in range"):
+    fake = _FakeClientSession([(429, {"reason": "Too many requests"})])
+    before = datetime.now(UTC)
+    with (
+        patch("baseload_weather.openmeteo.ClientSession", new=fake),
+        pytest.raises(RatelimitError) as excinfo,
+    ):
         fetch_hourly_temperature(CFG, start=S, end=E)
-    assert route.call_count == 1
+    assert len(fake.calls) == 1
+    reset = excinfo.value.reset_at
+    assert before + timedelta(minutes=15) <= reset <= datetime.now(UTC) + timedelta(minutes=15)
+
+
+def test_rate_limit_with_undecodable_body_still_suppresses() -> None:
+    with pytest.raises(RatelimitError):
+        _fails((429, b"\xff\xfe rate limited"))
+
+
+def test_undecodable_body_is_a_fetch_error() -> None:
+    with pytest.raises(FetchError, match="not JSON"):
+        _fails((200, b"\xff\xfe"))
+
+
+def test_rate_limit_is_a_fetch_error() -> None:
+    # The daemon catches RatelimitError first; anything else catching
+    # FetchError still sees a rate limit as a failed fetch.
+    assert issubclass(RatelimitError, FetchError)
+
+
+def test_client_error_reports_api_reason_without_retry() -> None:
+    fake = _FakeClientSession([(400, {"error": True, "reason": "Latitude must be in range"})])
+    with (
+        patch("baseload_weather.openmeteo.ClientSession", new=fake),
+        pytest.raises(FetchError, match="Latitude must be in range"),
+    ):
+        fetch_hourly_temperature(CFG, start=S, end=E)
+    assert len(fake.calls) == 1
 
 
 def test_naive_datetimes_rejected() -> None:
@@ -204,7 +268,6 @@ def test_end_before_start_rejected() -> None:
         fetch_hourly_temperature(CFG, start=E, end=S)
 
 
-@respx.mock
 @pytest.mark.parametrize("index", [0, 26])  # lag window, horizon
 @pytest.mark.parametrize("raw", ["NaN", "Infinity", "-Infinity", "1e309"])
 def test_non_finite_temperature_rejected(index: int, raw: str) -> None:
@@ -219,17 +282,5 @@ def test_non_finite_temperature_rejected(index: int, raw: str) -> None:
         + ",".join(raw if i == index else repr(v) for i, v in enumerate(values))
         + "]}}"
     )
-    respx.get(URL).mock(return_value=httpx.Response(200, text=text, headers={"content-type": "application/json"}))
-    with pytest.raises(WeatherForecastError, match="finite"):
-        fetch_hourly_temperature(CFG, start=S, end=E)
-
-
-@respx.mock
-def test_timeout_applied_to_injected_client_which_stays_open() -> None:
-    route = respx.get(URL).mock(return_value=httpx.Response(200, json=_full_body()))
-    cfg = WeatherForecastConfig(latitude=52.0, longitude=5.1, timeout_s=7.0)
-    with httpx.Client(timeout=None) as client:
-        fetch_hourly_temperature(cfg, start=S, end=E, client=client)
-        assert not client.is_closed
-        timeouts = route.calls.last.request.extensions["timeout"]
-        assert timeouts == {"connect": 7.0, "read": 7.0, "write": 7.0, "pool": 7.0}
+    with pytest.raises(FetchError, match="finite"):
+        _fails((200, text))
