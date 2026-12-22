@@ -38,8 +38,8 @@ core dependency, and no module here other than `open_meteo_http.py` may import
 it; `helper_common/__init__.py` does not, so the core install still imports
 cleanly. A helper that imports `open_meteo_http` must make sure its extra
 installs `aiohttp`. `pv-openmeteo` gets it transitively through
-`open-meteo-solar-forecast`; `pv-ml-learner` declares `aiohttp` in its own
-extra, as must any other helper.
+`open-meteo-solar-forecast`; `pv-ml-learner` and `baseload-weather` declare
+`aiohttp` in their own extras, as must any other helper.
 
 ---
 

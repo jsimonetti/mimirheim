@@ -43,6 +43,7 @@ _LOGGING_ENTRY_POINTS = [
     ("baseload_ha", "baseload_ha"),
     ("baseload_ha_db", "baseload_ha_db"),
     ("baseload_static", "baseload_static"),
+    ("baseload_weather", "baseload_weather"),
     ("config_editor", "config_editor"),
 ]
 
@@ -54,6 +55,7 @@ _ENTRY_POINT_SOURCES = [
     "mimirheim_helpers/baseload/homeassistant/baseload_ha/__main__.py",
     "mimirheim_helpers/baseload/homeassistant_db/baseload_ha_db/__main__.py",
     "mimirheim_helpers/baseload/static/baseload_static/__main__.py",
+    "mimirheim_helpers/baseload/weather_regression/baseload_weather/__main__.py",
     "mimirheim_helpers/pv/forecast.solar/pv_fetcher/__main__.py",
     "mimirheim_helpers/pv/open-meteo/pv_openmeteo/__main__.py",
     "mimirheim_helpers/pv/pv_ml_learner/pv_ml_learner/__main__.py",
