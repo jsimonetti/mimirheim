@@ -6,7 +6,7 @@ dependencies = [
     "mip>=2.0.2",
     "pydantic>=2.14.4",
     "paho-mqtt>=2.2.0",
-    "pyyaml>=6.0.4",
+    "pyyaml>=6.0.5",
     # Config Service protocol (describe()/Descriptor, FormSpec types). See
     # mimirheim_shared/docs/adr/0004: a genuinely separate distribution, not
     # part of the mimirheim wheel, pulled in via [tool.uv.sources] below.
@@ -27,7 +27,7 @@ dependencies = [
 # ---------------------------------------------------------------------------
 [project.optional-dependencies]
 scheduler = [
-    "apscheduler>=3.11.3,<4.0",
+    "apscheduler>=3.11.4,<4.0",
 ]
 nordpool = [
     "pynordpool>=0.4.0",
@@ -46,8 +46,8 @@ pv-openmeteo = [
 ]
 pv-ml-learner = [
     "sqlalchemy>=2.1.10",
-    "xgboost-cpu>=3.4.1; sys_platform != 'darwin'",
-    "xgboost>=3.4.1; sys_platform == 'darwin'",
+    "xgboost-cpu>=3.5.0; sys_platform != 'darwin'",
+    "xgboost>=3.5.0; sys_platform == 'darwin'",
     "scikit-learn>=1.10.0",
     "joblib>=1.6.0",
     "pandas>=3.1.2",
@@ -119,7 +119,7 @@ packages = [
 
 [dependency-groups]
 dev = [
-    "ruff>=0.17.7",
+    "ruff>=0.17.8",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
     "pytest-benchmark>=5.3.1",
