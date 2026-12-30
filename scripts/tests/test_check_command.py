@@ -71,6 +71,7 @@ def test_a_clean_repository_prints_one_line_per_step(repo: Path) -> None:
         "imports",
         "integration",
         "lint",
+        "specs",
         "tests:mimirheim_helpers/reporter/tests",
         "tests:tests",
         "types",

@@ -144,6 +144,7 @@ _STAGED = {
 }
 
 
+@pytest.mark.rule("BTM-02")
 @pytest.mark.parametrize("config", [_SPACE, _STAGED], ids=["on-off", "staged"])
 def test_a_cold_room_is_heated_at_full_power(config: dict[str, Any]) -> None:
     # 15 C: 16.5, 17.85 and 19.065 C with a step of full heat each.
@@ -152,6 +153,7 @@ def test_a_cold_room_is_heated_at_full_power(config: dict[str, Any]) -> None:
     assert_valid(case)
 
 
+@pytest.mark.rule("BTM-02")
 @pytest.mark.parametrize("config", [_SPACE, _STAGED], ids=["on-off", "staged"])
 def test_a_warm_room_is_not_heated(config: dict[str, Any]) -> None:
     # 25 C: 23.5, 22.15, and then 20.935 C, where the band starts.
@@ -161,6 +163,7 @@ def test_a_warm_room_is_not_heated(config: dict[str, Any]) -> None:
     assert_valid(case)
 
 
+@pytest.mark.rule("BTM-05")
 def test_a_room_that_the_weather_keeps_too_warm_still_gives_a_schedule() -> None:
     state = {
         "heat_needed_kwh": 0.0,
@@ -172,6 +175,7 @@ def test_a_room_that_the_weather_keeps_too_warm_still_gives_a_schedule() -> None
     assert_valid(case)
 
 
+@pytest.mark.rule("BTM-05")
 def test_a_room_that_cannot_be_kept_warm_gets_all_the_heat() -> None:
     # At -90 C outside, a step at full power adds less than the house loses.
     state = {
@@ -236,6 +240,7 @@ def test_a_cold_tank_with_a_minimum_run_waits_for_the_connection() -> None:
     assert _power(case)[:4] == [0.0, 0.0, 0.0, -4.0]
 
 
+@pytest.mark.rule("BTM-09")
 def test_a_combi_with_a_cold_tank_and_a_cold_room_recovers_both() -> None:
     config = _COMBI | {"cop_sh": 4.0, "building_thermal": _HOUSE}
     state = {"current_temp_c": 49.4, "heat_needed_kwh": 0.0, "current_indoor_temp_c": 18.0}
@@ -248,6 +253,8 @@ def test_a_combi_with_a_cold_tank_and_a_cold_room_recovers_both() -> None:
 # --- Heat demand out of reach -------------------------------------------------
 
 
+@pytest.mark.rule("SH-05")
+@pytest.mark.rule("SH-06")
 @pytest.mark.parametrize(
     "config",
     [
@@ -268,6 +275,7 @@ def test_a_demand_out_of_reach_gives_all_the_heat_there_is(
     assert "dev" in warning and "50.0" in warning and "32.0" in warning
 
 
+@pytest.mark.rule("SH-06")
 def test_a_demand_that_is_just_in_reach_is_met_without_a_warning(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -302,6 +310,7 @@ def test_a_combi_meets_a_demand_that_just_fits_beside_hot_water(
     assert not caplog.records
 
 
+@pytest.mark.rule("SH-05")
 def test_a_demand_out_of_reach_leaves_room_for_the_rest_of_the_house() -> None:
     """The connection carries the load and the heat pump in only half of the steps."""
     config = {"elec_power_kw": 2.0, "cop": 4.0, "min_run_steps": 0}

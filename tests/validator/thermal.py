@@ -99,6 +99,11 @@ def tank_findings(
         before = after
 
 
+def starts_outside(building: BuildingThermalConfig, start_c: float) -> bool:
+    """Return whether a room is outside its comfort band at the start of the horizon."""
+    return _outside(start_c, building.comfort_min_c, building.comfort_max_c)
+
+
 def room_findings(
     building: BuildingThermalConfig,
     device: str,
@@ -137,7 +142,7 @@ def room_findings(
             fastest_up=at_rest
             + possible_heat_kw[t] * STEP_HOURS / building.thermal_capacity_kwh_per_k,
             fastest_down=at_rest,
-            started_outside=_outside(start_c, building.comfort_min_c, building.comfort_max_c),
+            started_outside=starts_outside(building, start_c),
             tolerance=_TEMPERATURE_TOLERANCE,
         )
         if problem:

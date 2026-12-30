@@ -6,7 +6,7 @@ and ``space_heating_kw``, both electrical power per step. CHP-01 ties them to
 the published power, so the other rules cannot pass on values that have nothing
 to do with the schedule.
 
-The indoor temperature is checked by BTM-01.
+The indoor temperature is checked by BTM-01 and BTM-02.
 """
 
 from collections.abc import Iterator

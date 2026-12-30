@@ -209,10 +209,10 @@ def test_sh_01_heat_demand_is_not_met() -> None:
     assert_breaks(_heat_pump([2.0, 0.0, 2.0], 4.1, _ON_OFF), "SH-01", step=None, device="dev")
 
 
-def test_sh_01_a_demand_out_of_reach_takes_all_the_heat_there_is() -> None:
+def test_sh_05_a_demand_out_of_reach_takes_all_the_heat_there_is() -> None:
     # Two steps give at most 4 kWh.
     assert check(_heat_pump([2.0, 2.0], 9.0, _ON_OFF)) == []
-    assert_breaks(_heat_pump([2.0, 0.0], 9.0, _ON_OFF), "SH-01", step=None, device="dev")
+    assert_breaks(_heat_pump([2.0, 0.0], 9.0, _ON_OFF), "SH-05", step=None, device="dev")
     assert_breaks(_heat_pump([2.0, 0.0], 4.0, _ON_OFF), "SH-01", step=None, device="dev")
 
 
@@ -226,9 +226,9 @@ def test_sh_01_interpolates_the_heat_between_stages() -> None:
 
 
 @pytest.mark.parametrize("config", [_ON_OFF, _STAGED])
-def test_sh_01_runs_without_heat_demand(config: dict[str, Any]) -> None:
+def test_sh_04_runs_without_heat_demand(config: dict[str, Any]) -> None:
     assert check(_heat_pump([0.0, 0.0], 0.0, config)) == []
-    assert_breaks(_heat_pump([0.0, 2.0], 0.0, config), "SH-01", step=1, device="dev")
+    assert_breaks(_heat_pump([0.0, 2.0], 0.0, config), "SH-04", step=1, device="dev")
 
 
 @pytest.mark.parametrize(
@@ -297,14 +297,14 @@ def test_btm_01_counts_the_heat_of_a_stage() -> None:
     assert_breaks(case, "BTM-01", step=0, device="dev")
 
 
-def test_btm_01_a_room_outside_its_band_must_recover() -> None:
+def test_btm_02_a_room_outside_its_band_must_recover() -> None:
     assert check(_room([4.0, 4.0], 15.0)) == []
     assert check(_room([0.0, 0.0], 25.0)) == []
-    assert_breaks(_room([4.0, 0.0], 15.0), "BTM-01", step=1, device="dev")
+    assert_breaks(_room([4.0, 0.0], 15.0), "BTM-02", step=1, device="dev")
     # It is as warm outside, so the room cannot cool. The heat pump must stay off.
     hot = {"outdoor_temp_forecast_c": [25.0, 25.0]}
     assert check(_room([0.0, 0.0], 25.0, **hot)) == []
-    assert_breaks(_room([0.0, 4.0], 25.0, **hot), "BTM-01", step=1, device="dev")
+    assert_breaks(_room([0.0, 4.0], 25.0, **hot), "BTM-02", step=1, device="dev")
 
 
 # --- CHP: combined heat pump ------------------------------------------------
@@ -384,10 +384,10 @@ def test_chp_02_a_demand_out_of_reach_takes_all_steps_that_water_does_not_need()
     assert_breaks(lazy, "CHP-02", step=None, device="dev")
 
 
-def test_btm_01_the_house_waits_only_for_water_that_is_needed() -> None:
+def test_btm_02_the_house_waits_only_for_water_that_is_needed() -> None:
     cold = {"indoor": 15.0, "elec_power_kw": 4.0, "building_thermal": _HOUSE}
     assert check(_combi([4.0, 0.0], [0.0, 4.0], start=50.0, **cold)) == []
-    assert_breaks(_combi([4.0, 0.0], [0.0, 4.0], start=55.0, **cold), "BTM-01", step=0, device="dev")
+    assert_breaks(_combi([4.0, 0.0], [0.0, 4.0], start=55.0, **cold), "BTM-02", step=0, device="dev")
 
 
 def test_a_heater_waits_when_the_connection_is_full() -> None:
@@ -643,11 +643,13 @@ def test_a_staged_heat_pump_honours_its_minimum_run() -> None:
     assert_valid(case)
 
 
+@pytest.mark.rule("SH-04")
 def test_a_staged_heat_pump_stays_off_without_heat_demand() -> None:
     case = _solved("space_heating_hp", _STAGED, {"heat_needed_kwh": 0.0}, [-0.30] * 8)
     assert_valid(case)
 
 
+@pytest.mark.rule("SH-04")
 def test_an_on_off_heat_pump_stays_off_without_heat_demand() -> None:
     case = _solved("space_heating_hp", _ON_OFF, {"heat_needed_kwh": 0.0}, [-0.30] * 8)
     assert_valid(case)

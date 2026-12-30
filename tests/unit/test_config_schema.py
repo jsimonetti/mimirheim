@@ -1092,6 +1092,7 @@ def test_btm_heat_loss_coeff_must_be_positive() -> None:
         )
 
 
+@pytest.mark.rule("BTM-07")
 def test_btm_rejects_a_thermally_unstable_parameter_pair() -> None:
     """dt * L / C >= 1 must be rejected rather than solved.
 
@@ -1118,6 +1119,7 @@ def test_btm_rejects_a_thermally_unstable_parameter_pair() -> None:
         )
 
 
+@pytest.mark.rule("BTM-07")
 def test_btm_rejects_the_exact_stability_boundary() -> None:
     """dt * L / C == 1 gives alpha = 0 and must also be rejected.
 
@@ -1157,6 +1159,7 @@ def test_btm_accepts_the_documented_extremes() -> None:
     assert cfg.thermal_capacity_kwh_per_k == 3.0
 
 
+@pytest.mark.rule("BTM-11")
 def test_btm_comfort_min_must_be_below_max() -> None:
     """comfort_min_c >= comfort_max_c must raise ValidationError."""
     from mimirheim.config.schema import BuildingThermalConfig

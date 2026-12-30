@@ -157,6 +157,7 @@ def _minimize_elec_cost(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.rule("BTM-03")
 def test_btm_dynamics_no_hp() -> None:
     """T_indoor follows the free-decay formula exactly when the HP does not run.
 
@@ -197,6 +198,7 @@ def test_btm_dynamics_no_hp() -> None:
         )
 
 
+@pytest.mark.rule("BTM-03")
 def test_btm_dynamics_with_hp() -> None:
     """T_indoor follows the formula when the HP runs at every step.
 
@@ -246,6 +248,7 @@ def test_btm_dynamics_with_hp() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.rule("BTM-01")
 def test_btm_comfort_min_enforced() -> None:
     """T_indoor[t] >= comfort_min_c at every step.
 
@@ -279,6 +282,7 @@ def test_btm_comfort_min_enforced() -> None:
         )
 
 
+@pytest.mark.rule("BTM-01")
 def test_btm_comfort_max_enforced() -> None:
     """T_indoor[t] <= comfort_max_c at every step.
 
@@ -423,6 +427,7 @@ def test_btm_sp_on_off_replaces_heat_needed_constraint() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.rule("BTM-01")
 def test_btm_sp_sos2_mode_applies_btm() -> None:
     """BTM dynamics and comfort constraints apply when SpaceHeatingDevice uses staged mode.
 
@@ -477,6 +482,7 @@ def test_btm_sp_sos2_mode_applies_btm() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.rule("BTM-01")
 def test_btm_combi_hp_sh_mode_applies_btm() -> None:
     """BTM constraints apply to the SH mode of the combi heat pump.
 
