@@ -16,7 +16,8 @@ grid power that it causes. Wear, price confidence and stored energy do not.
 - Storage is idle: batteries, hybrid batteries, and EVs that can discharge.
 - A plugged-in EV that can only charge takes the energy that the plan gives
   its battery, at full power from step 0, or at the derated limit when lower.
-- A deferrable load that this solve placed starts at the start of its window.
+- A deferrable load that this solve placed starts at the first step that begins
+  inside its window.
   One that is running or has a committed start runs as planned.
 - Heat pumps and boilers are left out, although the optimised cost has them.
 - Grid limits do not apply, and a surplus is exported also at a negative price.
@@ -211,8 +212,9 @@ def _naive_run_kw(
     fixed = start is not None and start + _STEP * len(profile) > bundle.solve_time_utc
     if window is None or fixed or not any(planned):
         return planned
-    # A window that opens during a step counts from the start of that step.
-    first = max(0, (window.earliest - bundle.solve_time_utc) // _STEP)
+    # A window that opens during a step allows a start from the next step on.
+    # Floor division of the negated time rounds up.
+    first = max(0, -((bundle.solve_time_utc - window.earliest) // _STEP))
     return ([0.0] * first + profile + [0.0] * len(planned))[: len(planned)]
 
 

@@ -410,6 +410,8 @@ in a fixed local timezone.
 
 Both `topic_window_earliest` and `topic_window_latest` must be present for the deferrable load to be included in the binary scheduling problem.
 
+A run starts at the beginning of a 15-minute step, never before `topic_window_earliest`, and ends no later than `topic_window_latest`. A window that opens within a step therefore allows a start from the next step on. A window that is exactly as long as the run and opens within a step has no room for it, and the load is not planned.
+
 ### Deferrable start time — from `deferrable_loads.*.topic_committed_start_time`
 
 Published retained by the HA automation that physically starts the device. Payload must be a plain ISO
@@ -863,6 +865,10 @@ The departure target is supplied at runtime via the EV state MQTT payload (not c
 |---|---|---|
 | `target_soc_kwh` | float ≥ 0 or null | Required SOC at departure (hard constraint). Omit or set null when no trip is planned. |
 | `window_latest` | ISO 8601 UTC datetime or null | Departure deadline by which `target_soc_kwh` must be reached. |
+
+A target that the charger cannot reach by the deadline is lowered to the highest SOC that it can reach, with a warning in the log. A target that can be reached is met in full.
+
+With `min_charge_kw` set, this also applies to the last bit before full. A step lasts 15 minutes, so a charging step stores at least a quarter hour at that power. When that no longer fits below `capacity_kwh`, the vehicle keeps the charge it has. With `min_charge_kw: 4.14` it can leave with up to about 1 kWh less than its capacity. When the minimum lies close to the maximum power, whole steps can also stop short of the target by more, but never by more than one step. A taper that ends below `min_charge_kw` prevents this, because the minimum does not apply there. A V2H vehicle can discharge a little first and then charge to the target, if there is time.
 
 #### EV charge derating
 

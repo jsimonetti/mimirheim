@@ -6,6 +6,7 @@ CBCSolverBackend and ModelContext with T=8, dt=0.25 (2-hour horizon).
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
 
 from mimirheim.config.schema import EfficiencySegment, EvConfig
 from mimirheim.core.bundle import EvInputs
@@ -442,6 +443,30 @@ def test_ev_both_power_floors_allow_idle() -> None:
         f"V2H charger cannot idle with both floors set: charge={charge:.4f}, "
         f"discharge={discharge:.4f}"
     )
+
+
+@pytest.mark.parametrize("floor", [{"min_charge_kw": 1.5}, {"min_discharge_kw": 1.5}])
+def test_ev_with_one_power_floor_needs_an_idle_state_only_beside_another(
+    floor: dict[str, float],
+) -> None:
+    """Alone, the car rests by choosing the direction without a floor.
+
+    One integer variable per step, the direction, is then enough. When a
+    neighbour can choose the direction, the car needs its own idle variable.
+    """
+    ctx = _make_ctx(horizon=8)
+    config = _config(discharge_segs=[_seg(7.4)], **floor)
+
+    before = ctx.solver.model_stats()[2]
+    EvDevice(name="alone", config=config).add_variables(ctx)
+    assert ctx.solver.model_stats()[2] == before + 8
+
+    shared = {t: ctx.solver.add_var(lb=0.0, ub=1.0, integer=True) for t in ctx.T}
+    beside = EvDevice(name="beside", config=config)
+    beside.set_external_mode(shared)
+    before = ctx.solver.model_stats()[2]
+    beside.add_variables(ctx)
+    assert ctx.solver.model_stats()[2] == before + 8
 
 
 def test_ev_charge_only_honours_min_charge_kw() -> None:
