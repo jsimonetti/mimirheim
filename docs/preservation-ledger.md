@@ -22,1027 +22,1027 @@ Locations are written as a path, optionally followed by `::` and text that occur
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 01 — Project scaffold | open | |
-| References | open | |
-| Files to create | open | |
-| Tests first | open | |
-| Implementation | open | |
-| Implementation > pyproject.toml | open | |
-| Implementation > __init__.py files | open | |
-| Implementation > tests/conftest.py | open | |
-| Implementation > .gitignore | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 01 — Project scaffold | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to create | obsolete | File list for finished work. |
+| Tests first | obsolete | Said that a scaffold needs no unit tests. Finished work. |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > pyproject.toml | in-code | Current metadata and dependencies: `pyproject.toml::[project]`. The plan's Python 3.11 and highspy entries are outdated. |
+| Implementation > __init__.py files | in-code | `mimirheim/__init__.py` |
+| Implementation > tests/conftest.py | in-code | `tests/conftest.py` |
+| Implementation > .gitignore | obsolete | Every listed entry is in the .gitignore file in the repository root. |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/02_config_schema.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 02 — Config schema | open | |
-| References | open | |
-| Files to create | open | |
-| Tests first | open | |
-| Tests first > Happy path | open | |
-| Tests first > Sad path | open | |
-| Implementation | open | |
-| Implementation > Models | open | |
-| Implementation > load_config helper | open | |
-| Implementation > mimirheim/config/example.yaml | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 02 — Config schema | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to create | obsolete | File list for finished work. |
+| Tests first | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Tests first > Happy path | in-code | `tests/unit/test_config_schema.py::def test_battery_config_valid` |
+| Tests first > Sad path | in-code | `tests/unit/test_config_schema.py::def test_hioo_config_duplicate_device_names_rejected` |
+| Implementation | in-code | The rule that unknown fields are rejected is on every model: `mimirheim/config/schema.py::extra="forbid"` |
+| Implementation > Models | in-code | `mimirheim/config/schema.py::class MimirheimConfig(BaseModel)`. Fields that the plan had and the schema does not: `staged_control`, `power_kw` with `duration_steps`, and the MQTT prefix `mimirheim`; they were replaced by an unconditional direction binary, `power_profile` and the prefix `mimir`. |
+| Implementation > load_config helper | in-code | Replaced by separate broker and full validation: `mimirheim/__main__.py::def _try_load_full_config` |
+| Implementation > mimirheim/config/example.yaml | in-code | `mimirheim/config/example.yaml` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/03_core_models.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 03 — Core runtime models (SolveBundle and SolveResult) | open | |
-| References | open | |
-| Files to create | open | |
-| Note on SolveBundle fields | open | |
-| Tests first | open | |
-| Tests first > Happy path | open | |
-| Tests first > Sad path | open | |
-| Implementation | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 03 — Core runtime models (SolveBundle and SolveResult) | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to create | obsolete | File list for finished work. |
+| Note on SolveBundle fields | in-code | Flat price lists and the solve time are the model: `mimirheim/core/bundle.py::solve_time_utc: datetime` |
+| Tests first | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Tests first > Happy path | in-code | `tests/unit/test_bundle.py::def test_solve_bundle_valid` |
+| Tests first > Sad path | in-code | `tests/unit/test_bundle.py::def test_battery_inputs_negative_soc_rejected`. Two planned rules were dropped on purpose, the five-minute staleness check and the 96-step minimum: `mimirheim/docs/adr/0002-readiness-by-presence-and-coverage.md` |
+| Implementation | in-code | `mimirheim/core/bundle.py::class SolveBundle(BaseModel)` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/04_solver_backend.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 04 — Solver backend | open | |
-| References | open | |
-| Files to create | open | |
-| Tests first | open | |
-| Implementation | open | |
-| Implementation > 1. SolverBackend Protocol | open | |
-| Implementation > 2. HiGHSSolverBackend | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 04 — Solver backend | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to create | obsolete | File list for finished work. |
+| Tests first | in-code | The same tests exist for the CBC backend: `tests/unit/test_solver_backend.py::def test_cbc_backend_integer_var` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > 1. SolverBackend Protocol | in-code | `mimirheim/core/solver_backend.py::class SolverBackend(Protocol)` |
+| Implementation > 2. HiGHSSolverBackend | obsolete | HiGHS was replaced by CBC. The reasons are in `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md`, and the rule that devices do not import the solver library is in the module docstring of `mimirheim/core/solver_backend.py`. |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/05_model_context.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 05 — ModelContext | open | |
-| References | open | |
-| Files to create | open | |
-| Tests first | open | |
-| Implementation | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 05 — ModelContext | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to create | obsolete | File list for finished work. |
+| Tests first | in-code | `tests/unit/test_model_context.py::def test_model_context_no_bundle_attribute` |
+| Implementation | in-code | `mimirheim/core/context.py::holds exactly three attributes`. The step length no longer depends on the horizon length: `mimirheim/core/model_builder.py::def _dt_from_horizon` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/06_device_grid.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 06 — Grid device | open | |
-| References | open | |
-| Files to create | open | |
-| Tests first | open | |
-| Implementation | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 06 — Grid device | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to create | obsolete | File list for finished work. |
+| Tests first | in-code | `tests/unit/test_grid_constraints.py::def test_grid_net_power_is_import_minus_export` |
+| Implementation | in-code | `mimirheim/devices/grid.py::Placing economic terms here would give the Grid device knowledge of` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/07_device_battery.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 07 — Battery device | open | |
-| References | open | |
-| Files to create | open | |
-| Tests first | open | |
-| Implementation | open | |
-| Implementation > Variables (declared in `add_variables`) | open | |
-| Implementation > Constraints (added in `add_constraints`, receives `BatteryInputs`) | open | |
-| Implementation > net_power | open | |
-| Implementation > objective_terms | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 07 — Battery device | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to create | obsolete | File list for finished work. |
+| Tests first | in-code | `tests/unit/test_battery_constraints.py::def test_battery_no_simultaneous_charge_discharge` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > Variables (declared in `add_variables`) | in-code | `mimirheim/devices/battery.py::def add_variables` |
+| Implementation > Constraints (added in `add_constraints`, receives `BatteryInputs`) | in-code | SOC update and direction guard with the reason for each: `mimirheim/devices/battery.py::simultaneously to exploit any efficiency difference as free energy` |
+| Implementation > net_power | in-code | `mimirheim/devices/battery.py::def net_power` |
+| Implementation > objective_terms | in-code | `mimirheim/devices/battery.py::def objective_terms` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/08_device_pv.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 08 — PV device | open | |
-| References | open | |
-| Files to create | open | |
-| Tests first | open | |
-| Implementation | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 08 — PV device | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to create | obsolete | File list for finished work. |
+| Tests first | in-code | `tests/unit/test_pv_constraints.py::def test_pv_negative_forecast_clipped_to_zero` |
+| Implementation | in-code | Fixed forecast mode, including the reason for clipping negative values: `mimirheim/devices/pv.py::Negative values come from sensor noise or calibration drift`. The other modes came later: `mimirheim/docs/adr/0006-one-pv-control-mode-per-array.md` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/09_device_ev.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 09 — EV charger device | open | |
-| References | open | |
-| Files to create | open | |
-| Tests first | open | |
-| Implementation | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 09 — EV charger device | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to create | obsolete | File list for finished work. |
+| Tests first | in-code | `tests/unit/test_ev_constraints.py::def test_ev_reaches_target_soc_within_window` |
+| Implementation | in-code | `mimirheim/devices/ev.py::Availability gate`. The planned step conversion for the deadline was off by one and is now a separate function: `mimirheim/devices/ev.py::def _deadline_to_step` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/10_device_deferrable_load.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 10 — Deferrable load device | open | |
-| References | open | |
-| Files to create | open | |
-| Tests first | open | |
-| Implementation | open | |
-| Implementation > Variables (declared in `add_variables`) | open | |
-| Implementation > Constraints (added in `add_constraints`, receives `DeferrableWindow \| None`) | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 10 — Deferrable load device | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to create | obsolete | File list for finished work. |
+| Tests first | in-code | `tests/unit/test_deferrable_load_constraints.py::def test_deferrable_load_runs_at_cheapest_time` |
+| Implementation | obsolete | Introduces the implementation steps, which have their own rows. |
+| Implementation > Variables (declared in `add_variables`) | in-code | `mimirheim/devices/deferrable_load.py::def add_variables` |
+| Implementation > Constraints (added in `add_constraints`, receives `DeferrableWindow \| None`) | in-code | `mimirheim/devices/deferrable_load.py::Exactly one start within the window` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/11_device_static_load.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 11 — Static load device | open | |
-| References | open | |
-| Files to create | open | |
-| Tests first | open | |
-| Implementation | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 11 — Static load device | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to create | obsolete | File list for finished work. |
+| Tests first | in-code | `tests/unit/test_static_load_constraints.py::def test_static_load_net_power_negative` |
+| Implementation | in-code | `mimirheim/devices/static_load.py::Negative because the load consumes power` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/12_objective_builder.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 12 — ObjectiveBuilder and confidence helpers | open | |
-| References | open | |
-| Files to create | open | |
-| Tests first | open | |
-| Implementation | open | |
-| Implementation > mimirheim/core/confidence.py | open | |
-| Implementation > mimirheim/core/objective.py | open | |
-| Implementation > mimirheim/core/objective.py > minimize_cost | open | |
-| Implementation > mimirheim/core/objective.py > minimize_consumption | open | |
-| Implementation > mimirheim/core/objective.py > balanced | open | |
-| Implementation > mimirheim/core/objective.py > Hard cap constraints (all strategies) | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 12 — ObjectiveBuilder and confidence helpers | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to create | obsolete | File list for finished work. |
+| Tests first | in-code | `tests/unit/test_objective_builder.py::def test_balanced_lies_between_extremes` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > mimirheim/core/confidence.py | in-code | `mimirheim/core/confidence.py::def weight_by_confidence` |
+| Implementation > mimirheim/core/objective.py | in-code | `mimirheim/core/objective.py::class ObjectiveBuilder` |
+| Implementation > mimirheim/core/objective.py > minimize_cost | in-code | `mimirheim/core/objective.py::def _minimize_cost` |
+| Implementation > mimirheim/core/objective.py > minimize_consumption | adr | `mimirheim/docs/adr/0003-objective-strategies.md`. The second phase described here was replaced in plan 17. |
+| Implementation > mimirheim/core/objective.py > balanced | in-code | `mimirheim/core/objective.py::the normalised weights sum to 1`. The self-sufficiency term is total import, not negated export as planned. |
+| Implementation > mimirheim/core/objective.py > Hard cap constraints (all strategies) | in-code | `mimirheim/core/objective.py::def add_hard_cap_constraints` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/13_model_builder.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 13 — build_and_solve() and golden file scenarios | open | |
-| References | open | |
-| Files to create | open | |
-| Tests first | open | |
-| Tests first > tests/unit/test_horizon.py | open | |
-| Tests first > Scenario tests | open | |
-| Implementation | open | |
-| Implementation > mimirheim/core/model_builder.py | open | |
-| Implementation > Scenario input files | open | |
-| Implementation > Golden file workflow | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 13 — build_and_solve() and golden file scenarios | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to create | obsolete | File list for finished work. |
+| Tests first | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Tests first > tests/unit/test_horizon.py | in-code | `tests/unit/test_horizon.py::def test_quarter_hourly_horizon_dt`. The hourly horizon was dropped: every step is 15 minutes. |
+| Tests first > Scenario tests | in-code | `tests/scenarios/test_scenarios.py` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > mimirheim/core/model_builder.py | in-code | `mimirheim/core/model_builder.py::def build_and_solve` |
+| Implementation > Scenario input files | in-code | `README.md::Battery does not cycle; no economic incentive to do so` |
+| Implementation > Golden file workflow | in-code | `CLAUDE.md::Golden file discipline` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/14_readiness.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 14 — ReadinessState | open | |
-| References | open | |
-| Files to create | open | |
-| Tests first | open | |
-| Implementation | open | |
-| Implementation > Internal state | open | |
-| Implementation > Strategy handling | open | |
-| Implementation > Staleness | open | |
-| Implementation > snapshot() | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 14 — ReadinessState | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to create | obsolete | File list for finished work. |
+| Tests first | in-code | `tests/unit/test_readiness.py::def test_readiness_is_thread_safe`. The two staleness tests went away with the rule, see the row on staleness. |
+| Implementation | in-code | `mimirheim/core/readiness.py::class ReadinessState` |
+| Implementation > Internal state | in-code | `mimirheim/core/readiness.py::is held only long enough to update or read` |
+| Implementation > Strategy handling | in-code | `tests/unit/test_readiness.py::def test_readiness_strategy_defaults_to_minimize_cost` |
+| Implementation > Staleness | adr | The five-minute window was dropped: `mimirheim/docs/adr/0002-readiness-by-presence-and-coverage.md` |
+| Implementation > snapshot() | in-code | `mimirheim/core/readiness.py::def snapshot` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/15_io_layer.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 15 — IO layer (input parser, MQTT publisher, MQTT client) | open | |
-| References | open | |
-| Files to create | open | |
-| Tests first | open | |
-| Tests first > tests/unit/test_input_parser.py | open | |
-| Tests first > tests/unit/test_mqtt_publisher.py | open | |
-| Implementation | open | |
-| Implementation > mimirheim/io/input_parser.py | open | |
-| Implementation > mimirheim/io/mqtt_publisher.py | open | |
-| Implementation > mimirheim/io/mqtt_client.py | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 15 — IO layer (input parser, MQTT publisher, MQTT client) | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to create | obsolete | File list for finished work. |
+| Tests first | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Tests first > tests/unit/test_input_parser.py | in-code | `tests/unit/test_input_parser.py::def test_rejects_malformed_json` |
+| Tests first > tests/unit/test_mqtt_publisher.py | in-code | `tests/unit/test_mqtt_publisher.py::def test_publishes_last_solve_infeasible` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > mimirheim/io/input_parser.py | in-code | `mimirheim/io/input_parser.py::def parse_strategy` |
+| Implementation > mimirheim/io/mqtt_publisher.py | in-code | `mimirheim/io/mqtt_publisher.py::def republish_last_result`. The rule that error details hold no traceback: `mimirheim/__main__.py::def _format_solve_error` |
+| Implementation > mimirheim/io/mqtt_client.py | in-code | `mimirheim/io/mqtt_client.py::class MqttClient` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/16_entrypoint_and_integration.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 16 — Entry point and integration tests | open | |
-| References | open | |
-| Files to create | open | |
-| Tests first | open | |
-| Tests first > tests/conftest.py — amqtt broker fixture | open | |
-| Tests first > tests/integration/test_mqtt_roundtrip.py | open | |
-| Tests first > tests/integration/test_readiness_mqtt.py | open | |
-| Implementation | open | |
-| Implementation > mimirheim/__main__.py | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 16 — Entry point and integration tests | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to create | obsolete | File list for finished work. |
+| Tests first | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Tests first > tests/conftest.py — amqtt broker fixture | in-code | `tests/conftest.py` |
+| Tests first > tests/integration/test_mqtt_roundtrip.py | in-code | `tests/integration/test_mqtt_roundtrip.py::def test_infeasible_solve_publishes_error_status` |
+| Tests first > tests/integration/test_readiness_mqtt.py | in-code | `tests/integration/test_readiness_mqtt.py::def test_retained_messages_trigger_solve_on_connect`. The staleness test went away with the rule: `mimirheim/docs/adr/0002-readiness-by-presence-and-coverage.md` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > mimirheim/__main__.py | in-code | `mimirheim/__main__.py::def main`. An invalid config no longer exits, except for broker settings: `mimirheim_shared/docs/adr/0011-awaiting-configuration-runs-nothing.md` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/17_minimize_consumption_phase2.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 17 — `minimize_consumption` phase-2 cost optimisation | open | |
-| References | open | |
-| Files to modify | open | |
-| Background | open | |
-| Tests first | open | |
-| Implementation | open | |
-| Implementation > `mimirheim/core/objective.py` — `_minimize_consumption` | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 17 — `minimize_consumption` phase-2 cost optimisation | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to modify | obsolete | File list for finished work. |
+| Background | adr | `mimirheim/docs/adr/0003-objective-strategies.md` |
+| Tests first | in-code | `tests/unit/test_objective_builder.py::def test_minimize_consumption_phase2_shifts_import_to_cheaper_step` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > `mimirheim/core/objective.py` — `_minimize_consumption` | in-code | `mimirheim/core/objective.py::def _minimize_consumption` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/18_variable_pv_production.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 18 — Variable PV production with solver control | open | |
-| References | open | |
-| Files to modify | open | |
-| Background | open | |
-| Files to create | open | |
-| Tests first | open | |
-| Implementation | open | |
-| Implementation > `mimirheim/config/schema.py` — `PvCapabilitiesConfig` | open | |
-| Implementation > `mimirheim/devices/pv.py` — `PvDevice` | open | |
-| Implementation > `mimirheim/core/model_builder.py` | open | |
-| Implementation > `mimirheim/io/mqtt_publisher.py` | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 18 — Variable PV production with solver control | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to modify | obsolete | File list for finished work. |
+| Background | adr | `mimirheim/docs/adr/0006-one-pv-control-mode-per-array.md`. The plan allowed both modes together; plan 39 rejected that. |
+| Files to create | obsolete | File list for finished work. |
+| Tests first | in-code | `tests/unit/test_pv_constraints.py::def test_pv_power_limit_curtails_at_negative_export_price` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > `mimirheim/config/schema.py` — `PvCapabilitiesConfig` | in-code | `mimirheim/config/schema.py::class PvCapabilitiesConfig(BaseModel)` |
+| Implementation > `mimirheim/devices/pv.py` — `PvDevice` | in-code | `mimirheim/devices/pv.py::def add_constraints`. The planned `pv_on` binary became `pv_curtailed`, with the reason at that place. |
+| Implementation > `mimirheim/core/model_builder.py` | in-code | `mimirheim/core/model_builder.py::def _eval_net_power` |
+| Implementation > `mimirheim/io/mqtt_publisher.py` | in-code | `mimirheim/io/mqtt_publisher.py::def _publish_pv_controls` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/19_grid_import_export_binary.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 19 — Grid simultaneous import/export binary guard | open | |
-| References | open | |
-| Files to modify | open | |
-| Background | open | |
-| Tests first | open | |
-| Implementation | open | |
-| Implementation > `mimirheim/config/schema.py` — `GridConfig` | open | |
-| Implementation > `mimirheim/devices/grid.py` — `Grid` | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 19 — Grid simultaneous import/export binary guard | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to modify | obsolete | File list for finished work. |
+| Background | adr | `mimirheim/docs/adr/0004-one-direction-per-step.md`. The opt-in flag described here was rejected; the guard is always on. |
+| Tests first | in-code | `tests/unit/test_grid_constraints.py::def test_grid_prevent_simultaneous_blocks_concurrent_flows` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > `mimirheim/config/schema.py` — `GridConfig` | obsolete | The `prevent_simultaneous_import_export` field was removed when the guard became unconditional, see `mimirheim/docs/adr/0004-one-direction-per-step.md`. |
+| Implementation > `mimirheim/devices/grid.py` — `Grid` | in-code | One binary instead of the planned two: `mimirheim/devices/grid.py::self._grid_dir[t] = ctx.solver.add_var` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/20_naive_cost_pv_export_credit.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 20 — Fix PV export credit in naive cost baseline | open | |
-| References | open | |
-| Files to modify | open | |
-| Background | open | |
-| Tests first | open | |
-| Implementation | open | |
-| Implementation > `mimirheim/core/model_builder.py` — `_compute_naive_cost` | open | |
-| Implementation > Golden file updates | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 20 — Fix PV export credit in naive cost baseline | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to modify | obsolete | File list for finished work. |
+| Background | in-code | `mimirheim/core/model_builder.py::def _compute_naive_cost` |
+| Tests first | in-code | `tests/unit/test_model_builder.py::def test_naive_cost_does_not_use_old_max_zero_clip` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > `mimirheim/core/model_builder.py` — `_compute_naive_cost` | in-code | `mimirheim/core/model_builder.py::PV exceeds load: export the surplus to the grid.` |
+| Implementation > Golden file updates | obsolete | One-time instruction to regenerate and review the scenarios after this change. |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/21_battery_soc_penalty.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 21 — Battery optimal SOC penalty | open | |
-| References | open | |
-| Files to modify | open | |
-| Background | open | |
-| Tests first | open | |
-| Tests first > Config tests (`test_config_schema.py`) | open | |
-| Tests first > Solver-behaviour tests (`test_battery_constraints.py`) | open | |
-| Implementation | open | |
-| Implementation > `mimirheim/config/schema.py` — `BatteryConfig` | open | |
-| Implementation > `mimirheim/devices/battery.py` — `Battery` | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 21 — Battery optimal SOC penalty | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to modify | obsolete | File list for finished work. |
+| Background | adr | `mimirheim/docs/adr/0005-storage-model-choices.md` |
+| Tests first | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Tests first > Config tests (`test_config_schema.py`) | in-code | `tests/unit/test_config_schema.py::def test_battery_optimal_lower_soc_cannot_be_below_min_soc` |
+| Tests first > Solver-behaviour tests (`test_battery_constraints.py`) | in-code | `tests/unit/test_battery_constraints.py::def test_soc_penalty_does_not_prevent_profitable_dispatch` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > `mimirheim/config/schema.py` — `BatteryConfig` | in-code | `mimirheim/config/schema.py::soc_low_penalty_eur_per_kwh_h: float` |
+| Implementation > `mimirheim/devices/battery.py` — `Battery` | in-code | `mimirheim/devices/battery.py::This is a soft bound, not a hard floor` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/22_battery_power_derating.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 22 — Battery power derating near SOC extremes | open | |
-| References | open | |
-| Files to modify | open | |
-| Background | open | |
-| Tests first | open | |
-| Tests first > Config tests (`test_config_schema.py`) | open | |
-| Tests first > Solver tests (`test_battery_constraints.py`) | open | |
-| Implementation | open | |
-| Implementation > `mimirheim/config/schema.py` — `BatteryConfig` | open | |
-| Implementation > `mimirheim/devices/battery.py` — `Battery.add_constraints` | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 22 — Battery power derating near SOC extremes | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to modify | obsolete | File list for finished work. |
+| Background | adr | `mimirheim/docs/adr/0005-storage-model-choices.md`. The formula is in `mimirheim/devices/derating.py`; it uses the state of charge at the start of the step, not the end as planned. |
+| Tests first | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Tests first > Config tests (`test_config_schema.py`) | in-code | `tests/unit/test_config_schema.py::def test_battery_charge_derating_requires_both_fields` |
+| Tests first > Solver tests (`test_battery_constraints.py`) | in-code | `tests/unit/test_battery_constraints.py::def test_charge_derating_limits_power_near_full` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > `mimirheim/config/schema.py` — `BatteryConfig` | in-code | `mimirheim/config/schema.py::reduce_charge_above_soc_kwh: float \| None` |
+| Implementation > `mimirheim/devices/battery.py` — `Battery.add_constraints` | in-code | `mimirheim/devices/derating.py::def charge_ceiling_line` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/23_battery_sos2_efficiency.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 23 — Battery SOS2 piecewise-linear efficiency interpolation | open | |
-| References | open | |
-| Files to modify | open | |
-| Background | open | |
-| New config model | open | |
-| Tests first | open | |
-| Tests first > Config tests (`test_config_schema.py`) | open | |
-| Tests first > Solver backend tests (`test_solver_backend.py`) | open | |
-| Tests first > Battery solver tests (`test_battery_constraints.py`) | open | |
-| Implementation | open | |
-| Implementation > `mimirheim/config/schema.py` — new model and `BatteryConfig` changes | open | |
-| Implementation > `mimirheim/core/solver_backend.py` — `SolverBackend` Protocol | open | |
-| Implementation > `mimirheim/devices/battery.py` — `Battery` | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 23 — Battery SOS2 piecewise-linear efficiency interpolation | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to modify | obsolete | File list for finished work. |
+| Background | adr | When to use which model: `mimirheim/docs/adr/0005-storage-model-choices.md` |
+| New config model | in-code | `mimirheim/config/schema.py::class EfficiencyBreakpoint(BaseModel)` |
+| Tests first | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Tests first > Config tests (`test_config_schema.py`) | in-code | `tests/unit/test_config_schema.py::def test_battery_sos2_requires_segments_or_curve_not_both` |
+| Tests first > Solver backend tests (`test_solver_backend.py`) | in-code | `tests/unit/test_solver_backend.py::def test_cbc_backend_sos2_enforces_at_most_two_adjacent_nonzero` |
+| Tests first > Battery solver tests (`test_battery_constraints.py`) | in-code | `tests/unit/test_battery_constraints.py::def test_sos2_efficiency_interpolated_between_breakpoints` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > `mimirheim/config/schema.py` — new model and `BatteryConfig` changes | in-code | `mimirheim/config/schema.py::def _validate_efficiency_models` |
+| Implementation > `mimirheim/core/solver_backend.py` — `SolverBackend` Protocol | adr | SOS2 is emulated with binary variables: `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md` |
+| Implementation > `mimirheim/devices/battery.py` — `Battery` | in-code | `mimirheim/devices/battery.py::add_sos2` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/24_hybrid_inverter_device.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 24 — DC-coupled Hybrid Inverter device | open | |
-| References | open | |
-| Files to create | open | |
-| Files to modify | open | |
-| Background | open | |
-| Tests first | open | |
-| Implementation | open | |
-| Implementation > `mimirheim/config/schema.py` | open | |
-| Implementation > `mimirheim/devices/hybrid_inverter.py` | open | |
-| Implementation > `mimirheim/core/model_builder.py` | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 24 — DC-coupled Hybrid Inverter device | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to create | obsolete | File list for finished work. |
+| Files to modify | obsolete | File list for finished work. |
+| Background | adr | `mimirheim/docs/adr/0005-storage-model-choices.md` |
+| Tests first | in-code | `tests/unit/test_hybrid_inverter_constraints.py::def test_dc_bus_balance_pv_charges_battery_directly` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > `mimirheim/config/schema.py` | in-code | `mimirheim/config/schema.py::class HybridInverterConfig(BaseModel)` |
+| Implementation > `mimirheim/devices/hybrid_inverter.py` | in-code | `mimirheim/devices/hybrid_inverter.py::DC bus power balance` |
+| Implementation > `mimirheim/core/model_builder.py` | in-code | `mimirheim/core/model_builder.py::for name, cfg in config.hybrid_inverters.items()` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/25_thermal_boiler.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 25 — Thermal boiler device (immersion heater and heat pump DHW) | open | |
-| Architectural note | open | |
-| References | open | |
-| Files to create | open | |
-| Files to modify | open | |
-| Tests first | open | |
-| Implementation | open | |
-| Implementation > `mimirheim/config/schema.py` — new models | open | |
-| Implementation > `mimirheim/core/bundle.py` — new input model | open | |
-| Implementation > `mimirheim/devices/thermal_boiler.py` | open | |
-| Implementation > `mimirheim/core/model_builder.py` | open | |
-| Implementation > `mimirheim/io/mqtt_publisher.py` | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 25 — Thermal boiler device (immersion heater and heat pump DHW) | obsolete | Title without text of its own. |
+| Architectural note | adr | `mimirheim/docs/adr/0007-thermal-device-models.md` |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to create | obsolete | File list for finished work. |
+| Files to modify | obsolete | File list for finished work. |
+| Tests first | in-code | `tests/unit/test_thermal_boiler_constraints.py::def test_boiler_min_run_steps_consecutive` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > `mimirheim/config/schema.py` — new models | in-code | `mimirheim/config/schema.py::class ThermalBoilerConfig(BaseModel)` |
+| Implementation > `mimirheim/core/bundle.py` — new input model | in-code | `mimirheim/core/bundle.py::class ThermalBoilerInputs(BaseModel)` |
+| Implementation > `mimirheim/devices/thermal_boiler.py` | in-code | `mimirheim/devices/thermal_boiler.py::def terminal_soc_var` |
+| Implementation > `mimirheim/core/model_builder.py` | in-code | `mimirheim/core/model_builder.py::*thermal_boilers` |
+| Implementation > `mimirheim/io/mqtt_publisher.py` | ticket | The on/off command was never published. Ticket 30: Tell automations what a heat pump should do. |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/26_space_heating.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 26 — Space heating heat pump device | open | |
-| Architectural note: why no building thermal model | open | |
-| References | open | |
-| Files to create | open | |
-| Files to modify | open | |
-| Tests first | open | |
-| Implementation | open | |
-| Implementation > `mimirheim/config/schema.py` — new models | open | |
-| Implementation > `mimirheim/core/bundle.py` — new input model | open | |
-| Implementation > `mimirheim/devices/space_heating.py` | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 26 — Space heating heat pump device | obsolete | Title without text of its own. |
+| Architectural note: why no building thermal model | adr | `mimirheim/docs/adr/0007-thermal-device-models.md` |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to create | obsolete | File list for finished work. |
+| Files to modify | obsolete | File list for finished work. |
+| Tests first | in-code | `tests/unit/test_space_heating_constraints.py::def test_space_heating_schedules_at_cheap_steps` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > `mimirheim/config/schema.py` — new models | in-code | `mimirheim/config/schema.py::class SpaceHeatingConfig(BaseModel)` |
+| Implementation > `mimirheim/core/bundle.py` — new input model | in-code | `mimirheim/core/bundle.py::class SpaceHeatingInputs(BaseModel)` |
+| Implementation > `mimirheim/devices/space_heating.py` | in-code | `mimirheim/devices/space_heating.py::def add_constraints` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/27_combi_heat_pump.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 27 — Combined DHW and space heating heat pump device | open | |
-| Prerequisites | open | |
-| Architectural note: why a separate device class | open | |
-| References | open | |
-| Files to create | open | |
-| Files to modify | open | |
-| Tests first | open | |
-| Implementation | open | |
-| Implementation > `mimirheim/config/schema.py` — new models | open | |
-| Implementation > `mimirheim/core/bundle.py` — new input model | open | |
-| Implementation > `mimirheim/devices/combi_heat_pump.py` | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 27 — Combined DHW and space heating heat pump device | obsolete | Title without text of its own. |
+| Prerequisites | obsolete | Reading list for finished work, without content of its own. |
+| Architectural note: why a separate device class | adr | `mimirheim/docs/adr/0007-thermal-device-models.md` |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to create | obsolete | File list for finished work. |
+| Files to modify | obsolete | File list for finished work. |
+| Tests first | in-code | `tests/unit/test_combi_heat_pump_constraints.py::def test_combi_mutual_exclusion_no_simultaneous_modes` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > `mimirheim/config/schema.py` — new models | in-code | `mimirheim/config/schema.py::class CombiHeatPumpConfig(BaseModel)` |
+| Implementation > `mimirheim/core/bundle.py` — new input model | in-code | `mimirheim/core/bundle.py::class CombiHeatPumpInputs(BaseModel)` |
+| Implementation > `mimirheim/devices/combi_heat_pump.py` | in-code | `mimirheim/devices/combi_heat_pump.py::def add_constraints`. Why the minimum run spans a change of use: `mimirheim/docs/adr/0007-thermal-device-models.md` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/28_building_thermal_model.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 28 — Building thermal model for space heating and combi heat pump | open | |
-| Architectural note: extending the degree-days demand model | open | |
-| MILP formulation | open | |
-| MILP formulation > Variables (new, per step `t` in the horizon) | open | |
-| MILP formulation > Parameters (per step `t`, supplied as inputs) | open | |
-| MILP formulation > Dynamics constraint (for each step `t`) | open | |
-| MILP formulation > Comfort constraints | open | |
-| MILP formulation > Replacement of the degree-days constraint | open | |
-| MILP formulation > Terminal value | open | |
-| References | open | |
-| Files to create | open | |
-| Files to modify | open | |
-| Tests first | open | |
-| Tests first > Shared fixture | open | |
-| Tests first > `test_btm_dynamics_no_hp` | open | |
-| Tests first > `test_btm_dynamics_with_hp` | open | |
-| Tests first > `test_btm_comfort_min_enforced` | open | |
-| Tests first > `test_btm_comfort_max_enforced` | open | |
-| Tests first > `test_btm_preheat_shifts_hp_to_cheap_steps` | open | |
-| Tests first > `test_btm_outdoor_forecast_shorter_than_horizon_raises` | open | |
-| Tests first > `test_btm_sp_on_off_replaces_heat_needed_constraint` | open | |
-| Tests first > `test_btm_sp_sos2_mode_applies_btm` | open | |
-| Tests first > `test_btm_combi_hp_sh_mode_applies_btm` | open | |
-| Tests first > `test_btm_combi_hp_dhw_and_sh_both_satisfied` | open | |
-| Tests first > `test_btm_degree_days_path_unchanged_when_btm_not_set` | open | |
-| Implementation | open | |
-| Implementation > `mimirheim/config/schema.py` — new models | open | |
-| Implementation > `mimirheim/core/bundle.py` — extend existing input models | open | |
-| Implementation > `mimirheim/devices/space_heating.py` — BTM branch | open | |
-| Implementation > `mimirheim/devices/combi_heat_pump.py` — BTM branch | open | |
-| Implementation > `mimirheim/io/input_parser.py` — new parsing functions | open | |
-| Implementation > `mimirheim/io/mqtt_client.py` — subscribe to BTM topics | open | |
-| Implementation > `mimirheim/core/readiness.py` — track BTM topics and assemble bundle | open | |
-| Implementation > `mimirheim/io/ha_discovery.py` — input sensors for BTM | open | |
-| Implementation > `mimirheim/config/example.yaml` — BTM configuration example | open | |
-| Acceptance criteria | open | |
-| Done | open | |
+| Step 28 — Building thermal model for space heating and combi heat pump | obsolete | Title without text of its own. |
+| Architectural note: extending the degree-days demand model | adr | `mimirheim/docs/adr/0007-thermal-device-models.md` |
+| MILP formulation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| MILP formulation > Variables (new, per step `t` in the horizon) | in-code | `mimirheim/config/schema.py::def _validate_comfort_range`. The hard limits are a known limitation in `mimirheim/docs/adr/0007-thermal-device-models.md`. |
+| MILP formulation > Parameters (per step `t`, supplied as inputs) | in-code | `mimirheim/core/bundle.py::outdoor_temp_forecast_c` |
+| MILP formulation > Dynamics constraint (for each step `t`) | in-code | `mimirheim/core/building_thermal.py` |
+| MILP formulation > Comfort constraints | in-code | `tests/unit/test_building_thermal_model.py::def test_btm_comfort_max_enforced` |
+| MILP formulation > Replacement of the degree-days constraint | in-code | `mimirheim/devices/space_heating.py::heat_needed_kwh is intentionally ignored` |
+| MILP formulation > Terminal value | adr | No value for indoor temperature at the end of the horizon, and when to add one: `mimirheim/docs/adr/0007-thermal-device-models.md` |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to create | obsolete | File list for finished work. |
+| Files to modify | obsolete | File list for finished work. |
+| Tests first | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Tests first > Shared fixture | in-code | `tests/unit/test_building_thermal_model.py` |
+| Tests first > `test_btm_dynamics_no_hp` | in-code | `tests/unit/test_building_thermal_model.py::def test_btm_dynamics_no_hp` |
+| Tests first > `test_btm_dynamics_with_hp` | in-code | `tests/unit/test_building_thermal_model.py::def test_btm_dynamics_with_hp` |
+| Tests first > `test_btm_comfort_min_enforced` | in-code | `tests/unit/test_building_thermal_model.py::def test_btm_comfort_min_enforced` |
+| Tests first > `test_btm_comfort_max_enforced` | in-code | `tests/unit/test_building_thermal_model.py::def test_btm_comfort_max_enforced` |
+| Tests first > `test_btm_preheat_shifts_hp_to_cheap_steps` | in-code | `tests/unit/test_building_thermal_model.py::def test_btm_preheat_shifts_hp_to_cheap_steps` |
+| Tests first > `test_btm_outdoor_forecast_shorter_than_horizon_raises` | in-code | `tests/unit/test_building_thermal_model.py::def test_btm_outdoor_forecast_shorter_than_horizon_raises` |
+| Tests first > `test_btm_sp_on_off_replaces_heat_needed_constraint` | in-code | `tests/unit/test_building_thermal_model.py::def test_btm_sp_on_off_replaces_heat_needed_constraint` |
+| Tests first > `test_btm_sp_sos2_mode_applies_btm` | in-code | `tests/unit/test_building_thermal_model.py::def test_btm_sp_sos2_mode_applies_btm` |
+| Tests first > `test_btm_combi_hp_sh_mode_applies_btm` | in-code | `tests/unit/test_building_thermal_model.py::def test_btm_combi_hp_sh_mode_applies_btm` |
+| Tests first > `test_btm_combi_hp_dhw_and_sh_both_satisfied` | in-code | `tests/unit/test_building_thermal_model.py::def test_btm_combi_hp_dhw_and_sh_both_satisfied` |
+| Tests first > `test_btm_degree_days_path_unchanged_when_btm_not_set` | in-code | `tests/unit/test_building_thermal_model.py::def test_btm_degree_days_path_unchanged_when_btm_not_set` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > `mimirheim/config/schema.py` — new models | in-code | `mimirheim/config/schema.py::class BuildingThermalConfig(BaseModel)` |
+| Implementation > `mimirheim/core/bundle.py` — extend existing input models | in-code | `mimirheim/core/bundle.py::current_indoor_temp_c` |
+| Implementation > `mimirheim/devices/space_heating.py` — BTM branch | in-code | `mimirheim/devices/space_heating.py::def _add_btm_constraints` |
+| Implementation > `mimirheim/devices/combi_heat_pump.py` — BTM branch | in-code | `mimirheim/devices/combi_heat_pump.py::def _add_btm_sh_constraints` |
+| Implementation > `mimirheim/io/input_parser.py` — new parsing functions | in-code | `mimirheim/io/input_parser.py::def parse_outdoor_temp_forecast` |
+| Implementation > `mimirheim/io/mqtt_client.py` — subscribe to BTM topics | in-code | `mimirheim/io/mqtt_client.py::handlers[btm_inputs.topic_outdoor_temp_forecast_c]` |
+| Implementation > `mimirheim/core/readiness.py` — track BTM topics and assemble bundle | adr | Why the outdoor forecast is checked for presence only, and what that means: `mimirheim/docs/adr/0002-readiness-by-presence-and-coverage.md` |
+| Implementation > `mimirheim/io/ha_discovery.py` — input sensors for BTM | in-code | `mimirheim/io/ha_discovery.py::_outdoor_temp_forecast`. The indoor sensor was left out later, because Home Assistant already has it: `mimirheim/docs/adr/0010-one-discovery-message.md` |
+| Implementation > `mimirheim/config/example.yaml` — BTM configuration example | in-code | `mimirheim/config/example.yaml::Optional: building thermal model` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/29_zero_export_flags.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 29 — Zero-export mode flags for PV and EV devices | open | |
-| References | open | |
-| Background | open | |
-| What this plan does NOT do | open | |
-| Config design | open | |
-| Config design > Why a dedicated `EvCapabilitiesConfig` | open | |
-| Config design > New `EvOutputsConfig` | open | |
-| `apply_zero_export_flags` logic | open | |
-| Call order in `__main__.py` | open | |
-| Publisher changes | open | |
-| `model_builder.py` changes | open | |
-| `ha_discovery.py` changes | open | |
-| Config validation warning | open | |
-| Files to modify | open | |
-| Files to create | open | |
-| Tests first | open | |
-| Tests first > `tests/unit/test_post_process.py` (new file) | open | |
-| Tests first > `tests/unit/test_config_schema.py` additions | open | |
-| Acceptance criteria | open | |
-| Move to done | open | |
+| Step 29 — Zero-export mode flags for PV and EV devices | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Background | adr | `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
+| What this plan does NOT do | adr | The flag stays outside the solver: `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
+| Config design | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Config design > Why a dedicated `EvCapabilitiesConfig` | obsolete | Said that batteries have no closed-loop mode. Plan 42 gave them one, and the flag got a new name. |
+| Config design > New `EvOutputsConfig` | in-code | `mimirheim/config/schema.py::class EvOutputsConfig(BaseModel)` |
+| `apply_zero_export_flags` logic | obsolete | This function set the flag on every capable device. It was replaced, see `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md`. |
+| Call order in `__main__.py` | in-code | The replacement runs in the same place: `mimirheim/__main__.py::assign_control_authority(result, bundle, config)` |
+| Publisher changes | in-code | `mimirheim/io/mqtt_publisher.py::def _publish_ev_controls` |
+| `model_builder.py` changes | in-code | `mimirheim/core/model_builder.py::zero_exchange_active = False if caps.zero_export else None` |
+| `ha_discovery.py` changes | in-code | `mimirheim/io/ha_discovery.py::if ev_cfg.has_exchange_mode_output` |
+| Config validation warning | ticket | The warning does not exist. Ticket 31: Warn when no device can enforce zero export. |
+| Files to modify | obsolete | File list for finished work. |
+| Files to create | obsolete | File list for finished work. |
+| Tests first | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Tests first > `tests/unit/test_post_process.py` (new file) | in-code | The arbitration tests replaced these: `tests/unit/test_control_arbitration.py::def test_no_enforcer_on_nonzero_exchange_step` |
+| Tests first > `tests/unit/test_config_schema.py` additions | in-code | `tests/unit/test_config_schema.py::def test_ev_capabilities_defaults` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Move to done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/30_pv_staged_power.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 30 — Staged power output for PV inverters | open | |
-| References | open | |
-| Background | open | |
-| What this plan does NOT do | open | |
-| Config design | open | |
-| Config design > New field: `production_stages` | open | |
-| Config design > Validation rules (model_validator on `PvConfig`) | open | |
-| Config design > Published setpoint | open | |
-| Solver formulation | open | |
-| Solver formulation > Variables | open | |
-| Solver formulation > Exactly-one constraint (selection) | open | |
-| Solver formulation > Effective output and power balance | open | |
-| Solver formulation > Consequence for `net_power` | open | |
-| Solver formulation > Setting `power_limit_kw` in the setpoint | open | |
-| Interaction with `on_off` and `power_limit` | open | |
-| Files to modify | open | |
-| Files to create | open | |
-| Tests first | open | |
-| Tests first > `tests/unit/test_pv_constraints.py` additions | open | |
-| Tests first > `tests/unit/test_config_schema.py` additions | open | |
-| Acceptance criteria | open | |
-| Move to done | open | |
+| Step 30 — Staged power output for PV inverters | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Background | adr | `mimirheim/docs/adr/0006-one-pv-control-mode-per-array.md` |
+| What this plan does NOT do | adr | `mimirheim/docs/adr/0006-one-pv-control-mode-per-array.md` |
+| Config design | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Config design > New field: `production_stages` | in-code | `mimirheim/config/schema.py::production_stages: list[float] \| None` |
+| Config design > Validation rules (model_validator on `PvConfig`) | in-code | `mimirheim/config/schema.py::def _validate_production_stages` |
+| Config design > Published setpoint | adr | `mimirheim/docs/adr/0006-one-pv-control-mode-per-array.md` |
+| Solver formulation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Solver formulation > Variables | in-code | `mimirheim/devices/pv.py::self._stage_active[(t, s)] = var` |
+| Solver formulation > Exactly-one constraint (selection) | in-code | `mimirheim/devices/pv.py::explicit equality sum, simpler than an SOS1 set` |
+| Solver formulation > Effective output and power balance | in-code | `mimirheim/devices/pv.py::effective_kw = min(f, stage_kw_val)` |
+| Solver formulation > Consequence for `net_power` | in-code | `mimirheim/devices/pv.py::self._net_power[t] = sum(eff * v for v, eff in stage_vars)` |
+| Solver formulation > Setting `power_limit_kw` in the setpoint | in-code | `mimirheim/devices/pv.py::def chosen_stage_kw` |
+| Interaction with `on_off` and `power_limit` | adr | `mimirheim/docs/adr/0006-one-pv-control-mode-per-array.md`. The row that allows both flags together is outdated. |
+| Files to modify | obsolete | File list for finished work. |
+| Files to create | obsolete | File list for finished work. |
+| Tests first | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Tests first > `tests/unit/test_pv_constraints.py` additions | in-code | `tests/unit/test_pv_constraints.py::def test_staged_pv_chosen_stage_kw_is_stage_not_effective_output` |
+| Tests first > `tests/unit/test_config_schema.py` additions | in-code | `tests/unit/test_config_schema.py::def test_pv_production_stages_missing_zero_raises` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Move to done | obsolete | Instruction to move the plan file. |
 
 ### plans/done/32_solver_rewrite_docs.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 32 — Update IMPLEMENTATION_DETAILS and README for CBC backend | open | |
-| References | open | |
-| Files to modify | open | |
-| Background | open | |
-| Changes to IMPLEMENTATION_DETAILS.md | open | |
-| Changes to IMPLEMENTATION_DETAILS.md > Section 2 — Solver backend | open | |
-| Changes to README.md | open | |
-| Changes to README.md > Section 2 — Mathematical model, Solver paragraph | open | |
-| Acceptance criteria | open | |
+| Step 32 — Update IMPLEMENTATION_DETAILS and README for CBC backend | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to modify | obsolete | File list for finished work. |
+| Background | obsolete | Reason for updating the documents before the code. Finished work. |
+| Changes to IMPLEMENTATION_DETAILS.md | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Changes to IMPLEMENTATION_DETAILS.md > Section 2 — Solver backend | adr | Measurements and reasons: `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md`. The method mapping is readable in `mimirheim/core/solver_backend.py`. |
+| Changes to README.md | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Changes to README.md > Section 2 — Mathematical model, Solver paragraph | in-code | `README.md::python-mip` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
 
 ### plans/done/33_cbc_solver_backend.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 33 — Implement CBCSolverBackend (TDD) | open | |
-| References | open | |
-| Files to modify | open | |
-| Background | open | |
-| TDD workflow | open | |
-| TDD workflow > 1. Write the new tests first (must fail because CBCSolverBackend does not exist) | open | |
-| TDD workflow > 2. Add `mip` to pyproject.toml | open | |
-| TDD workflow > 3. Implement CBCSolverBackend in solver_backend.py | open | |
-| TDD workflow > 4. Run the new tests | open | |
-| TDD workflow > 5. Run the full unit test suite to confirm no regression | open | |
-| Critical implementation notes | open | |
-| Critical implementation notes > `mip.minimize` and `mip.maximize` require an expression, not a scalar | open | |
-| Critical implementation notes > `var.x` returns `None` before the first solve | open | |
-| Critical implementation notes > `mip.INTEGER` with lb=0.0, ub=1.0 is equivalent to `mip.BINARY` | open | |
-| Critical implementation notes > The SOS2 emulation is identical to HiGHSSolverBackend | open | |
-| Acceptance criteria | open | |
+| Step 33 — Implement CBCSolverBackend (TDD) | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to modify | obsolete | File list for finished work. |
+| Background | obsolete | Order of the migration. Finished work. |
+| TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |
+| TDD workflow > 1. Write the new tests first (must fail because CBCSolverBackend does not exist) | in-code | `tests/unit/test_solver_backend.py::def test_cbc_solver_backend_protocol_satisfied` |
+| TDD workflow > 2. Add `mip` to pyproject.toml | in-code | `pyproject.toml::mip` |
+| TDD workflow > 3. Implement CBCSolverBackend in solver_backend.py | in-code | `mimirheim/core/solver_backend.py::class CBCSolverBackend` |
+| TDD workflow > 4. Run the new tests | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| TDD workflow > 5. Run the full unit test suite to confirm no regression | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Critical implementation notes | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Critical implementation notes > `mip.minimize` and `mip.maximize` require an expression, not a scalar | adr | `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md` |
+| Critical implementation notes > `var.x` returns `None` before the first solve | adr | `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md` |
+| Critical implementation notes > `mip.INTEGER` with lb=0.0, ub=1.0 is equivalent to `mip.BINARY` | adr | `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md` |
+| Critical implementation notes > The SOS2 emulation is identical to HiGHSSolverBackend | adr | `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
 
 ### plans/done/34_migrate_unit_tests.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 34 — Migrate unit test fixtures and model_builder to CBCSolverBackend | open | |
-| References | open | |
-| Files to modify | open | |
-| Files to modify > Production code (1 line each) | open | |
-| Files to modify > Unit test files (14 files) | open | |
-| Background | open | |
-| Changes | open | |
-| Changes > In every affected test file | open | |
-| Changes > In `mimirheim/core/model_builder.py` | open | |
-| Note on test_solver_backend.py | open | |
-| Verification procedure | open | |
-| Verification procedure > 1. Run unit tests only (no scenario tests) | open | |
-| Verification procedure > 2. Run scenario tests to observe expected failures | open | |
-| Verification procedure > 3. Run benchmark tests | open | |
-| Critical checks before signing off this step | open | |
-| Acceptance criteria | open | |
+| Step 34 — Migrate unit test fixtures and model_builder to CBCSolverBackend | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to modify | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Files to modify > Production code (1 line each) | obsolete | File list for finished work. |
+| Files to modify > Unit test files (14 files) | obsolete | File list for finished work. |
+| Background | obsolete | Order of the migration. Finished work. |
+| Changes | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Changes > In every affected test file | obsolete | One-time replacement of the solver class in test files. |
+| Changes > In `mimirheim/core/model_builder.py` | in-code | `mimirheim/core/model_builder.py::CBCSolverBackend(` |
+| Note on test_solver_backend.py | obsolete | Explained why one test file was migrated in another step. |
+| Verification procedure | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Verification procedure > 1. Run unit tests only (no scenario tests) | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Verification procedure > 2. Run scenario tests to observe expected failures | obsolete | Expected failures during the migration. That solvers choose differently between equal schedules is in `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md`. |
+| Verification procedure > 3. Run benchmark tests | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Critical checks before signing off this step | obsolete | Checks for the migration itself. Finished work. |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
 
 ### plans/done/35_golden_file_regen.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 35 — Regenerate golden files with CBC | open | |
-| References | open | |
-| Files to modify | open | |
-| Background | open | |
-| Procedure | open | |
-| Procedure > 1. Confirm all unit tests still pass before touching golden files | open | |
-| Procedure > 2. Observe the current golden file failures | open | |
-| Procedure > 3. Regenerate | open | |
-| Procedure > 4. Review each diff | open | |
-| Procedure > 5. Commit the regenerated golden files | open | |
-| Procedure > 6. Run the full test suite to confirm a clean baseline | open | |
-| If a scenario solve_status is "infeasible" in the new golden file | open | |
-| Acceptance criteria | open | |
+| Step 35 — Regenerate golden files with CBC | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to modify | obsolete | File list for finished work. |
+| Background | adr | `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md` |
+| Procedure | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Procedure > 1. Confirm all unit tests still pass before touching golden files | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Procedure > 2. Observe the current golden file failures | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Procedure > 3. Regenerate | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Procedure > 4. Review each diff | adr | How to judge a changed golden after a solver change: `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md` |
+| Procedure > 5. Commit the regenerated golden files | obsolete | Commit instruction. |
+| Procedure > 6. Run the full test suite to confirm a clean baseline | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| If a scenario solve_status is "infeasible" in the new golden file | adr | What to check first when a scenario becomes infeasible: `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
 
 ### plans/done/36_remove_highs.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 36 — Remove HiGHS and clean up | open | |
-| References | open | |
-| Files to modify | open | |
-| Background | open | |
-| Changes | open | |
-| Changes > 1. Remove `highspy` from pyproject.toml | open | |
-| Changes > 2. Remove `HiGHSSolverBackend` from solver_backend.py | open | |
-| Changes > 3. Update test_solver_backend.py | open | |
-| Changes > 4. Delete benchmark diagnostic scripts | open | |
-| Changes > 5. Verify no remaining highspy references | open | |
-| Final verification procedure | open | |
-| Final verification procedure > 1. Full clean reinstall | open | |
-| Final verification procedure > 2. Full test suite | open | |
-| Final verification procedure > 3. Application smoke test | open | |
-| Acceptance criteria | open | |
+| Step 36 — Remove HiGHS and clean up | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to modify | obsolete | File list for finished work. |
+| Background | obsolete | Removal of the old solver. Finished work, and no reference to it is left in the code. |
+| Changes | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Changes > 1. Remove `highspy` from pyproject.toml | obsolete | The dependency is gone from `pyproject.toml`. |
+| Changes > 2. Remove `HiGHSSolverBackend` from solver_backend.py | obsolete | The class is gone from `mimirheim/core/solver_backend.py`. |
+| Changes > 3. Update test_solver_backend.py | obsolete | The old tests are gone from `tests/unit/test_solver_backend.py`. |
+| Changes > 4. Delete benchmark diagnostic scripts | obsolete | The diagnostic scripts are gone. |
+| Changes > 5. Verify no remaining highspy references | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Final verification procedure | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Final verification procedure > 1. Full clean reinstall | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Final verification procedure > 2. Full test suite | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Final verification procedure > 3. Application smoke test | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
 
 ### plans/done/37_benchmark_verification.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 37 — Benchmark verification and performance baseline | open | |
-| References | open | |
-| Files to modify | open | |
-| Background | open | |
-| Benchmark scenarios | open | |
-| Procedure | open | |
-| Procedure > 1. Run all three benchmarks | open | |
-| Procedure > 2. Evaluate worst_case_7d completion | open | |
-| Procedure > 3. Run the full test suite one final time | open | |
-| Procedure > 4. Record the new performance baseline | open | |
-| Procedure > 5. Commit | open | |
-| If worst_case_7d is slower than expected | open | |
-| Acceptance criteria | open | |
+| Step 37 — Benchmark verification and performance baseline | obsolete | Title without text of its own. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Files to modify | obsolete | File list for finished work. |
+| Background | adr | What came of the seven-day scenario: `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md` |
+| Benchmark scenarios | in-code | The current scenarios: `tests/benchmarks/test_benchmarks.py::worst_case_72h` |
+| Procedure | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Procedure > 1. Run all three benchmarks | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Procedure > 2. Evaluate worst_case_7d completion | adr | The seven-day scenario was dropped and the gap became 0.5 % instead of 0.1 %: `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md` |
+| Procedure > 3. Run the full test suite one final time | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Procedure > 4. Record the new performance baseline | obsolete | The table was never filled in; its cells say TBD. The known measurements are in `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md`. |
+| Procedure > 5. Commit | obsolete | Commit instruction. |
+| If worst_case_7d is slower than expected | adr | What drives solve time: `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
 
 ### plans/done/38_schema_ui_annotations.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 38 — Schema UI annotations and coverage test | open | |
-| Purpose | open | |
-| References | open | |
-| Design: annotation keys | open | |
-| Design: annotation keys > Named-map device key annotation (`ui_instance_name_description`) | open | |
-| Grouping guide | open | |
-| Grouping guide > `BatteryConfig` | open | |
-| Files to modify | open | |
-| Files to create | open | |
-| Tests first | open | |
-| Tests first > Coverage test: every field has a `ui_label` | open | |
-| Tests first > Coverage test: every field has a `ui_group` | open | |
-| Tests first > Coverage test: named-map models have `ui_instance_name_description` | open | |
-| Tests first > Schema file freshness test | open | |
-| Tests first > Round-trip test: a minimal valid config validates cleanly | open | |
-| Tests first > Round-trip test: deliberately invalid values are rejected | open | |
-| Implementation | open | |
-| Implementation > 1. Annotate `mimirheim/config/schema.py` | open | |
-| Implementation > 2. Add `ui_instance_name_description` to named-map model configs | open | |
-| Implementation > 3. Write `scripts/generate_schema_json.py` | open | |
-| Implementation > 4. Annotate all helper config modules | open | |
-| Implementation > 5. Generate `schema.json` | open | |
-| Acceptance criteria | open | |
-| Commit | open | |
+| Step 38 — Schema UI annotations and coverage test | obsolete | Title without text of its own. |
+| Purpose | obsolete | The annotations were removed when forms got a model of their own. The reason is in `mimirheim_shared/docs/adr/0002-formspec-separate-from-validation-model.md`. |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Design: annotation keys | obsolete | The `ui_` keys no longer exist, see `mimirheim_shared/docs/adr/0002-formspec-separate-from-validation-model.md`. |
+| Design: annotation keys > Named-map device key annotation (`ui_instance_name_description`) | obsolete | The key no longer exists. That a device name is part of its topics is in `mimirheim/docs/adr/0009-topics-derived-in-the-config-model.md`. |
+| Grouping guide | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Grouping guide > `BatteryConfig` | in-code | The division into basic and advanced fields is now in `mimirheim/config/formspec.py::tier=` |
+| Files to modify | obsolete | File list for finished work. |
+| Files to create | obsolete | File list for finished work. |
+| Tests first | obsolete | Introduces the tests, which have their own rows. |
+| Tests first > Coverage test: every field has a `ui_label` | obsolete | Replaced by a check that every config field has a form field: `tests/unit/test_config_formspec.py::def test_form_spec_is_aligned_with_mimirheim_config` |
+| Tests first > Coverage test: every field has a `ui_group` | obsolete | Replaced by the same check: `tests/unit/test_config_formspec.py::def test_form_spec_is_aligned_with_mimirheim_config` |
+| Tests first > Coverage test: named-map models have `ui_instance_name_description` | obsolete | The key no longer exists. |
+| Tests first > Schema file freshness test | obsolete | The exported schema file (schema.json) no longer exists. |
+| Tests first > Round-trip test: a minimal valid config validates cleanly | in-code | `tests/unit/test_schema_ui_annotations.py::def test_wizard_minimal_output_validates` |
+| Tests first > Round-trip test: deliberately invalid values are rejected | in-code | `tests/unit/test_schema_ui_annotations.py::def test_wizard_invalid_output_is_rejected` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > 1. Annotate `mimirheim/config/schema.py` | obsolete | The annotations were removed from the schema. |
+| Implementation > 2. Add `ui_instance_name_description` to named-map model configs | obsolete | The key no longer exists. |
+| Implementation > 3. Write `scripts/generate_schema_json.py` | obsolete | The script and its output file no longer exist. |
+| Implementation > 4. Annotate all helper config modules | obsolete | Every helper now has its own form model, for example `mimirheim_helpers/reporter/reporter/formspec.py`. |
+| Implementation > 5. Generate `schema.json` | obsolete | The exported schema file (schema.json) no longer exists. |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Commit | obsolete | Commit instruction. |
 
 ### plans/done/38_zero_export_enforcer_and_system_constraints.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 38 — Zero-export enforcer selection and system-level dispatch constraints | open | |
-| Motivation | open | |
-| Motivation > Issue 1 — Broadcasting zero_export_mode to all capable devices is wrong | open | |
-| Motivation > Issue 2 — Inter-battery roundtrip energy waste (and same for EVs) | open | |
-| Motivation > Issue 3 — EV minimum charge power not enforced | open | |
-| Relevant IMPLEMENTATION_DETAILS sections | open | |
-| Part A — Zero-export enforcer selection (post-process, no solver change) | open | |
-| Part A — Zero-export enforcer selection (post-process, no solver change) > Design | open | |
-| Part A — Zero-export enforcer selection (post-process, no solver change) > Files to create/edit | open | |
-| Part A — Zero-export enforcer selection (post-process, no solver change) > Tests to write first (in `tests/unit/test_post_process.py`) | open | |
-| Part A — Zero-export enforcer selection (post-process, no solver change) > Acceptance criteria | open | |
-| Part B — System-direction constraints: anti-roundtrip (solver change) | open | |
-| Part B — System-direction constraints: anti-roundtrip (solver change) > Design | open | |
-| Part B — System-direction constraints: anti-roundtrip (solver change) > Implication for `mode[t]` variable ownership | open | |
-| Part B — System-direction constraints: anti-roundtrip (solver change) > Files to create/edit | open | |
-| Part B — System-direction constraints: anti-roundtrip (solver change) > Tests to write first | open | |
-| Part B — System-direction constraints: anti-roundtrip (solver change) > Acceptance criteria | open | |
-| Part C — Device minimum operating power (solver change) | open | |
-| Part C — Device minimum operating power (solver change) > Motivation | open | |
-| Part C — Device minimum operating power (solver change) > Design | open | |
-| Part C — Device minimum operating power (solver change) > Files to create/edit | open | |
-| Part C — Device minimum operating power (solver change) > Tests to write first | open | |
-| Part C — Device minimum operating power (solver change) > Acceptance criteria | open | |
-| Sequencing | open | |
-| Acceptance criteria (all parts combined) | open | |
+| Plan 38 — Zero-export enforcer selection and system-level dispatch constraints | obsolete | Title without text of its own. |
+| Motivation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Motivation > Issue 1 — Broadcasting zero_export_mode to all capable devices is wrong | adr | `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
+| Motivation > Issue 2 — Inter-battery roundtrip energy waste (and same for EVs) | adr | `mimirheim/docs/adr/0004-one-direction-per-step.md` |
+| Motivation > Issue 3 — EV minimum charge power not enforced | adr | `mimirheim/docs/adr/0005-storage-model-choices.md` |
+| Relevant IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
+| Part A — Zero-export enforcer selection (post-process, no solver change) | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Part A — Zero-export enforcer selection (post-process, no solver change) > Design | adr | Choosing by headroom was replaced by choosing by efficiency: `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
+| Part A — Zero-export enforcer selection (post-process, no solver change) > Files to create/edit | obsolete | File list for finished work. |
+| Part A — Zero-export enforcer selection (post-process, no solver change) > Tests to write first (in `tests/unit/test_post_process.py`) | in-code | The arbitration tests replaced these: `tests/unit/test_control_arbitration.py::def test_battery_preferred_over_pv_when_both_eligible` |
+| Part A — Zero-export enforcer selection (post-process, no solver change) > Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Part B — System-direction constraints: anti-roundtrip (solver change) | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Part B — System-direction constraints: anti-roundtrip (solver change) > Design | adr | `mimirheim/docs/adr/0004-one-direction-per-step.md` |
+| Part B — System-direction constraints: anti-roundtrip (solver change) > Implication for `mode[t]` variable ownership | in-code | `mimirheim/devices/battery.py::def set_external_mode` |
+| Part B — System-direction constraints: anti-roundtrip (solver change) > Files to create/edit | obsolete | File list for finished work. |
+| Part B — System-direction constraints: anti-roundtrip (solver change) > Tests to write first | in-code | `tests/unit/test_battery_constraints.py::def test_battery_set_external_mode_prevents_roundtrip` and `tests/unit/test_ev_constraints.py::def test_two_charge_only_evs_get_shared_mode_structure` |
+| Part B — System-direction constraints: anti-roundtrip (solver change) > Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Part C — Device minimum operating power (solver change) | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Part C — Device minimum operating power (solver change) > Motivation | adr | `mimirheim/docs/adr/0005-storage-model-choices.md` |
+| Part C — Device minimum operating power (solver change) > Design | in-code | `mimirheim/config/schema.py::min_charge_kw: float \| None`. A second yes/no variable was added later so that a device can stay idle: `mimirheim/docs/adr/0004-one-direction-per-step.md` |
+| Part C — Device minimum operating power (solver change) > Files to create/edit | obsolete | File list for finished work. |
+| Part C — Device minimum operating power (solver change) > Tests to write first | in-code | `tests/unit/test_battery_constraints.py::def test_battery_min_charge_kw_enforced` and `tests/unit/test_ev_constraints.py::def test_ev_min_discharge_kw_ignored_when_no_discharge_segments` |
+| Part C — Device minimum operating power (solver change) > Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Sequencing | obsolete | Order of work. |
+| Acceptance criteria (all parts combined) | obsolete | Commands and checks for finished work, all covered by the test suite. |
 
 ### plans/done/39_pv_control_mode_simplification.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 39 — PV control mode simplification | open | |
-| Motivation | open | |
-| Design | open | |
-| Design > Schema changes | open | |
-| Design > Solver changes in `pv.py` | open | |
-| Design > `ha_discovery.py` | open | |
-| Design > Documentation | open | |
-| Relevant IMPLEMENTATION_DETAILS sections | open | |
-| Files to create/edit | open | |
-| Tests to write first | open | |
-| Acceptance criteria | open | |
-| Sequencing | open | |
+| Plan 39 — PV control mode simplification | obsolete | Title without text of its own. |
+| Motivation | adr | `mimirheim/docs/adr/0006-one-pv-control-mode-per-array.md` |
+| Design | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Design > Schema changes | in-code | `mimirheim/config/schema.py::def _validate_mutually_exclusive_modes` |
+| Design > Solver changes in `pv.py` | in-code | `mimirheim/devices/pv.py::elif caps.power_limit:` |
+| Design > `ha_discovery.py` | in-code | `mimirheim/io/ha_discovery.py::if pv_cfg.has_power_limit_output` |
+| Design > Documentation | obsolete | List of documents to update. Finished work. |
+| Relevant IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
+| Files to create/edit | obsolete | File list for finished work. |
+| Tests to write first | in-code | `tests/unit/test_config_schema.py::def test_pv_power_limit_and_on_off_together_raises` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Sequencing | obsolete | Order of work. |
 
 ### plans/done/42_mode_semantics_and_matrix.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 42 — Formalize mode semantics, activation triggers, and replace legacy fields | open | |
-| Motivation | open | |
-| Relevant IMPLEMENTATION_DETAILS sections | open | |
-| Scope | open | |
-| Mode taxonomy | open | |
-| Mode taxonomy > 1. Two-layer architecture | open | |
-| Mode taxonomy > 2. Capability flags per device class | open | |
-| Mode taxonomy > 2. Capability flags per device class > Battery | open | |
-| Mode taxonomy > 2. Capability flags per device class > EV charger | open | |
-| Mode taxonomy > 2. Capability flags per device class > PV | open | |
-| Activation trigger per device class | open | |
-| Activation trigger per device class > Battery and EV `zero_exchange` activation | open | |
-| Activation trigger per device class > EV `loadbalance` activation | open | |
-| Field replacement (breaking change, no compat layer) | open | |
-| Field replacement (breaking change, no compat layer) > Battery | open | |
-| Field replacement (breaking change, no compat layer) > EV charger | open | |
-| Field replacement (breaking change, no compat layer) > PV | open | |
-| Field replacement (breaking change, no compat layer) > DeviceSetpoint | open | |
-| Mode compatibility matrix (normative) | open | |
-| Files to create/edit | open | |
-| Files to create/edit > Tests (write first — all must fail before implementation) | open | |
-| Files to create/edit > Implementation | open | |
-| Acceptance criteria | open | |
-| Notes for follow-up plans | open | |
+| Plan 42 — Formalize mode semantics, activation triggers, and replace legacy fields | obsolete | Title without text of its own. |
+| Motivation | obsolete | Explained why the old field name was split into three. The old names are rejected: `tests/unit/test_config_schema.py::def test_legacy_zero_export_mode_field_rejected_battery` |
+| Relevant IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
+| Scope | obsolete | Scope of this step. |
+| Mode taxonomy | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Mode taxonomy > 1. Two-layer architecture | adr | The capability flag is also the permission: `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
+| Mode taxonomy > 2. Capability flags per device class | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Mode taxonomy > 2. Capability flags per device class > Battery | in-code | `mimirheim/config/schema.py::class BatteryCapabilitiesConfig(BaseModel)` |
+| Mode taxonomy > 2. Capability flags per device class > EV charger | in-code | `mimirheim/config/schema.py::def _validate_zero_exchange_requires_v2h` |
+| Mode taxonomy > 2. Capability flags per device class > PV | in-code | `mimirheim/config/schema.py::class PvCapabilitiesConfig(BaseModel)` |
+| Activation trigger per device class | in-code | `mimirheim/core/control_arbitration.py::def _build_candidates` |
+| Activation trigger per device class > Battery and EV `zero_exchange` activation | adr | `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
+| Activation trigger per device class > EV `loadbalance` activation | adr | `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
+| Field replacement (breaking change, no compat layer) | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Field replacement (breaking change, no compat layer) > Battery | in-code | `mimirheim/config/schema.py::class BatteryOutputsConfig(BaseModel)` |
+| Field replacement (breaking change, no compat layer) > EV charger | in-code | `mimirheim/config/schema.py::class EvOutputsConfig(BaseModel)`. The rule that an enabled flag needs an explicit topic was dropped in plan 50. |
+| Field replacement (breaking change, no compat layer) > PV | in-code | `mimirheim/config/schema.py::class PvOutputsConfig(BaseModel)` |
+| Field replacement (breaking change, no compat layer) > DeviceSetpoint | in-code | `mimirheim/core/bundle.py::loadbalance_active: bool \| None` |
+| Mode compatibility matrix (normative) | adr | Follows from the rules in `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md`; the combinations are tested in `tests/unit/test_control_arbitration.py`. |
+| Files to create/edit | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Files to create/edit > Tests (write first — all must fail before implementation) | in-code | `tests/unit/test_config_schema.py::def test_ev_loadbalance_and_zero_exchange_both_true_accepted` |
+| Files to create/edit > Implementation | obsolete | File list for finished work. |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Notes for follow-up plans | obsolete | Order of work. |
 
 ### plans/done/43_mode_arbitration_and_authority_engine.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 43 — Arbitration engine, enforcer selection, and numeric robustness | open | |
-| Motivation | open | |
-| Relevant IMPLEMENTATION_DETAILS sections | open | |
-| Prerequisites | open | |
-| Design | open | |
-| Design > 1. New module: `mimirheim/core/control_arbitration.py` | open | |
-| Design > 2. Solve loop integration | open | |
-| Design > 3. Delete `apply_zero_export_flags` | open | |
-| Design > 4. Step classification | open | |
-| Design > 5. Candidate eligibility | open | |
-| Design > 6. Scoring eligible candidates | open | |
-| Design > 7. Hysteresis and dwell | open | |
-| Design > 8. `loadbalance` mode for EV | open | |
-| Design > 9. Config additions | open | |
-| Design > 10. EV `zero_exchange` unplugged fallback | open | |
-| Files to create/edit | open | |
-| Files to create/edit > Tests (write first — all must fail before implementation) | open | |
-| Files to create/edit > Implementation | open | |
-| Acceptance criteria | open | |
+| Plan 43 — Arbitration engine, enforcer selection, and numeric robustness | obsolete | Title without text of its own. |
+| Motivation | adr | `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
+| Relevant IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
+| Prerequisites | obsolete | Reading list for finished work, without content of its own. |
+| Design | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Design > 1. New module: `mimirheim/core/control_arbitration.py` | in-code | `mimirheim/core/control_arbitration.py::def assign_control_authority` |
+| Design > 2. Solve loop integration | in-code | `mimirheim/__main__.py::assign_control_authority(result, bundle, config)` |
+| Design > 3. Delete `apply_zero_export_flags` | obsolete | The old function is gone from `mimirheim/core/post_process.py`. |
+| Design > 4. Step classification | in-code | `mimirheim/config/schema.py::exchange_epsilon_kw: float` |
+| Design > 5. Candidate eligibility | in-code | `mimirheim/core/control_arbitration.py::def _build_candidates`. Battery and hybrid rules became stricter later: `IMPLEMENTATION_DETAILS/09_arbitration_engine_and_closed_loop_enforcer_selection.md` |
+| Design > 6. Scoring eligible candidates | adr | `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
+| Design > 7. Hysteresis and dwell | adr | `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
+| Design > 8. `loadbalance` mode for EV | ticket | Built, except that the charger still gets a power setpoint during load balancing. Ticket 32: Decide the setpoint of a load-balancing charger. The other rules are in `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md`. |
+| Design > 9. Config additions | in-code | `mimirheim/config/schema.py::class ControlConfig(BaseModel)` |
+| Design > 10. EV `zero_exchange` unplugged fallback | in-code | `tests/unit/test_control_arbitration.py::def test_ev_excluded_when_unplugged` |
+| Files to create/edit | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Files to create/edit > Tests (write first — all must fail before implementation) | in-code | `tests/unit/test_control_arbitration.py::def test_hysteresis_prevents_flapping` |
+| Files to create/edit > Implementation | obsolete | File list for finished work. |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
 
 ### plans/done/44_mode_aware_solver_integration.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 44 — Solver accuracy documentation and exchange-shaping secondary term | open | |
-| Motivation | open | |
-| Relevant IMPLEMENTATION_DETAILS sections | open | |
-| Prerequisites | open | |
-| Design | open | |
-| Design > 1. No solver variable changes for closed-loop steps | open | |
-| Design > 2. Optional exchange-shaping secondary term | open | |
-| Design > 3. SOC continuity documentation | open | |
-| Files to create/edit | open | |
-| Files to create/edit > Tests (write first — all must fail before implementation) | open | |
-| Files to create/edit > Implementation | open | |
-| Acceptance criteria | open | |
+| Plan 44 — Solver accuracy documentation and exchange-shaping secondary term | obsolete | Title without text of its own. |
+| Motivation | adr | `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` and `mimirheim/docs/adr/0003-objective-strategies.md` |
+| Relevant IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
+| Prerequisites | obsolete | Reading list for finished work, without content of its own. |
+| Design | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Design > 1. No solver variable changes for closed-loop steps | adr | `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
+| Design > 2. Optional exchange-shaping secondary term | adr | `mimirheim/docs/adr/0003-objective-strategies.md` |
+| Design > 3. SOC continuity documentation | adr | `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
+| Files to create/edit | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Files to create/edit > Tests (write first — all must fail before implementation) | in-code | `tests/unit/test_objective_builder.py::def test_exchange_shaping_weight_zero_excludes_secondary_term` |
+| Files to create/edit > Implementation | obsolete | File list for finished work. |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
 
 ### plans/done/47_hioo_ha_discovery_device_json.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 47 — Rework mimirheim main app HA discovery to single-topic device JSON | open | |
-| Motivation | open | |
-| Critical design decisions | open | |
-| Critical design decisions > Home Assistant version requirement | open | |
-| Critical design decisions > Single discovery topic per mimirheim instance | open | |
-| Critical design decisions > Availability is optional inside device JSON | open | |
-| Critical design decisions > The payload size concern is manageable | open | |
-| Relevant source locations | open | |
-| Tests first | open | |
-| Tests first > New test cases to add (replace old format-specific tests): | open | |
-| Tests first > Existing tests to update | open | |
-| Implementation | open | |
-| Implementation > `mimirheim/io/ha_discovery.py` — rewrite `publish_discovery()` | open | |
-| Example config note | open | |
-| Acceptance criteria | open | |
+| Plan 47 — Rework mimirheim main app HA discovery to single-topic device JSON | obsolete | Title without text of its own. |
+| Motivation | adr | `mimirheim/docs/adr/0010-one-discovery-message.md` |
+| Critical design decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Critical design decisions > Home Assistant version requirement | adr | `mimirheim/docs/adr/0010-one-discovery-message.md` |
+| Critical design decisions > Single discovery topic per mimirheim instance | in-code | `mimirheim/io/ha_discovery.py::entity["platform"] = platform` |
+| Critical design decisions > Availability is optional inside device JSON | adr | `mimirheim/docs/adr/0010-one-discovery-message.md` |
+| Critical design decisions > The payload size concern is manageable | adr | `mimirheim/docs/adr/0010-one-discovery-message.md` |
+| Relevant source locations | obsolete | File list for finished work. |
+| Tests first | obsolete | Introduces the tests, which have their own rows. |
+| Tests first > New test cases to add (replace old format-specific tests): | in-code | `tests/unit/test_ha_discovery.py::def test_component_unique_id_matches_map_key` |
+| Tests first > Existing tests to update | obsolete | One-time replacement of old tests. |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > `mimirheim/io/ha_discovery.py` — rewrite `publish_discovery()` | in-code | `mimirheim/io/ha_discovery.py::def publish_discovery` |
+| Example config note | in-code | `mimirheim/config/example.yaml::Requires Home Assistant 2024.2 or later` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
 
 ### plans/done/49_topic_autoderiv_global.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 49 — Auto-derive global system topics from `mqtt.topic_prefix` | open | |
-| Motivation | open | |
-| Relevant IMPLEMENTATION_DETAILS sections | open | |
-| New convention: IMPLEMENTATION_DETAILS §12 | open | |
-| Critical design decisions | open | |
-| Critical design decisions > Derivation in the schema, not the IO layer | open | |
-| Critical design decisions > `model_validator(mode="after")` can mutate Pydantic v2 models | open | |
-| Critical design decisions > `OutputsConfig` fields change from required `str` to `str \| None` | open | |
-| Critical design decisions > `OutputsConfig` validator remains in `MimirheimConfig`, not inside `OutputsConfig` | open | |
-| Critical design decisions > `reporting.notify_topic` default is fixed | open | |
-| Naming convention (global topics) | open | |
-| Relevant source locations | open | |
-| Tests first | open | |
-| Implementation | open | |
-| Implementation > `mimirheim/config/schema.py` | open | |
-| Implementation > `mimirheim/config/schema.py` > `OutputsConfig` | open | |
-| Implementation > `mimirheim/config/schema.py` > `ReportingConfig` | open | |
-| Implementation > `mimirheim/config/schema.py` > `MimirheimConfig` — new validator | open | |
-| Implementation > `mimirheim/config/schema.py` > `MimirheimConfig.__doc__` and field docstrings | open | |
-| Implementation > `mimirheim/io/mqtt_client.py` | open | |
-| Implementation > `mimirheim/config/example.yaml` | open | |
-| Implementation > `IMPLEMENTATION_DETAILS.md` — new §12 | open | |
-| Implementation > `README.md` | open | |
-| Acceptance criteria | open | |
+| Plan 49 — Auto-derive global system topics from `mqtt.topic_prefix` | obsolete | Title without text of its own. |
+| Motivation | adr | `mimirheim/docs/adr/0009-topics-derived-in-the-config-model.md` |
+| Relevant IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
+| New convention: IMPLEMENTATION_DETAILS §12 | obsolete | Announced a documentation section, which exists. |
+| Critical design decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Critical design decisions > Derivation in the schema, not the IO layer | adr | `mimirheim/docs/adr/0009-topics-derived-in-the-config-model.md` |
+| Critical design decisions > `model_validator(mode="after")` can mutate Pydantic v2 models | in-code | `mimirheim/config/schema.py::def _derive_global_topics` |
+| Critical design decisions > `OutputsConfig` fields change from required `str` to `str \| None` | in-code | `mimirheim/config/schema.py::class OutputsConfig(BaseModel)` |
+| Critical design decisions > `OutputsConfig` validator remains in `MimirheimConfig`, not inside `OutputsConfig` | in-code | `mimirheim/config/schema.py::def _derive_global_topics` |
+| Critical design decisions > `reporting.notify_topic` default is fixed | in-code | `tests/unit/test_config_schema.py::def test_reporting_notify_topic_uses_custom_prefix` |
+| Naming convention (global topics) | in-code | `mimirheim_helpers/common/helper_common/topics.py` |
+| Relevant source locations | obsolete | File list for finished work. |
+| Tests first | in-code | `tests/unit/test_config_schema.py::def test_outputs_all_derived_from_prefix` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > `mimirheim/config/schema.py` | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > `mimirheim/config/schema.py` > `OutputsConfig` | in-code | `mimirheim/config/schema.py::class OutputsConfig(BaseModel)` |
+| Implementation > `mimirheim/config/schema.py` > `ReportingConfig` | in-code | `mimirheim/config/schema.py::class ReportingConfig(BaseModel)` |
+| Implementation > `mimirheim/config/schema.py` > `MimirheimConfig` — new validator | in-code | `mimirheim/config/schema.py::def _derive_global_topics` |
+| Implementation > `mimirheim/config/schema.py` > `MimirheimConfig.__doc__` and field docstrings | obsolete | Docstring instruction. Finished work. |
+| Implementation > `mimirheim/io/mqtt_client.py` | in-code | `mimirheim/io/mqtt_client.py::config.inputs.prices` |
+| Implementation > `mimirheim/config/example.yaml` | in-code | `mimirheim/config/example.yaml` |
+| Implementation > `IMPLEMENTATION_DETAILS.md` — new §12 | in-code | `IMPLEMENTATION_DETAILS/14_mqtt_topic_naming_convention_and_auto_derivation.md`. The numbering in the plan is outdated. |
+| Implementation > `README.md` | in-code | `README.md` |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
 
 ### plans/done/50_topic_autoderiv_devices.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 50 — Auto-derive all device-level topics — the MQTT topic naming convention | open | |
-| Motivation | open | |
-| Relevant IMPLEMENTATION_DETAILS sections | open | |
-| Prerequisites | open | |
-| Critical design decisions | open | |
-| Critical design decisions > Derivation is the only change; readiness and IO are unaffected | open | |
-| Critical design decisions > Per-device capability validators are removed | open | |
-| Critical design decisions > `SocTopicConfig.topic` becomes `str \| None` | open | |
-| Critical design decisions > `DeferrableLoadConfig` required topic fields become optional | open | |
-| Critical design decisions > Why "owning" the input namespace matters | open | |
-| Complete device-level topic naming convention | open | |
-| Complete device-level topic naming convention > Input topics | open | |
-| Complete device-level topic naming convention > Output topics | open | |
-| Relevant source locations | open | |
-| Tests first | open | |
-| Implementation | open | |
-| Implementation > `mimirheim/config/schema.py` — field changes | open | |
-| Implementation > `mimirheim/config/schema.py` — field changes > `SocTopicConfig` | open | |
-| Implementation > `mimirheim/config/schema.py` — field changes > `EvInputsConfig` | open | |
-| Implementation > `mimirheim/config/schema.py` — field changes > `BatteryOutputsConfig` | open | |
-| Implementation > `mimirheim/config/schema.py` — field changes > `EvOutputsConfig` | open | |
-| Implementation > `mimirheim/config/schema.py` — field changes > `PvConfig` | open | |
-| Implementation > `mimirheim/config/schema.py` — field changes > `StaticLoadConfig` | open | |
-| Implementation > `mimirheim/config/schema.py` — field changes > `HybridInverterConfig` | open | |
-| Implementation > `mimirheim/config/schema.py` — field changes > `DeferrableLoadConfig` | open | |
-| Implementation > `mimirheim/config/schema.py` — field changes > `ThermalBoilerInputsConfig` | open | |
-| Implementation > `mimirheim/config/schema.py` — field changes > `SpaceHeatingInputsConfig` | open | |
-| Implementation > `mimirheim/config/schema.py` — field changes > `CombiHeatPumpInputsConfig` | open | |
-| Implementation > `mimirheim/config/schema.py` — field changes > `BuildingThermalInputsConfig` | open | |
-| Implementation > `mimirheim/config/schema.py` — remove per-device validators | open | |
-| Implementation > `mimirheim/config/schema.py` — new `_derive_device_topics` validator | open | |
-| Implementation > `mimirheim/config/example.yaml` — rewrite device sections | open | |
-| Implementation > `IMPLEMENTATION_DETAILS.md` — extend §12 | open | |
-| Implementation > `README.md` | open | |
-| Golden files and scenario configs | open | |
-| Acceptance criteria | open | |
+| Plan 50 — Auto-derive all device-level topics — the MQTT topic naming convention | obsolete | Title without text of its own. |
+| Motivation | adr | `mimirheim/docs/adr/0009-topics-derived-in-the-config-model.md` |
+| Relevant IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
+| Prerequisites | obsolete | Reading list for finished work, without content of its own. |
+| Critical design decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Critical design decisions > Derivation is the only change; readiness and IO are unaffected | in-code | `mimirheim/config/schema.py::def _derive_device_topics` |
+| Critical design decisions > Per-device capability validators are removed | adr | `mimirheim/docs/adr/0009-topics-derived-in-the-config-model.md` |
+| Critical design decisions > `SocTopicConfig.topic` becomes `str \| None` | in-code | `mimirheim/config/schema.py::class SocTopicConfig(BaseModel)` |
+| Critical design decisions > `DeferrableLoadConfig` required topic fields become optional | in-code | `tests/unit/test_config_schema.py::def test_deferrable_window_earliest_topic_derived` |
+| Critical design decisions > Why "owning" the input namespace matters | adr | `mimirheim/docs/adr/0009-topics-derived-in-the-config-model.md` |
+| Complete device-level topic naming convention | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Complete device-level topic naming convention > Input topics | in-code | `mimirheim_helpers/common/helper_common/topics.py` |
+| Complete device-level topic naming convention > Output topics | adr | Topics exist for capabilities that are off: `mimirheim/docs/adr/0009-topics-derived-in-the-config-model.md` |
+| Relevant source locations | obsolete | File list for finished work. |
+| Tests first | in-code | `tests/unit/test_config_schema.py::def test_custom_prefix_propagates_to_all_device_topics` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > `mimirheim/config/schema.py` — field changes | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > `mimirheim/config/schema.py` — field changes > `SocTopicConfig` | in-code | `mimirheim/config/schema.py::class SocTopicConfig(BaseModel)` |
+| Implementation > `mimirheim/config/schema.py` — field changes > `EvInputsConfig` | in-code | `mimirheim/config/schema.py::plugged_in_topic: str \| None` |
+| Implementation > `mimirheim/config/schema.py` — field changes > `BatteryOutputsConfig` | obsolete | Said that this model needs no change. |
+| Implementation > `mimirheim/config/schema.py` — field changes > `EvOutputsConfig` | obsolete | Said that this model needs no change. |
+| Implementation > `mimirheim/config/schema.py` — field changes > `PvConfig` | in-code | `mimirheim/config/schema.py::topic_forecast: str \| None` |
+| Implementation > `mimirheim/config/schema.py` — field changes > `StaticLoadConfig` | in-code | `mimirheim/config/schema.py::class StaticLoadConfig(BaseModel)` |
+| Implementation > `mimirheim/config/schema.py` — field changes > `HybridInverterConfig` | in-code | `mimirheim/config/schema.py::topic_pv_forecast: str \| None` |
+| Implementation > `mimirheim/config/schema.py` — field changes > `DeferrableLoadConfig` | in-code | `mimirheim/config/schema.py::topic_window_earliest: str \| None` |
+| Implementation > `mimirheim/config/schema.py` — field changes > `ThermalBoilerInputsConfig` | in-code | `mimirheim/config/schema.py::class ThermalBoilerInputsConfig(BaseModel)` |
+| Implementation > `mimirheim/config/schema.py` — field changes > `SpaceHeatingInputsConfig` | in-code | `mimirheim/config/schema.py::topic_heat_produced_today_kwh: str \| None` |
+| Implementation > `mimirheim/config/schema.py` — field changes > `CombiHeatPumpInputsConfig` | in-code | `mimirheim/config/schema.py::class CombiHeatPumpInputsConfig(BaseModel)` |
+| Implementation > `mimirheim/config/schema.py` — field changes > `BuildingThermalInputsConfig` | in-code | `mimirheim/config/schema.py::class BuildingThermalInputsConfig(BaseModel)` |
+| Implementation > `mimirheim/config/schema.py` — remove per-device validators | obsolete | The four validators are gone. |
+| Implementation > `mimirheim/config/schema.py` — new `_derive_device_topics` validator | in-code | `mimirheim/config/schema.py::def _derive_device_topics` |
+| Implementation > `mimirheim/config/example.yaml` — rewrite device sections | in-code | `mimirheim/config/example.yaml` |
+| Implementation > `IMPLEMENTATION_DETAILS.md` — extend §12 | in-code | `IMPLEMENTATION_DETAILS/14_mqtt_topic_naming_convention_and_auto_derivation.md::Minimal configuration pattern` |
+| Implementation > `README.md` | in-code | `README.md` |
+| Golden files and scenario configs | obsolete | One-time check that the scenarios did not change. |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
 
 ### plans/done/54_hybrid_inverter_feature_parity.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 54 — Hybrid inverter feature parity with Battery and PV devices | open | |
-| Motivation | open | |
-| Relevant source locations | open | |
-| IMPLEMENTATION_DETAILS sections | open | |
-| Design decisions | open | |
-| Design decisions > 1. `terminal_soc_var()` is a one-liner | open | |
-| Design decisions > 2. `optimal_lower_soc_kwh` and `_soc_low` variables follow Battery exactly | open | |
-| Design decisions > 3. SOC derating constraints are DC-bus side, not AC side | open | |
-| Design decisions > 4. Min power floors follow Battery exactly | open | |
-| Design decisions > 5. `capabilities` and `outputs` config classes are new, minimal | open | |
-| Design decisions > 6. `model_builder` adds `zero_exchange_active` to hybrid setpoints | open | |
-| Design decisions > 7. Publisher adds a hybrid inverter `exchange_mode` publishing block | open | |
-| Design decisions > 8. `objective_terms()` wear cost uses AC net power | open | |
-| Design decisions > 9. Config validators follow Battery's `_validate_derating` | open | |
-| TDD workflow | open | |
-| TDD workflow > Step 1 — write failing tests | open | |
-| TDD workflow > Step 1 — write failing tests > `tests/unit/test_config_schema.py` — new class `TestHybridInverterConfig` | open | |
-| TDD workflow > Step 1 — write failing tests > `tests/unit/test_hybrid_inverter_constraints.py` — add new test functions | open | |
-| TDD workflow > Step 1 — write failing tests > `tests/unit/test_mqtt_publisher.py` — add hybrid inverter zero-exchange test | open | |
-| TDD workflow > Step 2 — implement | open | |
-| TDD workflow > Step 2 — implement > 2a. `mimirheim/config/schema.py` | open | |
-| TDD workflow > Step 2 — implement > 2b. `mimirheim/devices/hybrid_inverter.py` | open | |
-| TDD workflow > Step 2 — implement > 2c. `mimirheim/core/model_builder.py` | open | |
-| TDD workflow > Step 2 — implement > 2d. `mimirheim/io/mqtt_publisher.py` | open | |
-| TDD workflow > Step 3 — verify | open | |
-| Acceptance criteria | open | |
-| Out of scope | open | |
+| Plan 54 — Hybrid inverter feature parity with Battery and PV devices | obsolete | Title without text of its own. |
+| Motivation | adr | What was missing is built. PV control was left out on purpose: `mimirheim/docs/adr/0005-storage-model-choices.md` |
+| Relevant source locations | obsolete | File list for finished work. |
+| IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
+| Design decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Design decisions > 1. `terminal_soc_var()` is a one-liner | in-code | `mimirheim/devices/hybrid_inverter.py::return self.soc.get(ctx.T[-1])` |
+| Design decisions > 2. `optimal_lower_soc_kwh` and `_soc_low` variables follow Battery exactly | in-code | `mimirheim/devices/hybrid_inverter.py::self._soc_low[t] >= cfg.optimal_lower_soc_kwh - self.soc[t]` |
+| Design decisions > 3. SOC derating constraints are DC-bus side, not AC side | adr | Limits apply on the DC side: `mimirheim/docs/adr/0005-storage-model-choices.md` |
+| Design decisions > 4. Min power floors follow Battery exactly | in-code | `mimirheim/devices/hybrid_inverter.py::self.bat_charge_dc[t] >= cfg.min_charge_kw * self.mode[t]` |
+| Design decisions > 5. `capabilities` and `outputs` config classes are new, minimal | in-code | `mimirheim/config/schema.py::class HybridInverterCapabilitiesConfig(BaseModel)` |
+| Design decisions > 6. `model_builder` adds `zero_exchange_active` to hybrid setpoints | in-code | `mimirheim/core/model_builder.py::zero_exchange_active=hi_zea` |
+| Design decisions > 7. Publisher adds a hybrid inverter `exchange_mode` publishing block | in-code | `mimirheim/io/mqtt_publisher.py::def _publish_hybrid_inverter_controls` |
+| Design decisions > 8. `objective_terms()` wear cost uses AC net power | adr | `mimirheim/docs/adr/0005-storage-model-choices.md` |
+| Design decisions > 9. Config validators follow Battery's `_validate_derating` | in-code | `tests/unit/test_config_schema.py::class TestHybridInverterConfigPlan54` |
+| TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |
+| TDD workflow > Step 1 — write failing tests | obsolete | Heading without text of its own; its subsections have their own rows. |
+| TDD workflow > Step 1 — write failing tests > `tests/unit/test_config_schema.py` — new class `TestHybridInverterConfig` | in-code | `tests/unit/test_config_schema.py::class TestHybridInverterConfigPlan54` |
+| TDD workflow > Step 1 — write failing tests > `tests/unit/test_hybrid_inverter_constraints.py` — add new test functions | in-code | `tests/unit/test_hybrid_inverter_constraints.py::def test_discharge_derating_limits_power_near_min_soc` |
+| TDD workflow > Step 1 — write failing tests > `tests/unit/test_mqtt_publisher.py` — add hybrid inverter zero-exchange test | in-code | `tests/unit/test_mqtt_publisher.py::def test_hybrid_exchange_mode_not_published_when_capability_false` |
+| TDD workflow > Step 2 — implement | obsolete | Heading without text of its own; its subsections have their own rows. |
+| TDD workflow > Step 2 — implement > 2a. `mimirheim/config/schema.py` | in-code | `mimirheim/config/schema.py::class HybridInverterConfig(BaseModel)` |
+| TDD workflow > Step 2 — implement > 2b. `mimirheim/devices/hybrid_inverter.py` | in-code | `mimirheim/devices/hybrid_inverter.py::def add_constraints` |
+| TDD workflow > Step 2 — implement > 2c. `mimirheim/core/model_builder.py` | in-code | `mimirheim/core/model_builder.py::zero_exchange_active=hi_zea` |
+| TDD workflow > Step 2 — implement > 2d. `mimirheim/io/mqtt_publisher.py` | in-code | `mimirheim/io/mqtt_publisher.py::def _publish_hybrid_inverter_controls` |
+| TDD workflow > Step 3 — verify | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Acceptance criteria | in-code | All 16 unticked boxes were checked and are built: `mimirheim/devices/hybrid_inverter.py`, `mimirheim/config/schema.py::class HybridInverterConfig(BaseModel)`, `mimirheim/io/mqtt_publisher.py::def _publish_hybrid_inverter_controls` and their tests. |
+| Out of scope | adr | `mimirheim/docs/adr/0005-storage-model-choices.md` |
 
 ### plans/done/55_hybrid_inverter_post_solve_integration.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 55 — Hybrid inverter post-solve integration gaps | open | |
-| Motivation | open | |
-| Relevant source locations | open | |
-| IMPLEMENTATION_DETAILS sections | open | |
-| Design decisions | open | |
-| Design decisions > D1. Hybrid inverter type priority sits between EV and PV in arbitration | open | |
-| Design decisions > D2. `_max_charge_kw` for hybrid inverters uses `max_charge_kw` from config | open | |
-| Design decisions > D3. `_efficiency_at_power` for hybrid inverters uses `inverter_efficiency` | open | |
-| Design decisions > D4. Wear cost lookup in `_build_candidates` adds a hybrid inverter branch | open | |
-| Design decisions > D5. `_build_idle_result` must zero hybrid inverter kW | open | |
-| Design decisions > D6. `_compute_soc_credit` uses `hybrid_inverter_inputs` SOC delta | open | |
-| Design decisions > D7. F4 and F5 are mechanical changes, no design risk | open | |
-| TDD workflow | open | |
-| TDD workflow > Step 1 — Run the baseline | open | |
-| TDD workflow > Step 2 — Write failing tests | open | |
-| TDD workflow > Step 2 — Write failing tests > `tests/unit/test_control_arbitration.py` | open | |
-| TDD workflow > Step 2 — Write failing tests > `tests/unit/test_post_process.py` | open | |
-| TDD workflow > Step 2 — Write failing tests > `tests/unit/test_model_builder.py` | open | |
-| TDD workflow > Step 3 — Implement F4 and F5 (mqtt_client.py) | open | |
-| TDD workflow > Step 4 — Implement F2 (`post_process.py`) | open | |
-| TDD workflow > Step 5 — Implement F3 (`model_builder.py` + `bundle.py`) | open | |
-| TDD workflow > Step 5 — Implement F3 (`model_builder.py` + `bundle.py`) > 5a. Extend `ScheduleStep` in `bundle.py` | open | |
-| TDD workflow > Step 5 — Implement F3 (`model_builder.py` + `bundle.py`) > 5b. Populate `device_soc_kwh` in `build_and_solve` | open | |
-| TDD workflow > Step 5 — Implement F3 (`model_builder.py` + `bundle.py`) > 5c. Rewrite `_compute_soc_credit` to use `device_soc_kwh` | open | |
-| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) | open | |
-| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6a. `_TYPE_PRIORITY` | open | |
-| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6b. `_max_charge_kw` — add hybrid inverter branch | open | |
-| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6c. `_efficiency_at_power` — add hybrid inverter branch | open | |
-| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6d. Wear cost in `_build_candidates` — add hybrid inverter branch | open | |
-| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6e. `_collect_zex_capable` — add hybrid inverter iteration | open | |
-| TDD workflow > Step 7 — Full test suite | open | |
-| Files to create or edit | open | |
-| Acceptance criteria | open | |
+| Plan 55 — Hybrid inverter post-solve integration gaps | obsolete | Title without text of its own. |
+| Motivation | obsolete | List of gaps, all closed in the sections below. |
+| Relevant source locations | obsolete | File list for finished work. |
+| IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
+| Design decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Design decisions > D1. Hybrid inverter type priority sits between EV and PV in arbitration | in-code | `mimirheim/core/control_arbitration.py::"hybrid_inverter": 2` |
+| Design decisions > D2. `_max_charge_kw` for hybrid inverters uses `max_charge_kw` from config | in-code | `tests/unit/test_control_arbitration.py::def test_hybrid_inverter_max_charge_kw_uses_ac_side` |
+| Design decisions > D3. `_efficiency_at_power` for hybrid inverters uses `inverter_efficiency` | in-code | `tests/unit/test_control_arbitration.py::def test_hybrid_inverter_efficiency_uses_inverter_efficiency` |
+| Design decisions > D4. Wear cost lookup in `_build_candidates` adds a hybrid inverter branch | in-code | `tests/unit/test_control_arbitration.py::def test_hybrid_inverter_wear_cost_penalises_selection` |
+| Design decisions > D5. `_build_idle_result` must zero hybrid inverter kW | in-code | `mimirheim/core/post_process.py::"hybrid_inverter"` |
+| Design decisions > D6. `_compute_soc_credit` uses `hybrid_inverter_inputs` SOC delta | adr | Read the solved state of charge, do not add up AC power: `mimirheim/docs/adr/0005-storage-model-choices.md`. The value is now `soc_kwh` on each device setpoint instead of a separate field. |
+| Design decisions > D7. F4 and F5 are mechanical changes, no design risk | in-code | `mimirheim/io/mqtt_client.py::_DEBOUNCE_SECONDS: float` |
+| TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |
+| TDD workflow > Step 1 — Run the baseline | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| TDD workflow > Step 2 — Write failing tests | obsolete | Heading without text of its own; its subsections have their own rows. |
+| TDD workflow > Step 2 — Write failing tests > `tests/unit/test_control_arbitration.py` | in-code | `tests/unit/test_control_arbitration.py::def test_hybrid_inverter_type_priority_equals_ev` |
+| TDD workflow > Step 2 — Write failing tests > `tests/unit/test_post_process.py` | in-code | `tests/unit/test_post_process.py::def test_idle_schedule_grid_balance_correct_with_hybrid_inverter` |
+| TDD workflow > Step 2 — Write failing tests > `tests/unit/test_model_builder.py` | in-code | `tests/unit/test_model_builder.py::def test_soc_credit_of_a_hybrid_inverter_follows_the_cell_not_the_ac_side` |
+| TDD workflow > Step 3 — Implement F4 and F5 (mqtt_client.py) | in-code | `mimirheim/io/mqtt_client.py::_connect_flags` |
+| TDD workflow > Step 4 — Implement F2 (`post_process.py`) | in-code | `mimirheim/core/post_process.py::_CONTROLLABLE_TYPES` |
+| TDD workflow > Step 5 — Implement F3 (`model_builder.py` + `bundle.py`) | obsolete | Heading without text of its own; its subsections have their own rows. |
+| TDD workflow > Step 5 — Implement F3 (`model_builder.py` + `bundle.py`) > 5a. Extend `ScheduleStep` in `bundle.py` | in-code | Built as a field on the device setpoint: `mimirheim/core/bundle.py::soc_kwh: float \| None` |
+| TDD workflow > Step 5 — Implement F3 (`model_builder.py` + `bundle.py`) > 5b. Populate `device_soc_kwh` in `build_and_solve` | in-code | `mimirheim/core/model_builder.py::soc_kwh=` |
+| TDD workflow > Step 5 — Implement F3 (`model_builder.py` + `bundle.py`) > 5c. Rewrite `_compute_soc_credit` to use `device_soc_kwh` | in-code | `mimirheim/core/model_builder.py::def _compute_soc_credit` |
+| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) | obsolete | Heading without text of its own; its subsections have their own rows. |
+| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6a. `_TYPE_PRIORITY` | in-code | `mimirheim/core/control_arbitration.py::_TYPE_PRIORITY` |
+| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6b. `_max_charge_kw` — add hybrid inverter branch | in-code | `mimirheim/core/control_arbitration.py::def _max_charge_kw` |
+| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6c. `_efficiency_at_power` — add hybrid inverter branch | in-code | `mimirheim/core/control_arbitration.py::def _efficiency_at_power` |
+| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6d. Wear cost in `_build_candidates` — add hybrid inverter branch | in-code | `mimirheim/core/control_arbitration.py::elif sp.type == "hybrid_inverter"` |
+| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6e. `_collect_zex_capable` — add hybrid inverter iteration | adr | That a hybrid enforcer does not switch off load balancing is a known limitation: `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
+| TDD workflow > Step 7 — Full test suite | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Files to create or edit | obsolete | File list for finished work. |
+| Acceptance criteria | in-code | All 8 unticked boxes were checked and are built. The field for the state of charge is on the device setpoint instead of the step: `mimirheim/core/bundle.py::soc_kwh: float \| None`, `tests/unit/test_control_arbitration.py::def test_hybrid_inverter_selected_as_enforcer_when_only_candidate`, `tests/unit/test_post_process.py::def test_hybrid_inverter_zeroed_in_idle_schedule`, `tests/unit/test_model_builder.py::def test_soc_credit_counts_a_hybrid_inverter_charging_from_its_own_panels` |
 
 ### plans/done/61_setpoint_forecast_attributes.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 61 — Solver forecast attributes on HA setpoint sensors | open | |
-| Purpose | open | |
-| Relevant IMPLEMENTATION_DETAILS sections | open | |
-| Scope | open | |
-| Decisions | open | |
-| Decisions > Source topic | open | |
-| Decisions > Template strategy | open | |
-| Decisions > Template shape per device type | open | |
-| Decisions > Device type classification in ha_discovery.py | open | |
-| Decisions > `enabled_by_default` | open | |
-| Decisions > HA recorder and attribute size | open | |
-| Files to create or edit | open | |
-| TDD workflow | open | |
-| TDD workflow > Step 0 — add jinja2 as a dev dependency | open | |
-| TDD workflow > Step 1 — write failing tests | open | |
-| TDD workflow > Step 2 — implement in ha_discovery.py | open | |
-| TDD workflow > Step 3 — run the full test suite | open | |
-| TDD workflow > Step 4 — documentation updates | open | |
-| Acceptance criteria | open | |
+| Plan 61 — Solver forecast attributes on HA setpoint sensors | obsolete | Title without text of its own. |
+| Purpose | adr | `mimirheim/docs/adr/0010-one-discovery-message.md` |
+| Relevant IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
+| Scope | obsolete | Scope of this step. |
+| Decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Decisions > Source topic | adr | `mimirheim/docs/adr/0010-one-discovery-message.md` |
+| Decisions > Template strategy | in-code | `mimirheim/io/ha_discovery.py::if device_name in storage_device_names` |
+| Decisions > Template shape per device type | in-code | `mimirheim/io/ha_discovery.py::_GRID_ATTR_TEMPLATE`. The two grid sensors became one, with the keys `import` and `export`. |
+| Decisions > Device type classification in ha_discovery.py | in-code | `mimirheim/io/ha_discovery.py::storage_device_names: set[str]` |
+| Decisions > `enabled_by_default` | obsolete | Said that a default is not changed. |
+| Decisions > HA recorder and attribute size | adr | `mimirheim/docs/adr/0010-one-discovery-message.md` |
+| Files to create or edit | obsolete | File list for finished work. |
+| TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |
+| TDD workflow > Step 0 — add jinja2 as a dev dependency | adr | Why the tests run the templates: `mimirheim/docs/adr/0010-one-discovery-message.md` |
+| TDD workflow > Step 1 — write failing tests | in-code | `tests/unit/test_ha_discovery.py::def test_battery_template_values_match_schedule` |
+| TDD workflow > Step 2 — implement in ha_discovery.py | in-code | `mimirheim/io/ha_discovery.py::"json_attributes_topic": config.outputs.schedule` |
+| TDD workflow > Step 3 — run the full test suite | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| TDD workflow > Step 4 — documentation updates | in-code | `README.md::Forecast attributes for charting`. The wiki, a separate repository, has the note as well. |
+| Acceptance criteria | in-code | All 17 unticked boxes were checked and are built, with one grid sensor instead of two: `mimirheim/io/ha_discovery.py::_GRID_ATTR_TEMPLATE`, `tests/unit/test_ha_discovery.py::def test_template_handles_empty_schedule`, `pyproject.toml::jinja2` and `README.md::Forecast attributes for charting` |
 
 ### plans/done/63_config_output_capability_properties.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 63 — Computed output-capability properties on device config models | open | |
-| Purpose | open | |
-| Relevant IMPLEMENTATION_DETAILS sections | open | |
-| Scope | open | |
-| Properties to add | open | |
-| Properties to add > `BatteryConfig` | open | |
-| Properties to add > `EvConfig` | open | |
-| Properties to add > `PvConfig` | open | |
-| Properties to add > `HybridInverterConfig` | open | |
-| Callers to update | open | |
-| Callers to update > `mimirheim/io/mqtt_publisher.py` | open | |
-| Callers to update > `mimirheim/io/ha_discovery.py` | open | |
-| TDD workflow | open | |
-| TDD workflow > Step 1 — Confirm baseline | open | |
-| TDD workflow > Step 2 — Write tests (red) | open | |
-| TDD workflow > Step 3 — Implement properties (green) | open | |
-| TDD workflow > Step 4 — Update callers | open | |
-| TDD workflow > Step 5 — Final check | open | |
-| Acceptance criteria | open | |
+| Plan 63 — Computed output-capability properties on device config models | obsolete | Title without text of its own. |
+| Purpose | adr | `mimirheim/docs/adr/0010-one-discovery-message.md` |
+| Relevant IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
+| Scope | obsolete | Scope of this step. |
+| Properties to add | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Properties to add > `BatteryConfig` | in-code | `mimirheim/config/schema.py::def has_exchange_mode_output` |
+| Properties to add > `EvConfig` | in-code | `mimirheim/config/schema.py::def has_loadbalance_output` |
+| Properties to add > `PvConfig` | in-code | `mimirheim/config/schema.py::def is_controllable` |
+| Properties to add > `HybridInverterConfig` | in-code | `tests/unit/test_config_schema.py::def test_hybrid_has_exchange_mode_output_true_when_cap_and_topic_set` |
+| Callers to update | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Callers to update > `mimirheim/io/mqtt_publisher.py` | in-code | `mimirheim/io/mqtt_publisher.py::cfg.has_exchange_mode_output` |
+| Callers to update > `mimirheim/io/ha_discovery.py` | ticket | Built, except that discovery has no entity for the hybrid inverter. Ticket 29: Show the hybrid inverter's exchange mode in Home Assistant. |
+| TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |
+| TDD workflow > Step 1 — Confirm baseline | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| TDD workflow > Step 2 — Write tests (red) | in-code | `tests/unit/test_config_schema.py::class TestOutputCapabilityProperties` |
+| TDD workflow > Step 3 — Implement properties (green) | in-code | `mimirheim/config/schema.py::def has_power_limit_output` |
+| TDD workflow > Step 4 — Update callers | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| TDD workflow > Step 5 — Final check | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
 
 ### plans/done/66_battery_soc_ratchet.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| 66 — Periodic climb to 100% SOC (battery care) | open | |
-| 1. Ground truth: what BatteryLife actually does | open | |
-| 2. What we keep, what we change, and why | open | |
-| 2. What we keep, what we change, and why > The deviation that matters: floor plus deadline | open | |
-| 2. What we keep, what we change, and why > Where the deadline step comes from | open | |
-| 2. What we keep, what we change, and why > Infeasibility trap in the floor | open | |
-| 3. Where the state lives | open | |
-| 4. Config sketch | open | |
-| 5. Tests required | open | |
-| 6. The open question, and how it was settled | open | |
-| 7. Known limitations, accepted deliberately | open | |
-| 8. What was built | open | |
+| 66 — Periodic climb to 100% SOC (battery care) | obsolete | Title without text of its own. |
+| 1. Ground truth: what BatteryLife actually does | adr | `mimirheim/docs/adr/0011-periodic-full-charge.md` |
+| 2. What we keep, what we change, and why | adr | `mimirheim/docs/adr/0011-periodic-full-charge.md` |
+| 2. What we keep, what we change, and why > The deviation that matters: floor plus deadline | adr | `mimirheim/docs/adr/0011-periodic-full-charge.md` |
+| 2. What we keep, what we change, and why > Where the deadline step comes from | adr | `mimirheim/docs/adr/0011-periodic-full-charge.md`. The details of the extra solve are in `mimirheim/core/model_builder.py::def _probe_care_targets`. |
+| 2. What we keep, what we change, and why > Infeasibility trap in the floor | adr | `mimirheim/docs/adr/0011-periodic-full-charge.md` |
+| 3. Where the state lives | adr | `mimirheim/docs/adr/0011-periodic-full-charge.md` |
+| 4. Config sketch | in-code | `mimirheim/config/schema.py::class SocRatchetConfig(BaseModel)` |
+| 5. Tests required | in-code | `tests/unit/test_battery_care_solver.py` and `tests/unit/test_battery_care.py::def test_floor_is_capped` |
+| 6. The open question, and how it was settled | adr | `mimirheim/docs/adr/0011-periodic-full-charge.md` |
+| 7. Known limitations, accepted deliberately | adr | `mimirheim/docs/adr/0011-periodic-full-charge.md` |
+| 8. What was built | in-code | `mimirheim/core/battery_care.py::def care_plan` |
 
 ### plans/done/67_soc_ratchet_hold.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| 67 — Hold at the top, and plan for 100% (soc_ratchet) | open | |
-| 1. Ground truth | open | |
-| 2. Decisions | open | |
-| 3. Tests first | open | |
-| 4. Files | open | |
-| 5. Acceptance | open | |
-| 6. Known and out of scope | open | |
+| 67 — Hold at the top, and plan for 100% (soc_ratchet) | obsolete | Title without text of its own. |
+| 1. Ground truth | adr | `mimirheim/docs/adr/0011-periodic-full-charge.md` |
+| 2. Decisions | adr | `mimirheim/docs/adr/0011-periodic-full-charge.md` |
+| 3. Tests first | in-code | `tests/unit/test_config_schema.py::def test_soc_ratchet_rejects_a_target_below_the_full_threshold` and `mimirheim/core/battery_care.py::def track_full_charge` |
+| 4. Files | obsolete | File list for finished work. |
+| 5. Acceptance | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| 6. Known and out of scope | adr | `mimirheim/docs/adr/0011-periodic-full-charge.md` |
 
 ### plans/done/68_condense_code_comments.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 68 — Condense code comments and docstrings | open | |
-| Why | open | |
-| Relevant IMPLEMENTATION_DETAILS sections | open | |
-| Step 0 — Split IMPLEMENTATION_DETAILS.md into an index + per-section files (done) | open | |
-| Step 1 — Update CLAUDE.md's comment rule (done) | open | |
-| Step 2 — Per-file condensation pass (done) | open | |
-| Deferred (out of scope for this step) | open | |
-| Results | open | |
-| Acceptance criteria | open | |
+| Step 68 — Condense code comments and docstrings | obsolete | Title without text of its own. |
+| Why | in-code | The resulting rule is `CLAUDE.md::Comment every non-trivial constraint and variable` |
+| Relevant IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
+| Step 0 — Split IMPLEMENTATION_DETAILS.md into an index + per-section files (done) | obsolete | The split was done. |
+| Step 1 — Update CLAUDE.md's comment rule (done) | in-code | `CLAUDE.md::Comment every non-trivial constraint and variable` |
+| Step 2 — Per-file condensation pass (done) | obsolete | List of files that were processed. Finished work. |
+| Deferred (out of scope for this step) | obsolete | A warning not to shorten schema docstrings without looking at `scripts/extract_config_docs.py`, which builds the wiki pages from them. The script says so itself. |
+| Results | obsolete | Report of the finished step. |
+| Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
 
 ## helpers
 
