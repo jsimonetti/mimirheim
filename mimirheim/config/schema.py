@@ -1365,9 +1365,9 @@ class EvCapabilitiesConfig(BaseModel):
             power flow). Required when ``zero_exchange`` is True. Default False.
         loadbalance: True if the EVSE firmware supports autonomous charge-only
             excess-PV following. When asserted, the charger measures net grid
-            current and clamps charge power to available PV surplus. mimirheim does
-            not send a numeric setpoint when this mode is asserted; the EVSE
-            self-regulates. Orthogonal to ``zero_exchange``. Default False.
+            current and clamps charge power to available PV surplus. mimirheim still
+            publishes the planned power setpoint while this mode is asserted.
+            Orthogonal to ``zero_exchange``. Default False.
     """
 
     model_config = ConfigDict(extra="forbid")

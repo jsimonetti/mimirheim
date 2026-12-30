@@ -945,7 +945,7 @@ the climb to full.
 | `capabilities.staged_power` | bool | false | The hardware only accepts discrete power stages. Currently has no effect: setpoints are published as planned, without rounding. |
 | `capabilities.v2h` | bool | false | The hardware can discharge the vehicle into the house. Required for `capabilities.zero_exchange`. Discharging is planned only when `discharge_segments` is also set. |
 | `capabilities.zero_exchange` | bool | false | The charger has a closed-loop mode that holds grid exchange near zero using its own current measurements. Requires `capabilities.v2h`. mimirheim publishes true/false once per solve cycle. |
-| `capabilities.loadbalance` | bool | false | The charger can follow the solar surplus by itself, charging only. mimirheim publishes true/false once per solve cycle. |
+| `capabilities.loadbalance` | bool | false | The charger can follow the solar surplus by itself, charging only. mimirheim publishes true/false once per solve cycle, and keeps publishing the planned power setpoint while the mode is on. |
 | `outputs.exchange_mode` | string or null | derived | MQTT topic for the zero-exchange flag. Only published when `capabilities.zero_exchange` is true. Derived as `{prefix}/output/ev/{name}/exchange_mode`. |
 | `outputs.loadbalance_cmd` | string or null | derived | MQTT topic for the load-balance flag. Only published when `capabilities.loadbalance` is true. Derived as `{prefix}/output/ev/{name}/loadbalance`. |
 | `inputs.soc.topic` | string or null | derived | MQTT topic for EV SOC/state payload. Derived as `{prefix}/input/ev/{name}/soc`. |
