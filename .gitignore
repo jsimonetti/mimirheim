@@ -19,3 +19,6 @@ dev/
 
 # Full output of failed steps of scripts/check.py.
 .check-logs/
+
+# Cache of scripts/type_check.py.
+.mypy_cache/
