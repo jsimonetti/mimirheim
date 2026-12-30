@@ -741,6 +741,8 @@ static_loads:
   base_load: {}          # topic derived to mimir/input/baseload/base_load/forecast
 ```
 
+`wear_cost_eur_per_kwh` is optional, but setting it is recommended for every battery, including the one in a hybrid inverter or a car with V2H. Without it, the solver may use the battery at a constant price for almost no gain.
+
 ### Full reference
 
 The wiki lists every field with its type, bounds, default and description: [Config-Mimirheim](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim). That page is generated from the schema after every merge to `main`, so it describes the latest code and not necessarily the release that you run. `docs/contract/config.txt` lists the fields, types and defaults of the version it is in.
