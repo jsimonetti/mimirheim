@@ -249,12 +249,13 @@ def test_combi_min_run_steps_respected() -> None:
         setpoint_c=55.0,
         min_temp_c=40.0,
         min_run_steps=4,
+        volume_liters=2000.0,  # four steps heat it by 7 C, so it does not get full
     )
-    # Start at setpoint — no DHW heating needed. Small SH demand.
+    # No DHW heating needed. Small SH demand.
     ctx = _make_ctx(horizon=8)
     device = CombiHeatPumpDevice(name="chp", config=cfg)
     device.add_variables(ctx)
-    device.add_constraints(ctx, inputs=_inputs(current_temp_c=55.0, heat_needed_kwh=2.0))
+    device.add_constraints(ctx, inputs=_inputs(current_temp_c=45.0, heat_needed_kwh=2.0))
 
     prices = [1.0, 1.0, 0.01, 1.0, 1.0, 10.0, 10.0, 10.0]
     ctx.solver.set_objective_minimize(sum(prices[t] * device._hp_on[t] for t in ctx.T))

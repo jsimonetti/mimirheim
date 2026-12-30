@@ -96,6 +96,58 @@ def room_findings(
         before = after
 
 
+def tank_is_full(
+    config: ThermalBoilerConfig | CombiHeatPumpConfig,
+    start_c: float,
+    heat_kw: Sequence[float],
+    rated_heat_kw: float,
+) -> list[bool]:
+    """Return per step whether heating the tank in it would pass ``setpoint_c``.
+
+    Args:
+        config: The device that heats the tank.
+        start_c: Measured temperature at the start of the horizon.
+        heat_kw: Heat that goes into the tank in each step.
+        rated_heat_kw: Heat that the device gives when it heats the tank.
+    """
+    kwh_per_k = config.volume_liters * KWH_PER_LITRE_K
+    full = []
+    before = start_c
+    for kw in heat_kw:
+        at_rest = before - config.cooling_rate_k_per_hour * STEP_HOURS
+        heated = at_rest + rated_heat_kw * STEP_HOURS / kwh_per_k
+        full.append(heated > config.setpoint_c - _TEMPERATURE_TOLERANCE)
+        before = at_rest + kw * STEP_HOURS / kwh_per_k
+    return full
+
+
+def room_is_warm(
+    building: BuildingThermalConfig,
+    start_c: float,
+    outdoor_c: Sequence[float],
+    heat_kw: Sequence[float],
+    rated_heat_kw: float,
+) -> list[bool]:
+    """Return per step whether heating the room in it would pass ``comfort_max_c``.
+
+    Args:
+        building: The thermal model of the building.
+        start_c: Measured indoor temperature at the start of the horizon.
+        outdoor_c: Forecast of the outdoor temperature per step.
+        heat_kw: Heat that goes into the building in each step.
+        rated_heat_kw: Heat that the device gives when it heats the house.
+    """
+    warm = []
+    before = start_c
+    for t, kw in enumerate(heat_kw):
+        lost_kw = building.heat_loss_coeff_kw_per_k * (before - outdoor_c[t])
+        at_rest = before - lost_kw * STEP_HOURS / building.thermal_capacity_kwh_per_k
+        heated = at_rest + rated_heat_kw * STEP_HOURS / building.thermal_capacity_kwh_per_k
+        warm.append(heated > building.comfort_max_c - _TEMPERATURE_TOLERANCE)
+        before = at_rest + kw * STEP_HOURS / building.thermal_capacity_kwh_per_k
+    return warm
+
+
 def staged_heat_kw(stages: Sequence[HeatingStage], power_kw: float) -> float:
     """Return the heat that a staged heat pump gives at an electrical power.
 
@@ -111,19 +163,33 @@ def staged_heat_kw(stages: Sequence[HeatingStage], power_kw: float) -> float:
     return power_kw * stages[-1].cop
 
 
-def short_runs(device: str, power_kw: Sequence[float], minimum_steps: int) -> Iterator[Finding]:
+def short_runs(
+    device: str,
+    power_kw: Sequence[float],
+    minimum_steps: int,
+    no_room_for_heat: Sequence[bool] | None = None,
+) -> Iterator[Finding]:
     """Yield a finding for each run that is shorter than the minimum.
 
     A run in step 0 counts from step 0: there is no input that says a device
     was already running. A run that lasts until the end of the horizon may be
     short, because it can continue after it.
+
+    Args:
+        device: Name of the device.
+        power_kw: Power that the device draws in each step.
+        minimum_steps: The minimum run length.
+        no_room_for_heat: Per step, whether the device has nothing left that it
+            may heat. A run may end early at such a step. Without this, only
+            the end of the horizon may cut a run short.
     """
     start: int | None = None
     for t, kw in enumerate(power_kw):
         if kw > TOLERANCE:
             start = t if start is None else start
         elif start is not None:
-            if t - start < minimum_steps:
+            may_stop = no_room_for_heat is not None and no_room_for_heat[t]
+            if t - start < minimum_steps and not may_stop:
                 yield Finding(
                     f"runs for {t - start} steps, and the minimum is {minimum_steps}", start, device
                 )
