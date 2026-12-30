@@ -1,0 +1,491 @@
+"""Tests for the TB, SH, BTM and CHP rules of the validator.
+
+Every rule is shown to fail on a schedule that breaks only that rule. The
+schedules are written by hand, so these tests do not depend on the solver. The
+last tests validate solved schedules, to show that the rules accept what the
+solver is meant to produce.
+
+The numbers are chosen so that temperatures can be followed by hand:
+
+- The tank holds 1 kWh per degree and may be between 50 and 60 C. It gains 1 C
+  in a step at 4 kW, and always loses 0.5 C.
+- The house holds 2 kWh per degree and may be between 19 and 21 C. It is 10 C
+  outside, and each step the house loses a tenth of the difference. A step at
+  16 kW of heat adds 2 C.
+"""
+
+from typing import Any
+
+import pytest
+
+from mimirheim.config.schema import MimirheimConfig
+from mimirheim.core.bundle import SolveBundle
+from mimirheim.core.model_builder import build_and_solve
+from tests.validator import Case, KnownFault, assert_valid
+from tests.validator_support import (
+    assert_breaks,
+    bundle,
+    check,
+    household,
+    idle_version,
+    schedule,
+    solve,
+)
+
+_TANK = {
+    "volume_liters": 3600 / 4.186,
+    "elec_power_kw": 4.0,
+    "setpoint_c": 60.0,
+    "min_temp_c": 50.0,
+    "cooling_rate_k_per_hour": 2.0,
+}
+_HOUSE = {
+    "thermal_capacity_kwh_per_k": 2.0,
+    "heat_loss_coeff_kw_per_k": 0.8,
+    "comfort_min_c": 19.0,
+    "comfort_max_c": 21.0,
+}
+
+# Per device type: its section in the configuration, and its inputs in the bundle.
+_SECTIONS = {
+    "thermal_boiler": ("thermal_boilers", "thermal_boiler_inputs"),
+    "space_heating_hp": ("space_heating_hps", "space_heating_inputs"),
+    "combi_heat_pump": ("combi_heat_pumps", "combi_hp_inputs"),
+}
+
+
+def _inputs(
+    kind: str, steps: int, config: dict[str, Any], state: dict[str, Any], **fields: Any
+) -> tuple[MimirheimConfig, SolveBundle]:
+    """A household with one thermal device, called ``dev``."""
+    section, inputs = _SECTIONS[kind]
+    if "building_thermal" in config:
+        state = {"outdoor_temp_forecast_c": [10.0] * steps} | state
+    return (
+        household(**{section: {"dev": config}}, solver={"threads": 1}),
+        bundle(steps, **{inputs: {"dev": state}}, **fields),
+    )
+
+
+def _case(
+    kind: str,
+    kw: list[float],
+    config: dict[str, Any],
+    state: dict[str, Any],
+    internals: dict[str, list[float]] | None = None,
+) -> Case:
+    """The device draws ``kw`` per step, all from the grid."""
+    household_config, inputs = _inputs(kind, len(kw), config, state)
+    return Case(
+        config=household_config,
+        bundle=inputs,
+        result=schedule(kw, {"dev": (kind, [-p for p in kw], None)}),
+        internals={("dev", name): values for name, values in (internals or {}).items()},
+    )
+
+
+# --- TB: thermal boiler -----------------------------------------------------
+
+
+def _boiler(kw: list[float], start: float = 55.0, **config: Any) -> Case:
+    return _case("thermal_boiler", kw, _TANK | config, {"current_temp_c": start})
+
+
+def test_a_correct_boiler_schedule_has_no_violations() -> None:
+    assert check(_boiler([0.0, 4.0, 4.0, 0.0], min_run_steps=2)) == []
+
+
+@pytest.mark.parametrize("kw", [3.9, 0.1, 4.1])
+def test_tb_01_power_is_not_zero_or_rated(kw: float) -> None:
+    assert_breaks(_boiler([4.0, kw]), "TB-01", step=1, device="dev")
+
+
+@pytest.mark.parametrize(
+    ("start", "kw"),
+    [
+        (50.9, [0.0, 0.0]),  # 50.4, 49.9
+        (59.1, [4.0, 4.0]),  # 59.6, 60.1
+    ],
+)
+def test_tb_02_tank_leaves_its_range(start: float, kw: list[float]) -> None:
+    towards_the_middle = [4.0 - p for p in kw]
+    assert check(_boiler(towards_the_middle, start)) == []
+    assert check(_boiler(kw[:1], start)) == []
+    assert_breaks(_boiler(kw, start), "TB-02", step=1, device="dev")
+
+
+def test_tb_02_counts_the_coefficient_of_performance() -> None:
+    # At 2 kW with a COP of 2 the tank gains 1 C, as it does at 4 kW without one.
+    heat_pump = {"elec_power_kw": 2.0, "cop": 2.0}
+    assert check(_boiler([2.0, 0.0], 59.5, **heat_pump)) == []
+    assert_breaks(_boiler([2.0, 0.0], 59.6, **heat_pump), "TB-02", step=0, device="dev")
+
+
+@pytest.mark.parametrize(
+    ("start", "kw"),
+    [(49.2, [4.0, 4.0, 4.0, 0.0]), (60.8, [0.0, 0.0, 0.0, 4.0]), (40.0, [4.0, 4.0]), (70.0, [0.0, 0.0])],
+)
+def test_tb_02_a_tank_outside_its_range_may_recover(start: float, kw: list[float]) -> None:
+    assert check(_boiler(kw, start)) == []
+
+
+def test_tb_02_a_tank_that_cannot_recover_is_not_blamed() -> None:
+    assert check(_boiler([0.0, 0.0], 61.0, cooling_rate_k_per_hour=0.0)) == []
+    assert check(_boiler([4.0, 4.0], 45.0, cooling_rate_k_per_hour=8.0)) == []
+
+
+@pytest.mark.parametrize(
+    ("start", "kw", "step"),
+    [
+        (45.0, [4.0, 0.0], 1),  # too cold and not heated
+        (65.0, [0.0, 4.0], 1),  # too hot and heated
+        (49.6, [4.0, 0.0], 1),  # leaves its range again
+    ],
+)
+def test_tb_02_a_tank_outside_its_range_must_recover(
+    start: float, kw: list[float], step: int
+) -> None:
+    assert_breaks(_boiler(kw, start), "TB-02", step=step, device="dev")
+
+
+@pytest.mark.parametrize(
+    ("kw", "step"),
+    [
+        ([4.0, 4.0, 0.0, 0.0, 0.0], 0),  # also from step 0
+        ([0.0, 4.0, 4.0, 0.0, 0.0], 1),
+        ([4.0, 4.0, 4.0, 0.0, 4.0, 0.0], 4),
+    ],
+)
+def test_tb_03_run_is_shorter_than_the_minimum(kw: list[float], step: int) -> None:
+    assert check(_boiler(kw, min_run_steps=0)) == []
+    assert_breaks(_boiler(kw, min_run_steps=3), "TB-03", step=step, device="dev")
+
+
+@pytest.mark.parametrize("kw", [[0.0, 0.0, 0.0, 4.0], [0.0, 0.0, 4.0, 4.0], [4.0], [0.0, 0.0]])
+def test_tb_03_the_end_of_the_horizon_may_cut_a_run_short(kw: list[float]) -> None:
+    assert check(_boiler(kw, min_run_steps=3)) == []
+
+
+# --- SH: space heating heat pump --------------------------------------------
+
+# Gives 8 kW of heat, so 2 kWh in a step.
+_ON_OFF = {"elec_power_kw": 2.0, "cop": 4.0, "min_run_steps": 0}
+# Gives 8 kW of heat at 2 kW and 15 kW at 5 kW.
+_STAGES = [
+    {"elec_kw": 0.0, "cop": 0.0},
+    {"elec_kw": 2.0, "cop": 4.0},
+    {"elec_kw": 5.0, "cop": 3.0},
+]
+_STAGED = {"stages": _STAGES, "min_run_steps": 0}
+
+
+def _heat_pump(kw: list[float], needed: float, config: dict[str, Any], **fields: Any) -> Case:
+    return _case("space_heating_hp", kw, config | fields, {"heat_needed_kwh": needed})
+
+
+def test_sh_01_heat_demand_is_not_met() -> None:
+    assert check(_heat_pump([2.0, 0.0, 2.0], 4.0, _ON_OFF)) == []
+    assert_breaks(_heat_pump([2.0, 0.0, 2.0], 4.1, _ON_OFF), "SH-01", step=None, device="dev")
+
+
+def test_sh_01_interpolates_the_heat_between_stages() -> None:
+    # Halfway 2 and 5 kW it gives (8 + 15) / 2 = 11.5 kW, so 2.875 kWh. Using
+    # the average COP would give 12.25 kW.
+    assert check(_heat_pump([3.5, 5.0], 2.875 + 3.75, _STAGED)) == []
+    assert_breaks(
+        _heat_pump([3.5, 5.0], 2.875 + 3.76, _STAGED), "SH-01", step=None, device="dev"
+    )
+
+
+@pytest.mark.parametrize("config", [_ON_OFF, _STAGED])
+def test_sh_01_runs_without_heat_demand(config: dict[str, Any]) -> None:
+    assert check(_heat_pump([0.0, 0.0], 0.0, config)) == []
+    assert_breaks(_heat_pump([0.0, 2.0], 0.0, config), "SH-01", step=1, device="dev")
+
+
+@pytest.mark.parametrize(
+    ("config", "kw"),
+    [
+        (_ON_OFF, 2.1),
+        (_ON_OFF, 1.9),
+        (_STAGED, 5.1),
+        (_STAGED, 1.9),  # below the lowest stage it cannot run
+    ],
+)
+def test_sh_02_power_that_the_heat_pump_does_not_have(config: dict[str, Any], kw: float) -> None:
+    assert check(_heat_pump([2.0, 2.0], 1.0, config)) == []
+    assert_breaks(_heat_pump([2.0, kw], 1.0, config), "SH-02", step=1, device="dev")
+
+
+def test_sh_02_accepts_power_between_stages() -> None:
+    assert check(_heat_pump([2.0, 3.3, 5.0, 0.0], 1.0, _STAGED)) == []
+
+
+@pytest.mark.parametrize("config", [_ON_OFF, _STAGED])
+def test_sh_03_run_is_shorter_than_the_minimum(config: dict[str, Any]) -> None:
+    three = config | {"min_run_steps": 3}
+    assert check(_heat_pump([2.0, 2.0, 2.0, 0.0, 2.0], 1.0, three)) == []
+    assert_breaks(_heat_pump([2.0, 2.0, 0.0, 0.0], 1.0, three), "SH-03", step=0, device="dev")
+    assert_breaks(_heat_pump([0.0, 2.0, 0.0, 0.0], 1.0, three), "SH-03", step=1, device="dev")
+
+
+# --- BTM: building thermal model --------------------------------------------
+
+
+def _room(kw: list[float], start: float, **state: Any) -> Case:
+    config = _ON_OFF | {"elec_power_kw": 4.0, "building_thermal": _HOUSE}
+    state = {"heat_needed_kwh": 0.0, "current_indoor_temp_c": start} | state
+    return _case("space_heating_hp", kw, config, state)
+
+
+@pytest.mark.parametrize(
+    ("start", "good", "bad"),
+    [
+        (20.0, [4.0, 0.0, 4.0], [4.0, 0.0, 0.0]),  # 21.0, 19.9 and then 20.91 or 18.91
+        (20.0, [0.0, 4.0, 0.0], [0.0, 4.0, 4.0]),  # 19.0, 20.1 and then 19.09 or 21.09
+    ],
+)
+def test_btm_01_room_leaves_its_comfort_band(
+    start: float, good: list[float], bad: list[float]
+) -> None:
+    assert check(_room(good, start)) == []
+    assert_breaks(_room(bad, start), "BTM-01", step=2, device="dev")
+
+
+def test_btm_01_follows_the_outdoor_forecast() -> None:
+    # At 20 C outside a room of 20 C stays as it is, and a step later it cools by 1 C.
+    warm = {"outdoor_temp_forecast_c": [20.0, 10.0, 10.0, 10.0]}
+    assert check(_room([0.0, 0.0], 20.0, **warm)) == []
+    assert_breaks(_room([0.0, 0.0, 0.0], 20.0, **warm), "BTM-01", step=2, device="dev")
+
+
+def test_btm_01_counts_the_heat_of_a_stage() -> None:
+    # 15 kW of heat adds 1.875 C.
+    config = _STAGED | {"building_thermal": _HOUSE}
+    state = {"heat_needed_kwh": 0.0, "current_indoor_temp_c": 20.12}
+    assert check(_case("space_heating_hp", [5.0], config, state)) == []
+    state["current_indoor_temp_c"] = 20.2
+    case = _case("space_heating_hp", [5.0], config, state)
+    assert_breaks(case, "BTM-01", step=0, device="dev")
+
+
+def test_btm_01_a_room_outside_its_band_must_recover() -> None:
+    assert check(_room([4.0, 4.0], 15.0)) == []
+    assert check(_room([0.0, 0.0], 25.0)) == []
+    assert_breaks(_room([4.0, 0.0], 15.0), "BTM-01", step=1, device="dev")
+    # It is as warm outside, so the room cannot cool. The heat pump must stay off.
+    hot = {"outdoor_temp_forecast_c": [25.0, 25.0]}
+    assert check(_room([0.0, 0.0], 25.0, **hot)) == []
+    assert_breaks(_room([0.0, 4.0], 25.0, **hot), "BTM-01", step=1, device="dev")
+
+
+# --- CHP: combined heat pump ------------------------------------------------
+
+# Heats the tank by 1 C in a step, or gives 3 kWh of space heating.
+_COMBI = _TANK | {"cop_dhw": 1.0, "cop_sh": 3.0, "min_run_steps": 0}
+
+
+def _combi(
+    water: list[float],
+    space: list[float],
+    *,
+    kw: list[float] | None = None,
+    start: float = 55.0,
+    needed: float = 0.0,
+    indoor: float | None = None,
+    **config: Any,
+) -> Case:
+    """A combined heat pump with the given power for each use, in kW.
+
+    ``kw`` is the published power, which is their sum unless it is given.
+    """
+    if indoor is not None:
+        config["building_thermal"] = _HOUSE
+    return _case(
+        "combi_heat_pump",
+        kw or [w + s for w, s in zip(water, space, strict=True)],
+        _COMBI | config,
+        {"current_temp_c": start, "heat_needed_kwh": needed, "current_indoor_temp_c": indoor},
+        {"hot_water_kw": water, "space_heating_kw": space},
+    )
+
+
+def test_a_correct_combi_schedule_has_no_violations() -> None:
+    assert check(_combi([4.0, 0.0, 0.0], [0.0, 4.0, 0.0], needed=3.0, min_run_steps=2)) == []
+
+
+@pytest.mark.parametrize(
+    ("water", "space", "kw"),
+    [
+        (4.0, 4.0, 4.0),  # both at once, published as one
+        (4.0, 4.0, 8.0),
+        (2.0, 2.0, 4.0),
+        (3.0, 0.0, 3.0),  # not at its rated power
+        (0.0, 0.0, 4.0),  # published power that heats nothing
+        (0.0, 4.0, 0.0),  # heat without published power
+    ],
+)
+def test_chp_01_not_one_use_at_rated_power(water: float, space: float, kw: float) -> None:
+    case = _combi([0.0, water], [4.0, space], kw=[4.0, kw], needed=3.0)
+    assert_breaks(case, "CHP-01", step=1, device="dev")
+
+
+@pytest.mark.parametrize(
+    ("start", "water"), [(50.9, [0.0, 0.0]), (59.1, [4.0, 4.0]), (45.0, [4.0, 0.0])]
+)
+def test_chp_02_tank_leaves_its_range(start: float, water: list[float]) -> None:
+    assert_breaks(_combi(water, [0.0, 0.0], start=start), "CHP-02", step=1, device="dev")
+
+
+def test_chp_02_space_heating_does_not_heat_the_tank() -> None:
+    case = _combi([0.0, 0.0], [4.0, 4.0], start=50.9, needed=6.0)
+    assert_breaks(case, "CHP-02", step=1, device="dev")
+
+
+def test_chp_02_heat_demand_is_not_met() -> None:
+    assert check(_combi([4.0, 0.0], [0.0, 4.0], needed=3.0)) == []
+    case = _combi([4.0, 0.0], [0.0, 4.0], needed=3.1)
+    assert_breaks(case, "CHP-02", step=None, device="dev")
+
+
+def test_chp_02_heats_the_house_without_heat_demand() -> None:
+    assert_breaks(_combi([4.0, 0.0], [0.0, 4.0]), "CHP-02", step=1, device="dev")
+
+
+def test_chp_03_run_is_shorter_than_the_minimum() -> None:
+    # A change of use does not end a run.
+    assert check(_combi([4.0, 0.0, 0.0], [0.0, 4.0, 0.0], needed=3.0, min_run_steps=2)) == []
+    assert check(_combi([0.0, 0.0, 4.0], [0.0, 0.0, 0.0], min_run_steps=2)) == []
+    case = _combi([4.0, 0.0, 0.0], [0.0, 4.0, 0.0], needed=3.0, min_run_steps=3)
+    assert_breaks(case, "CHP-03", step=0, device="dev")
+
+
+def test_btm_01_a_combi_heats_the_house_only_with_space_heating() -> None:
+    # 12 kW of heat adds 1.5 C, so 20 C becomes 20.5 C, and then 19.45 C.
+    assert check(_combi([0.0, 4.0], [4.0, 0.0], indoor=20.0)) == []
+    case = _combi([4.0, 4.0], [0.0, 0.0], indoor=20.0)
+    assert_breaks(case, "BTM-01", step=1, device="dev")
+
+
+# --- Solved schedules -------------------------------------------------------
+
+_PRICES = [0.30, 0.25, 0.10, 0.12, 0.40, 0.35, 0.08, 0.05, 0.30, 0.45, 0.20, 0.15]
+_REAL_TANK = _TANK | {"volume_liters": 200.0, "elec_power_kw": 2.0, "cooling_rate_k_per_hour": 3.0}
+_BIG_HOUSE = _HOUSE | {"thermal_capacity_kwh_per_k": 8.0, "heat_loss_coeff_kw_per_k": 0.3}
+_MODELLED = {"building_thermal": _BIG_HOUSE}
+_INDOOR = {"current_indoor_temp_c": 19.5, "heat_needed_kwh": 0.0}
+
+_SOLVED: dict[str, tuple[str, dict[str, Any], dict[str, Any]]] = {
+    "boiler": ("thermal_boiler", _REAL_TANK, {"current_temp_c": 51.0}),
+    "boiler-minimum-run": (
+        "thermal_boiler",
+        _REAL_TANK | {"min_run_steps": 3},
+        {"current_temp_c": 52.0},
+    ),
+    "on-off": ("space_heating_hp", _ON_OFF | {"min_run_steps": 3}, {"heat_needed_kwh": 9.0}),
+    "staged": ("space_heating_hp", _STAGED | {"min_run_steps": 3}, {"heat_needed_kwh": 9.0}),
+    "on-off-building": ("space_heating_hp", _ON_OFF | {"min_run_steps": 2} | _MODELLED, _INDOOR),
+    "combi": (
+        "combi_heat_pump",
+        _REAL_TANK | {"cop_dhw": 2.5, "cop_sh": 4.0, "min_run_steps": 2},
+        {"current_temp_c": 51.0, "heat_needed_kwh": 5.0},
+    ),
+    "combi-building": (
+        "combi_heat_pump",
+        _REAL_TANK | {"cop_dhw": 2.5, "cop_sh": 4.0, "min_run_steps": 2} | _MODELLED,
+        {"current_temp_c": 51.0} | _INDOOR,
+    ),
+}
+
+
+def _solved(kind: str, config: dict[str, Any], state: dict[str, Any], prices: list[float]) -> Case:
+    exported = [p - 0.02 for p in prices]
+    return solve(
+        *_inputs(kind, len(prices), config, state, prices=prices, export_prices=exported)
+    )
+
+
+@pytest.mark.parametrize(("kind", "config", "state"), _SOLVED.values(), ids=_SOLVED)
+def test_solved_thermal_schedules_are_valid(
+    kind: str, config: dict[str, Any], state: dict[str, Any]
+) -> None:
+    case = _solved(kind, config, state, _PRICES)
+    # A device that never runs, or always, would pass most rules without testing them.
+    power = [-setpoint.kw for _, setpoint in case.setpoints("dev")]
+    assert max(power) > 1.0 and min(power) < 0.1
+    if kind == "combi_heat_pump":
+        assert max(case.internal("dev", "hot_water_kw")) > 1.0
+        assert max(case.internal("dev", "space_heating_kw")) > 1.0
+    assert_valid(case)
+    assert_valid(idle_version(case))
+
+
+def test_a_solved_run_may_be_cut_short_by_the_end_of_the_horizon() -> None:
+    """Only the last step is cheap, and what the tank holds then has a value."""
+    config = _REAL_TANK | {"min_run_steps": 4}
+    prices = [0.50] * 7 + [0.01]
+    case = _solved("thermal_boiler", config, {"current_temp_c": 58.0}, prices)
+    assert [t for t, setpoint in case.setpoints("dev") if setpoint.kw < -0.1] == [7]
+    assert_valid(case)
+
+
+def test_reading_unpublished_values_does_not_change_the_result() -> None:
+    kind, config, state = _SOLVED["combi"]
+    case = _solved(kind, config, state, _PRICES)
+    assert build_and_solve(case.bundle, case.config) == case.result
+
+
+# --- Known faults -----------------------------------------------------------
+# Each test shows one fault only, so that fixing it turns that test red.
+
+
+def _fault(reason: str) -> pytest.MarkDecorator:
+    return pytest.mark.xfail(strict=True, raises=KnownFault, reason=reason)
+
+
+# The house can take all the heat, so only the heat pump's own limits count.
+_ROOMY = {"building_thermal": _BIG_HOUSE | {"comfort_min_c": 5.0, "comfort_max_c": 40.0}}
+
+
+@_fault("F1: a staged heat pump exceeds its top stage with a building model (ticket 09)")
+def test_f1_a_staged_heat_pump_stays_within_its_top_stage() -> None:
+    config = _STAGED | _ROOMY
+    case = _solved("space_heating_hp", config, _INDOOR, [-0.30] * 8)
+    assert_valid(case, known_faults={"SH-02"})
+
+
+@_fault("F2: a staged heat pump ignores its minimum run with a building model (ticket 09)")
+def test_f2_a_staged_heat_pump_honours_its_minimum_run() -> None:
+    # With a single stage above zero, F1 cannot occur.
+    stages = [_STAGES[0], _STAGES[2]]
+    config = {"stages": stages, "min_run_steps": 4} | _ROOMY
+    prices = [0.30, -0.10, 0.30, 0.30, -0.10, 0.30, 0.30, 0.30]
+    case = _solved("space_heating_hp", config, _INDOOR, prices)
+    assert_valid(case, known_faults={"SH-03"})
+
+
+@_fault("F3: a heat pump without heat demand runs at negative prices (ticket 09)")
+def test_f3_a_staged_heat_pump_stays_off_without_heat_demand() -> None:
+    case = _solved("space_heating_hp", _STAGED, {"heat_needed_kwh": 0.0}, [-0.30] * 8)
+    assert_valid(case, known_faults={"SH-01", "SH-02"})
+
+
+@_fault("F3: a heat pump without heat demand runs at negative prices (ticket 09)")
+def test_f3_an_on_off_heat_pump_stays_off_without_heat_demand() -> None:
+    case = _solved("space_heating_hp", _ON_OFF, {"heat_needed_kwh": 0.0}, [-0.30] * 8)
+    assert_valid(case, known_faults={"SH-01"})
+
+
+@_fault("F4: a boiler that starts at step 0 can stop too early (ticket 10)")
+def test_f4_a_boiler_that_starts_at_step_0_honours_its_minimum_run() -> None:
+    config = _REAL_TANK | {"min_run_steps": 4}
+    case = _solved("thermal_boiler", config, {"current_temp_c": 55.0}, [0.01] + [0.50] * 11)
+    assert_valid(case, known_faults={"TB-03"})
+
+
+@_fault("A combi heats the house without heat demand at negative prices (ticket 43)")
+def test_a_combi_does_not_heat_the_house_without_heat_demand() -> None:
+    config = _REAL_TANK | {"cop_dhw": 2.5, "cop_sh": 4.0, "min_run_steps": 0}
+    state = {"current_temp_c": 58.0, "heat_needed_kwh": 0.0}
+    case = _solved("combi_heat_pump", config, state, [-0.30] * 8)
+    assert_valid(case, known_faults={"CHP-02"})
