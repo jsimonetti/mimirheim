@@ -96,3 +96,28 @@ def test_golden_scenario(
                     f"step={step.t} device={name!r}: "
                     f"{setpoint.soc_kwh} != {g_soc}"
                 )
+
+
+def test_scenario_schedule_carries_the_household_load(scenario_dir: Path) -> None:
+    """The golden schedule must consume the base load given in input.json.
+
+    The base load enters the power balance only through ``static_loads``
+    devices. A scenario that configures none still solves and still balances,
+    but for a house that uses no electricity, while ``naive_cost_eur`` does
+    count the load. Comparing against the bundle rather than against the
+    devices present in the schedule is what makes the omission visible.
+    """
+    import json
+
+    from mimirheim.core.bundle import SolveBundle
+
+    bundle = SolveBundle.model_validate_json((scenario_dir / "input.json").read_text())
+    golden = json.loads((scenario_dir / "golden.json").read_text())
+
+    for step in golden["schedule"]:
+        load_kw = -sum(
+            d["kw"] for d in step["devices"].values() if d["type"] == "static_load"
+        )
+        assert load_kw == pytest.approx(bundle.base_load_forecast[step["t"]], abs=1e-4), (
+            f"step={step['t']}: the schedule serves {load_kw} kW of household load"
+        )

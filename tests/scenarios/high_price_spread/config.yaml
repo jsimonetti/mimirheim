@@ -1,3 +1,10 @@
+# Cheap first half of the day, expensive second half.
+#
+# The battery charges at the start of the day and covers the household load
+# through the expensive half. The cheap prices rise slightly per step so that
+# there is exactly one best schedule. With equal prices the charging steps are
+# interchangeable, and which ones the solver picks depends on its thread count.
+
 mqtt:
   host: localhost
   client_id: mimir-test
@@ -22,3 +29,6 @@ batteries:
       - power_max_kw: 5.0
         efficiency: 0.95
     wear_cost_eur_per_kwh: 0.005
+
+static_loads:
+  house: {}
