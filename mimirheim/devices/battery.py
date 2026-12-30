@@ -241,8 +241,8 @@ class Battery:
                 self._declare_mode(ctx, t)
 
         # Add soc_low[t] variables only when an optimal lower SOC is configured.
-        # Skipping this in the default case (optimal = 0) keeps variable count
-        # identical to the pre-plan-21 behaviour.
+        # In the default case (optimal = 0) the penalty is off, and the variables
+        # would only make the model larger.
         soc_low_ub = self.config.optimal_lower_soc_kwh - self.config.min_soc_kwh
         if soc_low_ub > 0.0:
             for t in ctx.T:

@@ -272,7 +272,7 @@ def test_ev_net_power_sign() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Shared system direction binary — anti-roundtrip (Plan 38B)
+# Shared system direction binary — anti-roundtrip
 # ---------------------------------------------------------------------------
 
 
@@ -335,7 +335,7 @@ def test_two_charge_only_evs_get_shared_mode_structure() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Minimum operating power constraints (Plan 38C)
+# Minimum operating power constraints
 # ---------------------------------------------------------------------------
 
 

@@ -1,6 +1,6 @@
 # Preservation ledger
 
-This ledger records what happened to every section of the retired plans (`plans/`) and of `IMPLEMENTATION_DETAILS/`, so that nothing of value is lost when those files are removed. It is a record for the maintainer and for the agents that remove the files, not a description of the software.
+This ledger records what happened to every section of the retired plans (`plans/`) and of `IMPLEMENTATION_DETAILS/`, so that nothing of value is lost when those files are removed. The git tag `plans-archive` marks a commit that contains every plan in its final form; read one with `git show plans-archive:plans/done/<file>`. The rows of a removed document stay here as history. It is a record for the maintainer and for the agents that remove the files, not a description of the software.
 
 Check it with `uv run python scripts/check_preservation_ledger.py`. The script fails when a section has no row, and lists the open sections of a group with `--group`. A section key is its heading with the headings above it.
 
@@ -900,10 +900,10 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Design decisions > 6. `model_builder` adds `zero_exchange_active` to hybrid setpoints | in-code | `mimirheim/core/model_builder.py::zero_exchange_active=hi_zea` |
 | Design decisions > 7. Publisher adds a hybrid inverter `exchange_mode` publishing block | in-code | `mimirheim/io/mqtt_publisher.py::def _publish_hybrid_inverter_controls` |
 | Design decisions > 8. `objective_terms()` wear cost uses AC net power | adr | `mimirheim/docs/adr/0005-storage-model-choices.md` |
-| Design decisions > 9. Config validators follow Battery's `_validate_derating` | in-code | `tests/unit/test_config_schema.py::class TestHybridInverterConfigPlan54` |
+| Design decisions > 9. Config validators follow Battery's `_validate_derating` | in-code | `tests/unit/test_config_schema.py::class TestHybridInverterConfigStorageFields` |
 | TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |
 | TDD workflow > Step 1 — write failing tests | obsolete | Heading without text of its own; its subsections have their own rows. |
-| TDD workflow > Step 1 — write failing tests > `tests/unit/test_config_schema.py` — new class `TestHybridInverterConfig` | in-code | `tests/unit/test_config_schema.py::class TestHybridInverterConfigPlan54` |
+| TDD workflow > Step 1 — write failing tests > `tests/unit/test_config_schema.py` — new class `TestHybridInverterConfig` | in-code | `tests/unit/test_config_schema.py::class TestHybridInverterConfigStorageFields` |
 | TDD workflow > Step 1 — write failing tests > `tests/unit/test_hybrid_inverter_constraints.py` — add new test functions | in-code | `tests/unit/test_hybrid_inverter_constraints.py::def test_discharge_derating_limits_power_near_min_soc` |
 | TDD workflow > Step 1 — write failing tests > `tests/unit/test_mqtt_publisher.py` — add hybrid inverter zero-exchange test | in-code | `tests/unit/test_mqtt_publisher.py::def test_hybrid_exchange_mode_not_published_when_capability_false` |
 | TDD workflow > Step 2 — implement | obsolete | Heading without text of its own; its subsections have their own rows. |

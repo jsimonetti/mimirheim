@@ -391,11 +391,11 @@ def test_hybrid_inverter_net_power_ac_sign_convention() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Plan 54 — feature parity tests
+# Feature parity with Battery
 # ---------------------------------------------------------------------------
 
 
-def _config_plan54(
+def _config_with_storage_fields(
     capacity_kwh: float = 10.0,
     min_soc_kwh: float = 0.0,
     max_charge_kw: float = 6.0,
@@ -433,7 +433,7 @@ def _config_plan54(
 def test_terminal_soc_var_returns_last_step_variable() -> None:
     """terminal_soc_var(ctx) returns the soc variable at the last time step."""
     ctx = _make_ctx(horizon=4)
-    cfg = _config_plan54()
+    cfg = _config_with_storage_fields()
     device = HybridInverterDevice(name="inv", config=cfg)
     device.add_variables(ctx)
     var = device.terminal_soc_var(ctx)
@@ -444,7 +444,7 @@ def test_terminal_soc_var_returns_last_step_variable() -> None:
 def test_soc_low_absent_when_optimal_lower_soc_zero() -> None:
     """When optimal_lower_soc_kwh == 0.0, no soc_low variables are created."""
     ctx = _make_ctx(horizon=4)
-    cfg = _config_plan54(optimal_lower_soc_kwh=0.0)
+    cfg = _config_with_storage_fields(optimal_lower_soc_kwh=0.0)
     device = HybridInverterDevice(name="inv", config=cfg)
     device.add_variables(ctx)
     assert len(device._soc_low) == 0
@@ -453,7 +453,7 @@ def test_soc_low_absent_when_optimal_lower_soc_zero() -> None:
 def test_soc_low_present_when_optimal_lower_soc_configured() -> None:
     """When optimal_lower_soc_kwh > min_soc_kwh, soc_low[t] variables are created."""
     ctx = _make_ctx(horizon=4)
-    cfg = _config_plan54(min_soc_kwh=0.0, optimal_lower_soc_kwh=5.0)
+    cfg = _config_with_storage_fields(min_soc_kwh=0.0, optimal_lower_soc_kwh=5.0)
     device = HybridInverterDevice(name="inv", config=cfg)
     device.add_variables(ctx)
     assert len(device._soc_low) == 4
@@ -462,7 +462,7 @@ def test_soc_low_present_when_optimal_lower_soc_configured() -> None:
 def test_soc_low_constraint_active_when_soc_below_optimal() -> None:
     """soc_low[t] equals the SOC deficit when SOC is below optimal_lower_soc_kwh."""
     ctx = _make_ctx(horizon=1)
-    cfg = _config_plan54(capacity_kwh=10.0, min_soc_kwh=0.0, optimal_lower_soc_kwh=5.0)
+    cfg = _config_with_storage_fields(capacity_kwh=10.0, min_soc_kwh=0.0, optimal_lower_soc_kwh=5.0)
     device = HybridInverterDevice(name="inv", config=cfg)
     device.add_variables(ctx)
     device.add_constraints(ctx, inputs=_inputs(soc_kwh=3.0, pv_forecast=[0.0], horizon=1))
@@ -484,7 +484,7 @@ def test_soc_low_constraint_active_when_soc_below_optimal() -> None:
 def test_soc_low_zero_when_soc_above_optimal() -> None:
     """soc_low[t] is zero when SOC >= optimal_lower_soc_kwh."""
     ctx = _make_ctx(horizon=1)
-    cfg = _config_plan54(capacity_kwh=10.0, min_soc_kwh=0.0, optimal_lower_soc_kwh=5.0)
+    cfg = _config_with_storage_fields(capacity_kwh=10.0, min_soc_kwh=0.0, optimal_lower_soc_kwh=5.0)
     device = HybridInverterDevice(name="inv", config=cfg)
     device.add_variables(ctx)
     device.add_constraints(ctx, inputs=_inputs(soc_kwh=8.0, pv_forecast=[0.0], horizon=1))
@@ -506,7 +506,7 @@ def test_soc_low_zero_when_soc_above_optimal() -> None:
 def test_min_charge_floor_enforced() -> None:
     """bat_charge_dc[t] >= min_charge_kw when mode[t]=1 (charging)."""
     ctx = _make_ctx(horizon=1)
-    cfg = _config_plan54(max_charge_kw=6.0, min_charge_kw=2.0, capacity_kwh=10.0)
+    cfg = _config_with_storage_fields(max_charge_kw=6.0, min_charge_kw=2.0, capacity_kwh=10.0)
     device = HybridInverterDevice(name="inv", config=cfg)
     device.add_variables(ctx)
     device.add_constraints(ctx, inputs=_inputs(soc_kwh=5.0, pv_forecast=[0.0], horizon=1))
@@ -528,7 +528,7 @@ def test_min_charge_floor_enforced() -> None:
 def test_min_discharge_floor_enforced() -> None:
     """bat_discharge_dc[t] >= min_discharge_kw when mode[t]=0 (discharging)."""
     ctx = _make_ctx(horizon=1)
-    cfg = _config_plan54(max_discharge_kw=6.0, min_discharge_kw=1.5, capacity_kwh=10.0)
+    cfg = _config_with_storage_fields(max_discharge_kw=6.0, min_discharge_kw=1.5, capacity_kwh=10.0)
     device = HybridInverterDevice(name="inv", config=cfg)
     device.add_variables(ctx)
     device.add_constraints(ctx, inputs=_inputs(soc_kwh=5.0, pv_forecast=[0.0], horizon=1))
@@ -554,7 +554,7 @@ def test_charge_derating_limits_power_near_capacity() -> None:
     At soc_prev=9.0 kWh the limit is 6.0 + (1.0-6.0)/(10.0-7.0)*(9.0-7.0) ≈ 2.67 kW.
     """
     ctx = _make_ctx(horizon=1)
-    cfg = _config_plan54(
+    cfg = _config_with_storage_fields(
         capacity_kwh=10.0,
         min_soc_kwh=0.0,
         max_charge_kw=6.0,
@@ -584,7 +584,7 @@ def test_discharge_derating_limits_power_near_min_soc() -> None:
     At soc_prev=1.0 kWh the limit ≈ 2.67 kW.
     """
     ctx = _make_ctx(horizon=1)
-    cfg = _config_plan54(
+    cfg = _config_with_storage_fields(
         capacity_kwh=10.0,
         min_soc_kwh=0.0,
         max_discharge_kw=6.0,
@@ -610,7 +610,7 @@ def test_discharge_derating_limits_power_near_min_soc() -> None:
 def test_objective_terms_includes_soc_low_penalty() -> None:
     """objective_terms returns a non-trivial expression when soc_low_penalty is configured."""
     ctx = _make_ctx(horizon=1)
-    cfg = _config_plan54(
+    cfg = _config_with_storage_fields(
         capacity_kwh=10.0,
         min_soc_kwh=0.0,
         optimal_lower_soc_kwh=5.0,

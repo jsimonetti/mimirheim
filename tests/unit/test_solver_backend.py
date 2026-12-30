@@ -5,7 +5,7 @@ from mimirheim.core.solver_backend import CBCSolverBackend, SolverBackend
 
 
 # ---------------------------------------------------------------------------
-# CBCSolverBackend tests (step 33)
+# CBCSolverBackend tests
 # ---------------------------------------------------------------------------
 
 

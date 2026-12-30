@@ -4,12 +4,12 @@ This module implements the Device Protocol for a combined heat pump that can ope
 in two mutually exclusive modes:
 
 **DHW mode**: The compressor heats the domestic hot water storage tank. The tank
-temperature model is identical to ``ThermalBoilerDevice`` (plan 25): temperature
+temperature model is identical to ``ThermalBoilerDevice``: temperature
 dynamics, hard upper and lower bounds, and a terminal value crediting stored energy.
 
 **Space heating (SH) mode**: The compressor delivers heat to the space heating circuit
 (underfloor heating, radiators). By default the demand model is identical to
-``SpaceHeatingDevice`` in on/off mode (plan 26): a total-heat lower-bound constraint
+``SpaceHeatingDevice`` in on/off mode: a total-heat lower-bound constraint
 derived from the externally computed degree-days demand.
 
 When ``config.building_thermal`` is set, the SH mode uses the **building thermal

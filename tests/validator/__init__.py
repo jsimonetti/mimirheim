@@ -21,7 +21,8 @@ for each thing that is wrong::
         yield Finding("...", step=t, device=name)
 
 Rules that need solver values which are not published read them with
-``Case.internal``. The caller passes them in ``Case.internals``.
+``Case.internal``. The caller passes them in ``Case.internals``; the values of
+a solved household come from ``tests/solver_internals.py``.
 
 Each rule needs a test that shows it fail, see ``tests/validator_support.py``.
 
