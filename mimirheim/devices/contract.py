@@ -51,7 +51,7 @@ type HouseholdTotal = Literal["pv_forecast", "base_load_forecast"]
 class StoredEnergy:
     """Energy that a device can still use after the horizon.
 
-    The objective values ``final_kwh``, so that the solver does not empty every
+    The objective values what ``final_kwh`` gives the house, so that the solver does not empty every
     store at the end of the horizon. The reported ``soc_credit_eur`` values the
     change from ``initial_kwh`` to ``final_kwh``.
 
@@ -62,10 +62,10 @@ class StoredEnergy:
         initial_kwh: The energy at the start of the horizon, on the same scale.
             None if the device gets no ``soc_credit_eur``. That holds for heat
             in a tank: the objective gives it a value, so that the tank is not
-            left cold, but the reported costs do not count it.
+            left cold, but the reported costs do not count it. They do not
+            have to, because the baseline buys the same electricity for heat.
         output_efficiency: The part of a stored kWh that reaches the AC side.
-            The credit counts this loss. The objective does not yet, see
-            ``ObjectiveBuilder._terminal_soc_terms``.
+            The objective and the credit both count this loss.
     """
 
     final_kwh: Any
@@ -143,7 +143,8 @@ class Device(Protocol):
 
         ``naive_cost_eur`` is the cost of these powers together. The device
         delivers the same service as in the solved plan, at the time it would
-        without mimirheim. Storage that can return its energy stays idle.
+        without mimirheim, but not before the plan may. It never exceeds what
+        the device can draw. Storage that can return its energy stays idle.
         """
 
     def idle_power_kw(self, bundle: SolveBundle) -> list[float] | None:

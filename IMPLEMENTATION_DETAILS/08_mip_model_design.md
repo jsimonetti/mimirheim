@@ -33,7 +33,9 @@ What only some types do is in three small Protocols beside `Device`: `SharesDire
 
 **Household totals.** The bundle has a total for the base load and for PV beside the forecasts per device. `Device.baseline_total` says which total the baselines of a type replace. The naive cost counts a total only when no configured device replaces it. The power balance never does: without a device, a total is not in the plan. A hybrid inverter replaces the PV total too, because its panels have their own forecast.
 
-**Heat in a tank.** `stored_energy` of a boiler or combi heat pump returns the heat, so the objective gives it a value at the end of the horizon. It has no `initial_kwh`, so `soc_credit_eur` does not count it.
+**Heat in a tank.** `stored_energy` of a boiler or combi heat pump returns the heat, so the objective gives it a value at the end of the horizon. It has no `initial_kwh`, so `soc_credit_eur` does not count it. The naive cost has the electricity that the plan uses for heat, so both sides buy the same amount.
+
+**The baseline of heat.** `from_first_step` in `mimirheim/devices/baseline.py` spreads the electricity of the plan from the first step on, at the rated power or the top stage. It ignores the range of the tank or room, so the baseline can be cheaper than any possible plan: when the tank is full at the cheap hours, for instance. The saving is then negative although dispatch is useful, which is why `apply_gain_threshold` never idles a negative saving.
 
 `Grid` is not a `Device`: it has no name and there is always one. It does have the four methods below, which every device class has.
 
@@ -205,7 +207,12 @@ The objective is in EUR/h. Energy cost enters it as price times power (EUR/kWh Ã
 
 - **Device costs.** `device.objective_terms(t)` returns EUR for the step, so a device can be understood on its own. `ObjectiveBuilder._device_cost_terms` divides it by `dt`. This covers wear costs and the low-SOC penalty of every device type.
 - **PV tie-break terms.** They pass through the same conversion. They are not costs, and at about 1e-6 they stay far below any price.
-- **Terminal SOC value.** `ObjectiveBuilder._terminal_soc_terms` divides the average import price by `dt`.
+- **Terminal SOC value.** `ObjectiveBuilder._terminal_soc_terms` divides the average import price by `dt`, and multiplies it by `StoredEnergy.output_efficiency`.
+
+**Stored energy counts after losses.** A kWh in the cells saves only `output_efficiency` kWh of import, so the objective gives it `avg_import_price Ã— output_efficiency`. `soc_credit_eur` uses the same value, so the objective equals the reported net cost plus wear, penalties and confidence, apart from a constant and the value of heat. Before, the objective used the full price and stored panel power that was worth more when used at once. The consequences:
+
+- A store serves the house whenever the import price is above the average of the horizon. Before, it had to be above the average divided by the efficiency.
+- At a constant price, using and keeping stored energy are worth the same. Without `wear_cost_eur_per_kwh` the solver may choose either. Where segments or a curve have different efficiencies, it does use the store, at its most efficient power, because the value is based on the average efficiency. A wear cost or `min_dispatch_gain_eur` prevents such cycles.
 
 Before this conversion existed for device costs, they counted at a quarter of their configured value: a device term that includes `dt` looks correct in isolation, and so does the energy term that leaves it out. `tests/unit/test_device_cost_units.py` checks both sides together.
 

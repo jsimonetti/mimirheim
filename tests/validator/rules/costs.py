@@ -8,44 +8,51 @@ can be used on its own. The meaning of each value is taken from README.md
 import price minus export at the export price. Every device counts, through the
 grid power that it causes. Wear, price confidence and stored energy do not.
 
-**Naive cost** is the grid cash flow of the same horizon without optimisation:
+**Naive cost** is the grid cash flow of the same horizon without optimisation. It
+gives the same service as the plan, but nothing waits for a better price:
 
 - The base load, minus what the panels can deliver. That is the forecast,
   clipped to the peak or the highest stage. Panels on a hybrid inverter are
   clipped to its PV limit and lose the inverter's conversion losses.
 - Storage is idle: batteries, hybrid batteries, and EVs that can discharge.
 - A plugged-in EV that can only charge takes the energy that the plan gives
-  its battery, at full power from step 0, or at the derated limit when lower.
+  its battery, at full power, or at the derated limit when lower. It starts in
+  the first step that begins at or after ``window_earliest``.
 - A deferrable load that this solve placed starts at the first step that begins
   inside its window.
   One that is running or has a committed start runs as planned.
-- Heat pumps and boilers are left out, although the optimised cost has them.
+- A heat pump or boiler uses the electricity that the plan uses for it, from
+  step 0 on, at the most that it can draw: its rated power or its top stage.
 - Grid limits do not apply, and a surplus is exported also at a negative price.
 
 **Stored-energy credit** is the value of the change in stored energy between
 the start and the end of the horizon: the energy at the cells, times the
 average discharge efficiency, times the average import price. It covers
 batteries, hybrid inverters and plugged-in EVs that can discharge. A tank or a
-building that ends warmer gets no credit.
+building that ends warmer gets no credit, because the baseline buys the same
+electricity for heat.
 
-Average discharge efficiency is weighted by segment power. For an efficiency
-curve it is the plain mean of all breakpoints, the one at 0 kW included. For a
+Average discharge efficiency is weighted by power. An efficiency curve counts as
+segments: each point has the power between the point before it and itself. For a
 hybrid inverter it is battery times inverter efficiency.
+
+**The gain** that ``min_dispatch_gain_eur`` is compared with is naive cost minus
+optimised cost plus credit. No rule here checks the comparison.
 
 **An idle schedule** keeps the values of the solve that it replaces. They say
 why the solve was not carried out, and are not the costs of the idle schedule.
 They can only be checked with the solved result in ``Case.solved``.
 
-Where the documents leave room, this follows what the code does today. The open
-points are questions for the maintainer in ticket 07, and thermal credit in
-ticket 16. Change this text and the rule together with the answer.
+The maintainer decided on these definitions in tickets 07 and 48. Whether heat in
+a tank should get a credit is still a question, in ticket 16. Change this text
+and the rule together with the answer.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from mimirheim.config.schema import (
     EfficiencyBreakpoint,
@@ -145,8 +152,15 @@ def _naive_cost_eur(config: MimirheimConfig, bundle: SolveBundle, result: SolveR
         if inputs is None or not inputs.available or ev.discharge_segments:
             continue
         wanted_kwh = _final_kwh(result, name) - inputs.soc_kwh
-        for t, kw in enumerate(_immediate_charging_kw(ev, inputs, wanted_kwh, len(steps))):
-            net_kw[t] += kw
+        opens = _first_step_from(bundle, inputs.window_earliest)
+        for t, kw in enumerate(_immediate_charging_kw(ev, inputs, wanted_kwh, len(steps) - opens)):
+            net_kw[opens + t] += kw
+    for name, most_kw in _heating_power_kw(config).items():
+        left_kwh = sum(max(0.0, -s.devices[name].kw) for s in result.schedule) * STEP_HOURS
+        for t in steps:
+            used_kwh = min(left_kwh, most_kw * STEP_HOURS)
+            net_kw[t] += used_kwh / STEP_HOURS
+            left_kwh -= used_kwh
     for name in config.deferrable_loads:
         for t, kw in enumerate(_naive_run_kw(config, bundle, result, name)):
             net_kw[t] += kw
@@ -169,6 +183,27 @@ def _deliverable_pv_kw(config: MimirheimConfig, bundle: SolveBundle, t: int) -> 
         dc_kw = min(max(0.0, inputs.pv_forecast_kw[t]), hybrid.max_pv_kw)
         total += dc_kw * hybrid.inverter_efficiency
     return total
+
+
+def _heating_power_kw(config: MimirheimConfig) -> dict[str, float]:
+    """Return the most that each heat pump and boiler can draw, in kW."""
+    most_kw = {name: boiler.elec_power_kw for name, boiler in config.thermal_boilers.items()}
+    most_kw |= {name: combi.elec_power_kw for name, combi in config.combi_heat_pumps.items()}
+    for name, pump in config.space_heating_hps.items():
+        stages_kw = [stage.elec_kw for stage in pump.stages or []]
+        most_kw[name] = max([pump.elec_power_kw or 0.0, *stages_kw])
+    return most_kw
+
+
+def _first_step_from(bundle: SolveBundle, moment: datetime | None) -> int:
+    """Return the first step that begins at or after a moment, at least 0.
+
+    A window that opens during a step allows a start from the next step on.
+    """
+    if moment is None:
+        return 0
+    # Floor division of the negated time rounds up.
+    return max(0, -((bundle.solve_time_utc - moment) // _STEP))
 
 
 def _immediate_charging_kw(
@@ -212,9 +247,7 @@ def _naive_run_kw(
     fixed = start is not None and start + _STEP * len(profile) > bundle.solve_time_utc
     if window is None or fixed or not any(planned):
         return planned
-    # A window that opens during a step allows a start from the next step on.
-    # Floor division of the negated time rounds up.
-    first = max(0, -((bundle.solve_time_utc - window.earliest) // _STEP))
+    first = _first_step_from(bundle, window.earliest)
     return ([0.0] * first + profile + [0.0] * len(planned))[: len(planned)]
 
 
@@ -254,7 +287,9 @@ def _mean_efficiency(
         total_kw = sum(s.power_max_kw for s in segments)
         return sum(s.efficiency * s.power_max_kw for s in segments) / total_kw
     if curve:
-        return sum(point.efficiency for point in curve) / len(curve)
+        widths_kw = [b.power_kw - a.power_kw for a, b in zip(curve, curve[1:], strict=False)]
+        weighted = sum(p.efficiency * kw for p, kw in zip(curve[1:], widths_kw, strict=True))
+        return weighted / curve[-1].power_kw
     return 1.0
 
 

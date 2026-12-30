@@ -638,6 +638,14 @@ On success:
 }
 ```
 
+The costs, in EUR over the whole horizon:
+
+- `naive_cost_eur` is what the same horizon costs without optimisation. Batteries do nothing, and flexible loads do not wait for a better price. A car that can only charge takes the energy of the plan at full power, from the first step or from `window_earliest`. A scheduled deferrable load starts when its window opens. Heat pumps and boilers use the electricity of the plan at full power from the first step.
+- `optimised_cost_eur` is what the plan costs on the grid: import minus export.
+- `soc_credit_eur` is the value of the energy that the plan adds to batteries, hybrid inverters and cars that can discharge: the change in charge, times the average discharge efficiency, times the average import price. It is negative when the plan uses up stored energy. Heat in a tank gets no credit, because the baseline buys the same electricity for heat.
+
+The saving is `naive_cost_eur - optimised_cost_eur + soc_credit_eur`. If it is below `objectives.min_dispatch_gain_eur` but not clearly negative, mimirheim publishes an idle schedule and `dispatch_suppressed` is `true`. The three costs are then still those of the plan that was not carried out, because they explain why. They are not the costs of the idle schedule, while `grid_import_kwh`, `grid_export_kwh` and `self_sufficiency_pct` do describe the idle schedule. A saving that is negative by more than the precision of the solver (0.5% of the objective) is never idled: the baseline can heat or export at moments when the house cannot, so idling could cost even more.
+
 On failure (infeasible, exception, or a trigger while required inputs are missing):
 ```json
 {

@@ -64,8 +64,9 @@ def _build_energy_flows_traces(
     The naive chart does not include grid bars. With no storage dispatch the
     grid balance is determined entirely by PV against base load plus the
     flexible loads the naive baseline runs (``baseline.naive_flexible_kw``:
-    a charge-only EV at full power from the first step, a scheduled
-    deferrable load from the start of its window); explicit grid bars would
+    a charge-only EV at full power as soon as it may, a scheduled deferrable
+    load from the start of its window, and boilers and heat pumps with the
+    electricity of the plan from the first step); explicit grid bars would
     add no information and would clutter the chart. The flexible loads get
     one bar, shown only when there are any.
 

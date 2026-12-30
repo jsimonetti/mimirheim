@@ -41,8 +41,6 @@ from mimirheim.io.device_outputs import DEVICE_OUTPUTS, DeviceOutputs
 
 logger = logging.getLogger("mimirheim.publisher")
 
-_STEP_HOURS: float = 15 / 60.0
-
 # Device types whose negative ``kw`` is energy the house consumes. The reporter
 # must not import this package, so it has its own list in ``metrics.py``.
 # ``tests/unit/test_device_type_lists.py`` compares the two.
@@ -58,14 +56,14 @@ def _schedule_summary(schedule: list[ScheduleStep]) -> dict[str, float]:
     Returns:
         Dict with grid_import_kwh, grid_export_kwh, and self_sufficiency_pct.
     """
-    grid_import_kwh = sum(step.grid_import_kw * _STEP_HOURS for step in schedule)
-    grid_export_kwh = sum(step.grid_export_kw * _STEP_HOURS for step in schedule)
+    grid_import_kwh = sum(step.grid_import_kw * STEP_HOURS for step in schedule)
+    grid_export_kwh = sum(step.grid_export_kw * STEP_HOURS for step in schedule)
 
     load_total_kwh = 0.0
     for step in schedule:
         for setpoint in step.devices.values():
             if setpoint.type in _LOAD_TYPES:
-                load_total_kwh += max(0.0, -setpoint.kw) * _STEP_HOURS
+                load_total_kwh += max(0.0, -setpoint.kw) * STEP_HOURS
 
     load_served_local = max(0.0, load_total_kwh - grid_import_kwh)
     self_sufficiency_pct = (

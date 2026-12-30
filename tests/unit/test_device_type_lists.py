@@ -28,7 +28,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from pydantic import ValidationError
-from reporter import _render_helpers, household, metrics
+from reporter import _render_helpers, baseline, household, metrics
 
 from mimirheim.__main__ import solve_steps
 from mimirheim.config.schema import MimirheimConfig
@@ -195,6 +195,7 @@ OWN_DIRECTION = "several hybrid inverters may move in opposite directions"
 ONE_WAY = "it does not both charge and discharge"
 NO_SINGLE_RUN = "it does not have one run with a start"
 NO_SUCH_POLICY = "its configuration has no such policy"
+NO_HEAT = "it does not turn electricity into heat"
 NOT_A_CHARGER = "it is not a charger for a car"
 NOT_DRAWN = "the energy flow chart does not draw it"
 HEAT_PUMPS = ("thermal_boiler", "space_heating_hp", "combi_heat_pump")
@@ -233,6 +234,10 @@ PARTIAL_TABLES: dict[str, tuple[set[str], dict[str, str]]] = {
     "house load": (
         LOADS,
         {"pv": PRODUCES} | dict.fromkeys(("battery", "hybrid_inverter"), STORAGE_NOT_LOAD),
+    ),
+    "heating in the reporter's baseline": (
+        set(baseline._HEATING_SECTIONS),
+        dict.fromkeys(ALL_TYPES - set(HEAT_PUMPS), NO_HEAT),
     ),
     "household page": (
         {

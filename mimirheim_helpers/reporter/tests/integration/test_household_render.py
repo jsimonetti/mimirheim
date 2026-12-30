@@ -475,9 +475,14 @@ def test_day_baseline_counts_a_hybrid_inverters_own_panels() -> None:
             {"power_max_kw": 0.0, "efficiency": 0.8},
         ]}, 0.85),
         ("batteries", {"discharge_efficiency_curve": [
+            {"power_kw": 0.0, "efficiency": 0.80},
+            {"power_kw": 1.0, "efficiency": 0.90},
+            {"power_kw": 5.0, "efficiency": 0.95},
+        ]}, 0.94),
+        # Without any power there is nothing to weigh by.
+        ("batteries", {"discharge_efficiency_curve": [
             {"power_kw": 0.0, "efficiency": 0.95},
-            {"power_kw": 2.0, "efficiency": 0.85},
-        ]}, 0.9),
+        ]}, 0.95),
         ("batteries", {}, 1.0),
         ("hybrid_inverters", {
             "max_pv_kw": 2.0,
