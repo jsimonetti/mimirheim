@@ -206,23 +206,6 @@ class HybridInverterDevice:
             for t in ctx.T:
                 self._active[t] = ctx.solver.add_var(lb=0.0, ub=1.0, integer=True)
 
-    def terminal_soc_var(self, ctx: ModelContext) -> Any | None:
-        """Return the solver variable for the battery SOC at the last step.
-
-        Used by ``ObjectiveBuilder._terminal_soc_terms`` to attach a terminal
-        value to stored energy. Without this, the solver treats kWh remaining
-        at the end of the horizon as worthless and drains the battery every
-        cycle.
-
-        Args:
-            ctx: The current solve context. Used to identify the last step.
-
-        Returns:
-            The solver variable ``soc[T-1]``, or ``None`` if ``add_variables``
-            has not been called yet.
-        """
-        return self.soc.get(ctx.T[-1])
-
     def add_constraints(self, ctx: ModelContext, inputs: HybridInverterInputs) -> None:
         """Add all MILP constraints for this hybrid inverter.
 
@@ -491,12 +474,13 @@ class HybridInverterDevice:
         return terms
 
     def stored_energy(self, ctx: ModelContext) -> StoredEnergy | None:
-        """Return the energy in the cells, which reaches the house through two conversions."""
-        final_kwh = self.terminal_soc_var(ctx)
-        if final_kwh is None:
-            return None
+        """Return the energy in the cells, which reaches the house through two conversions.
+
+        Without a value for it, the solver would drain the battery before the end
+        of every horizon.
+        """
         return StoredEnergy(
-            final_kwh,
+            self.soc[ctx.T[-1]],
             self._initial_soc_kwh,
             self.config.battery_discharge_efficiency * self.config.inverter_efficiency,
         )

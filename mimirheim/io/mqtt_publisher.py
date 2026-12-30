@@ -24,7 +24,7 @@ This module imports from ``mimirheim.core.bundle``, ``mimirheim.config.schema`` 
 import json
 import logging
 import threading
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 from mimirheim.config.schema import MimirheimConfig
@@ -34,6 +34,8 @@ from mimirheim.core.bundle import (
     ScheduleStep,
     SolveResult,
 )
+from mimirheim.core.forecast import floor_to_15min
+from mimirheim.core.steps import STEP, STEP_HOURS
 from mimirheim.devices.registry import DEVICE_CLASSES
 from mimirheim.io.device_outputs import DEVICE_OUTPUTS, DeviceOutputs
 
@@ -153,8 +155,7 @@ class MqttPublisher:
         """
         if result.solve_time_utc is not None:
             return result.solve_time_utc
-        now = datetime.now(UTC)
-        return now.replace(minute=(now.minute // 15) * 15, second=0, microsecond=0)
+        return floor_to_15min(datetime.now(UTC))
 
     def publish_result(self, result: SolveResult) -> None:
         """Publish a ``SolveResult`` to all output topics.
@@ -211,7 +212,7 @@ class MqttPublisher:
             schedule_dict.pop("battery_care", None)
         for step in schedule_dict["schedule"]:
             step["ts"] = (
-                step_start + timedelta(minutes=15 * step["t"])
+                step_start + step["t"] * STEP
             ).strftime("%Y-%m-%dT%H:%M:%SZ")
         self._client.publish(
             self._config.outputs.schedule,
@@ -346,7 +347,7 @@ class MqttPublisher:
                 care_since_utc=care_since,
                 solve_time_utc=now,
                 horizon=0,
-                dt=0.25,
+                dt=STEP_HOURS,
             )
             out[name] = BatteryCareStatus(
                 last_full_utc=last_full,

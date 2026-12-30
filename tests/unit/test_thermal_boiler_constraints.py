@@ -13,7 +13,7 @@ from mimirheim.config.schema import ThermalBoilerConfig
 from mimirheim.core.bundle import ThermalBoilerInputs
 from mimirheim.core.context import ModelContext
 from mimirheim.core.solver_backend import CBCSolverBackend
-from mimirheim.devices.thermal_boiler import ThermalBoilerDevice, _WATER_THERMAL_CAP_KWH_PER_LITRE_K
+from mimirheim.devices.thermal_boiler import WATER_KWH_PER_LITRE_K, ThermalBoilerDevice
 
 
 # ---------------------------------------------------------------------------
@@ -53,7 +53,7 @@ def _make_ctx(horizon: int = 4) -> ModelContext:
 
 def _thermal_cap(volume_liters: float) -> float:
     """Return tank thermal capacity in kWh/K for the given volume."""
-    return volume_liters * _WATER_THERMAL_CAP_KWH_PER_LITRE_K
+    return volume_liters * WATER_KWH_PER_LITRE_K
 
 
 # ---------------------------------------------------------------------------
@@ -339,11 +339,10 @@ def test_boiler_terminal_value_prevents_unnecessary_drain() -> None:
 
     T=8. Uniform low price (no benefit from shifting). Start at setpoint.
     Without terminal value, solver drains tank to min_temp_c.
-    With terminal value (via terminal_soc_var), solver leaves tank warm.
+    With terminal value (via stored_energy), solver leaves tank warm.
 
     We do not test the exact ObjectiveBuilder terminal coefficient here.
-    Instead we verify that ``terminal_soc_var`` returns a non-None solver
-    expression (i.e. the method exists and is wired correctly).
+    Instead we verify that ``stored_energy`` returns a solver expression.
     """
     ctx = _make_ctx(horizon=8)
     cfg = _config()
@@ -351,12 +350,9 @@ def test_boiler_terminal_value_prevents_unnecessary_drain() -> None:
     device.add_variables(ctx)
     device.add_constraints(ctx, inputs=_inputs(current_temp_c=55.0))
 
-    # terminal_soc_var must exist and return a non-None expression.
-    terminal = device.terminal_soc_var(ctx)
-    assert terminal is not None, "terminal_soc_var() must return a solver expression, not None"
+    stored = device.stored_energy(ctx)
+    assert stored is not None
 
     # Verify it is a solver variable (not a plain float) so it can be used
     # by ObjectiveBuilder in a linear objective term.
-    assert not isinstance(terminal, (int, float)), (
-        "terminal_soc_var() must return a solver expression, not a plain number"
-    )
+    assert not isinstance(stored.final_kwh, (int, float))

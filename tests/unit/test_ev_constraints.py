@@ -188,8 +188,8 @@ def test_ev_no_discharge_without_discharge_segments() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_ev_charge_only_has_no_terminal_soc_var() -> None:
-    """A plugged-in charge-only EV must not expose a terminal SOC variable.
+def test_ev_charge_only_has_no_stored_energy() -> None:
+    """A plugged-in charge-only EV has no stored energy for the objective.
 
     The terminal value prices stored energy at the average import price
     because it can displace grid import later. A charge-only car can never
@@ -201,17 +201,19 @@ def test_ev_charge_only_has_no_terminal_soc_var() -> None:
     ev.add_variables(ctx)
     ev.add_constraints(ctx, inputs=_inputs(available=True), solve_time_utc=_now())
 
-    assert ev.terminal_soc_var(ctx) is None
+    assert ev.stored_energy(ctx) is None
 
 
-def test_ev_v2h_has_terminal_soc_var() -> None:
-    """A plugged-in V2H EV keeps its terminal SOC variable at the last step."""
+def test_ev_v2h_has_stored_energy() -> None:
+    """The stored energy of a plugged-in V2H EV is its SOC at the last step."""
     ctx = _make_ctx()
     ev = EvDevice(name="ev", config=_config(discharge_segs=[_seg(7.4)]))
     ev.add_variables(ctx)
     ev.add_constraints(ctx, inputs=_inputs(available=True), solve_time_utc=_now())
 
-    assert ev.terminal_soc_var(ctx) is ev.soc[ctx.T[-1]]
+    stored = ev.stored_energy(ctx)
+    assert stored is not None
+    assert stored.final_kwh is ev.soc[ctx.T[-1]]
 
 
 # ---------------------------------------------------------------------------

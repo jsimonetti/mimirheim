@@ -42,50 +42,15 @@ through ``ModelContext.solver``. Window datetimes are translated to step
 indices here, not in the IO layer.
 """
 
-import math
 from collections.abc import Collection
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, ClassVar
 
 from mimirheim.config.schema import DeferrableLoadConfig
 from mimirheim.core.bundle import DeferrableWindow, DeviceSetpoint, DeviceType, SolveBundle
 from mimirheim.core.context import ModelContext
+from mimirheim.core.steps import STEP, first_step_from, last_step_by, whole_steps
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
-
-
-def _datetime_to_step(dt_value: datetime, solve_time: datetime, dt_hours: float) -> int:
-    """Convert a wall-clock datetime to a horizon step index.
-
-    Args:
-        dt_value: The datetime to convert.
-        solve_time: The UTC timestamp at the start of this solve cycle.
-        dt_hours: Duration of each step in hours.
-
-    Returns:
-        Zero-based step index, clamped to be non-negative.
-    """
-    delta_hours = (dt_value - solve_time).total_seconds() / 3600.0
-    return max(0, int(delta_hours / dt_hours))
-
-
-def first_start_step(earliest: datetime, solve_time: datetime, dt_hours: float) -> int:
-    """Return the first step in which a load may start, given its window opening.
-
-    That is the first step that begins at or after ``earliest``, so a time
-    within a step rounds up. The naive baseline starts the run in this step.
-
-    Args:
-        earliest: The earliest permitted start.
-        solve_time: The UTC timestamp at the start of this solve cycle.
-        dt_hours: Duration of each step in hours.
-
-    Returns:
-        Zero-based step index, 0 for a window that opened before the solve. It
-        can lie beyond the horizon. The 1e-9 epsilon absorbs float error, so
-        that a time on a step boundary gives the step that starts there.
-    """
-    delta_hours = (earliest - solve_time).total_seconds() / 3600.0
-    return max(0, math.ceil(delta_hours / dt_hours - 1e-9))
 
 
 class DeferrableLoad:
@@ -179,8 +144,7 @@ class DeferrableLoad:
 
         # --- States 2 / 3 / 4: start_time is known ---
         if start_time is not None:
-            elapsed_seconds = (solve_time_utc - start_time).total_seconds()
-            elapsed_steps = int(elapsed_seconds / (ctx.dt * 3600.0))
+            elapsed_steps = whole_steps(start_time, solve_time_utc, ctx.dt)
 
             # State 2: run is entirely in the past — reschedule.
             # The retained start_time is stale; a new run should be scheduled
@@ -194,9 +158,7 @@ class DeferrableLoad:
             # a horizon step index and record it; net_power will return the
             # profile values at those steps without any solver variable.
             elif elapsed_steps < 0:
-                self._committed_start_step = _datetime_to_step(
-                    start_time, solve_time_utc, ctx.dt
-                )
+                self._committed_start_step = whole_steps(solve_time_utc, start_time, ctx.dt)
                 return
 
             else:
@@ -212,13 +174,12 @@ class DeferrableLoad:
 
         # Convert window datetimes to step indices. The opening rounds up and
         # the end rounds down, so the run lies completely inside the window.
-        earliest_step = first_start_step(window.earliest, solve_time_utc, ctx.dt)
-        latest_step = _datetime_to_step(window.latest, solve_time_utc, ctx.dt)
+        earliest_step = first_step_from(window.earliest, solve_time_utc, ctx.dt)
+        last_step = min(last_step_by(window.latest, solve_time_utc, ctx.dt), horizon - 1)
 
-        # The last valid start step: the load must finish by latest_step, so
-        # the start must be no later than (latest_step - duration).
-        # Example: duration=2, latest_step=6 → last start = step 4 (runs 4,5).
-        last_valid_start = min(latest_step - duration, horizon - duration)
+        # The last valid start step: the run must end with last_step.
+        # Example: duration=2, last_step=5 → last start = step 4 (runs 4,5).
+        last_valid_start = last_step - duration + 1
 
         # If the window no longer has room for a complete run, exclude the
         # device from this solve. This happens near or past window_latest when
@@ -345,7 +306,7 @@ class DeferrableLoad:
         start = bundle.deferrable_start_times.get(self.name)
         if start is None:
             return False
-        duration = timedelta(minutes=15) * len(self.config.power_profile)
+        duration = STEP * len(self.config.power_profile)
         return start + duration > bundle.solve_time_utc
 
     @classmethod

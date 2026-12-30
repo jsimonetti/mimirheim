@@ -8,11 +8,9 @@ the correct number of entries.
 
 from datetime import UTC, datetime
 
-import pytest
-
 from mimirheim.config.schema import GridConfig, MimirheimConfig, MqttConfig, OutputsConfig
 from mimirheim.core.bundle import SolveBundle
-from mimirheim.core.model_builder import _dt_from_horizon, build_and_solve
+from mimirheim.core.model_builder import build_and_solve
 
 
 def _minimal_bundle(n: int) -> SolveBundle:
@@ -40,17 +38,6 @@ def _minimal_config() -> MimirheimConfig:
         ),
         grid=GridConfig(import_limit_kw=10.0, export_limit_kw=5.0),
     )
-
-
-def test_quarter_hourly_horizon_dt() -> None:
-    """96 steps maps to a 15-minute (0.25 hour) time step."""
-    assert _dt_from_horizon(96) == pytest.approx(0.25)
-
-
-def test_non_standard_horizon_dt() -> None:
-    """Any number of steps always returns 0.25: time step is fixed at 15 minutes."""
-    assert _dt_from_horizon(24) == pytest.approx(0.25)
-    assert _dt_from_horizon(48) == pytest.approx(0.25)
 
 
 def test_horizon_length_matches_prices() -> None:

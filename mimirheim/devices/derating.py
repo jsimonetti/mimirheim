@@ -1,7 +1,8 @@
 """Shared charge and discharge derating lines for storage devices.
 
-Batteries and hybrid inverters may reduce their charge power near full and
-their discharge power near empty. Both use the same two-point linear model:
+Batteries, hybrid inverters and EV chargers may reduce their charge power near
+full, and the first two their discharge power near empty. All use the same
+two-point linear model:
 the power ceiling is a straight line in the start-of-step state of charge.
 This module computes that line once so the solver constraints and the control
 arbitration cannot drift apart. See IMPLEMENTATION_DETAILS.md §8, subsection
@@ -10,8 +11,6 @@ arbitration cannot drift apart. See IMPLEMENTATION_DETAILS.md §8, subsection
 What this module does not do:
     - Build solver constraints. Devices do that from the returned line.
     - Read device configs. Callers pass the four numbers that define a line.
-    - Derate EV chargers. ``mimirheim.devices.ev.charge_derate_line`` covers
-      those.
 """
 
 from __future__ import annotations
@@ -89,8 +88,9 @@ def ceiling_kw(
         max_kw: Maximum power in kW.
         low_kw: Lowest ceiling in kW. A battery passes its derating end point
             (its schema keeps it below ``max_kw``), so the ceiling stays there
-            beyond capacity; a hybrid inverter passes 0, matching its solver
-            constraint, whose end point may lie above ``max_kw``.
+            beyond capacity. A car and a hybrid inverter pass 0, matching their
+            solver constraints. The end point of a hybrid inverter may lie above
+            ``max_kw``.
         soc_kwh: Start-of-step state of charge in kWh.
 
     Returns:

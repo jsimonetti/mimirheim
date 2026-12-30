@@ -4,7 +4,7 @@ This module converts timestamped forecast data — arriving from MQTT at arbitra
 resolution as lists of ``PriceStep`` or ``PowerForecastStep`` objects — into the
 flat per-step arrays that the MILP solver consumes.
 
-The solver always works with a fixed 15-minute time step (``_STEP_MINUTES = 15``).
+The solver always works with a fixed 15-minute time step (``mimirheim.core.steps.STEP``).
 The horizon is not fixed at 24 hours; it is computed dynamically as the shortest
 coverage window across all required forecast series. See ``compute_horizon_steps``
 for the precise definition.
@@ -36,9 +36,9 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from mimirheim.core.bundle import PowerForecastStep, PriceStep
+from mimirheim.core.steps import STEP, whole_steps
 
-_STEP_MINUTES: int = 15
-_STEP_DURATION: timedelta = timedelta(minutes=_STEP_MINUTES)
+_STEP_MINUTES: int = STEP // timedelta(minutes=1)
 
 
 def floor_to_15min(dt: datetime) -> datetime:
@@ -110,8 +110,7 @@ def compute_horizon_steps(solve_start: datetime, *series: list[Any]) -> int:
         return 0
 
     horizon_end = min(ends)
-    steps = int((horizon_end - solve_start).total_seconds() / (60 * _STEP_MINUTES))
-    return max(0, steps)
+    return max(0, whole_steps(solve_start, horizon_end))
 
 
 def find_gaps(
@@ -188,8 +187,7 @@ def compute_price_horizon_steps(
         return 0
 
     horizon_end = max(ends)
-    steps = int((horizon_end - solve_start).total_seconds() / (60 * _STEP_MINUTES))
-    return max(0, steps)
+    return max(0, whole_steps(solve_start, horizon_end))
 
 
 def merge_price_sources(
@@ -242,7 +240,7 @@ def merge_price_sources(
     confidences: list[float] = []
 
     for i in range(n_steps):
-        t = solve_start + i * _STEP_DURATION
+        t = solve_start + i * STEP
 
         tier1: list[tuple[int, PriceStep]] = []
         for idx, sorted_source in enumerate(sorted_sources):
@@ -313,7 +311,7 @@ def resample_power(
     result: list[float] = []
 
     for i in range(n_steps):
-        t = solve_start + i * _STEP_DURATION
+        t = solve_start + i * STEP
 
         # Find the pair of steps bracketing t.
         before: PowerForecastStep | None = None

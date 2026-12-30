@@ -316,7 +316,7 @@ def test_combi_terminal_value_prevents_tank_drain() -> None:
     Setup: T=8, uniform prices, heat_needed_kwh=0 (no SH), current_temp_c=50.
     cooling_rate=4 K/h (1 K/step). Without any heating the tank drifts to 42 °C
     (still above min_temp_c=40, so no forced DHW). Terminal value is accessed via
-    device.terminal_soc_var(ctx).
+    device.stored_energy(ctx).
 
     volume_liters=1500 is chosen so that one DHW step raises the tank by ~2.4 K
     (small enough to stay within setpoint=55, large enough to exceed the 1 °C
@@ -352,8 +352,9 @@ def test_combi_terminal_value_prevents_tank_drain() -> None:
     device2.add_constraints(ctx2, inputs=_inputs(current_temp_c=50.0, heat_needed_kwh=0.0))
 
     total_on2 = sum(device2._hp_on[t] for t in ctx2.T)
-    terminal = device2.terminal_soc_var(ctx2)
-    ctx2.solver.set_objective_minimize(total_on2 - terminal)
+    stored = device2.stored_energy(ctx2)
+    assert stored is not None
+    ctx2.solver.set_objective_minimize(total_on2 - stored.final_kwh)
     ctx2.solver.solve()
 
     tank_final_with_tv = ctx2.solver.var_value(device2._T_tank[ctx2.T[-1]])
