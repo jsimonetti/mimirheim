@@ -130,6 +130,9 @@ dev = [
     # The floor stays at the version core pinned so the lock does not regress.
     "respx>=0.23.1",
     "jinja2>=3.0",
+    # Type checking, run by scripts/type_check.py.
+    "mypy>=2.5.0",
+    "types-pyyaml>=6.0.12.20261230",
 ]
 
 [tool.uv]
@@ -171,6 +174,24 @@ line-length = 100
 #
 # Widen this list only together with the work to make the tree pass it.
 select = ["F", "E9", "B"]
+
+[tool.mypy]
+# scripts/type_check.py runs mypy and compares its errors with the recorded ones.
+files = ["mimirheim", "mimirheim_shared/mimirheim_shared"]
+python_version = "3.14"
+mypy_path = "$MYPY_CONFIG_FILE_DIR/mimirheim_shared:$MYPY_CONFIG_FILE_DIR/mimirheim_helpers/common"
+explicit_package_bases = true
+# Report errors only for `files`, not for the helper code that they import.
+follow_imports = "silent"
+disallow_untyped_defs = true
+# An ignore comment must name the error it hides, and must go once it hides none.
+warn_unused_ignores = true
+enable_error_code = ["ignore-without-code"]
+
+[[tool.mypy.overrides]]
+# The solver library has no type information, so every solver expression is Any.
+module = ["mip.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

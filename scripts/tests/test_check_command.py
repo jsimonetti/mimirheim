@@ -4,6 +4,7 @@ The repository holds copies of the real scripts, stub sources and a few trivial
 tests, so a run takes about a second and the real suite does not run itself.
 """
 
+import importlib.util
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,11 @@ select = ["F"]
 [tool.pytest.ini_options]
 addopts = "--import-mode=importlib"
 testpaths = ["tests", "mimirheim_helpers/reporter/tests"]
+[tool.mypy]
+files = ["mimirheim"]
+explicit_package_bases = true
+# The stub sources import modules that do not exist here.
+ignore_missing_imports = true
 """
 
 
@@ -27,6 +33,7 @@ def repo(tree: Path) -> Path:
     """Return a small repository in which every check passes."""
     shutil.copytree(_SCRIPTS, tree / "scripts", ignore=shutil.ignore_patterns("__pycache__", "tests"))
     (tree / "pyproject.toml").write_text(_PYPROJECT)
+    (tree / "scripts" / "type_baseline.txt").write_text("")
     for tests in ("tests", "mimirheim_helpers/reporter/tests"):
         (tree / tests).mkdir(exist_ok=True)
         (tree / tests / "test_ok.py").write_text("def test_ok():\n    assert True\n")
@@ -51,6 +58,7 @@ def test_a_clean_repository_prints_one_line_per_step(repo: Path) -> None:
         "lint",
         "tests:mimirheim_helpers/reporter/tests",
         "tests:tests",
+        "types",
     ]
     assert all(line.startswith("ok ") for line in lines[:-1])
     assert lines[-1].startswith("full check passed")
@@ -58,7 +66,7 @@ def test_a_clean_repository_prints_one_line_per_step(repo: Path) -> None:
 
 def test_every_failure_is_shown_and_passing_output_is_not(repo: Path) -> None:
     (repo / "mimirheim" / "devices" / "bad.py").write_text(
-        "import os\nfrom mimirheim.io import mqtt_client\nprint(mqtt_client)\n"
+        "import os\nfrom mimirheim.io import mqtt_client\nprint(mqtt_client)\nx: int = 'a'\n"
     )
     failing = "".join(f"def test_bad_{i}():\n    assert {i} == -1\n" for i in range(60))
     (repo / "tests" / "test_bad.py").write_text(failing)
@@ -70,13 +78,37 @@ def test_every_failure_is_shown_and_passing_output_is_not(repo: Path) -> None:
     assert result.returncode == 1
     assert "mimirheim/devices/bad.py:1:8: F401" in result.stdout
     assert "mimirheim/devices/bad.py:2: devices-not-io" in result.stdout
+    assert "mimirheim/devices/bad.py:4: Incompatible types" in result.stdout
     assert "assert 0 == -1" in result.stdout
     assert "60 failed" in result.stdout
     assert "reporter" not in result.stdout
     assert len(result.stdout.splitlines()) < 70
-    assert "FAILED tests/test_bad.py::test_bad_30" in (
-        repo / ".check-logs" / "tests_tests.log"
-    ).read_text()
+    logs = [log.read_text() for log in (repo / ".check-logs").glob("tests_tests*.log")]
+    assert len(logs) == 1
+    assert "FAILED tests/test_bad.py::test_bad_30" in logs[0]
+
+
+def test_a_split_test_directory_runs_every_file_once(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    names = ["b_test.py", "deeper/test_c.py", *(f"test_{i}.py" for i in range(8)), "test_ok.py"]
+    (repo / "tests" / "deeper").mkdir()
+    for name in names:
+        (repo / "tests" / name).touch()
+    # Reading the steps instead of running them keeps this test fast.
+    spec = importlib.util.spec_from_file_location("check_copy", repo / "scripts" / "check.py")
+    assert spec is not None and spec.loader is not None
+    check = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, check)
+    spec.loader.exec_module(check)
+
+    steps = [step for step in check.build_steps() if step.name.startswith("tests:tests")]
+
+    assert len(steps) > 1
+    assert len({step.name for step in steps}) == len(steps)
+    assert all(step.core for step in steps)
+    files = [arg for step in steps for arg in step.command if arg.startswith("tests/")]
+    assert sorted(files) == sorted(f"tests/{name}" for name in names)
 
 
 def test_a_test_file_outside_testpaths_fails(repo: Path) -> None:

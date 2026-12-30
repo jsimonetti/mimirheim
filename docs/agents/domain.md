@@ -19,8 +19,9 @@ If any of these files don't exist, proceed silently. Don't flag their absence; d
 ├── mimirheim/
 │   ├── GLOSSARY.md                ← solver/device domain (still empty)
 │   └── docs/adr/                 ← solver, devices, objective, topics
-├── mimirheim_helpers/            ← individual helper domains (no shared glossary or ADRs yet)
-│   └── pv/pv_ml_learner/GLOSSARY.md
+├── mimirheim_helpers/
+│   ├── docs/adr/                 ← helpers, scheduler, reporter, config editor
+│   └── pv/pv_ml_learner/GLOSSARY.md  ← the only helper glossary so far
 └── mimirheim_shared/
     ├── GLOSSARY.md                ← config service: protocol/vocabulary for exposing and editing config
     └── docs/adr/                 ← config service, config editor, awaiting-configuration
