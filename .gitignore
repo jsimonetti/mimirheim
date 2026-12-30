@@ -7,7 +7,6 @@ dist/
 *.egg-info/
 mimirheim_dumps/
 dev/
-wiki/
 .claude/settings.local.json
 .scratch
 
