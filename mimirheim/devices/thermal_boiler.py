@@ -19,6 +19,7 @@ from typing import Any, ClassVar
 from mimirheim.config.schema import CombiHeatPumpConfig, ThermalBoilerConfig
 from mimirheim.core.bundle import DeviceType, ThermalBoilerInputs
 from mimirheim.core.context import ModelContext
+from mimirheim.core.recovery import allow_recovery
 from mimirheim.devices.contract import StoredEnergy
 
 # Specific heat capacity of water: 4186 J/(kg·K) = 4186/3600 Wh/(kg·K).
@@ -51,6 +52,10 @@ def reachable_tank_range(
     number of steps of heat. Those between ``min_temp_c`` and ``setpoint_c``
     are allowed. When there is none, the lowest is above the highest.
 
+    A tank that is measured above ``setpoint_c`` may stay there as long as it is
+    not heated. One that is measured below ``min_temp_c`` may stay there as long
+    as it is heated in every step.
+
     Args:
         ctx: The current solve context.
         config: The device that heats the tank.
@@ -68,8 +73,42 @@ def reachable_tank_range(
         unheated = current_temp_c - cool * (t + 1)
         fewest = max(0, math.ceil((config.min_temp_c - unheated - TEMP_SLACK_K) / rise))
         most = math.floor((config.setpoint_c - unheated + TEMP_SLACK_K) / rise)
+        if current_temp_c < config.min_temp_c:
+            fewest = min(fewest, t + 1)
+        elif current_temp_c > config.setpoint_c:
+            most = max(most, 0)
         ranges.append((unheated + rise * fewest, unheated + rise * most))
     return ranges
+
+
+def add_tank_limits(
+    ctx: ModelContext,
+    config: ThermalBoilerConfig | CombiHeatPumpConfig,
+    within_limits: Any,
+    tank_temp: Any,
+    reachable: tuple[float, float],
+) -> None:
+    """Keep the tank between ``min_temp_c`` and ``setpoint_c`` at the end of one step.
+
+    Both limits are rounded to a temperature that the tank can reach, which
+    allows the same schedules but lets the solver find one much sooner. See
+    IMPLEMENTATION_DETAILS.md §8, subsection "Which temperatures a tank can
+    reach".
+
+    Args:
+        ctx: The current solve context.
+        config: The device that heats the tank.
+        within_limits: The variable that the device declared for this step.
+        tank_temp: The real temperature from ``allow_tank_recovery``, which is
+            the same when the tank starts within its limits.
+        reachable: What ``reachable_tank_range`` gives for this step.
+    """
+    lowest, highest = reachable
+    # During recovery within_limits is the nearest limit, so there the limit
+    # itself applies, and not the temperature that is reached.
+    lowest = min(max(lowest, config.min_temp_c), config.setpoint_c)
+    ctx.solver.add_constraint(within_limits >= lowest - TEMP_SLACK_K)
+    ctx.solver.add_constraint(tank_temp <= highest + TEMP_SLACK_K)
 
 
 def tank_full_condition(
@@ -77,17 +116,20 @@ def tank_full_condition(
     config: ThermalBoilerConfig | CombiHeatPumpConfig,
     tank_temp: Mapping[int, Any],
     reachable: Sequence[tuple[float, float]],
+    current_temp_c: float,
 ) -> Callable[[int], StopCondition]:
     """Say when a tank is full: one more step of heat would pass ``setpoint_c``.
 
     The tank is full before step t when, without heat in step t, it still ends
-    that step at the highest temperature that it can reach and is allowed.
+    that step at the highest temperature that it can reach and is allowed. A
+    tank above ``setpoint_c`` is full.
 
     Args:
         ctx: The current solve context.
         config: The device that heats the tank.
         tank_temp: Solver variables for the temperature at the end of each step.
         reachable: The result of ``reachable_tank_range``.
+        current_temp_c: Measured temperature at the start of the horizon.
 
     Returns:
         A function that gives the condition for a step after step 0.
@@ -96,6 +138,10 @@ def tank_full_condition(
 
     def condition(t: int) -> StopCondition:
         lowest_before, _ = reachable[t - 1]
+        if current_temp_c < config.min_temp_c:
+            # The rest of the house can delay the recovery of a cold tank, so
+            # only the temperature without any heat is certain.
+            lowest_before = current_temp_c - cool * t
         _, highest = reachable[t]
         return (
             tank_temp[t - 1],
@@ -147,6 +193,47 @@ def add_min_run_until_full(
             value, least, when_full = condition(t)
             if when_full > least:
                 ctx.solver.add_constraint(value >= least + (when_full - least) * short_stop)
+
+
+def allow_tank_recovery(
+    ctx: ModelContext,
+    config: ThermalBoilerConfig | CombiHeatPumpConfig,
+    *,
+    device: str,
+    cop: float,
+    tank_temp: Mapping[int, Any],
+    current_temp_c: float,
+) -> dict[int, Any]:
+    """Return the real temperature of a tank, which may start outside its range.
+
+    Args:
+        ctx: The current solve context.
+        config: The device that heats the tank.
+        device: Its name.
+        cop: Its coefficient of performance for heating water.
+        tank_temp: Solver variables that are kept between ``min_temp_c`` and
+            ``setpoint_c``.
+        current_temp_c: Measured temperature at the start of the horizon.
+
+    Returns:
+        The temperature at the end of each step, see ``allow_recovery``.
+    """
+    kwh_per_k = config.volume_liters * _WATER_THERMAL_CAP_KWH_PER_LITRE_K
+    cool = config.cooling_rate_k_per_hour * ctx.dt
+    too_cold = current_temp_c < config.min_temp_c
+    # Heat at full power brings back a cold tank, and only cooling a hot one.
+    rise = config.elec_power_kw * cop * ctx.dt / kwh_per_k if too_cold else 0.0
+    return allow_recovery(
+        ctx,
+        device=device,
+        state=tank_temp,
+        start=current_temp_c,
+        low=config.min_temp_c,
+        high=config.setpoint_c,
+        best=lambda t, temp: temp - cool + rise,
+        kwh_per_unit=kwh_per_k / cop,
+        always_possible=not too_cold,
+    )
 
 
 class ThermalBoilerDevice:
@@ -230,7 +317,8 @@ class ThermalBoilerDevice:
         with ``inputs.current_temp_c`` as the initial condition at ``t=0``),
         hard bounds (``min_temp_c <= T_tank[t] <= setpoint_c``, enforced as
         explicit constraints because the dynamics can otherwise push past
-        tightened variable bounds), and, when ``min_run_steps > 1``, the
+        tightened variable bounds; a tank measured outside them returns first,
+        see ``allow_tank_recovery``), and, when ``min_run_steps > 1``, the
         minimum run-time constraint. See IMPLEMENTATION_DETAILS.md §8,
         subsections "Thermal boiler and DHW tank dynamics" and "Minimum run of a
         device that heats a tank".
@@ -252,6 +340,17 @@ class ThermalBoilerDevice:
         cool_per_step = cfg.cooling_rate_k_per_hour * ctx.dt
         heat_rise_per_step = cfg.elec_power_kw * cfg.cop * ctx.dt / thermal_cap_kwh_per_k
 
+        # A tank measured outside its limits returns to them first. The real
+        # temperature is then no longer the variable that the limits hold.
+        within_limits = self._T_tank
+        self._T_tank = allow_tank_recovery(
+            ctx,
+            cfg,
+            device=self.name,
+            cop=cfg.cop,
+            tank_temp=within_limits,
+            current_temp_c=inputs.current_temp_c,
+        )
         reachable = reachable_tank_range(ctx, cfg, cfg.cop, inputs.current_temp_c)
         for t in ctx.T:
             # prior_temp: inputs.current_temp_c at t=0, else the previous
@@ -261,19 +360,11 @@ class ThermalBoilerDevice:
                 self._T_tank[t]
                 == prior_temp - cool_per_step + heat_rise_per_step * self._heater_on[t]
             )
-
-            # The tank stays between min_temp_c and setpoint_c. Both are rounded
-            # to a temperature that it can reach, which allows the same schedules
-            # but lets the solver find one much sooner. See
-            # IMPLEMENTATION_DETAILS.md §8, subsection "Which temperatures a
-            # tank can reach".
-            lowest, highest = reachable[t]
-            ctx.solver.add_constraint(self._T_tank[t] >= lowest - TEMP_SLACK_K)
-            ctx.solver.add_constraint(self._T_tank[t] <= highest + TEMP_SLACK_K)
+            add_tank_limits(ctx, cfg, within_limits[t], self._T_tank[t], reachable[t])
 
         # Minimum run length (e.g. a compressor that must run in blocks). A full
         # tank and the end of the horizon may cut a run short.
-        full = tank_full_condition(ctx, cfg, self._T_tank, reachable)
+        full = tank_full_condition(ctx, cfg, self._T_tank, reachable, inputs.current_temp_c)
         add_min_run_until_full(ctx, self._heater_on, cfg.min_run_steps, [full])
 
     def net_power(self, t: int) -> Any:

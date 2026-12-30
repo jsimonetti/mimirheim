@@ -20,7 +20,10 @@ from tests.validator.storage import (
     cell_power_range_kw,
     derated_limit_kw,
     max_power_kw,
+    most_cell_power_kw,
     opposing_directions,
+    recovers_the_other_way,
+    recovery_problem,
     storage_steps,
 )
 
@@ -41,25 +44,39 @@ def _steps(case: Case) -> Iterator[tuple[str, BatteryConfig, StorageStep]]:
 def charge_stays_in_range(case: Case) -> Iterator[Finding]:
     """The charge stays between ``min_soc_kwh`` and ``capacity_kwh``.
 
-    A battery that is measured outside that range moves towards it in every
-    step until it is inside, and then stays inside.
+    A battery that is measured outside that range returns to it as fast as it
+    can, and then stays inside.
     """
+    batteries = {
+        name: (inputs.soc_kwh, config.min_soc_kwh, config.capacity_kwh)
+        for name, config, inputs in _batteries(case)
+    }
     for name, config, step in _steps(case):
-        if step.after_kwh is None:
-            continue
-        for bound, sign in ((config.min_soc_kwh, 1.0), (config.capacity_kwh, -1.0)):
-            shortfall = sign * (bound - step.after_kwh)
-            shortfall_before = sign * (bound - step.before_kwh)
-            if shortfall <= TOLERANCE:
-                continue
-            if shortfall_before <= TOLERANCE:
-                yield Finding(f"charge of {step.after_kwh:.4f} kWh passes {bound} kWh", step.t, name)
-            elif shortfall > shortfall_before - TOLERANCE:
-                yield Finding(
-                    f"charge of {step.after_kwh:.4f} kWh does not return towards {bound} kWh",
-                    step.t,
-                    name,
-                )
+        initial, low, high = batteries[name]
+        problem = recovery_problem(
+            case,
+            step,
+            initial,
+            low,
+            high,
+            most_stored_kw=most_cell_power_kw(
+                _charge_limit_kw(config, step.before_kwh),
+                config.charge_segments,
+                config.charge_efficiency_curve,
+                charging=True,
+            ),
+            most_drawn_kw=most_cell_power_kw(
+                _discharge_limit_kw(config, step.before_kwh),
+                config.discharge_segments,
+                config.discharge_efficiency_curve,
+                charging=False,
+            ),
+            min_charge_kw=config.min_charge_kw,
+            min_discharge_kw=config.min_discharge_kw,
+            must_wait=recovers_the_other_way(case, name, step.t, batteries),
+        )
+        if problem:
+            yield Finding(f"charge in kWh of {problem}", step.t, name)
 
 
 @rule("BAT-02")
@@ -107,30 +124,13 @@ def power_is_derated_near_the_ends(case: Case) -> Iterator[Finding]:
     """Near full and near empty the limit falls with the charge at the start of the step."""
     for name, config, step in _steps(case):
         limits = []
-        if config.reduce_charge_above_soc_kwh is not None and config.reduce_charge_min_kw is not None:
-            limit = derated_limit_kw(
-                step.before_kwh,
-                full_kw=_max_charge_kw(config),
-                from_kwh=config.reduce_charge_above_soc_kwh,
-                reduced_kw=config.reduce_charge_min_kw,
-                at_kwh=config.capacity_kwh,
-            )
-            # At full power BAT-02 applies.
-            if limit < _max_charge_kw(config):
-                limits.append(("charge", step.charge_kw, limit))
-        if (
-            config.reduce_discharge_below_soc_kwh is not None
-            and config.reduce_discharge_min_kw is not None
-        ):
-            limit = derated_limit_kw(
-                step.before_kwh,
-                full_kw=_max_discharge_kw(config),
-                from_kwh=config.reduce_discharge_below_soc_kwh,
-                reduced_kw=config.reduce_discharge_min_kw,
-                at_kwh=config.min_soc_kwh,
-            )
-            if limit < _max_discharge_kw(config):
-                limits.append(("discharge", step.discharge_kw, limit))
+        # At full power BAT-02 applies.
+        limit = _charge_limit_kw(config, step.before_kwh)
+        if limit < _max_charge_kw(config):
+            limits.append(("charge", step.charge_kw, limit))
+        limit = _discharge_limit_kw(config, step.before_kwh)
+        if limit < _max_discharge_kw(config):
+            limits.append(("discharge", step.discharge_kw, limit))
         for direction, kw, limit in limits:
             if kw > limit + TOLERANCE:
                 yield Finding(
@@ -304,3 +304,31 @@ def _max_charge_kw(config: BatteryConfig) -> float:
 
 def _max_discharge_kw(config: BatteryConfig) -> float:
     return max_power_kw(config.discharge_segments, config.discharge_efficiency_curve)
+
+
+def _charge_limit_kw(config: BatteryConfig, soc_kwh: float) -> float:
+    """Return the highest charge power at a state of charge, with the derating near full."""
+    full = _max_charge_kw(config)
+    if config.reduce_charge_above_soc_kwh is None or config.reduce_charge_min_kw is None:
+        return full
+    return derated_limit_kw(
+        soc_kwh,
+        full_kw=full,
+        from_kwh=config.reduce_charge_above_soc_kwh,
+        reduced_kw=config.reduce_charge_min_kw,
+        at_kwh=config.capacity_kwh,
+    )
+
+
+def _discharge_limit_kw(config: BatteryConfig, soc_kwh: float) -> float:
+    """Return the highest discharge power at a state of charge, with the derating near empty."""
+    full = _max_discharge_kw(config)
+    if config.reduce_discharge_below_soc_kwh is None or config.reduce_discharge_min_kw is None:
+        return full
+    return derated_limit_kw(
+        soc_kwh,
+        full_kw=full,
+        from_kwh=config.reduce_discharge_below_soc_kwh,
+        reduced_kw=config.reduce_discharge_min_kw,
+        at_kwh=config.min_soc_kwh,
+    )

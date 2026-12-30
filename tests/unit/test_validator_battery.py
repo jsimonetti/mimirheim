@@ -9,6 +9,7 @@ The hand-written battery is 10 kWh with 1.0 kWh as its minimum, and moves at
 most 4 kW without losses. At 4 kW it gains or loses exactly 1 kWh per step.
 """
 
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 
@@ -73,9 +74,56 @@ def test_bat_01_leaves_its_range(soc: list[float]) -> None:
     assert_breaks(_case(soc[0], soc), "BAT-01", step=1, device="bat")
 
 
-@pytest.mark.parametrize("soc", [[0.6, 1.0, 2.0], [0.6, 0.8, 0.9]])
-def test_bat_01_a_battery_below_its_range_may_recover(soc: list[float]) -> None:
-    assert check(_case(0.2, soc)) == []
+@pytest.mark.parametrize(
+    ("start", "soc"), [(0.5, [1.5, 2.5, 3.0]), (0.5, [1.5, 2.5, 3.5]), (12.5, [11.5, 10.5, 10.0])]
+)
+def test_bat_01_a_battery_outside_its_range_may_recover(start: float, soc: list[float]) -> None:
+    assert check(_case(start, soc, min_soc_kwh=3.0)) == []
+
+
+def test_bat_01_a_battery_recovers_as_fast_as_it_can() -> None:
+    assert_breaks(_case(0.5, [1.4, 2.4], min_soc_kwh=3.0), "BAT-01", step=0, device="bat")
+    assert_breaks(_case(12.5, [11.5, 10.6]), "BAT-01", step=1, device="bat")
+
+
+def test_bat_01_with_a_curve_the_fastest_is_not_always_full_power() -> None:
+    # 2 kW at 95 percent stores more than 4 kW at 40 percent.
+    curve = [{"power_kw": p, "efficiency": e} for p, e in ((0.0, 0.8), (2.0, 0.95), (4.0, 0.4))]
+    curves = {"charge_efficiency_curve": curve, "discharge_efficiency_curve": curve}
+    fields = curves | {"charge_segments": None, "discharge_segments": None, "min_soc_kwh": 3.0}
+    assert check(_case(0.5, [0.975], [-2.0], **fields)) == []
+    assert_breaks(_case(0.5, [0.9], [-4.0], **fields), "BAT-01", step=0, device="bat")
+
+
+def test_bat_01_a_battery_waits_when_the_connection_is_full() -> None:
+    case = _case(0.5, [0.75, 1.0], min_soc_kwh=3.0)
+    grid = case.config.grid.model_copy(update={"import_limit_kw": 1.0})
+    full = replace(case, config=case.config.model_copy(update={"grid": grid}))
+    assert check(full) == []
+    # With a little room left it must use that.
+    grid = grid.model_copy(update={"import_limit_kw": 1.1})
+    roomy = replace(case, config=case.config.model_copy(update={"grid": grid}))
+    assert_breaks(roomy, "BAT-01", step=0, device="bat")
+
+
+def test_bat_01_a_battery_waits_while_another_recovers_the_other_way() -> None:
+    def case(low: list[float], high: list[float]) -> Case:
+        power = {
+            name: [(a - b) * 4.0 for a, b in zip([start, *soc], soc, strict=False)]
+            for name, start, soc in (("low", 0.5, low), ("high", 11.0, high))
+        }
+        return Case(
+            config=household(batteries={"low": _battery(), "high": _battery()}),
+            bundle=bundle(2, battery_inputs={"low": {"soc_kwh": 0.5}, "high": {"soc_kwh": 11.0}}),
+            result=schedule(
+                [-a - b for a, b in zip(*power.values(), strict=True)],
+                {"low": ("battery", power["low"], low), "high": ("battery", power["high"], high)},
+            ),
+        )
+
+    assert check(case([1.0, 1.0], [11.0, 10.0])) == []
+    assert check(case([0.5, 1.0], [10.0, 10.0])) == []
+    assert_breaks(case([0.5, 1.0], [11.0, 11.0]), "BAT-01", step=0, device="low")
 
 
 @pytest.mark.parametrize(
