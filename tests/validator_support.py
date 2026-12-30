@@ -5,7 +5,7 @@ they live outside its package:
 
 - ``household`` and ``bundle`` build small inputs.
 - ``schedule`` writes a schedule by hand, to show that a rule can fail.
-- ``solve`` and ``idle_version`` run the real code.
+- ``solve``, ``idle_version`` and ``arbitrated`` run the real code.
 - ``check`` and ``assert_breaks`` validate a schedule written by hand.
 
 This module holds no rules and no expected values.
@@ -19,6 +19,7 @@ from typing import Any
 
 from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.bundle import DeviceSetpoint, ScheduleStep, SolveBundle, SolveResult
+from mimirheim.core.control_arbitration import assign_control_authority
 from mimirheim.core.model_builder import build_and_solve
 from mimirheim.core.post_process import apply_gain_threshold
 from tests.validator import Case, Violation, validate
@@ -116,6 +117,16 @@ def idle_version(case: Case) -> Case:
         config=case.config,
         bundle=case.bundle,
         result=apply_gain_threshold(no_gain, case.bundle, config),
+        internals=case.internals,
+    )
+
+
+def arbitrated(case: Case) -> Case:
+    """Return ``case`` with control authority assigned, as it is published."""
+    return Case(
+        config=case.config,
+        bundle=case.bundle,
+        result=assign_control_authority(case.result, case.bundle, case.config),
         internals=case.internals,
     )
 
