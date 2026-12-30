@@ -465,3 +465,29 @@ def test_a_solved_departure_target_uses_the_cheap_hours() -> None:
     # 1 kWh for the house costs 0.20 EUR, and 0.5 kWh for the car 0.05 EUR.
     if case.result.optimised_cost_eur > 0.25 * 1.005:
         raise KnownFault(f"{case.result.optimised_cost_eur:.4f} EUR, but 0.25 EUR is possible")
+
+
+# --- Idle hybrid inverter (ticket 47) ------------------------------------------
+
+
+@pytest.mark.xfail(
+    strict=True, raises=KnownFault, reason="idling a hybrid inverter stops its panels (ticket 47)"
+)
+def test_an_idle_hybrid_inverter_still_uses_its_panels() -> None:
+    """The battery is full, so the plan is the baseline: 1.8 of the 4 kW comes from the panels."""
+    hybrid = _CONFIG["hybrid_inverters"]["hybrid"]
+    case = solve(
+        household(static_loads={"house": {}}, hybrid_inverters={"hybrid": hybrid}),
+        bundle(
+            4,
+            prices=0.30,
+            load=4.0,
+            hybrid_inverter_inputs={"hybrid": {"soc_kwh": 10.0, "pv_forecast_kw": [2.0] * 4}},
+        ),
+    )
+    assert case.result.naive_cost_eur == pytest.approx(0.66)
+    idle = idle_version(case)
+    assert idle.result.dispatch_suppressed
+    cost = grid_cost_eur(idle.bundle, idle.result.schedule)
+    if cost > 0.66 + 1e-6:
+        raise KnownFault(f"idling costs {cost:.2f} EUR, and the baseline 0.66 EUR")
