@@ -21,12 +21,10 @@ from __future__ import annotations
 from dataclasses import replace
 
 import pytest
-from _pytest.mark import ParameterSet
 
 from mimirheim.core.bundle import SolveBundle, SolveResult
 from tests.generated.households import STRATEGIES, Household, generate
 from tests.generated.known_faults import (
-    GAP_SEEDS,
     KNOWN_FAULTS,
     KnownFault,
     excused_rules,
@@ -48,6 +46,9 @@ _SLOW = {3, 4, 5, 7, 12, 13, 31, 38, 43, 44, 48, 52, 58}
 # Seed 216 has a hybrid inverter with a forecast below zero, which few households have.
 SEEDS = [seed for seed in range(60) if seed not in _SLOW] + [216]
 RELATION_SEEDS = SEEDS[:8]
+# CBC first stops at a plan that is 10 percent too expensive for this household,
+# with a battery and panels. Only going on gives both variants the same objective.
+GAP_SEEDS = [329]
 
 # The solver stops within 0.5 percent of the best objective (``max_mip_gap``).
 _GAP = 0.005
@@ -63,16 +64,8 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
             chosen = metafunc.config.getoption("seeds")
             seeds = list(fixed if chosen is None else chosen)
             if metafunc.function is test_a_battery_with_panels_equals_a_hybrid_inverter:
-                seeds += [seed for seed in GAP_SEEDS[:1] if seed not in seeds]
-                seeds = [_expect_gap_fault(seed) if seed in GAP_SEEDS else seed for seed in seeds]
+                seeds += [seed for seed in GAP_SEEDS if seed not in seeds]
             metafunc.parametrize(name, seeds, ids=lambda seed: f"seed-{seed}")
-
-
-def _expect_gap_fault(seed: int) -> ParameterSet:
-    """Return the seed, marked to fail until ticket 60 is fixed."""
-    return pytest.param(
-        seed, id=f"seed-{seed}", marks=pytest.mark.xfail(strict=True, reason="ticket 60")
-    )
 
 
 def _report(seed: int, problems: list[str]) -> str:

@@ -17,6 +17,7 @@ This module does not import from any other ``mimirheim`` module.
 import logging
 import math
 import time
+from dataclasses import dataclass, replace
 from typing import Any, Protocol, runtime_checkable
 
 import mip
@@ -34,6 +35,34 @@ _VIOLATION_TOLERANCE = 1e-4
 # Share of the time budget for the attempt without preprocessing. The rest is
 # used only when that attempt ends without a usable solution.
 _FIRST_ATTEMPT_SHARE = 0.8
+
+# How far a plan may be from the best one, as a share of the objective.
+_GAP = 5e-3
+
+# The same as an amount, for objectives near zero, where a share means nothing.
+# In the unit of the objective: at 15-minute steps 1e-3 EUR/h is 0.025 cents.
+_NEGLIGIBLE_GAP = 1e-3
+
+
+@dataclass(frozen=True)
+class _Plan:
+    """A usable solution.
+
+    Attributes:
+        values: Value of each variable, by index.
+        objective: Value of the objective, including its constant.
+        bound: CBC's proof that no solution has a better objective than this.
+    """
+
+    values: list[float]
+    objective: float
+    bound: float
+
+    def is_close_enough(self) -> bool:
+        """Return whether the objective is proven to be as close to the best as promised."""
+        largest = max(abs(self.objective), abs(self.bound))
+        return abs(self.objective - self.bound) <= max(_GAP * largest, _NEGLIGIBLE_GAP)
+
 
 # How often CBC may tighten the bounds of the variables before it solves. This
 # is CBC's own default. See CBCSolverBackend._attempt for smaller models.
@@ -222,11 +251,13 @@ class CBCSolverBackend:
         # unsatisfiable, as opposed to running out of time without an
         # incumbent — both of which solve() reports as "infeasible".
         self.last_status_proved_infeasible = False
+        # The solution of the last solve(), if it found one.
+        self._plan: _Plan | None = None
         # Tuning parameters below (gap tolerance, feasibility emphasis,
         # threads, rounding heuristic): see IMPLEMENTATION_DETAILS.md §2,
         # subsection "CBC tuning parameters", for the benchmark data behind
         # each value.
-        self._m.max_mip_gap = 5e-3
+        self._m.max_mip_gap = _GAP
         self._m.emphasis = mip.SearchEmphasis.FEASIBILITY
         self._m.threads = threads
         # python-mip exposes no high-level property for the rounding
@@ -315,17 +346,23 @@ class CBCSolverBackend:
         answer is never reported as ``"optimal"``. See
         mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md.
 
-        The values of both attempts are compared with the model. Values that
+        CBC can also stop too early, at a plan that is further from the best
+        than ``_GAP``. It then goes on in the time that is left. See
+        IMPLEMENTATION_DETAILS.md §2, subsection "CBC tuning parameters".
+
+        The values of all attempts are compared with the model. Values that
         break it are logged as an error and discarded.
 
         Args:
-            time_limit_seconds: Wall-clock time budget for both attempts together.
+            time_limit_seconds: Wall-clock time budget for all attempts together.
 
         Returns:
             ``"optimal"``, ``"feasible"``, or ``"infeasible"``.
         """
         started = time.monotonic()
         status = self._attempt(time_limit_seconds * _FIRST_ATTEMPT_SHARE, preprocess=False)
+        if status == "optimal":
+            return self._close_gap(time_limit_seconds - (time.monotonic() - started))
         if status == "infeasible" and not self.last_status_proved_infeasible:
             remaining = time_limit_seconds - (time.monotonic() - started)
             if remaining > 0.0:
@@ -335,6 +372,61 @@ class CBCSolverBackend:
                 if status == "optimal":
                     status = "feasible"
         return status
+
+    def _close_gap(self, time_limit_seconds: float) -> str:
+        """Go on solving if the plan that CBC calls optimal is not as good as promised.
+
+        CBC starts from the plan that it found. The better of the two plans is
+        kept, so going on never makes the result worse.
+
+        Args:
+            time_limit_seconds: Wall-clock time that is left.
+
+        Returns:
+            ``"optimal"``, or ``"feasible"`` if that did not succeed in time.
+        """
+        first = self._plan
+        assert first is not None
+        if first.is_close_enough():
+            return "optimal"
+
+        best = first
+        if time_limit_seconds > 0.0:
+            # An amount instead of a share, because CBC takes the share of an
+            # objective without its constant. The objective ends up between these
+            # two, so the smaller one is safe, and zero if the sign can change.
+            ends = (abs(first.objective), abs(first.bound))
+            smallest = min(ends) if first.objective * first.bound > 0.0 else 0.0
+            usual_amount = self._m.max_mip_gap_abs
+            self._m.max_mip_gap = 0.0
+            self._m.max_mip_gap_abs = max(_GAP * smallest, _NEGLIGIBLE_GAP)
+            self._attempt(time_limit_seconds, preprocess=False)
+            self._m.max_mip_gap = _GAP
+            self._m.max_mip_gap_abs = usual_amount
+            # There is a plan, so a proof that there is none would be wrong.
+            self.last_status_proved_infeasible = False
+            if self._plan is not None:
+                best = self._better(first, self._plan)
+        self._plan = best
+        if best.is_close_enough():
+            return "optimal"
+        logger.warning(
+            "No proof within the time limit that the plan is within %g percent of the "
+            "best: its objective is %.4f, and the best possible one may be %.4f.",
+            100 * _GAP,
+            best.objective,
+            best.bound,
+        )
+        return "feasible"
+
+    def _better(self, a: _Plan, b: _Plan) -> _Plan:
+        """Return the better of two plans, with the better proof of the two."""
+        # Both proofs are about the same model, so the one that leaves less room counts.
+        if self._m.sense == mip.MAXIMIZE:
+            best, bound = max(a, b, key=lambda plan: plan.objective), min(a.bound, b.bound)
+        else:
+            best, bound = min(a, b, key=lambda plan: plan.objective), max(a.bound, b.bound)
+        return replace(best, bound=bound)
 
     def _attempt(self, time_limit_seconds: float, *, preprocess: bool) -> str:
         """Run CBC once, and discard its values if they break the model.
@@ -346,6 +438,7 @@ class CBCSolverBackend:
         Returns:
             ``"optimal"``, ``"feasible"``, or ``"infeasible"``.
         """
+        self._plan = None
         self._m.preprocess = 1 if preprocess else 0
         # Before solving, CBC narrows the range of each variable, in rounds. After
         # more rounds than there are variables, it takes slow progress for a proof
@@ -374,6 +467,11 @@ class CBCSolverBackend:
                 place,
             )
             return "infeasible"
+        self._plan = _Plan(
+            values=ffi.unpack(cbclib.Cbc_getColSolution(self._m.solver._model), self._m.num_cols),
+            objective=float(self._m.objective_value),
+            bound=float(self._m.objective_bound),
+        )
         return "optimal" if status == MipStatus.OPTIMAL else "feasible"
 
     def _largest_violation(self) -> tuple[float, str]:
@@ -417,12 +515,18 @@ class CBCSolverBackend:
         """Return the solver-assigned value of a variable.
 
         Args:
-            var: A ``mip.Var`` handle returned by ``add_var``.
+            var: A ``mip.Var`` handle returned by ``add_var``, or an expression
+                of such variables.
 
         Returns:
             The numeric value of the variable in the current solution.
         """
-        return float(var.x)
+        if self._plan is None:
+            raise TypeError("There is no solution to read a value from.")
+        values = self._plan.values
+        if isinstance(var, mip.LinExpr):
+            return float(var.const + sum(f * values[v.idx] for v, f in var.expr.items()))
+        return values[var.idx]
 
     def add_sos2(self, variables: list[Any], weights: list[float]) -> None:
         """Enforce SOS2 adjacency on ``variables`` via binary auxiliary variables.
@@ -468,8 +572,7 @@ class CBCSolverBackend:
         Returns:
             The objective value, or 0.0 if no solve has completed.
         """
-        val = self._m.objective_value
-        return float(val) if val is not None else 0.0
+        return self._plan.objective if self._plan is not None else 0.0
 
     def model_stats(self) -> tuple[int, int, int, int]:
         """Return a summary of the built model's size.

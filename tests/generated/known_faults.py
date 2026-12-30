@@ -71,9 +71,3 @@ KNOWN_FAULTS = (
         seed=4262,
     ),
 )
-
-# Ticket 60: CBC can report an optimum that is more than 0.5 percent off. In
-# these households a battery with panels and an equivalent hybrid inverter then
-# get different objectives. That check is expected to fail for them, and fails
-# the run when it passes. The first is always solved.
-GAP_SEEDS = (329, 376, 401)
