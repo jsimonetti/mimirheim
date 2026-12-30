@@ -19,8 +19,8 @@ from typing import Any
 
 from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.bundle import DeviceSetpoint, ScheduleStep, SolveBundle, SolveResult
-from mimirheim.core.model_builder import build_and_solve
 from mimirheim.core.post_process import apply_gain_threshold
+from tests.solver_internals import solve_with_internals
 from tests.validator import Case, Violation, validate
 
 T0 = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
@@ -95,7 +95,8 @@ def schedule(
 
 def solve(config: MimirheimConfig, inputs: SolveBundle) -> Case:
     """Solve a household and return it ready for ``validate``."""
-    return Case(config=config, bundle=inputs, result=build_and_solve(inputs, config))
+    result, internals = solve_with_internals(inputs, config)
+    return Case(config=config, bundle=inputs, result=result, internals=internals)
 
 
 def idle_version(case: Case) -> Case:

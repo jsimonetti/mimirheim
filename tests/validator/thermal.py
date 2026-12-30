@@ -1,0 +1,141 @@
+"""Physics that rules for boilers and heat pumps can use.
+
+Restated from IMPLEMENTATION_DETAILS section 8, "Thermal boiler and DHW tank
+dynamics" and "Building thermal model (BTM)", and from the docstrings of the
+configuration models, without reference to the device classes. Holds no rules.
+
+The cooling of a tank is a fixed number of degrees per hour, as the
+configuration has it (``cooling_rate_k_per_hour``). The heat loss coefficient
+in IMPLEMENTATION_DETAILS does not exist in the configuration.
+"""
+
+from collections.abc import Iterator, Sequence
+
+from mimirheim.config.schema import (
+    BuildingThermalConfig,
+    CombiHeatPumpConfig,
+    HeatingStage,
+    ThermalBoilerConfig,
+)
+from tests.validator.engine import STEP_HOURS, TOLERANCE, Finding
+from tests.validator.ranges import outside_range
+
+# Heating a litre of water by one degree takes 4.186 kJ, and a kWh is 3600 kJ.
+_KWH_PER_LITRE_K = 4.186 / 3600
+
+# Allowed deviation in degrees. Temperatures are followed from the measured
+# value by adding up every step, so small deviations of the solver add up too.
+# A thermometer in a tank or a room shows no more than 0.1 degree.
+_TEMPERATURE_TOLERANCE = 1e-3
+
+
+def tank_findings(
+    config: ThermalBoilerConfig | CombiHeatPumpConfig,
+    device: str,
+    start_c: float,
+    heat_kw: Sequence[float],
+) -> Iterator[Finding]:
+    """Yield a finding for each step in which the tank leaves its range.
+
+    Args:
+        config: The device that heats the tank.
+        device: Name of the device.
+        start_c: Measured temperature at the start of the horizon.
+        heat_kw: Heat that goes into the tank in each step.
+    """
+    before = start_c
+    for t, kw in enumerate(heat_kw):
+        at_rest = before - config.cooling_rate_k_per_hour * STEP_HOURS
+        after = at_rest + kw * STEP_HOURS / (config.volume_liters * _KWH_PER_LITRE_K)
+        problem = outside_range(
+            before,
+            after,
+            config.min_temp_c,
+            config.setpoint_c,
+            at_rest=at_rest,
+            tolerance=_TEMPERATURE_TOLERANCE,
+        )
+        if problem:
+            yield Finding(f"tank temperature of {problem} C", t, device)
+        before = after
+
+
+def room_findings(
+    building: BuildingThermalConfig,
+    device: str,
+    start_c: float | None,
+    outdoor_c: Sequence[float] | None,
+    heat_kw: Sequence[float],
+) -> Iterator[Finding]:
+    """Yield a finding for each step in which the room leaves its comfort band.
+
+    The house loses heat in proportion to the temperature difference with
+    outside at the start of the step.
+
+    Args:
+        building: The thermal model of the building.
+        device: Name of the device that heats it.
+        start_c: Measured indoor temperature at the start of the horizon.
+        outdoor_c: Forecast of the outdoor temperature per step.
+        heat_kw: Heat that goes into the building in each step.
+    """
+    if start_c is None or outdoor_c is None or len(outdoor_c) < len(heat_kw):
+        yield Finding("the building model lacks a temperature, but there is a schedule", device=device)
+        return
+    before = start_c
+    for t, kw in enumerate(heat_kw):
+        lost_kw = building.heat_loss_coeff_kw_per_k * (before - outdoor_c[t])
+        at_rest = before - lost_kw * STEP_HOURS / building.thermal_capacity_kwh_per_k
+        after = at_rest + kw * STEP_HOURS / building.thermal_capacity_kwh_per_k
+        problem = outside_range(
+            before,
+            after,
+            building.comfort_min_c,
+            building.comfort_max_c,
+            at_rest=at_rest,
+            tolerance=_TEMPERATURE_TOLERANCE,
+        )
+        if problem:
+            yield Finding(f"room temperature of {problem} C", t, device)
+        before = after
+
+
+def staged_heat_kw(stages: Sequence[HeatingStage], power_kw: float) -> float:
+    """Return the heat that a staged heat pump gives at an electrical power.
+
+    Between two stages it runs part of the time at each, so heat is linear in
+    power there. The COP is not. Power above the top stage, which SH-02
+    reports, is given the COP of the top stage.
+    """
+    for low, high in zip(stages, stages[1:], strict=False):
+        if power_kw <= high.elec_kw:
+            share = (power_kw - low.elec_kw) / (high.elec_kw - low.elec_kw)
+            low_heat = low.elec_kw * low.cop
+            return low_heat + share * (high.elec_kw * high.cop - low_heat)
+    return power_kw * stages[-1].cop
+
+
+def short_runs(device: str, power_kw: Sequence[float], minimum_steps: int) -> Iterator[Finding]:
+    """Yield a finding for each run that is shorter than the minimum.
+
+    A run in step 0 counts from step 0: there is no input that says a device
+    was already running. A run that lasts until the end of the horizon may be
+    short, because it can continue after it.
+    """
+    start: int | None = None
+    for t, kw in enumerate(power_kw):
+        if kw > TOLERANCE:
+            start = t if start is None else start
+        elif start is not None:
+            if t - start < minimum_steps:
+                yield Finding(
+                    f"runs for {t - start} steps, and the minimum is {minimum_steps}", start, device
+                )
+            start = None
+
+
+def off_or_rated(device: str, power_kw: Sequence[float], rated_kw: float) -> Iterator[Finding]:
+    """Yield a finding for each step at a power other than zero or the rated power."""
+    for t, kw in enumerate(power_kw):
+        if min(abs(kw), abs(kw - rated_kw)) > TOLERANCE:
+            yield Finding(f"power of {kw:.4f} kW is neither zero nor {rated_kw} kW", t, device)
