@@ -129,9 +129,9 @@ class ObjectivesConfig(BaseModel):
         min_dispatch_gain_eur: Minimum cost benefit in EUR required to dispatch
             storage devices. When the projected saving over the naive baseline
             (see ``SolveResult.naive_cost_eur``) plus the credit for stored
-            energy (``soc_credit_eur``) is below this value, but not negative,
-            mimirheim publishes an idle schedule instead. Set to 0.0 (the default)
-            to disable the check. Applies only to ``minimize_cost`` and
+            energy (``soc_credit_eur``) is below this value, but not
+            negative by more than the solver gap, mimirheim publishes an idle
+            schedule instead. Set to 0.0 (the default) to disable the check. Applies only to ``minimize_cost`` and
             ``balanced`` strategies. Has no effect when an EV with an active
             charge deadline is connected, or when a deferrable load has an
             active scheduling window or is running or committed, or when the
@@ -165,7 +165,8 @@ class ObjectivesConfig(BaseModel):
             "derating) from the first step or from its window_earliest with the energy the plan "
             "gives it, a scheduled deferrable load starts at the start of its window, and heat "
             "pumps and boilers use the electricity of the plan at full power from the first step. "
-            "Not applied when the benefit is negative. Not applied while an EV "
+            "Not applied when the benefit is negative by more than the precision of the "
+            "solver, 0.5% of the objective. Not applied while an EV "
             "charge deadline is active or a deferrable load has a window, is running, or has "
             "a committed start. Not applied either when the idle schedule would exceed "
             "grid.import_limit_kw, grid.export_limit_kw, constraints.max_import_kw or "
