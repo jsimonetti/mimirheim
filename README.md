@@ -150,7 +150,7 @@ Confidence is applied to revenue/cost terms only, never to constraints. Physical
 
 ### Solver
 
-**CBC** (COIN-OR Branch and Cut, free, EPL 2.0, embedded via `python-mip`). The solver interface is abstracted behind a `SolverBackend` protocol; any compliant backend can be substituted. A wall-clock time limit prevents blocking, configurable via `solver.time_limit_seconds` (default 59 seconds). The `minimize_consumption` strategy solves twice and splits that budget across both phases, so the total never exceeds it. CBC is approximately 100× faster than HiGHS on this problem class due to aggressive Gomory cut generation on temperature-coupled binary variables.
+**CBC** (COIN-OR Branch and Cut, free, EPL 2.0, embedded via `python-mip`). The solver interface is abstracted behind a `SolverBackend` protocol; any compliant backend can be substituted. A wall-clock time limit prevents blocking, configurable via `solver.time_limit_seconds` (default 59 seconds). The `minimize_consumption` strategy solves twice and splits that budget across both phases, so the total never exceeds it. In rare cases CBC ignores the limit. mimirheim then reports an error on `outputs.last_solve` after twice the limit plus 5 minutes and exits with code 70, so it needs something that restarts it, see [container/README.md](container/README.md#restart-after-a-failure). CBC is approximately 100× faster than HiGHS on this problem class due to aggressive Gomory cut generation on temperature-coupled binary variables.
 
 ---
 
@@ -646,7 +646,7 @@ The costs, in EUR over the whole horizon:
 
 The saving is `naive_cost_eur - optimised_cost_eur + soc_credit_eur`. If it is below `objectives.min_dispatch_gain_eur` but not clearly negative, mimirheim publishes an idle schedule and `dispatch_suppressed` is `true`. The three costs are then still those of the plan that was not carried out, because they explain why. They are not the costs of the idle schedule, while `grid_import_kwh`, `grid_export_kwh` and `self_sufficiency_pct` do describe the idle schedule. A saving that is negative by more than the precision of the solver (0.5% of the objective) is never idled: the baseline can heat or export at moments when the house cannot, so idling could cost even more.
 
-On failure (infeasible, exception, or a trigger while required inputs are missing):
+On failure (infeasible, exception, a solver that hangs, or a trigger while required inputs are missing):
 ```json
 {
   "status": "error",

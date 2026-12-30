@@ -1758,6 +1758,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | 12. Fault resilience | open | |
 | Infeasible solve | open | |
 | Solver exception | open | |
+| Solve that hangs | open | |
 | Stale inputs | open | |
 | MQTT disconnection | open | |
 | Config load failure | open | |
