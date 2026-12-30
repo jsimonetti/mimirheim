@@ -6,7 +6,7 @@ test that needs a database receives a ``db_url`` fixture that points to a fresh
 temporary file populated with the minimal HA statistics schema and a small set
 of synthetic rows.
 
-After Plan 51, ``fetch_statistics`` returns kWh/h values regardless of whether
+``fetch_statistics`` returns kWh/h values regardless of whether
 the entity is a power sensor (mean-based) or an energy sensor (sum-delta-based).
 All unit conversion and outlier detection happens inside the fetcher.
 """

@@ -415,7 +415,7 @@ def test_terminal_soc_valued_in_balanced() -> None:
 
 
 # ---------------------------------------------------------------------------
-# minimize_consumption – phase 2 cost optimisation (plan 17)
+# minimize_consumption – phase 2 cost optimisation
 # ---------------------------------------------------------------------------
 
 

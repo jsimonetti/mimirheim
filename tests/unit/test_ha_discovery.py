@@ -13,8 +13,9 @@ format (requires HA 2024.2+):
   present.
 - ``publish_discovery`` is a no-op when ``homeassistant.enabled`` is False.
 
-``active_discovery_topics`` and ``cleanup_stale_discovery`` were removed in
-plan 47 and are not tested here.
+One message describes the whole device, so there are no stale messages per entity
+to find and clear. The reasons are in
+``mimirheim/docs/adr/0010-one-discovery-message.md``.
 """
 
 import json
@@ -86,7 +87,7 @@ def _publish_and_get_components(config: MimirheimConfig) -> dict[str, Any]:
 
 
 def _make_config_new_devices() -> MimirheimConfig:
-    """Return a config covering all plan 24-27 device types, each with inputs."""
+    """Return a config covering hybrid inverters and all thermal device types, each with inputs."""
     return MimirheimConfig.model_validate({
         "mqtt": {
             "host": "localhost",
@@ -560,7 +561,7 @@ def test_combi_hp_forecast_inputs_are_diagnostic() -> None:
 
 
 # ---------------------------------------------------------------------------
-# New device types (plans 24-27)
+# Hybrid inverters and thermal devices
 # ---------------------------------------------------------------------------
 
 
@@ -619,7 +620,7 @@ def test_combi_hp_input_sensors() -> None:
 
 
 # ---------------------------------------------------------------------------
-# PV output topics (plan 18)
+# PV output topics
 # ---------------------------------------------------------------------------
 
 
@@ -867,7 +868,7 @@ def test_deferrable_window_inputs_have_entity_category_config() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Helpers for forecast-attribute tests (plan 61)
+# Helpers for forecast-attribute tests
 # ---------------------------------------------------------------------------
 
 

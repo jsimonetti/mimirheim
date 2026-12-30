@@ -691,7 +691,7 @@ def test_infeasible_result_returned_unchanged() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Hybrid inverter arbitration (Plan 55)
+# Hybrid inverter arbitration
 # ---------------------------------------------------------------------------
 
 

@@ -631,7 +631,7 @@ class MqttClient:
             if dl_cfg.topic_committed_start_time is not None:
                 handlers[dl_cfg.topic_committed_start_time] = parse_datetime
 
-        # Hybrid inverter SOC and PV forecast topics (plan 24).
+        # Hybrid inverter SOC and PV forecast topics.
         for hi_cfg in config.hybrid_inverters.values():
             if hi_cfg.inputs is not None:
                 soc_topic = hi_cfg.inputs.soc.topic
@@ -650,27 +650,27 @@ class MqttClient:
                 )
             handlers[hi_cfg.topic_pv_forecast] = parse_power_forecast
 
-        # Thermal boiler temperature topics (plan 25).
+        # Thermal boiler temperature topics.
         for tb_cfg in config.thermal_boilers.values():
             if tb_cfg.inputs is not None:
                 handlers[tb_cfg.inputs.topic_current_temp] = parse_thermal_boiler_temp
 
-        # Space heating heat pump demand topics (plan 26).
+        # Space heating heat pump demand topics.
         for sh_cfg in config.space_heating_hps.values():
             if sh_cfg.inputs is not None:
                 handlers[sh_cfg.inputs.topic_heat_needed_kwh] = parse_space_heating_demand
-            # BTM indoor temp and outdoor forecast topics (plan 28).
+            # BTM indoor temp and outdoor forecast topics.
             if sh_cfg.building_thermal is not None and sh_cfg.building_thermal.inputs is not None:
                 btm_inputs = sh_cfg.building_thermal.inputs
                 handlers[btm_inputs.topic_current_indoor_temp_c] = parse_current_indoor_temp
                 handlers[btm_inputs.topic_outdoor_temp_forecast_c] = parse_outdoor_temp_forecast
 
-        # Combi heat pump DHW temp + SH demand topics (plan 27).
+        # Combi heat pump DHW temp + SH demand topics.
         for chp_cfg in config.combi_heat_pumps.values():
             if chp_cfg.inputs is not None:
                 handlers[chp_cfg.inputs.topic_current_temp] = parse_combi_hp_temp
                 handlers[chp_cfg.inputs.topic_heat_needed_kwh] = parse_combi_hp_sh_demand
-            # BTM indoor temp and outdoor forecast topics (plan 28).
+            # BTM indoor temp and outdoor forecast topics.
             if chp_cfg.building_thermal is not None and chp_cfg.building_thermal.inputs is not None:
                 btm_inputs = chp_cfg.building_thermal.inputs
                 handlers[btm_inputs.topic_current_indoor_temp_c] = parse_current_indoor_temp

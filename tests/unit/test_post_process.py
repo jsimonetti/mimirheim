@@ -392,7 +392,7 @@ def test_idle_schedule_has_same_length_as_original() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Hybrid inverter in idle schedule (Plan 55 — F2)
+# Hybrid inverter in idle schedule
 # ---------------------------------------------------------------------------
 
 

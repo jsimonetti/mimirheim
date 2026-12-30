@@ -28,7 +28,7 @@ The `wiki/` directory contains user-facing and developer documentation derived f
 
 ## Implementation tracking
 
-`plans/` is retired. Files under `plans/done/` remain for historical reference only; do not add new files there.
+ADRs that name a plan as their source refer to retired documents. `docs/preservation-ledger.md` records where their content went and names the git tag that keeps them.
 
 Implementation work is tracked as tickets per `docs/agents/issue-tracker.md`: one file per ticket at `.scratch/<feature-slug>/issues/NN-slug.md`, numbering restarting at `01` per feature. A feature's tickets are normally produced by a grilling session.
 
@@ -344,8 +344,6 @@ pyproject.toml
 README.md
 IMPLEMENTATION_DETAILS.md
 AGENTS.md
-plans/            # retired; historical step files only, see plans/done/
-  done/
 .scratch/         # active implementation tracking, see docs/agents/issue-tracker.md
   <feature-slug>/
     spec.md
