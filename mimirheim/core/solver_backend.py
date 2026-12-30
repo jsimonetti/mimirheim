@@ -35,6 +35,10 @@ _VIOLATION_TOLERANCE = 1e-4
 # used only when that attempt ends without a usable solution.
 _FIRST_ATTEMPT_SHARE = 0.8
 
+# How often CBC may tighten the bounds of the variables before it solves. This
+# is CBC's own default. See CBCSolverBackend._attempt for smaller models.
+_MAX_TIGHTENING_ROUNDS = 100
+
 
 @runtime_checkable
 class SolverBackend(Protocol):
@@ -343,6 +347,14 @@ class CBCSolverBackend:
             ``"optimal"``, ``"feasible"``, or ``"infeasible"``.
         """
         self._m.preprocess = 1 if preprocess else 0
+        # Before solving, CBC narrows the range of each variable, in rounds. After
+        # more rounds than there are variables, it takes slow progress for a proof
+        # that no solution exists, which is wrong. This limit stops it before that.
+        # See IMPLEMENTATION_DETAILS.md §2, subsection "CBC tuning parameters".
+        rounds = max(1, min(_MAX_TIGHTENING_ROUNDS, self._m.num_cols))
+        cbclib.Cbc_setParameter(
+            self._m.solver._model, b"boundPropMaxRounds", str(rounds).encode()
+        )
         status = self._m.optimize(max_seconds=time_limit_seconds)
         self.last_status_proved_infeasible = status in (
             MipStatus.INFEASIBLE,
