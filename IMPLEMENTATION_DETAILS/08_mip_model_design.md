@@ -199,7 +199,7 @@ Battery and EV degradation is modelled as a per-kWh throughput cost added to the
 objective_terms(t)  =  +wear_cost_eur_per_kwh × (total_charge[t] + total_discharge[t]) × dt
 ```
 
-`wear_cost_eur_per_kwh` is a config field on `BatteryConfig` and `EvConfig`. The term is added to the minimisation objective, so a positive value discourages cycling. Setting it to zero disables wear modelling. A typical value for a lithium battery is 0.02–0.05 €/kWh throughput. The correct value depends on the battery's cycle life warranty and replacement cost, so it is left to the user to configure.
+`wear_cost_eur_per_kwh` is a config field on `BatteryConfig` and `EvConfig`. The term is added to the minimisation objective, so a positive value discourages cycling. Setting it to zero disables wear modelling. A typical value for a lithium battery is 0.02–0.05 €/kWh throughput. The correct value depends on the battery's cycle life warranty and replacement cost, so it is left to the user to configure. Both directions count, so a full cycle counts the capacity twice: the calculated value is the replacement cost divided by twice the number of cycles times the capacity. That is an upper limit, because ageing without use does not depend on the schedule.
 
 `HybridInverterConfig` has the same field, and its term counts the battery on the DC bus:
 

@@ -63,6 +63,9 @@ batteries:
     # Degradation cost per kWh of energy throughput in EUR.
     # Prevents the solver from cycling to exploit tiny price spreads that do not
     # justify the wear. Typical range: 0.02 – 0.05 EUR/kWh.
+    # To estimate it: replacement cost / (2 x full cycles x capacity). Twice, because
+    # charging and discharging both count. That is an upper limit: a battery also ages
+    # when it is not used. Choose a lower value if you expect age to end its life first.
     # Recommended for every battery, also in a hybrid inverter or a V2H car: the
     # default of 0.0 lets the solver use it at a constant price for almost no gain.
     wear_cost_eur_per_kwh: 0.02
