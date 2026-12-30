@@ -872,6 +872,24 @@ def test_battery_sos2_requires_segments_or_curve_not_both() -> None:
         BatteryConfig.model_validate(data)
 
 
+@pytest.mark.parametrize(
+    ("with_curve", "with_segments"), [("charge", "discharge"), ("discharge", "charge")]
+)
+def test_battery_rejects_a_curve_in_one_direction_only(with_curve: str, with_segments: str) -> None:
+    data = {
+        "capacity_kwh": 10.0,
+        f"{with_curve}_efficiency_curve": [_bp(0.0, 0.95), _bp(5.0, 0.90)],
+        f"{with_segments}_segments": [{"power_max_kw": 5.0, "efficiency": 0.95}],
+    }
+    with pytest.raises(ValidationError) as caught:
+        BatteryConfig.model_validate(data)
+    [error] = caught.value.errors()
+    assert (
+        f"Replace {with_curve}_efficiency_curve with {with_curve}_segments, "
+        f"or {with_segments}_segments with {with_segments}_efficiency_curve."
+    ) in error["msg"]
+
+
 # ---------------------------------------------------------------------------
 # ThermalBoilerConfig validation
 # ---------------------------------------------------------------------------

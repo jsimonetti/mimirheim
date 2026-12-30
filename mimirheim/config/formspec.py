@@ -173,14 +173,17 @@ BATTERY_CONFIG_FORM_SPEC = FormSpec(
         ),
         "wear_cost_eur_per_kwh": FieldSpec(
             label="Wear cost (€/kWh)",
-            description="Battery degradation cost per kWh of energy throughput, in EUR.",
+            description=(
+                "Battery degradation cost per kWh of energy throughput, in EUR. Recommended: "
+                "at 0 the battery may be used at a constant price for almost no gain."
+            ),
             tier=Tier.BASIC,
         ),
         "charge_segments": FieldSpec(
             label="Charge segments",
             description=(
                 "Stacked-segment efficiency model for charging. Mutually exclusive with "
-                "charge_efficiency_curve."
+                "charge_efficiency_curve. Use segments for discharging too."
             ),
             tier=Tier.BASIC,
             nested_form_spec=EFFICIENCY_SEGMENT_FORM_SPEC,
@@ -192,7 +195,7 @@ BATTERY_CONFIG_FORM_SPEC = FormSpec(
             label="Discharge segments",
             description=(
                 "Stacked-segment efficiency model for discharging. Mutually exclusive with "
-                "discharge_efficiency_curve."
+                "discharge_efficiency_curve. Use segments for charging too."
             ),
             tier=Tier.BASIC,
             nested_form_spec=EFFICIENCY_SEGMENT_FORM_SPEC,
@@ -202,7 +205,10 @@ BATTERY_CONFIG_FORM_SPEC = FormSpec(
         ),
         "charge_efficiency_curve": FieldSpec(
             label="Charge efficiency curve",
-            description="SOS2 piecewise-linear efficiency curve for charging. Mutually exclusive with charge_segments.",
+            description=(
+                "SOS2 piecewise-linear efficiency curve for charging. Mutually exclusive with "
+                "charge_segments. Use a curve for discharging too."
+            ),
             tier=Tier.BASIC,
             nested_form_spec=EFFICIENCY_BREAKPOINT_FORM_SPEC,
             visible_if=Comparison(
@@ -211,7 +217,10 @@ BATTERY_CONFIG_FORM_SPEC = FormSpec(
         ),
         "discharge_efficiency_curve": FieldSpec(
             label="Discharge efficiency curve",
-            description="SOS2 piecewise-linear efficiency curve for discharging. Mutually exclusive with discharge_segments.",
+            description=(
+                "SOS2 piecewise-linear efficiency curve for discharging. Mutually exclusive with "
+                "discharge_segments. Use a curve for charging too."
+            ),
             tier=Tier.BASIC,
             nested_form_spec=EFFICIENCY_BREAKPOINT_FORM_SPEC,
             visible_if=Comparison(
@@ -363,7 +372,11 @@ EV_CONFIG_FORM_SPEC = FormSpec(
         ),
         "wear_cost_eur_per_kwh": FieldSpec(
             label="Wear cost (€/kWh)",
-            description="Vehicle battery degradation cost per kWh of energy throughput, in EUR.",
+            description=(
+                "Vehicle battery degradation cost per kWh of energy throughput, in EUR. "
+                "Recommended for V2H: at 0 the vehicle battery may be used at a constant price "
+                "for almost no gain."
+            ),
             tier=Tier.BASIC,
         ),
         "reduce_charge_above_soc_kwh": FieldSpec(
@@ -553,7 +566,10 @@ HYBRID_INVERTER_CONFIG_FORM_SPEC = FormSpec(
         ),
         "wear_cost_eur_per_kwh": FieldSpec(
             label="Wear cost (€/kWh)",
-            description="Battery degradation cost per kWh of DC throughput (charge + discharge), in EUR.",
+            description=(
+                "Battery degradation cost per kWh of DC throughput (charge + discharge), in EUR. "
+                "Recommended: at 0 the battery may be used at a constant price for almost no gain."
+            ),
             tier=Tier.BASIC,
         ),
         "topic_pv_forecast": FieldSpec(
