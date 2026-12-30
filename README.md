@@ -818,7 +818,8 @@ absent while `full_target_kwh` is set means the probe could not settle it at
 all.
 
 Pinning to the first reachable step at or after the deadline is what handles
-an overdue battery: its deadline is step 0, and the target lands on an early
+an overdue battery, or one whose charge falls due before the first step ends:
+its deadline is step 0, and the target lands on an early
 quarter-hour it can genuinely be full by, rather than on a step that is
 infeasible now or on a horizon end that recedes by one step on every rolling
 solve. It is the first such step in the witness, not a proven earliest.
