@@ -120,7 +120,8 @@ class ObjectivesConfig(BaseModel):
             to disable the check. Applies only to ``minimize_cost`` and
             ``balanced`` strategies. Has no effect when an EV with an active
             charge deadline is connected, or when a deferrable load has an
-            active scheduling window or is running or committed.
+            active scheduling window or is running or committed, or when the
+            idle schedule would exceed a grid limit or a cap in ``constraints``.
         exchange_shaping_weight: Weight for the optional secondary exchange-
             minimisation term ``lambda * sum_t(import_t + export_t)``. When
             set to a small positive value (e.g. 1e-4), this term breaks solver
