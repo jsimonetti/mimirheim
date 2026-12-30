@@ -199,6 +199,43 @@ def test_the_tank_of_a_combi_recovers(start: float, needed: float) -> None:
     assert_valid(case)
 
 
+@pytest.mark.parametrize("start", [47.0, 70.0])
+def test_a_minimum_run_may_end_when_the_tank_is_full_during_recovery(start: float) -> None:
+    # A step of heat is 8 C and the range is 10 C, so a run of 4 steps never fits.
+    config = _TANK | {"cop": 8.0, "min_run_steps": 4}
+    case = _solve("boiler", config, {"current_temp_c": start}, prices=[0.3] * 40)
+    assert _power(case)[0] == (-4.0 if start < 50.0 else 0.0)
+    assert_valid(case)
+
+
+def test_a_combi_with_a_hot_tank_stops_when_the_house_has_its_heat() -> None:
+    # One step of 3 kWh is all the house needs, and the tank has no room for heat.
+    config = _COMBI | {"min_run_steps": 4}
+    case = _solve("combi", config, {"current_temp_c": 75.0, "heat_needed_kwh": 3.0})
+    assert sum(_power(case)) == -4.0
+    assert_valid(case)
+
+
+@pytest.mark.parametrize("indoor", [15.0, 23.0])
+@pytest.mark.parametrize("tank", [48.2, 63.0])
+def test_a_combi_with_a_minimum_run_recovers_tank_and_room(tank: float, indoor: float) -> None:
+    config = _COMBI | {"cop_sh": 4.0, "building_thermal": _HOUSE, "min_run_steps": 3}
+    state = {"current_temp_c": tank, "heat_needed_kwh": 0.0, "current_indoor_temp_c": indoor}
+    assert_valid(_solve("combi", config, state | {"outdoor_temp_forecast_c": [15.0] * 16}))
+
+
+def test_a_cold_tank_with_a_minimum_run_waits_for_the_connection() -> None:
+    # The load leaves no room for the boiler in steps 1 and 2, so a run of two
+    # steps cannot start in step 0. The validator does not know that excuse.
+    case = _solve(
+        "boiler",
+        _TANK | {"min_run_steps": 2},
+        {"current_temp_c": 48.2},
+        load=[0.5, 7.0, 7.0] + [0.5] * 13,
+    )
+    assert _power(case)[:4] == [0.0, 0.0, 0.0, -4.0]
+
+
 def test_a_combi_with_a_cold_tank_and_a_cold_room_recovers_both() -> None:
     config = _COMBI | {"cop_sh": 4.0, "building_thermal": _HOUSE}
     state = {"current_temp_c": 49.4, "heat_needed_kwh": 0.0, "current_indoor_temp_c": 18.0}
