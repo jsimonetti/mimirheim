@@ -17,10 +17,14 @@ to have a real-time hardware reading with a tight validity window.
 This module does not import from ``mimirheim.io`` or ``python-mip``.
 """
 
+from typing import ClassVar
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from mimirheim.config.schema import StaticLoadConfig
+from mimirheim.core.bundle import DeviceType
 from mimirheim.core.context import ModelContext
+from mimirheim.devices.contract import StoredEnergy
 
 
 class StaticLoadInputs(BaseModel):
@@ -51,6 +55,8 @@ class StaticLoad:
             or a well-known name such as ``"base_load"``.
         config: Static configuration for this load.
     """
+
+    setpoint_type: ClassVar[DeviceType] = "static_load"
 
     def __init__(self, name: str, config: StaticLoadConfig) -> None:
         """Initialise the static load device.
@@ -107,3 +113,11 @@ class StaticLoad:
             Zero, always.
         """
         return 0
+
+    def stored_energy(self, ctx: ModelContext) -> StoredEnergy | None:
+        """Return None: a load stores nothing."""
+        return None
+
+    def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
+        """Return the forecast load, which nothing can move."""
+        return [self.net_power(t) for t in ctx.T]

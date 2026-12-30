@@ -35,12 +35,14 @@ exactly one to be active, and uses the precomputed
 This module does not import from ``mimirheim.io``. It does not import ``python-mip``.
 """
 
-from typing import Any
+from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from mimirheim.config.schema import PvConfig
+from mimirheim.core.bundle import DeviceType
 from mimirheim.core.context import ModelContext
+from mimirheim.devices.contract import StoredEnergy
 
 
 def clip_forecast(forecast_kw: list[float], max_power_kw: float) -> list[float]:
@@ -102,6 +104,8 @@ class PvDevice:
             power balance assembler to identify this source.
         config: Static PV configuration.
     """
+
+    setpoint_type: ClassVar[DeviceType] = "pv"
 
     def __init__(self, name: str, config: PvConfig) -> None:
         """Initialise the PV device.
@@ -423,3 +427,11 @@ class PvDevice:
             "(no controllable capability configured). This method is only valid "
             "for staged, power_limit, or on_off devices."
         )
+
+    def stored_energy(self, ctx: ModelContext) -> StoredEnergy | None:
+        """Return None: an array stores nothing."""
+        return None
+
+    def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
+        """Return all power that the array can deliver."""
+        return clip_forecast(self._forecast[: len(ctx.T)], self.max_deliverable_kw)

@@ -545,7 +545,7 @@ def _discharge_path(inp: dict[str, Any]) -> dict[str, float]:
 
     A hybrid inverter: its battery's discharge efficiency times the inverter.
     A battery: its discharge segments or efficiency curve, an EV charger its
-    discharge segments, averaged as ``_avg_discharge_efficiency`` does. A
+    discharge segments, averaged as ``average_discharge_efficiency`` does. A
     charge-only EV charger (no discharge segments) is left out, as the solver
     leaves it out: its energy can never return to the house.
     """
@@ -566,7 +566,7 @@ def _discharge_path(inp: dict[str, Any]) -> dict[str, float]:
 
 
 def _avg_efficiency(segments: list[Any] | None, curve: list[Any] | None) -> float:
-    """``_avg_discharge_efficiency``: power-weighted over the segments (a plain
+    """``average_discharge_efficiency``: power-weighted over the segments (a plain
     mean when they carry no power), else the curve's mean, else 1."""
     if segments:
         total_kw = sum(float(seg["power_max_kw"]) for seg in segments)

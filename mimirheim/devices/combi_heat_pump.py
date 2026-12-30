@@ -33,12 +33,13 @@ The module does not import from ``mimirheim.io``. All runtime inputs are passed 
 through ``ModelContext.solver``.
 """
 
-from typing import Any
+from typing import Any, ClassVar
 
 from mimirheim.config.schema import CombiHeatPumpConfig
-from mimirheim.core.bundle import CombiHeatPumpInputs
+from mimirheim.core.bundle import CombiHeatPumpInputs, DeviceType
 from mimirheim.core.building_thermal import add_building_thermal_constraints
 from mimirheim.core.context import ModelContext
+from mimirheim.devices.contract import StoredEnergy
 
 # Specific heat capacity of water: 4186 J/(kg·K) = 4186/3600/1000 kWh/(L·K).
 # Identical constant to ThermalBoilerDevice — shared physics.
@@ -67,6 +68,8 @@ class CombiHeatPumpDevice:
         name: Device name matching the key in ``config.combi_heat_pumps``.
         config: Static combined heat pump configuration.
     """
+
+    setpoint_type: ClassVar[DeviceType] = "combi_heat_pump"
 
     def __init__(self, name: str, config: CombiHeatPumpConfig) -> None:
         """Initialise the CombiHeatPumpDevice.
@@ -373,3 +376,17 @@ class CombiHeatPumpDevice:
         # Pre-compute the reciprocal and multiply instead.
         inv_cop_dhw = 1.0 / cfg.cop_dhw
         return (self._T_tank[last_t] - cfg.min_temp_c) * thermal_cap * inv_cop_dhw
+
+    def stored_energy(self, ctx: ModelContext) -> StoredEnergy | None:
+        """Return the heat in the tank, as the electricity it takes to replace it.
+
+        It has no ``initial_kwh``, so ``soc_credit_eur`` leaves it out.
+        """
+        final_kwh = self.terminal_soc_var(ctx)
+        if final_kwh is None:
+            return None
+        return StoredEnergy(final_kwh, initial_kwh=None, output_efficiency=1.0)
+
+    def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
+        """Return zero power: the baseline leaves the electricity for heat out."""
+        return [0.0] * len(ctx.T)

@@ -72,7 +72,7 @@ Do not add features, refactors, or "improvements" that were not requested. If yo
 
 ### Type annotations
 
-All public functions and methods must have complete type annotations on parameters and return values. This is non-negotiable: Pydantic validates by annotation, and all device classes share one method contract (IMPLEMENTATION_DETAILS §8) that only their signatures document.
+All public functions and methods must have complete type annotations on parameters and return values. This is non-negotiable: Pydantic validates by annotation, and mypy compares each device class with the contract in `mimirheim/devices/contract.py`.
 
 ### Pydantic models
 
@@ -308,6 +308,8 @@ mimirheim/
     post_process.py     # Minimum dispatch gain check on a solved schedule
     control_arbitration.py  # Selects the closed-loop enforcer per step
   devices/
+    contract.py         # Device: what central code may ask of any device
+    registry.py         # Every device type: config section and class
     battery.py
     pv.py
     ev.py
@@ -319,6 +321,7 @@ mimirheim/
     space_heating.py
     combi_heat_pump.py
     derating.py         # Power derating line shared by devices and arbitration
+    efficiency.py       # Average discharge efficiency shared by devices and the cost calculation
   io/
     mqtt_client.py      # paho wrapper, loop_start, on_message dispatch
     mqtt_publisher.py   # Publishes SolveResult to all output topics

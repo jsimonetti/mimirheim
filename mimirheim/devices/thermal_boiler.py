@@ -12,11 +12,12 @@ as a ``ThermalBoilerInputs`` argument to ``add_constraints``. All solver interac
 go through ``ModelContext.solver``.
 """
 
-from typing import Any
+from typing import Any, ClassVar
 
 from mimirheim.config.schema import ThermalBoilerConfig
-from mimirheim.core.bundle import ThermalBoilerInputs
+from mimirheim.core.bundle import DeviceType, ThermalBoilerInputs
 from mimirheim.core.context import ModelContext
+from mimirheim.devices.contract import StoredEnergy
 
 # Specific heat capacity of water: 4186 J/(kg·K) = 4186/3600 Wh/(kg·K).
 # One litre of water weighs approximately 1 kg.
@@ -45,6 +46,8 @@ class ThermalBoilerDevice:
         name: Device name matching the key in ``config.thermal_boilers``.
         config: Static thermal boiler configuration.
     """
+
+    setpoint_type: ClassVar[DeviceType] = "thermal_boiler"
 
     def __init__(self, name: str, config: ThermalBoilerConfig) -> None:
         """Initialise the ThermalBoilerDevice.
@@ -270,3 +273,17 @@ class ThermalBoilerDevice:
         # converts to the equivalent kWh_electric needed to produce that heat.
         factor = thermal_cap / self.config.cop
         return (self._T_tank[ctx.T[-1]] - self.config.min_temp_c) * factor
+
+    def stored_energy(self, ctx: ModelContext) -> StoredEnergy | None:
+        """Return the heat in the tank, as the electricity it takes to replace it.
+
+        It has no ``initial_kwh``, so ``soc_credit_eur`` leaves it out.
+        """
+        final_kwh = self.terminal_soc_var(ctx)
+        if final_kwh is None:
+            return None
+        return StoredEnergy(final_kwh, initial_kwh=None, output_efficiency=1.0)
+
+    def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
+        """Return zero power: the baseline leaves the electricity for heat out."""
+        return [0.0] * len(ctx.T)
