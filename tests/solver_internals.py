@@ -47,14 +47,19 @@ _QUANTITIES: dict[type, dict[str, Callable[[Any, int], Any]]] = {
 def solve_with_internals(
     bundle: SolveBundle, config: MimirheimConfig
 ) -> tuple[SolveResult, Internals]:
-    """Run ``build_and_solve`` and also return the unpublished values.
+    """Run ``build_and_solve`` and also return the unpublished values."""
+    return call_with_internals(lambda: build_and_solve(bundle, config))
+
+
+def call_with_internals(solve: Callable[[], SolveResult]) -> tuple[SolveResult, Internals]:
+    """Call ``solve``, which must solve one model, and also return the unpublished values.
 
     Returns:
         The unchanged result, and the values by device name and quantity, with
         one number per step. There are no values when there is no schedule.
     """
     with _recorded_devices() as devices:
-        result = build_and_solve(bundle, config)
+        result = solve()
     if not result.schedule:
         return result, {}
     return result, {

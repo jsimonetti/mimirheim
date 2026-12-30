@@ -514,10 +514,11 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
         hi.add_constraints(ctx, inputs=hi_inputs)
         # Without storage dispatch a hybrid's panels still feed the house,
         # through its inverter, so the naive baseline counts them too.
-        for t, kw in enumerate(clip_forecast(hi_inputs.pv_forecast_kw, hi.config.max_pv_kw)):
+        panel_kw = hi_inputs.panel_ac_power_kw(hi.config.max_pv_kw, hi.config.inverter_efficiency)
+        for t, kw in enumerate(panel_kw):
             if t >= horizon:
                 break
-            clipped_pv_kw[t] += kw * hi.config.inverter_efficiency
+            clipped_pv_kw[t] += kw
 
     for tb in thermal_boilers:
         tb_inputs = bundle.thermal_boiler_inputs.get(tb.name)

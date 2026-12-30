@@ -34,7 +34,7 @@ mimirheim solves with CBC through `python-mip`, which bundles the solver. All mo
 
 ## Consequences
 
-- Solvers choose differently between schedules of equal cost, so a change of solver, solver version or tuning can change golden schedules. Such a change is acceptable when every status is still `optimal`, no objective is more than 0.1 % worse, and the schedules obey the physical rules. A scenario that becomes infeasible is never acceptable: look for reversed constraints or bounds first.
+- Solvers choose differently between schedules of equal cost, so a change of solver, solver version or tuning can change the schedules of golden scenarios. The goldens compare outcomes, not schedules, and accept a difference of 0.5 % in the objective. Such a change is acceptable when every status is still `optimal`, no objective is more than 0.1 % worse, and the schedules obey the physical rules. A scenario that becomes infeasible is never acceptable: look for reversed constraints or bounds first.
 - 72 hours is the longest horizon at which CBC reliably solves the worst-case household within 59 seconds. The seven-day benchmark (672 steps, about 24,000 binaries) was dropped: HiGHS was killed on it and CBC does not finish it in time.
 - Solve time depends mostly on the number of binaries per step and on how many steps are coupled. When a model gets too slow, look there first.
 - The `.mps` files in `tests/benchmarks/` hold the benchmark models in a format that other solvers can read, for a future comparison.
