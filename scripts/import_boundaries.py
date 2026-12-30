@@ -32,17 +32,30 @@ class Rule:
 
     Attributes:
         name: Short identifier, printed with every violation.
-        source: Directory whose Python files the rule covers, relative to the
-            repository root. Directories named ``tests`` are skipped.
+        source: Directory whose Python files the rule covers, or a single file,
+            relative to the repository root. Directories named ``tests`` inside
+            it are skipped.
         forbidden: Modules these files must not import, submodules included.
         exceptions: Accepted imports, as a file path mapped to the modules that
             file may import, submodules included.
+        only: If set, the only modules outside the standard library that these
+            files may import, submodules included. A helper that itself imports
+            something forbidden is then out of reach as well.
     """
 
     name: str
     source: str
     forbidden: tuple[str, ...]
     exceptions: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    only: tuple[str, ...] | None = None
+
+    def forbids(self, module: str) -> bool:
+        """Return whether the files of this rule must not import ``module``."""
+        if _within(module, self.forbidden) is not None:
+            return True
+        if self.only is None or module.split(".")[0] in sys.stdlib_module_names:
+            return False
+        return _within(module, self.only) is None
 
 
 RULES = (
@@ -67,6 +80,19 @@ RULES = (
         },
     ),
     Rule("helpers-not-core", "mimirheim_helpers", ("mimirheim",)),
+    # The validator checks the solver model, so it must not use its code, also
+    # not through a helper. It loads its rule modules through importlib, which
+    # this script cannot follow, so only that one file may import it.
+    Rule(
+        "validator-independent",
+        "tests/validator",
+        ("importlib",),
+        exceptions={"tests/validator/engine.py": ("importlib",)},
+        only=("tests.validator", "mimirheim.config.schema", "mimirheim.core.bundle"),
+    ),
+    # These two keep solver code out of what the validator may import.
+    Rule("config-not-devices", "mimirheim/config", ("mimirheim.devices",)),
+    Rule("bundle-standalone", "mimirheim/core/bundle.py", ("mimirheim",)),
 )
 
 
@@ -105,15 +131,16 @@ def find_violations(root: Path) -> list[str]:
     found: list[str] = []
     for rule in RULES:
         unused = {(path, module) for path, modules in rule.exceptions.items() for module in modules}
-        for file in sorted((root / rule.source).rglob("*.py")):
+        source = root / rule.source
+        for file in [source] if source.is_file() else sorted(source.rglob("*.py")):
             relative = file.relative_to(root)
-            if "tests" in relative.parts:
+            if "tests" in file.relative_to(source).parts:
                 continue
             path = relative.as_posix()
             tree = ast.parse(file.read_text(encoding="utf-8"), filename=path)
             reported: set[int] = set()
             for line, module in _imports(tree, list(relative.parent.parts)):
-                if _within(module, rule.forbidden) is None:
+                if not rule.forbids(module):
                     continue
                 accepted = _within(module, rule.exceptions.get(path, ()))
                 if accepted is not None:

@@ -309,6 +309,7 @@ mimirheim/
 tests/
   unit/            # one module per unit under test; see the directory listing
   scenarios/       # one directory per golden-file scenario
+  validator/       # independent rules for a solved schedule; shares no code with the solver
   benchmarks/      # pytest-benchmark performance scenarios
   integration/     # require a live MQTT broker; run with -m integration
   conftest.py
