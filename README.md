@@ -1383,7 +1383,7 @@ For PV and load forecasts, publish the timestamped JSON array described in [Sect
 ### Running the tests
 
 ```bash
-uv run python scripts/check.py  # lint, import boundaries, unit + scenario tests (what CI runs)
+uv run python scripts/check.py  # lint, import boundaries and all tests except benchmarks (what CI runs)
 uv run pytest          # unit + scenario tests only (fast, no broker required)
 uv run pytest -m integration   # integration tests (in-process broker, slower)
 uv run pytest --update-golden  # regenerate golden files after solver changes

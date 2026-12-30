@@ -147,6 +147,6 @@ The scenarios are `ev_not_plugged`, `flat_price`, `high_price_spread`, `pv_stage
 |---|---|---|---|
 | Unit | No | Partly (small models) | Every pull request, through `scripts/check.py` |
 | Scenario / golden | No | Yes (full MILP) | Every pull request, through `scripts/check.py` |
-| Integration | In-process (`amqtt`) | Yes | Every pull request, in a separate job (`pytest -m integration`) |
+| Integration | In-process (`amqtt`) | Yes | Every pull request, in the full tier of `scripts/check.py` |
 
 All three layers run after `uv sync --all-extras`, with no system dependencies beyond Python 3.14.
