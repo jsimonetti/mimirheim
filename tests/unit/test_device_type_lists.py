@@ -42,11 +42,14 @@ from mimirheim.core.bundle import (
     SolveResult,
 )
 from mimirheim.core.control_arbitration import assign_control_authority
+from mimirheim.core.device_inputs import DEVICE_INPUTS, InputKind
 from mimirheim.core.readiness import ReadinessState
 from mimirheim.devices.contract import ChargesFully, ChoosesStart, SharesDirection
 from mimirheim.devices.registry import DEVICE_CLASSES
 from mimirheim.io import mqtt_publisher
+from mimirheim.io.device_outputs import DEVICE_OUTPUTS, DeviceOutputs
 from mimirheim.io.ha_discovery import publish_discovery
+from mimirheim.io.input_parser import PARSERS
 from mimirheim.io.mqtt_client import MqttClient
 from tests.solver_internals import _QUANTITIES
 from tests.validator.rules.balance import DEVICE_SECTIONS
@@ -159,6 +162,16 @@ def test_registry_covers_the_configuration() -> None:
     assert set(DEVICE_CLASSES) == sections
 
 
+def test_input_and_output_tables_have_every_type() -> None:
+    """These are tables of their own, because a device class knows nothing of MQTT."""
+    assert set(DEVICE_INPUTS) == set(DEVICE_CLASSES)
+    assert set(DEVICE_OUTPUTS) == set(DEVICE_CLASSES)
+
+
+def test_every_kind_of_input_has_a_parser() -> None:
+    assert set(PARSERS) == set(get_args(InputKind))
+
+
 def test_each_section_has_its_own_setpoint_type() -> None:
     assert sorted(TYPES.values()) == sorted(get_args(DeviceType))
 
@@ -208,7 +221,11 @@ PARTIAL_TABLES: dict[str, tuple[set[str], dict[str, str]]] = {
         dict.fromkeys(("static_load", "deferrable_load", *HEAT_PUMPS), NO_REGISTER),
     ),
     "control topics": (
-        set(mqtt_publisher.MqttPublisher._CONTROL_PUBLISHERS),
+        {
+            TYPES[section]
+            for section, outputs in DEVICE_OUTPUTS.items()
+            if outputs.controls is not DeviceOutputs().controls
+        },
         dict.fromkeys(("static_load", "deferrable_load", *HEAT_PUMPS), NO_REGISTER),
     ),
     "load in the last_solve topic": (
