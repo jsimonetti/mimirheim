@@ -1092,6 +1092,8 @@ uv run pytest tests/scenarios/ --update-golden  # update golden files after an i
 | `strategy_minimize_consumption` | The minimize_consumption strategy first imports as little as possible, and only then as cheaply as possible |
 | `strategy_balanced` | The balanced strategy weighs import against cost, and lands between the other two strategies |
 
+**Generated households** (`tests/generated/`): random small households, solved and checked against the rules in `tests/validator/`. A failure names the seed. Run other households than the fixed set with `uv run pytest tests/generated --seeds 1000:2000`.
+
 **Integration tests** (`tests/integration/`) — full MQTT round-trip against an `amqtt` in-process broker. Marked `@pytest.mark.integration` and excluded from the default test run. Covers retained message delivery on connect, the happy-path schedule publish, the infeasible-solve status path, and the config service.
 
 

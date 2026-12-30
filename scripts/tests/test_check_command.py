@@ -128,6 +128,17 @@ def test_a_split_test_directory_runs_every_file_once(
     assert sorted(files) == sorted(f"tests/{name}" for name in names)
 
 
+def test_generated_households_have_their_own_step_in_the_full_tier(repo: Path) -> None:
+    (repo / "tests" / "generated").mkdir()
+    (repo / "tests" / "generated" / "test_many.py").write_text("def test_x():\n    assert 1 == 2\n")
+    # More than one file, so that the directory above it is split.
+    (repo / "tests" / "test_more.py").write_text("def test_more():\n    assert True\n")
+    core, full = _check(repo, "core"), _check(repo)
+    assert core.returncode == 0, core.stdout
+    failed = [line.split()[1] for line in full.stdout.splitlines() if line.startswith("FAIL ")]
+    assert failed == ["generated"]
+
+
 def test_a_test_file_outside_testpaths_fails(repo: Path) -> None:
     stray = repo / "mimirheim_helpers" / "scheduler" / "tests"
     stray.mkdir(parents=True)

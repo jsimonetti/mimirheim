@@ -17,7 +17,7 @@ from tests.validator.engine import STEP_HOURS, TOLERANCE, Finding
 from tests.validator.ranges import outside_range
 
 # Heating a litre of water by one degree takes 4.186 kJ, and a kWh is 3600 kJ.
-_KWH_PER_LITRE_K = 4.186 / 3600
+KWH_PER_LITRE_K = 4.186 / 3600
 
 # Allowed deviation in degrees. Temperatures are followed from the measured
 # value by adding up every step, so small deviations of the solver add up too.
@@ -42,7 +42,7 @@ def tank_findings(
     before = start_c
     for t, kw in enumerate(heat_kw):
         at_rest = before - config.cooling_rate_k_per_hour * STEP_HOURS
-        after = at_rest + kw * STEP_HOURS / (config.volume_liters * _KWH_PER_LITRE_K)
+        after = at_rest + kw * STEP_HOURS / (config.volume_liters * KWH_PER_LITRE_K)
         problem = outside_range(
             before,
             after,
@@ -110,7 +110,7 @@ def tank_is_full(
         heat_kw: Heat that goes into the tank in each step.
         rated_heat_kw: Heat that the device gives when it heats the tank.
     """
-    kwh_per_k = config.volume_liters * _KWH_PER_LITRE_K
+    kwh_per_k = config.volume_liters * KWH_PER_LITRE_K
     full = []
     before = start_c
     for kw in heat_kw:

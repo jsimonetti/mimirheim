@@ -7,7 +7,8 @@ Usage::
 
 Both tiers run lint, import boundaries, type checks, tests and a comparison
 with the contract snapshot. The core tier leaves out the tests of
-``mimirheim_helpers`` and the integration tests. CI runs the full tier.
+``mimirheim_helpers``, the integration tests and the generated households. CI
+runs the full tier.
 
 The output is one line per step, followed by a shortened report for each step
 that failed. The complete output of a failed step is in ``.check-logs/``.
@@ -56,6 +57,9 @@ REPORT_LINE_WIDTH = 200
 # These tests start their own MQTT broker on a free port, so they can run in parallel.
 INTEGRATION_TESTS = "tests/integration"
 
+# These solve many random households, which takes too long for the core tier.
+GENERATED_TESTS = "tests/generated"
+
 
 @dataclass(frozen=True)
 class Step:
@@ -89,12 +93,14 @@ def _test_files(directory: str) -> list[str]:
 def _test_steps(pytest: list[str], path: str) -> list[Step]:
     """Return the steps that together run one test directory.
 
-    The integration tests have a step of their own.
+    The integration tests and the generated households have steps of their own.
     """
     core = not path.startswith("mimirheim_helpers/")
     # A part with only integration tests would fail, because none are selected.
     files = [
-        file for file in _test_files(path) if not Path(file).is_relative_to(INTEGRATION_TESTS)
+        file
+        for file in _test_files(path)
+        if not any(Path(file).is_relative_to(own) for own in (INTEGRATION_TESTS, GENERATED_TESTS))
     ]
     return _split(f"tests:{path}", pytest, path, files, core)
 
@@ -119,6 +125,7 @@ def build_steps() -> list[Step]:
     pytest = [str(BIN / "pytest"), "-q", "--tb=short", "--no-header", "--disable-warnings"]
     # Parallel runs would overwrite each other's cache.
     pytest += ["-p", "no:cacheprovider"]
+    generated = [Step("generated", [*pytest, GENERATED_TESTS], core=False)]
     return [
         Step("lint", [str(BIN / "ruff"), "check", "--quiet", "--output-format=concise", "."]),
         Step("imports", [sys.executable, "scripts/import_boundaries.py"]),
@@ -133,6 +140,7 @@ def build_steps() -> list[Step]:
             _test_files(INTEGRATION_TESTS),
             core=False,
         ),
+        *(generated if _test_files(GENERATED_TESTS) else []),
         *(step for path in _testpaths() for step in _test_steps(pytest, path)),
     ]
 
