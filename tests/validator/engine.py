@@ -35,12 +35,15 @@ class Case:
         internals: Solver values that are not published, for rules that cannot
             be checked without them. The key is the device name and a quantity
             that the rule module defines; the value has one number per step.
+        solved: The result before it was idled. An idle schedule still reports
+            the costs of that solve, so ACC-01 needs it.
     """
 
     config: MimirheimConfig
     bundle: SolveBundle
     result: SolveResult
     internals: Mapping[tuple[str, str], Sequence[float]] = field(default_factory=dict)
+    solved: SolveResult | None = None
 
     def setpoints(self, device: str) -> Iterator[tuple[int, DeviceSetpoint]]:
         """Yield step index and setpoint of a device, for the steps that have it.
