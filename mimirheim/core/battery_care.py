@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
 from mimirheim.config.schema import SocRatchetConfig
+from mimirheim.core.steps import last_step_by
 
 
 @dataclass(frozen=True)
@@ -381,12 +382,10 @@ def _deadline(
         return None, None
 
     # soc[t] is the SOC at the END of step t, so anchor on the last step whose
-    # end does not pass the deadline. The epsilon absorbs float error so an
-    # exact step boundary maps to the step ending on it. A deadline inside step
-    # 0 gives -1, which becomes step 0. The check above already ruled out a
-    # deadline beyond the horizon, and with it a horizon of zero steps.
-    delta_hours = (due_at - solve_time_utc).total_seconds() / 3600.0
-    return max(0, int(delta_hours / dt + 1e-9) - 1), target_kwh
+    # end does not pass the deadline. A deadline inside step 0 gives -1, which
+    # becomes step 0. The check above already ruled out a deadline beyond the
+    # horizon, and with it a horizon of zero steps.
+    return max(0, last_step_by(due_at, solve_time_utc, dt)), target_kwh
 
 
 def _full_threshold_kwh(config: SocRatchetConfig, capacity_kwh: float) -> float:

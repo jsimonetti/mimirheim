@@ -45,19 +45,16 @@ from mimirheim.core.recovery import reachable_demand
 from mimirheim.devices.baseline import from_first_step
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.inputs import require_inputs
+from mimirheim.devices.minimum_run import StopCondition, add_min_run_until_full
 from mimirheim.devices.thermal_boiler import (
     TEMP_SLACK_K,
-    StopCondition,
-    add_min_run_until_full,
     add_tank_limits,
     allow_tank_recovery,
     reachable_tank_range,
     tank_full_condition,
+    tank_kwh_per_k,
+    tank_rise_k,
 )
-
-# Specific heat capacity of water: 4186 J/(kg·K) = 4186/3600/1000 kWh/(L·K).
-# Identical constant to ThermalBoilerDevice — shared physics.
-_WATER_THERMAL_CAP_KWH_PER_LITRE_K: float = 4186 / 3600 / 1000  # kWh/(L·K)
 
 
 class CombiHeatPumpDevice:
@@ -181,10 +178,9 @@ class CombiHeatPumpDevice:
         cfg = self.config
 
         # Pre-compute thermal parameters (pure Python floats — not solver variables).
-        thermal_cap_kwh_per_k = cfg.volume_liters * _WATER_THERMAL_CAP_KWH_PER_LITRE_K
         cool_per_step = cfg.cooling_rate_k_per_hour * ctx.dt
         # Temperature rise per step in DHW mode.
-        dhw_heat_rise = cfg.elec_power_kw * cfg.cop_dhw * ctx.dt / thermal_cap_kwh_per_k
+        dhw_heat_rise = tank_rise_k(cfg, cfg.cop_dhw, ctx.dt)
 
         # A tank measured outside its limits returns to them first. The real
         # temperature is then no longer the variable that the limits hold.
@@ -253,8 +249,7 @@ class CombiHeatPumpDevice:
             For each step, whether it is free.
         """
         cfg = self.config
-        kwh_per_k = cfg.volume_liters * _WATER_THERMAL_CAP_KWH_PER_LITRE_K
-        rise = cfg.elec_power_kw * cfg.cop_dhw * ctx.dt / kwh_per_k
+        rise = tank_rise_k(cfg, cfg.cop_dhw, ctx.dt)
         cool = cfg.cooling_rate_k_per_hour * ctx.dt
         temp = inputs.current_temp_c
         free = []
@@ -465,44 +460,21 @@ class CombiHeatPumpDevice:
             return []
         return [cfg.wear_cost_eur_per_kwh * cfg.elec_power_kw * self._dt * self._hp_on[t]]
 
-    def terminal_soc_var(self, ctx: ModelContext) -> Any:
-        """Return a solver expression representing stored DHW energy at horizon end.
-
-        The terminal value credits the solver for leaving the DHW tank with
-        thermal energy above the minimum temperature. Without this term a
-        cost-minimising solver would drain the tank to ``min_temp_c`` at the
-        last step because future re-heating costs are outside the horizon.
-
-        The stored energy is expressed in kWh_electric by dividing by ``cop_dhw``
-        — the COP the solver would use to re-heat the tank after the horizon.
-
-            terminal_value = (T_tank[T−1] − min_temp_c) × thermal_cap / cop_dhw
-
-        Units: kWh_electric (consistent with the electricity price terms in the
-        objective, which are in EUR/kWh_electric).
-
-        Args:
-            ctx: The current solve context. Used to find the last step index.
-
-        Returns:
-            Solver expression for the DHW terminal value in kWh_electric.
-        """
-        cfg = self.config
-        thermal_cap = cfg.volume_liters * _WATER_THERMAL_CAP_KWH_PER_LITRE_K
-        last_t = ctx.T[-1]
-        # python-mip does not support division of solver expressions by a float.
-        # Pre-compute the reciprocal and multiply instead.
-        inv_cop_dhw = 1.0 / cfg.cop_dhw
-        return (self._T_tank[last_t] - cfg.min_temp_c) * thermal_cap * inv_cop_dhw
-
     def stored_energy(self, ctx: ModelContext) -> StoredEnergy | None:
         """Return the heat in the tank, as the electricity it takes to replace it.
 
+        The same as for ``ThermalBoilerDevice``, with ``cop_dhw``: the COP with
+        which the tank would be heated again after the horizon. The house is not
+        counted, because heat in the building has no value here.
+
         It has no ``initial_kwh``, so ``soc_credit_eur`` leaves it out.
         """
-        final_kwh = self.terminal_soc_var(ctx)
-        if final_kwh is None:
-            return None
+        cfg = self.config
+        # python-mip cannot divide an expression by a float, so multiply by the
+        # reciprocal.
+        inv_cop_dhw = 1.0 / cfg.cop_dhw
+        surplus_k = self._T_tank[ctx.T[-1]] - cfg.min_temp_c
+        final_kwh = surplus_k * tank_kwh_per_k(cfg) * inv_cop_dhw
         return StoredEnergy(final_kwh, initial_kwh=None, output_efficiency=1.0)
 
     def baseline_power_kw(self, ctx: ModelContext) -> list[float]:

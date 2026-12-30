@@ -15,9 +15,7 @@ from collections.abc import Sequence
 from mimirheim.config.schema import EfficiencySegment
 from mimirheim.core.bundle import ScheduleStep
 from mimirheim.core.enforcement import ROUNDING_TOLERANCE
-
-# Length of one schedule step in hours. The horizon uses fixed 15-minute steps.
-STEP_HOURS: float = 0.25
+from mimirheim.core.steps import STEP_HOURS
 
 # How far, in kWh, a measured charge may lie outside its range before it has to
 # return. It absorbs the rounding of a percentage that was converted to kWh.

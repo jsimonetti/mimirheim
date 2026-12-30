@@ -43,6 +43,7 @@ from mimirheim.core.recovery import reachable_demand
 from mimirheim.devices.baseline import from_first_step
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.inputs import require_inputs
+from mimirheim.devices.minimum_run import add_min_run, declare_starts
 
 
 class SpaceHeatingDevice:
@@ -155,9 +156,7 @@ class SpaceHeatingDevice:
             for t in ctx.T:
                 self._hp_on[t] = ctx.solver.add_var(lb=0.0, ub=1.0, integer=True)
 
-        if cfg.min_run_steps > 1:
-            for t in range(1, len(ctx.T)):
-                self._start[t] = ctx.solver.add_var(lb=0.0, ub=1.0, integer=True)
+        self._start = declare_starts(ctx, cfg.min_run_steps)
 
         if cfg.building_thermal is not None:
             # Building thermal model: declare a continuous indoor temperature
@@ -184,10 +183,8 @@ class SpaceHeatingDevice:
         heat pump is then held off at every step and nothing else is added.
         Otherwise, delegates to ``_add_btm_constraints``,
         ``_add_constraints_staged``, or ``_add_constraints_on_off`` depending
-        on configuration, then applies the minimum run length constraint via
-        ``_add_min_run_constraints``. See IMPLEMENTATION_DETAILS.md §8,
-        subsection "Thermal boiler and DHW tank dynamics", for the
-        start-sentinel run-length mechanism shared by all of these.
+        on configuration, then applies the minimum run length constraint with
+        ``add_min_run``.
 
         Args:
             ctx: The current solve context.
@@ -216,7 +213,7 @@ class SpaceHeatingDevice:
         else:
             self._add_constraints_on_off(ctx, inputs)
 
-        self._add_min_run_constraints(ctx)
+        add_min_run(ctx, self._hp_on, self._start, cfg.min_run_steps)
 
     def _add_operating_point_constraints(
         self, ctx: ModelContext, stages: list[HeatingStage]
@@ -373,41 +370,6 @@ class SpaceHeatingDevice:
             )
             >= required
         )
-
-    def _add_min_run_constraints(self, ctx: ModelContext) -> None:
-        """Add minimum consecutive run length constraints.
-
-        The end of the horizon may cut a run short, because that part of the
-        plan is never executed. See IMPLEMENTATION_DETAILS.md §8, subsection
-        "Thermal boiler and DHW tank dynamics", for the start-sentinel
-        mechanism. Identical to ``CombiHeatPumpDevice._add_min_run_constraints``.
-
-        Args:
-            ctx: The current solve context.
-        """
-        cfg = self.config
-        if cfg.min_run_steps <= 1:
-            return
-
-        n = len(ctx.T)
-
-        # A run that starts at step 0 has no start[t] variable, because there is
-        # no earlier step to compare with. Its minimum is set directly.
-        for tau in range(1, cfg.min_run_steps):
-            if tau < n:
-                ctx.solver.add_constraint(self._hp_on[tau] >= self._hp_on[0])
-
-        for t in range(1, n):
-            ctx.solver.add_constraint(
-                self._start[t] >= self._hp_on[t] - self._hp_on[t - 1]
-            )
-            ctx.solver.add_constraint(self._start[t] <= self._hp_on[t])
-
-            for tau in range(1, cfg.min_run_steps):
-                if t + tau < n:
-                    ctx.solver.add_constraint(
-                        self._hp_on[t + tau] >= self._start[t]
-                    )
 
     def net_power(self, t: int) -> Any:
         """Net AC power drawn from the home bus at step t, in kW.

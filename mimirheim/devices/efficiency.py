@@ -10,7 +10,7 @@ It does not build solver constraints. Those use the full segments or curve.
 from collections.abc import Sequence
 from itertools import pairwise
 
-from mimirheim.config.schema import EfficiencyBreakpoint, EfficiencySegment
+from mimirheim.config.schema import EfficiencyBreakpoint, EfficiencySegment, max_power_kw
 
 
 def average_discharge_efficiency(
@@ -38,7 +38,7 @@ def average_discharge_efficiency(
         provided.
     """
     if segments:
-        total_kw = sum(s.power_max_kw for s in segments)
+        total_kw = max_power_kw(segments)
         if total_kw == 0.0:
             return sum(s.efficiency for s in segments) / len(segments)
         return sum(s.efficiency * s.power_max_kw for s in segments) / total_kw

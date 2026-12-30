@@ -28,96 +28,26 @@ from collections.abc import Collection
 from datetime import datetime
 from typing import Any, ClassVar
 
-from mimirheim.config.schema import EvConfig
+from mimirheim.config.schema import EvConfig, max_power_kw
 from mimirheim.core.bundle import DeviceSetpoint, DeviceType, EvInputs, SolveBundle, SolveResult
 from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import allow_recovery
+from mimirheim.core.steps import first_step_from, last_step_by
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
+from mimirheim.devices.derating import ceiling_kw, charge_ceiling_line
 from mimirheim.devices.efficiency import average_discharge_efficiency
 from mimirheim.devices.inputs import require_inputs
 from mimirheim.devices.storage import headroom_kw, is_outside_range, segment_efficiency
 
 
-def _datetime_to_step(dt_value: datetime, solve_time: datetime, dt_hours: float) -> int:
-    """Convert a wall-clock datetime to a horizon step index.
-
-    Args:
-        dt_value: The datetime to convert (e.g. ``window_latest``).
-        solve_time: The UTC timestamp at which this solve cycle began.
-        dt_hours: Duration of each step in hours (e.g. 0.25 for quarter-hourly).
-
-    Returns:
-        Zero-based step index. Clamped to a non-negative integer; no upper
-        bound clamping is applied here (callers should clamp to ``len(ctx.T)-1``
-        if needed).
-    """
-    delta_hours = (dt_value - solve_time).total_seconds() / 3600.0
-    return max(0, int(delta_hours / dt_hours))
-
-
-def _earliest_to_step(dt_value: datetime, solve_time: datetime, dt_hours: float) -> int:
-    """Convert an earliest-charging time to the first step starting at or after it.
-
-    Steps starting before ``dt_value`` may not charge, so the conversion
-    rounds UP: an earliest time of 12:20 at quarter-hourly resolution maps
-    to step 2 (starting 12:30) — rounding down would permit charging in the
-    12:15–12:30 interval, before the window opens.
-
-    Args:
-        dt_value: The earliest charging datetime (``window_earliest``).
-        solve_time: The UTC timestamp at which this solve cycle began.
-        dt_hours: Duration of each step in hours (e.g. 0.25 for quarter-hourly).
-
-    Returns:
-        Zero-based step index, clamped to a non-negative integer. The 1e-9
-        epsilon absorbs float error so an exact step boundary maps to the
-        step starting on it.
-    """
-    delta_hours = (dt_value - solve_time).total_seconds() / 3600.0
-    return max(0, math.ceil(delta_hours / dt_hours - 1e-9))
-
-
-def _deadline_to_step(dt_value: datetime, solve_time: datetime, dt_hours: float) -> int:
-    """Convert a departure deadline to the last step that ends at or before it.
-
-    ``soc[t]`` is the state of charge at the END of step ``t``, so a deadline
-    constraint must anchor to the last step whose end does not pass the
-    deadline. A deadline exactly one hour after ``solve_time`` at
-    quarter-hourly resolution maps to step 3 (ending at +1:00), not step 4
-    (ending at +1:15) — anchoring at step 4 would count post-departure
-    charging towards the target.
-
-    Args:
-        dt_value: The departure deadline (e.g. ``window_latest``).
-        solve_time: The UTC timestamp at which this solve cycle began.
-        dt_hours: Duration of each step in hours (e.g. 0.25 for quarter-hourly).
-
-    Returns:
-        Zero-based step index, or a negative value when no step ends at or
-        before the deadline (deadline in the past or inside the first
-        interval) — callers must treat that as "no usable step" rather than
-        anchoring at step 0, which ends after the deadline. The 1e-9 epsilon
-        absorbs float error so an exact step boundary maps to the step
-        ending on it.
-    """
-    delta_hours = (dt_value - solve_time).total_seconds() / 3600.0
-    return int(delta_hours / dt_hours + 1e-9) - 1
-
-
 def charge_derate_line(config: EvConfig) -> tuple[float, float] | None:
-    """Return the charge ceiling line ``(slope, intercept)`` or None.
-
-    The ceiling on total charge power in kW at start-of-step SOC ``s`` is
-    ``slope * s + intercept``. Shared by the solver constraint and the
-    deliverability clamp so the two cannot diverge.
-    """
-    if config.reduce_charge_above_soc_kwh is None:
-        return None
-    max_charge_kw = sum(s.power_max_kw for s in config.charge_segments)
-    slope = (config.reduce_charge_min_kw - max_charge_kw) / (
-        config.capacity_kwh - config.reduce_charge_above_soc_kwh
+    """Return the charge ceiling line of a charger, see ``charge_ceiling_line``."""
+    return charge_ceiling_line(
+        max_power_kw(config.charge_segments),
+        config.capacity_kwh,
+        config.reduce_charge_above_soc_kwh,
+        config.reduce_charge_min_kw,
     )
-    return slope, max_charge_kw - slope * config.reduce_charge_above_soc_kwh
 
 
 def max_charge_energy_kwh(config: EvConfig, soc_start_kwh: float, dt_hours: float) -> float:
@@ -128,13 +58,12 @@ def max_charge_energy_kwh(config: EvConfig, soc_start_kwh: float, dt_hours: floa
     first (the energy-maximising allocation). Does not apply the
     ``capacity_kwh`` limit; callers cap the resulting SOC.
     """
-    line = charge_derate_line(config)
-    remaining_kw = sum(s.power_max_kw for s in config.charge_segments)
-    if line is not None:
-        remaining_kw = min(remaining_kw, line[0] * soc_start_kwh + line[1])
+    remaining_kw = ceiling_kw(
+        charge_derate_line(config), max_power_kw(config.charge_segments), 0.0, soc_start_kwh
+    )
     stored_kwh = 0.0
     for seg in sorted(config.charge_segments, key=lambda s: s.efficiency, reverse=True):
-        kw = min(seg.power_max_kw, max(remaining_kw, 0.0))
+        kw = min(seg.power_max_kw, remaining_kw)
         stored_kwh += kw * seg.efficiency * dt_hours
         remaining_kw -= kw
     return stored_kwh
@@ -164,7 +93,7 @@ def reachable_soc_kwh(
         An SOC in kWh. The solver can reach it, and every lower target too.
     """
     min_charge_kw = config.min_charge_kw or 0.0
-    can_reach_minimum = min_charge_kw <= sum(s.power_max_kw for s in config.charge_segments)
+    can_reach_minimum = min_charge_kw <= max_power_kw(config.charge_segments)
     # The least a charging step stores: minimum power, least efficient segments.
     least_kwh = 0.0
     remaining_kw = min_charge_kw
@@ -246,7 +175,7 @@ class EvDevice:
         self._mode_is_shared: bool = False
         self._dt: float = 0.25
         # Set to True by add_constraints when the vehicle is plugged in.
-        # Used by terminal_soc_var to determine whether the SOC variable
+        # Used by stored_energy to determine whether the SOC variable
         # at the last step is physically meaningful.
         self._available: bool = False
         self._initial_soc_kwh: float = 0.0
@@ -428,13 +357,10 @@ class EvDevice:
                 Used to translate ``window_latest`` to a step index.
         """
         has_v2h = len(self.config.discharge_segments) > 0
-        max_charge_kw = sum(s.power_max_kw for s in self.config.charge_segments)
-        max_discharge_kw = (
-            sum(s.power_max_kw for s in self.config.discharge_segments)
-            if has_v2h else 0.0
-        )
+        max_charge_kw = max_power_kw(self.config.charge_segments)
+        max_discharge_kw = max_power_kw(self.config.discharge_segments)
 
-        # Record availability for terminal_soc_var. The SOC tracking variables
+        # Record availability for stored_energy. The SOC tracking variables
         # exist for all steps regardless of availability, but when the vehicle
         # is not plugged in they are unconstrained free variables. Attaching a
         # terminal value to a free variable would distort the objective without
@@ -444,7 +370,7 @@ class EvDevice:
         self._first_charge_step = (
             0
             if inputs.window_earliest is None
-            else _earliest_to_step(inputs.window_earliest, solve_time_utc, ctx.dt)
+            else first_step_from(inputs.window_earliest, solve_time_utc, ctx.dt)
         )
 
         if not inputs.available:
@@ -469,7 +395,7 @@ class EvDevice:
         window_step: int | None = None
         departs_in_horizon = False
         if inputs.window_latest is not None and inputs.window_latest > solve_time_utc:
-            step = _deadline_to_step(inputs.window_latest, solve_time_utc, ctx.dt)
+            step = last_step_by(inputs.window_latest, solve_time_utc, ctx.dt)
             if step < len(ctx.T):
                 departs_in_horizon = True
                 if step >= 0:
@@ -478,15 +404,9 @@ class EvDevice:
         # Charging may not begin before window_earliest: force the charge
         # segments to zero for every step that starts before it. Discharge
         # (V2H) is unaffected — the window constrains charging only.
-        if inputs.window_earliest is not None:
-            earliest_step = _earliest_to_step(
-                inputs.window_earliest, solve_time_utc, ctx.dt
-            )
-            for t in ctx.T:
-                if t >= earliest_step:
-                    break
-                for i in range(len(self.config.charge_segments)):
-                    ctx.solver.add_constraint(self.charge_seg[t, i] == 0.0)
+        for t in ctx.T[: self._first_charge_step]:
+            for i in range(len(self.config.charge_segments)):
+                ctx.solver.add_constraint(self.charge_seg[t, i] == 0.0)
 
         # The vehicle leaves at window_latest: no charge or V2H discharge may
         # be scheduled after it. last_dispatch_step is -1 (gating every step)
@@ -677,38 +597,6 @@ class EvDevice:
                 self.soc[window_step] >= inputs.target_soc_kwh
             )
 
-    def terminal_soc_var(self, ctx: ModelContext) -> Any | None:
-        """Return the solver variable for the vehicle's SOC at the last step.
-
-        The terminal value prices each kWh retained at the end of the horizon
-        at the average import price, after discharge losses, because a V2H-capable vehicle can
-        discharge it later to displace grid import. Without that value the
-        solver could drain a V2H vehicle near the end of the horizon.
-
-        Returns ``None`` in two cases:
-
-        - The vehicle is not plugged in. The SOC tracking constraints are then
-          absent, making the SOC variables free (unconstrained). Attaching a
-          terminal value to a free variable would cause the solver to set it
-          to an arbitrary extreme without any physical meaning.
-        - The charger has no discharge segments (charge-only). Energy charged
-          into the vehicle can never return to the house, so it has no future
-          value to the household. Valuing it would reward charging beyond the
-          target whenever the price is below the horizon average. Without the
-          terminal value, energy beyond the target is charged only when that
-          lowers the cost on its own, for example at a negative import price.
-
-        Args:
-            ctx: The current solve context. Used to identify the last step.
-
-        Returns:
-            The solver variable ``soc[T-1]`` if the vehicle is available and
-            V2H-capable, otherwise ``None``.
-        """
-        if not self._available or not self.config.discharge_segments:
-            return None
-        return self.soc.get(ctx.T[-1])
-
     def set_external_mode(self, mode_vars: dict[int, Any]) -> None:
         """Replace per-step mode variables with externally-supplied shared ones.
 
@@ -782,12 +670,23 @@ class EvDevice:
         )
 
     def stored_energy(self, ctx: ModelContext) -> StoredEnergy | None:
-        """Return the energy in the car, if it is plugged in and can discharge."""
-        final_kwh = self.terminal_soc_var(ctx)
-        if final_kwh is None:
+        """Return the energy in the car, if it is plugged in and can discharge.
+
+        Without a value for it, the solver could drain such a car near the end of
+        the horizon. There is none in two cases:
+
+        - The car is not plugged in. Nothing constrains its SOC variables then,
+          and the solver would set a valued one to an arbitrary extreme.
+        - The charger cannot discharge. Energy in the car never returns to the
+          house, so it has no value there. Valuing it would reward charging
+          beyond the target whenever the price is below the horizon average.
+          Now that happens only when it lowers the cost on its own, for example
+          at a negative import price.
+        """
+        if not self._available or not self.config.discharge_segments:
             return None
         return StoredEnergy(
-            final_kwh,
+            self.soc[ctx.T[-1]],
             self._initial_soc_kwh,
             average_discharge_efficiency(self.config.discharge_segments, None),
         )
@@ -872,7 +771,7 @@ class EvDevice:
         """
         if not self.is_connected(bundle):
             return [None] * len(result.schedule)
-        limit_kw = sum(s.power_max_kw for s in self.config.charge_segments)
+        limit_kw = max_power_kw(self.config.charge_segments)
         setpoints = [step.devices.get(self.name) for step in result.schedule]
         return [None if sp is None else headroom_kw(limit_kw, sp.kw) for sp in setpoints]
 

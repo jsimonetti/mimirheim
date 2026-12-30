@@ -10,6 +10,7 @@ IO loads config, devices receive config models as constructor arguments.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -764,6 +765,28 @@ class EfficiencyBreakpoint(BaseModel):
     )
     efficiency: float = Field(gt=0.0, le=1.0, description="One-way efficiency fraction for this direction (0, 1].")
 
+
+def max_power_kw(
+    segments: Sequence[EfficiencySegment] | None,
+    curve: Sequence[EfficiencyBreakpoint] | None = None,
+) -> float:
+    """Return the most power in kW that a charger or inverter handles in one direction.
+
+    There is no config field for it: the segments together, or the last point of
+    the curve, define it.
+
+    Args:
+        segments: The efficiency segments of that direction, or None.
+        curve: The efficiency curve of that direction, or None.
+
+    Returns:
+        The power on the AC side. 0 when the direction has neither.
+    """
+    if segments is not None:
+        return sum(s.power_max_kw for s in segments)
+    return curve[-1].power_kw if curve else 0.0
+
+
 class BatteryInputsConfig(BaseModel):
     """MQTT input topic configuration for a battery device.
 
@@ -1358,22 +1381,8 @@ class BatteryConfig(BaseModel):
         # Compute max power for each direction from whichever model is configured.
         # At this point _validate_efficiency_models has already run, so exactly one
         # of segments or curve is not None for each direction.
-        if self.charge_segments is not None:
-            max_charge_kw = sum(s.power_max_kw for s in self.charge_segments)
-        else:
-            max_charge_kw = (
-                self.charge_efficiency_curve[-1].power_kw
-                if self.charge_efficiency_curve
-                else 0.0
-            )
-        if self.discharge_segments is not None:
-            max_discharge_kw = sum(s.power_max_kw for s in self.discharge_segments)
-        else:
-            max_discharge_kw = (
-                self.discharge_efficiency_curve[-1].power_kw
-                if self.discharge_efficiency_curve
-                else 0.0
-            )
+        max_charge_kw = max_power_kw(self.charge_segments, self.charge_efficiency_curve)
+        max_discharge_kw = max_power_kw(self.discharge_segments, self.discharge_efficiency_curve)
 
         # Charge derating: both fields must be set together (or neither).
         charge_set = (
@@ -1684,10 +1693,10 @@ class EvConfig(BaseModel):
 
         Duplicates BatteryConfig._validate_derating rather than sharing a helper
         (see TODO_DERATING_VALIDATOR_DRIFT.md for the planned reconvergence). The
-        "max charge power" here is sum(charge_segments.power_max_kw), since
+        "max charge power" here is the total of charge_segments, since
         EvConfig has no single max_charge_kw field.
         """
-        max_charge_kw = sum(s.power_max_kw for s in self.charge_segments)
+        max_charge_kw = max_power_kw(self.charge_segments)
 
         charge_set = (
             self.reduce_charge_above_soc_kwh is not None,

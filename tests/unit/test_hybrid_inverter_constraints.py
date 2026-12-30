@@ -430,15 +430,14 @@ def _config_with_storage_fields(
     )
 
 
-def test_terminal_soc_var_returns_last_step_variable() -> None:
-    """terminal_soc_var(ctx) returns the soc variable at the last time step."""
+def test_stored_energy_is_the_charge_at_the_last_step() -> None:
     ctx = _make_ctx(horizon=4)
     cfg = _config_with_storage_fields()
     device = HybridInverterDevice(name="inv", config=cfg)
     device.add_variables(ctx)
-    var = device.terminal_soc_var(ctx)
-    assert var is not None, "terminal_soc_var should return a solver variable"
-    assert var is device.soc[3], "terminal_soc_var should be soc at the last step"
+    stored = device.stored_energy(ctx)
+    assert stored is not None
+    assert stored.final_kwh is device.soc[3]
 
 
 def test_soc_low_absent_when_optimal_lower_soc_zero() -> None:

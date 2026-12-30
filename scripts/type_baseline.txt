@@ -5,12 +5,9 @@ mimirheim/__main__.py :: _publish_reporting_notification :: arg-type :: Argument
 mimirheim/__main__.py :: main :: arg-type :: Argument 3 to "_run_awaiting_configuration" has incompatible type "str | None"; expected "str" :: _run_awaiting_configuration(broker_settings, Path(args.config), config_error)
 mimirheim/config/schema.py :: BatteryConfig._validate_derating :: operator :: Unsupported operand types for < ("float" and "None") :: if not (0.0 < self.reduce_charge_min_kw < max_charge_kw):
 mimirheim/config/schema.py :: BatteryConfig._validate_derating :: operator :: Unsupported operand types for < ("float" and "None") :: if not (0.0 < self.reduce_discharge_min_kw < max_discharge_kw):
-mimirheim/config/schema.py :: BatteryConfig._validate_derating :: operator :: Unsupported operand types for > ("Literal[0]" and "None") :: if not (0.0 < self.reduce_charge_min_kw < max_charge_kw):
-mimirheim/config/schema.py :: BatteryConfig._validate_derating :: operator :: Unsupported operand types for > ("Literal[0]" and "None") :: if not (0.0 < self.reduce_discharge_min_kw < max_discharge_kw):
 mimirheim/config/schema.py :: BatteryConfig._validate_derating :: operator :: Unsupported operand types for > ("float" and "None") :: if not (0.0 < self.reduce_charge_min_kw < max_charge_kw):
 mimirheim/config/schema.py :: BatteryConfig._validate_derating :: operator :: Unsupported operand types for > ("float" and "None") :: if not (0.0 < self.reduce_discharge_min_kw < max_discharge_kw):
 mimirheim/config/schema.py :: EvConfig._validate_derating :: operator :: Unsupported operand types for < ("float" and "None") :: if not (0.0 < self.reduce_charge_min_kw < max_charge_kw):
-mimirheim/config/schema.py :: EvConfig._validate_derating :: operator :: Unsupported operand types for > ("Literal[0]" and "None") :: if not (0.0 < self.reduce_charge_min_kw < max_charge_kw):
 mimirheim/config/schema.py :: EvConfig._validate_derating :: operator :: Unsupported operand types for > ("float" and "None") :: if not (0.0 < self.reduce_charge_min_kw < max_charge_kw):
 mimirheim/config/schema.py :: MimirheimConfig._derive_device_topics :: assignment :: Incompatible types in assignment (expression has type "CombiHeatPumpConfig", variable has type "BatteryConfig") :: for name, cfg in self.combi_heat_pumps.items():
 mimirheim/config/schema.py :: MimirheimConfig._derive_device_topics :: assignment :: Incompatible types in assignment (expression has type "DeferrableLoadConfig", variable has type "BatteryConfig") :: for name, cfg in self.deferrable_loads.items():
@@ -64,12 +61,6 @@ mimirheim/config/schema.py :: SpaceHeatingConfig._validate_mode :: union-attr ::
 mimirheim/core/control_arbitration.py :: assign_control_authority :: no-redef :: Name "updates" already defined on line N :: updates: dict = {}
 mimirheim/core/readiness.py :: ReadinessState.__init__ :: index :: Invalid index type "str | None" for "dict[str, str]"; expected type "str" :: self._battery_soc_owner[bat_cfg.inputs.soc.topic] = name
 mimirheim/devices/battery.py :: Battery.__init__ :: no-redef :: Attribute "_mode_is_shared" already defined on line N :: self._mode_is_shared: bool = False
-mimirheim/devices/battery.py :: Battery._max_charge_kw :: index :: Value of type "list[EfficiencyBreakpoint] | None" is not indexable :: return self.config.charge_efficiency_curve[-1].power_kw
-mimirheim/devices/battery.py :: Battery._max_charge_kw :: misc :: Generator has incompatible item type "float | Any"; expected "bool" :: return sum(s.power_max_kw for s in self.config.charge_segments)
-mimirheim/devices/battery.py :: Battery._max_charge_kw :: union-attr :: Item "None" of "list[EfficiencySegment] | None" has no attribute "__iter__" (not iterable) :: return sum(s.power_max_kw for s in self.config.charge_segments)
-mimirheim/devices/battery.py :: Battery._max_discharge_kw :: index :: Value of type "list[EfficiencyBreakpoint] | None" is not indexable :: return self.config.discharge_efficiency_curve[-1].power_kw
-mimirheim/devices/battery.py :: Battery._max_discharge_kw :: misc :: Generator has incompatible item type "float | Any"; expected "bool" :: return sum(s.power_max_kw for s in self.config.discharge_segments)
-mimirheim/devices/battery.py :: Battery._max_discharge_kw :: union-attr :: Item "None" of "list[EfficiencySegment] | None" has no attribute "__iter__" (not iterable) :: return sum(s.power_max_kw for s in self.config.discharge_segments)
 mimirheim/devices/battery.py :: Battery.add_constraints :: arg-type :: Argument 1 to "enumerate" has incompatible type "list[EfficiencySegment] | None"; expected "Iterable[EfficiencySegment]" :: for i, seg in enumerate(self.config.charge_segments)
 mimirheim/devices/battery.py :: Battery.add_constraints :: arg-type :: Argument 1 to "enumerate" has incompatible type "list[EfficiencySegment] | None"; expected "Iterable[EfficiencySegment]" :: for i, seg in enumerate(self.config.discharge_segments)
 mimirheim/devices/battery.py :: Battery.add_constraints :: arg-type :: Argument 1 to "len" has incompatible type "list[EfficiencyBreakpoint] | None"; expected "Sized" :: sum(self._w_charge[t, s] for s in range(len(charge_curve))) == 1.0
@@ -88,7 +79,5 @@ mimirheim/devices/battery.py :: Battery.charge_ac_kw :: arg-type :: Argument 1 t
 mimirheim/devices/battery.py :: Battery.discharge_ac_kw :: arg-type :: Argument 1 to "len" has incompatible type "list[EfficiencySegment] | None"; expected "Sized" :: for i in range(len(self.config.discharge_segments))
 mimirheim/devices/ev.py :: EvDevice._needs_derate_floor_relaxation :: operator :: Unsupported operand types for > ("float" and "None") :: and self.config.min_charge_kw > self.config.reduce_charge_min_kw
 mimirheim/devices/ev.py :: EvDevice.add_constraints :: operator :: Unsupported operand types for - ("None" and "float") :: (self.config.min_charge_kw - rhs_c) / slope_c
-mimirheim/devices/ev.py :: charge_derate_line :: operator :: Unsupported operand types for - ("None" and "Literal[0]") :: slope = (config.reduce_charge_min_kw - max_charge_kw) / (
-mimirheim/devices/ev.py :: charge_derate_line :: operator :: Unsupported operand types for - ("None" and "float") :: slope = (config.reduce_charge_min_kw - max_charge_kw) / (
 mimirheim/devices/space_heating.py :: SpaceHeatingDevice.add_variables :: arg-type :: Argument 2 to "add_sos2" of "SolverBackend" has incompatible type "list[int]"; expected "list[float]" :: ctx.solver.add_sos2(weights, sos2_weights)
 mimirheim_shared/mimirheim_shared/config_service.py :: handle_validate_and_write :: arg-type :: Argument 1 to "_format_validation_error" has incompatible type "ErrorDetails"; expected "dict[str, Any]" :: errors=[_format_validation_error(error) for error in exc.errors()],

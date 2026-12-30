@@ -23,22 +23,32 @@ from mimirheim.core.recovery import allow_recovery
 from mimirheim.devices.baseline import from_first_step
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.inputs import require_inputs
+from mimirheim.devices.minimum_run import StopCondition, add_min_run_until_full
 
-# Specific heat capacity of water: 4186 J/(kg·K) = 4186/3600 Wh/(kg·K).
-# One litre of water weighs approximately 1 kg.
-# Converting to kWh/(litre·K): 4186 / 3600 / 1000 ≈ 0.001163 kWh/(L·K).
-# Used to convert electrical energy input (kWh) to temperature rise (K):
-#   ΔT = kWh_thermal / (volume_L × _WATER_THERMAL_CAP_KWH_PER_LITRE_K)
-_WATER_THERMAL_CAP_KWH_PER_LITRE_K: float = 4186 / 3600 / 1000  # kWh/(L·K)
+# Specific heat capacity of water: 4186 J/(kg·K). One litre weighs about 1 kg, so
+# dividing by 3600 s/h and 1000 W/kW gives about 0.001163 kWh/(L·K).
+WATER_KWH_PER_LITRE_K: float = 4186 / 3600 / 1000
 
 # Slack in degrees on a temperature that a tank can reach, so that rounding in
 # the solver does not change what is allowed. One step of heat is thousands of
 # times larger.
 TEMP_SLACK_K: float = 1e-6
 
-# In a step in which nothing can take more heat, the first value is at least
-# the last one. In every other step it is at least the second one.
-type StopCondition = tuple[Any, float, float]
+
+def tank_kwh_per_k(config: ThermalBoilerConfig | CombiHeatPumpConfig) -> float:
+    """Return the heat in kWh that warms the whole tank by one degree."""
+    return config.volume_liters * WATER_KWH_PER_LITRE_K
+
+
+def tank_rise_k(config: ThermalBoilerConfig | CombiHeatPumpConfig, cop: float, dt: float) -> float:
+    """Return by how many degrees one step of heating warms the tank.
+
+    Args:
+        config: The device that heats the tank.
+        cop: Its coefficient of performance for heating water.
+        dt: Length of a step in hours.
+    """
+    return config.elec_power_kw * cop * dt / tank_kwh_per_k(config)
 
 
 def reachable_tank_range(
@@ -67,8 +77,7 @@ def reachable_tank_range(
     Returns:
         For the end of each step the lowest and the highest temperature.
     """
-    thermal_cap_kwh_per_k = config.volume_liters * _WATER_THERMAL_CAP_KWH_PER_LITRE_K
-    rise = config.elec_power_kw * cop * ctx.dt / thermal_cap_kwh_per_k
+    rise = tank_rise_k(config, cop, ctx.dt)
     cool = config.cooling_rate_k_per_hour * ctx.dt
     ranges = []
     for t in ctx.T:
@@ -154,49 +163,6 @@ def tank_full_condition(
     return condition
 
 
-def add_min_run_until_full(
-    ctx: ModelContext,
-    on: Mapping[int, Any],
-    min_run_steps: int,
-    conditions: Sequence[Callable[[int], StopCondition]],
-) -> None:
-    """Keep a device that heats a tank on for its minimum run, or until it has to stop.
-
-    A run shorter than ``min_run_steps`` may end only when every condition
-    holds, or at the end of the horizon. See IMPLEMENTATION_DETAILS.md §8,
-    subsection "Minimum run of a device that heats a tank".
-
-    Args:
-        ctx: The current solve context.
-        on: Binary on/off variable of the device for each step.
-        min_run_steps: The minimum run length. 0 and 1 mean that there is none.
-        conditions: What must hold in the step in which a short run ends.
-    """
-    if min_run_steps <= 1:
-        return
-    for t in range(1, len(ctx.T)):
-        # short_stop[t]: 1 if a run shorter than the minimum ends at the start
-        # of step t. It may be continuous, because the rows below already push
-        # it to 1 in that case, and leaving it at 0 is always allowed otherwise.
-        short_stop = ctx.solver.add_var(lb=0.0, ub=1.0)
-
-        # The device stops at t and was off k steps ago, or that was before the
-        # horizon. Then the run was shorter than the minimum. Without these
-        # rows any run could end early.
-        stops = on[t - 1] - on[t]
-        for k in range(2, min(min_run_steps, t) + 1):
-            ctx.solver.add_constraint(stops - on[t - k] <= short_stop)
-        if t < min_run_steps:
-            ctx.solver.add_constraint(stops <= short_stop)
-
-        # A short stop needs a full tank. With short_stop at 0 the row asks
-        # only for the least value that is possible anyway.
-        for condition in conditions:
-            value, least, when_full = condition(t)
-            if when_full > least:
-                ctx.solver.add_constraint(value >= least + (when_full - least) * short_stop)
-
-
 def allow_tank_recovery(
     ctx: ModelContext,
     config: ThermalBoilerConfig | CombiHeatPumpConfig,
@@ -220,11 +186,10 @@ def allow_tank_recovery(
     Returns:
         The temperature at the end of each step, see ``allow_recovery``.
     """
-    kwh_per_k = config.volume_liters * _WATER_THERMAL_CAP_KWH_PER_LITRE_K
     cool = config.cooling_rate_k_per_hour * ctx.dt
     too_cold = current_temp_c < config.min_temp_c
     # Heat at full power brings back a cold tank, and only cooling a hot one.
-    rise = config.elec_power_kw * cop * ctx.dt / kwh_per_k if too_cold else 0.0
+    rise = tank_rise_k(config, cop, ctx.dt) if too_cold else 0.0
     return allow_recovery(
         ctx,
         device=device,
@@ -233,7 +198,7 @@ def allow_tank_recovery(
         low=config.min_temp_c,
         high=config.setpoint_c,
         best=lambda t, temp: temp - cool + rise,
-        kwh_per_unit=kwh_per_k / cop,
+        kwh_per_unit=tank_kwh_per_k(config) / cop,
         always_possible=not too_cold,
     )
 
@@ -337,12 +302,10 @@ class ThermalBoilerDevice:
         # Thermal parameters derived from static config (plain floats, not
         # solver variables): cool_per_step is the unconditional temperature
         # drop per step when off (insulation losses plus hot water draws);
-        # heat_rise_per_step is the rise per step when on (elec_power_kw *
-        # cop * dt / thermal_cap_kwh_per_k — cop=1.0 for resistive elements,
-        # >1 for heat pumps).
-        thermal_cap_kwh_per_k = cfg.volume_liters * _WATER_THERMAL_CAP_KWH_PER_LITRE_K
+        # heat_rise_per_step is the rise per step when on (cop=1.0 for
+        # resistive elements, >1 for heat pumps).
         cool_per_step = cfg.cooling_rate_k_per_hour * ctx.dt
-        heat_rise_per_step = cfg.elec_power_kw * cfg.cop * ctx.dt / thermal_cap_kwh_per_k
+        heat_rise_per_step = tank_rise_k(cfg, cfg.cop, ctx.dt)
 
         # A tank measured outside its limits returns to them first. The real
         # temperature is then no longer the variable that the limits hold.
@@ -418,53 +381,25 @@ class ThermalBoilerDevice:
             * self._dt
         ]
 
-    def terminal_soc_var(self, ctx: ModelContext) -> Any | None:
-        """Return a solver expression proportional to the thermal energy stored at T-1.
-
-        The terminal value mechanism in ``ObjectiveBuilder`` multiplies the
-        returned expression by ``−avg_import_price / dt``, creating a reward
-        for leaving the tank warm at the end of the horizon.
-
-        The expression represents the equivalent electrical kWh stored above the
-        minimum temperature at the last step:
-
-            (T_tank[T−1] − min_temp_c) × thermal_cap_kwh_per_k / cop
-
-        Dividing by COP converts thermal kWh to electrical kWh equivalent,
-        so the terminal value uses the same units as battery SOC (kWh_electric).
-        This ensures an equal average import price coefficient applies to all
-        storage devices regardless of their COP.
-
-        Without this terminal value, the solver would drain the tank to
-        ``min_temp_c`` at the end of the horizon (free heat storage is treated
-        as worthless in a finite-horizon model). With the terminal value, the
-        solver preserves tank temperature when the expected refill cost exceeds
-        the export price.
-
-        Args:
-            ctx: The current solve context. Used to identify the last step.
-
-        Returns:
-            Solver expression in kWh_electric, or None if add_variables has
-            not been called yet.
-        """
-        if ctx.T[-1] not in self._T_tank:
-            return None
-        thermal_cap = self.config.volume_liters * _WATER_THERMAL_CAP_KWH_PER_LITRE_K
-        # (T_tank[T-1] - min_temp_c) gives the temperature surplus above the floor,
-        # in K. Multiplying by thermal_cap converts to kWh_thermal. Dividing by cop
-        # converts to the equivalent kWh_electric needed to produce that heat.
-        factor = thermal_cap / self.config.cop
-        return (self._T_tank[ctx.T[-1]] - self.config.min_temp_c) * factor
-
     def stored_energy(self, ctx: ModelContext) -> StoredEnergy | None:
         """Return the heat in the tank, as the electricity it takes to replace it.
 
+        That is the heat above ``min_temp_c``, divided by the COP:
+
+            (T_tank[T−1] − min_temp_c) × tank_kwh_per_k / cop
+
+        In electricity it has the same unit as the charge of a battery, so the
+        objective can value both at the average import price, whatever the COP.
+
+        Without a value the solver would let the tank cool down to
+        ``min_temp_c`` at the end of the horizon, because it does not see that
+        the heat must be bought again later.
+
         It has no ``initial_kwh``, so ``soc_credit_eur`` leaves it out.
         """
-        final_kwh = self.terminal_soc_var(ctx)
-        if final_kwh is None:
-            return None
+        # The factor is computed first: kWh of electricity per degree.
+        factor = tank_kwh_per_k(self.config) / self.config.cop
+        final_kwh = (self._T_tank[ctx.T[-1]] - self.config.min_temp_c) * factor
         return StoredEnergy(final_kwh, initial_kwh=None, output_efficiency=1.0)
 
     def baseline_power_kw(self, ctx: ModelContext) -> list[float]:

@@ -16,7 +16,7 @@ from datetime import datetime
 from itertools import pairwise
 from typing import Any, ClassVar
 
-from mimirheim.config.schema import BatteryConfig
+from mimirheim.config.schema import BatteryConfig, max_power_kw
 from mimirheim.core.battery_care import CarePlan, care_plan
 from mimirheim.core.bundle import (
     BatteryCareStatus,
@@ -750,45 +750,12 @@ class Battery:
         )
 
     def _max_charge_kw(self) -> float:
-        """Return the maximum charge power in kW from the configured model.
-
-        In the SOS2 model, this is the last breakpoint's power_kw (the maximum
-        AC power on the curve). In the stacked-segment model, it is the sum of
-        all segment upper bounds.
-        """
-        if self._use_sos2:
-            return self.config.charge_efficiency_curve[-1].power_kw
-        return sum(s.power_max_kw for s in self.config.charge_segments)
+        """Return the maximum charge power in kW from the configured model."""
+        return max_power_kw(self.config.charge_segments, self.config.charge_efficiency_curve)
 
     def _max_discharge_kw(self) -> float:
         """Return the maximum discharge power in kW from the configured model."""
-        if self._use_sos2:
-            return self.config.discharge_efficiency_curve[-1].power_kw
-        return sum(s.power_max_kw for s in self.config.discharge_segments)
-
-    def terminal_soc_var(self, ctx: ModelContext) -> Any | None:
-        """Return the solver variable for the battery's state of charge at the last step.
-
-        This variable is used by the objective builder to attach a terminal
-        value to stored energy. Without a terminal value, the solver treats
-        kWh remaining at the end of the horizon as worthless and will drain
-        the battery whenever there is any positive export price.
-
-        The terminal value attached to this variable in the objective is the
-        average import price over the horizon — the best estimate of the
-        import that the energy will save after the horizon — times the
-        discharge efficiency, and divided by the step duration so that it is
-        commensurate with the per-step power terms.
-        ``ObjectiveBuilder._terminal_soc_terms`` explains the division.
-
-        Args:
-            ctx: The current solve context. Used to identify the last step.
-
-        Returns:
-            The solver variable ``soc[T-1]``, or ``None`` if ``add_variables``
-            has not been called yet.
-        """
-        return self.soc.get(ctx.T[-1])
+        return max_power_kw(self.config.discharge_segments, self.config.discharge_efficiency_curve)
 
     def objective_terms(self, t: int) -> Any:
         """Return cost contributions to the objective at step ``t``.
@@ -846,12 +813,14 @@ class Battery:
         return terms
 
     def stored_energy(self, ctx: ModelContext) -> StoredEnergy | None:
-        """Return the energy in the cells."""
-        final_kwh = self.terminal_soc_var(ctx)
-        if final_kwh is None:
-            return None
+        """Return the energy in the cells.
+
+        Without a value for it, the solver would treat what is left at the end
+        of the horizon as worthless, and drain the battery whenever the export
+        price is positive.
+        """
         return StoredEnergy(
-            final_kwh,
+            self.soc[ctx.T[-1]],
             self.initial_soc_kwh,
             average_discharge_efficiency(
                 self.config.discharge_segments, self.config.discharge_efficiency_curve

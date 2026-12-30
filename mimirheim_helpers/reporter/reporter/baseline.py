@@ -295,8 +295,8 @@ def parse_utc(value: Any) -> datetime | None:
 
 def _first_step(earliest: datetime, solve: datetime, step_h: float) -> int:
     """The first step that begins at or after a window's earliest moment, never
-    before the first, with the solver's rule (``first_start_step`` in
-    ``mimirheim/devices/deferrable_load.py``)."""
+    before the first, with the solver's rule (``first_step_from`` in
+    ``mimirheim/core/steps.py``)."""
     return max(0, math.ceil((earliest - solve).total_seconds() / 3600.0 / step_h - 1e-9))
 
 

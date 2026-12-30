@@ -43,9 +43,8 @@ This module imports from ``mimirheim.core`` and ``mimirheim.config`` but never f
 """
 
 import logging
-import math
 import threading
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 from mimirheim.config.schema import EvConfig, MimirheimConfig
@@ -60,6 +59,7 @@ from mimirheim.core.forecast import (
     floor_to_15min,
     merge_price_sources,
 )
+from mimirheim.core.steps import STEP, STEP_HOURS, first_step_from, last_step_by
 
 logger = logging.getLogger("mimirheim.readiness")
 
@@ -84,20 +84,15 @@ def _deliverable_kwh(
         deadline: When the car leaves.
         solve_start: The start of the first step.
     """
-    # Mirrors devices.ev._deadline_to_step: the last step that ends at or before
-    # the deadline. It is negative when no step does, and then nothing beyond the
+    # Negative when no step ends before the deadline. Then nothing beyond the
     # current charge is deliverable.
-    hours_to_end = (deadline - solve_start).total_seconds() / 3600.0
-    last_step = int(hours_to_end / 0.25 + 1e-9) - 1
-    # Mirrors devices.ev._earliest_to_step: the first step that starts at or after
-    # window_earliest.
+    last_step = last_step_by(deadline, solve_start)
     first_step = 0
     if car.window_earliest is not None:
-        hours_to_start = (car.window_earliest - solve_start).total_seconds() / 3600.0
-        first_step = max(0, math.ceil(hours_to_start / 0.25 - 1e-9))
+        first_step = first_step_from(car.window_earliest, solve_start)
     # This follows the charge limits of the solver in each step: the taper and
     # the minimum power.
-    reachable = reachable_soc_kwh(config, car.soc_kwh, last_step - first_step + 1, 0.25)
+    reachable = reachable_soc_kwh(config, car.soc_kwh, last_step - first_step + 1, STEP_HOURS)
     return min(config.capacity_kwh, reachable)
 
 
@@ -499,7 +494,7 @@ class ReadinessState:
                 )
 
             # Check and warn about internal gaps in each forecast series.
-            horizon_end = solve_start + n_steps * timedelta(minutes=15)
+            horizon_end = solve_start + n_steps * STEP
             self._check_gaps(solve_start, horizon_end)
 
             # Merge and resample prices from every configured price topic

@@ -21,7 +21,7 @@ import json
 import logging
 import time
 from collections.abc import Callable, Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +31,7 @@ from mimirheim.core.context import ModelContext
 from mimirheim.core.objective import ObjectiveBuilder
 from mimirheim.core.recovery import settle_shortfalls
 from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.steps import STEP, STEP_HOURS
 from mimirheim.devices.contract import ChargesFully, ChoosesStart, Device, SharesDirection
 from mimirheim.devices.grid import Grid
 from mimirheim.devices.registry import DEVICE_CLASSES
@@ -211,24 +212,6 @@ def _probe_care_targets(
     return elapsed
 
 
-def _dt_from_horizon(horizon: int) -> float:
-    """Return the per-step duration in hours (always 0.25 — mimirheim uses 15-minute steps).
-
-    All ``SolveBundle`` arrays are resampled to a 15-minute grid by
-    ``ReadinessState.snapshot()`` before reaching this function. The horizon
-    is variable in length (1 to any number of steps) but never in resolution.
-
-    The ``horizon`` argument is accepted for API compatibility but not used.
-
-    Args:
-        horizon: Total number of steps in the horizon (unused).
-
-    Returns:
-        ``0.25`` — the fixed 15-minute step duration in hours.
-    """
-    return 0.25
-
-
 def _eval_net_power(ctx: ModelContext, expr: Any) -> float:
     """Evaluate a device's net_power expression after a solve.
 
@@ -287,8 +270,8 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     only be read for the solver's time budget.
 
     Steps:
-        1. Derive ``horizon`` and ``dt`` from the length of
-           ``bundle.horizon_prices``.
+        1. Derive ``horizon`` from the length of ``bundle.horizon_prices``. A
+           step is always 15 minutes.
         2. Create a fresh ``CBCSolverBackend`` and ``ModelContext``.
         3. Create a device for each entry in the device sections of ``config``,
            and check that ``bundle`` has their inputs.
@@ -324,7 +307,7 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
             entry in ``config.batteries``).
     """
     horizon = len(bundle.horizon_prices)
-    dt = _dt_from_horizon(horizon)
+    dt = STEP_HOURS
 
     solver = CBCSolverBackend(threads=config.solver.threads)
     ctx = ModelContext(solver=solver, horizon=horizon, dt=dt)
@@ -500,9 +483,7 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
         if isinstance(device, ChoosesStart):
             start_step = device.chosen_start_step(ctx)
             if start_step is not None:
-                recommended_starts[device.name] = bundle.solve_time_utc + timedelta(
-                    seconds=int(dt * 3600) * start_step
-                )
+                recommended_starts[device.name] = bundle.solve_time_utc + start_step * STEP
 
     return SolveResult(
         strategy=bundle.strategy,
@@ -794,11 +775,9 @@ def debug_dump(
     # Output file: post-processed for human readability.
     # bundle.solve_time_utc is the 15-minute slot boundary (floored by
     # ReadinessState.snapshot()), so step datetimes are derived directly from it.
-    step_seconds = 15 * 60
-
     steps = []
     for step in result.schedule:
-        t_dt = bundle.solve_time_utc + timedelta(seconds=step.t * step_seconds)
+        t_dt = bundle.solve_time_utc + step.t * STEP
 
         # Every field on the model reaches the dump, because the dump is
         # derived from the model rather than from a hand-written list of

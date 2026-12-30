@@ -88,7 +88,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | References | obsolete | Reading list for finished work, without content of its own. |
 | Files to create | obsolete | File list for finished work. |
 | Tests first | in-code | `tests/unit/test_model_context.py::def test_model_context_no_bundle_attribute` |
-| Implementation | in-code | `mimirheim/core/context.py::holds exactly three attributes`. The step length no longer depends on the horizon length: `mimirheim/core/model_builder.py::def _dt_from_horizon` |
+| Implementation | in-code | `mimirheim/core/context.py::holds exactly three attributes`. The step length no longer depends on the horizon length: `mimirheim/core/steps.py::STEP_HOURS` |
 | Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
 | Done | obsolete | Instruction to move the plan file. |
 
@@ -140,7 +140,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | References | obsolete | Reading list for finished work, without content of its own. |
 | Files to create | obsolete | File list for finished work. |
 | Tests first | in-code | `tests/unit/test_ev_constraints.py::def test_ev_reaches_target_soc_within_window` |
-| Implementation | in-code | `mimirheim/devices/ev.py::Availability gate`. The planned step conversion for the deadline was off by one and is now a separate function: `mimirheim/devices/ev.py::def _deadline_to_step` |
+| Implementation | in-code | `mimirheim/devices/ev.py::Availability gate`. The planned step conversion for the deadline was off by one and is now a separate function: `mimirheim/core/steps.py::def last_step_by` |
 | Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
 | Done | obsolete | Instruction to move the plan file. |
 
@@ -400,7 +400,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
 | Implementation > `mimirheim/config/schema.py` — new models | in-code | `mimirheim/config/schema.py::class ThermalBoilerConfig(BaseModel)` |
 | Implementation > `mimirheim/core/bundle.py` — new input model | in-code | `mimirheim/core/bundle.py::class ThermalBoilerInputs(BaseModel)` |
-| Implementation > `mimirheim/devices/thermal_boiler.py` | in-code | `mimirheim/devices/thermal_boiler.py::def terminal_soc_var` |
+| Implementation > `mimirheim/devices/thermal_boiler.py` | in-code | `mimirheim/devices/thermal_boiler.py::def stored_energy` |
 | Implementation > `mimirheim/core/model_builder.py` | in-code | `mimirheim/devices/registry.py::thermal_boilers=ThermalBoilerDevice` |
 | Implementation > `mimirheim/io/mqtt_publisher.py` | ticket | The on/off command was never published. Ticket 30: Tell automations what a heat pump should do. |
 | Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
@@ -892,7 +892,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Relevant source locations | obsolete | File list for finished work. |
 | IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
 | Design decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
-| Design decisions > 1. `terminal_soc_var()` is a one-liner | in-code | `mimirheim/devices/hybrid_inverter.py::return self.soc.get(ctx.T[-1])` |
+| Design decisions > 1. `terminal_soc_var()` is a one-liner | in-code | `mimirheim/devices/hybrid_inverter.py::def stored_energy` |
 | Design decisions > 2. `optimal_lower_soc_kwh` and `_soc_low` variables follow Battery exactly | in-code | `mimirheim/devices/hybrid_inverter.py::self._soc_low[t] >= cfg.optimal_lower_soc_kwh - self.soc[t]` |
 | Design decisions > 3. SOC derating constraints are DC-bus side, not AC side | adr | Limits apply on the DC side: `mimirheim/docs/adr/0005-storage-model-choices.md` |
 | Design decisions > 4. Min power floors follow Battery exactly | in-code | `mimirheim/devices/hybrid_inverter.py::self.bat_charge_dc[t] >= cfg.min_charge_kw * self.mode[t]` |

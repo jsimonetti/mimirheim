@@ -17,7 +17,7 @@ class ModelContext:
 
 `ModelContext` does **not** carry `SolveBundle` or `MimirheimConfig`. Those are passed explicitly where needed so that the data flow stays visible at each call site. Devices take their part of the bundle in `add_constraints_from` and read their config from `self.config` (set at construction per §6).
 
-`dt` is always `0.25` (15 minutes). The horizon length $H$ is variable — it equals the number of 15-minute steps between `solve_start` and `horizon_end` as computed by `ReadinessState` (section 7), capped at `solver.max_horizon_steps`. The time step duration is fixed regardless of horizon length.
+`dt` is always `0.25` (15 minutes). The horizon length $H$ is variable — it equals the number of 15-minute steps between `solve_start` and `horizon_end` as computed by `ReadinessState` (section 7), capped at `solver.max_horizon_steps`. The time step duration is fixed regardless of horizon length. `mimirheim/core/steps.py` holds the length of a step and the only conversion from a time to a step: rounded up for a time from which something may start, and to the last step that has ended for a deadline.
 
 ## Device method contract
 
@@ -287,7 +287,7 @@ min_temp_c <= T_tank[t] <= setpoint_c
 
 These are explicit hard constraints, with both limits rounded to a temperature that the tank can reach (see "Which temperatures a tank can reach"). The variable's own bounds are 5 degrees wider on both sides, as slack for numerical noise. A tank that is measured outside its limits returns to them first, see "Recovery from outside a range".
 
-Let $V$ be the tank volume in litres (`volume_liters`), $c_p = 0.001163$ kWh/(litre·K) the specific heat of water, and $r$ the cooling rate in K/h (`cooling_rate_k_per_hour`):
+Let $V$ be the tank volume in litres (`volume_liters`), $c_p = 0.001163$ kWh/(litre·K) the specific heat of water (`WATER_KWH_PER_LITRE_K`), and $r$ the cooling rate in K/h (`cooling_rate_k_per_hour`):
 
 $$T_{tank}[t] = T_{tank}[t-1] - r \cdot \Delta t + \frac{P_{elec} \cdot cop \cdot \Delta t}{V \cdot c_p} \cdot on[t]$$
 
@@ -295,7 +295,7 @@ Cooling is a constant rate. It covers standing losses and typical hot water use,
 
 The binary `on[t]` is `heater_on[t]` in the boiler, with `cop` 1.0 for a resistive element or higher for a hot water heat pump. In the combi heat pump it is `dhw_mode[t]`, with `cop_dhw`. When `min_run_steps > 1`, a minimum run requires at least that many consecutive steps once switched on, which prevents short cycling within one plan. See "Minimum run of a device that heats a tank".
 
-**Minimum run-time via a start sentinel** (used by the space heating heat pump when `min_run_steps > 1`). A binary `start[t]` detects the off-to-on transition and propagates the run length forward:
+**Minimum run-time via a start sentinel** (`add_min_run` in `mimirheim/devices/minimum_run.py`, used by the space heating heat pump when `min_run_steps > 1`). A binary `start[t]` detects the off-to-on transition and propagates the run length forward:
 
 ```
 start[t] >= on[t] - on[t-1]                 (forces start[t]=1 on transition to on)
@@ -319,7 +319,7 @@ The solver needs this. It starts by letting the heater run at any fraction of it
 
 ## Minimum run of a device that heats a tank
 
-One minimum run can heat a tank by more than its whole range: an hour at 5 kW of heat warms 200 litres by about 21 C. The minimum run and `setpoint_c` cannot both hold then, and the minimum run gives way. `add_min_run_until_full` in `thermal_boiler.py` builds this rule for the boiler and the combi heat pump. A run shorter than `min_run_steps` may end at the start of step $t$ only when nothing can take the heat of step $t$:
+One minimum run can heat a tank by more than its whole range: an hour at 5 kW of heat warms 200 litres by about 21 C. The minimum run and `setpoint_c` cannot both hold then, and the minimum run gives way. `add_min_run_until_full` in `mimirheim/devices/minimum_run.py` builds this rule for the boiler and the combi heat pump. A run shorter than `min_run_steps` may end at the start of step $t$ only when nothing can take the heat of step $t$:
 
 - **The tank is full:** one more step of heat would take it above `setpoint_c`.
 - **For a combi heat pump, the house has no use for heat either.** Without a building model, the steps before $t$ have delivered all of `heat_needed_kwh`. With one, a step of heat would take the room above `comfort_max_c`.
@@ -471,7 +471,7 @@ Both constraints are safe to add unconditionally: outside the derated region the
 
 ## EV charge derating
 
-`EvConfig` accepts the same `reduce_charge_above_soc_kwh`/`reduce_charge_min_kw` pair as `BatteryConfig`. The ceiling line is built by `charge_derate_line` in `mimirheim/devices/ev.py` from the two points `(reduce_charge_above_soc_kwh, sum of charge_segments power_max_kw)` and `(capacity_kwh, reduce_charge_min_kw)`. The constraint has the same form as the battery's (see "Power derating near SOC extremes") and is evaluated against start-of-step SOC. The deliverability clamp for the departure target uses the same line through `max_charge_energy_kwh`, stepping the SOC with the solver's per-step bound and filling segments highest-efficiency first, so a clamped target is exactly reachable (see "Departure target and minimum charge power" below).
+`EvConfig` accepts the same `reduce_charge_above_soc_kwh`/`reduce_charge_min_kw` pair as `BatteryConfig`. The ceiling line is built by `charge_ceiling_line` in `mimirheim/devices/derating.py`, as for the battery, from the two points `(reduce_charge_above_soc_kwh, sum of charge_segments power_max_kw)` and `(capacity_kwh, reduce_charge_min_kw)`. The constraint has the same form as the battery's (see "Power derating near SOC extremes") and is evaluated against start-of-step SOC. The deliverability clamp for the departure target uses the same line through `max_charge_energy_kwh`, stepping the SOC with the solver's per-step bound and filling segments highest-efficiency first, so a clamped target is exactly reachable (see "Departure target and minimum charge power" below).
 
 **Delivered power versus setpoint.** `charge_seg[t, i]` is the delivered power: what the vehicle draws. It is bounded by the ceiling line and drives the SOC balance, the power balance and the wear cost. The setpoint published to the EVSE is computed after the solve in the publisher as `max(delivered, min_charge_kw)` when `delivered` exceeds a small tolerance, and 0 otherwise. No solver variable represents it, because it drives nothing physical. Without derating the two coincide.
 
