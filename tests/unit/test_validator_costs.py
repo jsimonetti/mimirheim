@@ -426,7 +426,7 @@ def test_the_idle_version_of_a_solved_household_matches() -> None:
     assert cost_violations(case) == []
 
 
-# --- Solver fault (ticket 39) -------------------------------------------------
+# --- A departure target that CBC got wrong with its preprocessing --------------
 
 
 def _solved_departure(target_kwh: float) -> Case:
@@ -450,21 +450,16 @@ def _solved_departure(target_kwh: float) -> Case:
     )
 
 
-@pytest.mark.xfail(
-    strict=True, raises=KnownFault, reason="CBC charges at 5 kW on a 4 kW charger (ticket 39)"
-)
 def test_a_solved_departure_target_is_valid() -> None:
-    assert_valid(_solved_departure(6.0), known_faults={"BAL-01", "EV-02", "EV-03"})
+    """The car was planned at 5 kW on its 4 kW charger."""
+    assert_valid(_solved_departure(6.0))
 
 
-@pytest.mark.xfail(
-    strict=True, raises=KnownFault, reason="CBC calls a needlessly expensive plan optimal (ticket 39)"
-)
 def test_a_solved_departure_target_uses_the_cheap_hours() -> None:
+    """The car was planned in the expensive half hour, for 0.35 EUR, as the optimal plan."""
     case = _solved_departure(5.5)
     # 1 kWh for the house costs 0.20 EUR, and 0.5 kWh for the car 0.05 EUR.
-    if case.result.optimised_cost_eur > 0.25 * 1.005:
-        raise KnownFault(f"{case.result.optimised_cost_eur:.4f} EUR, but 0.25 EUR is possible")
+    assert case.result.optimised_cost_eur <= 0.25 * 1.005
 
 
 # --- Idle hybrid inverter (ticket 47) ------------------------------------------

@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from tests.validator import Case, KnownFault, assert_valid
+from tests.validator import Case, assert_valid
 from tests.validator_support import (
     T0,
     assert_breaks,

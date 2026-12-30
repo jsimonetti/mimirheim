@@ -448,16 +448,8 @@ def test_solved_car_without_v2h_shares_the_direction() -> None:
     assert_valid(case, known_faults={"EV-06"})
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownFault,
-    reason="CBC preprocessing returns values that break the model (ticket 39)",
-)
 def test_solved_car_that_is_almost_full_is_valid() -> None:
-    """An ordinary house in which a car without V2H is reported to discharge.
-
-    The rules are right: without preprocessing CBC gives a valid schedule.
-    """
+    """With CBC's preprocessing, a car without V2H was reported to discharge in this house."""
     config = household(
         ev_chargers={"car": _car(charge_segments=[{"power_max_kw": 3.7, "efficiency": 0.9}])},
         pv_arrays={"roof": {"max_power_kw": 4.0, "capabilities": {"on_off": True}}},
@@ -476,4 +468,4 @@ def test_solved_car_that_is_almost_full_is_valid() -> None:
         export_prices=export,
         ev_inputs={"car": {"soc_kwh": 19.9, "available": True}},
     )
-    assert_valid(solve(config, inputs), known_faults={"EV-02", "EV-03"})
+    assert_valid(solve(config, inputs))
