@@ -17,7 +17,6 @@ tests/
 # Development and documentation files that are not needed at runtime.
 AGENTS.md
 IMPLEMENTATION_DETAILS.md
-plans/
 unsorted_notes.ignore.txt
 develop.yaml
 examples/

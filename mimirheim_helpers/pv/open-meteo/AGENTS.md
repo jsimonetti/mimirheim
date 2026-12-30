@@ -153,14 +153,7 @@ because every array publishes to its own topic. Without the override the
 pv_ml_learner pattern: one `publish_trigger_discovery` call per array with
 `trigger_topic=None`, sharing one `device_id`.
 
-That pattern carries a known limitation, the same one plan 59 accepted for
-pv_ml_learner: the stale-topic sweep inside `publish_trigger_discovery` only
-covers the tool name it was called with, so a renamed or deleted array leaves
-its discovery sensor orphaned on the broker. The array name is no longer in
-the config at the next connect, so nothing can derive the topic to clear it.
-Fixing it properly needs a persisted record of previously published array
-names; do not paper over it by broadening the sweep, which would delete the
-entities of arrays that are merely disabled in another instance.
+That pattern carries a known limitation, which pv_ml_learner has too (see [ADR-0003](../../docs/adr/0003-one-home-assistant-device-per-helper.md)): the stale-topic sweep inside `publish_trigger_discovery` only covers the tool name it was called with, so a renamed or deleted array leaves its discovery sensor orphaned on the broker. The array name is no longer in the config at the next connect, so nothing can derive the topic to clear it. Fixing it properly needs a persisted record of previously published array names; do not paper over it by broadening the sweep, which would delete the entities of arrays that are merely disabled in another instance.
 
 `CycleResult.horizon_hours` measures the distance from the fetch time to the
 last published step, and reports the *minimum* across arrays. Counting steps

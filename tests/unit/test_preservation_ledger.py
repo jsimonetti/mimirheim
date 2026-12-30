@@ -108,6 +108,24 @@ def test_document_without_any_row_fails(tmp_path: Path) -> None:
     assert "plans/02_new.md: no row for section 'New plan'" in result.stdout
 
 
+def test_rows_of_a_removed_document_stay_as_history(tmp_path: Path) -> None:
+    closed = LEDGER.replace("| Goal > Detail | open | |", "| Goal > Detail | obsolete | Done |")
+    root = _tree(tmp_path, ledger=closed)
+    (root / "plans" / "done" / "01_example.md").unlink()
+    result = _run(root)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "core: 0 of 5 sections open" in result.stdout
+
+
+def test_document_removed_while_a_section_is_open_fails(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    (root / "plans" / "done" / "01_example.md").unlink()
+    result = _run(root)
+    assert result.returncode == 1
+    assert "plans/done/01_example.md: removed while section 'Goal > Detail' is open" in result.stdout
+    assert "unknown section" not in result.stdout
+
+
 def test_section_with_two_rows_fails(tmp_path: Path) -> None:
     row = "| Risks > Detail | ticket | 28 |\n"
     result = _run(_tree(tmp_path, ledger=LEDGER.replace(row, row * 2)))

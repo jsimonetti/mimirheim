@@ -2,7 +2,7 @@
 
 This document is the index into mimirheim's internal implementation decisions: library choices, architectural rationale, and constraints that are not visible in the public API or configuration schema. It is intended for contributors and maintainers, not end users.
 
-Each numbered section below is a one-line summary; the full prose lives in the linked file under `IMPLEMENTATION_DETAILS/`. References elsewhere in the repo (code comments, CLAUDE.md, `plans/`) use `IMPLEMENTATION_DETAILS §N` or `IMPLEMENTATION_DETAILS §N.M` — resolve them by finding `## N.` below and following its link.
+Each numbered section below is a one-line summary; the full prose lives in the linked file under `IMPLEMENTATION_DETAILS/`. References elsewhere in the repo (code comments, CLAUDE.md) use `IMPLEMENTATION_DETAILS §N` or `IMPLEMENTATION_DETAILS §N.M` — resolve them by finding `## N.` below and following its link.
 
 ---
 

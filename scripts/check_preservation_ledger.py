@@ -3,6 +3,8 @@
 ``docs/preservation-ledger.md`` records what happened to every section of the
 retired plans and of IMPLEMENTATION_DETAILS before those files are removed.
 This script compares the ledger with the headings that the documents have now.
+The rows of a document that has been removed stay in the ledger as history, and
+none of them may be open.
 
 It does not judge whether an outcome is correct. That needs a reader.
 
@@ -140,8 +142,15 @@ def structure_problems(rows: list[Row], root: Path) -> list[str]:
         for path in sorted(root.glob(pattern))
     }
     for document in dict.fromkeys([*present, *recorded]):
+        if document not in present:
+            problems += [
+                f"{document}: removed while section '{row.section}' is open"
+                for row in recorded[document]
+                if row.outcome == "open"
+            ]
+            continue
         in_ledger = [row.section for row in recorded.get(document, [])]
-        in_document = present.get(document, [])
+        in_document = present[document]
         for key in in_document:
             count = in_ledger.count(key)
             if count == 0:

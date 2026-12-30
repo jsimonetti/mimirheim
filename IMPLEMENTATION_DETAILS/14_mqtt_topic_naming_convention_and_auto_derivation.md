@@ -2,17 +2,9 @@
 
 ## Motivation
 
-All MQTT topics used by mimirheim follow a predictable naming convention derived
-from `mqtt.topic_prefix`. Before Plans 49 and 50, operators had to transcribe
-these topics explicitly into every device entry in the YAML. Changing the
-prefix therefore required editing dozens of topic strings by hand and risked
-missing one.
+All MQTT topics used by mimirheim follow a predictable naming convention derived from `mqtt.topic_prefix`. Without derivation, operators would have to transcribe these topics explicitly into every device entry in the YAML. Changing the prefix would then require editing dozens of topic strings by hand and risk missing one. See [ADR-0009](../mimirheim/docs/adr/0009-topics-derived-in-the-config-model.md).
 
-After Plans 49 and 50, topic fields default to `None` in the schema (`inputs.prices` to an empty list).
-`MimirheimConfig._derive_global_topics` and `MimirheimConfig._derive_device_topics` run
-as `model_validator(mode="after")` validators during config load and fill in
-`None` fields using the convention in the tables below. Explicit values supplied
-in the YAML are preserved; only `None` fields are filled in.
+Topic fields default to `None` in the schema (`inputs.prices` to an empty list). `MimirheimConfig._derive_global_topics` and `MimirheimConfig._derive_device_topics` run as `model_validator(mode="after")` validators during config load and fill in `None` fields using the convention in the tables below. Explicit values supplied in the YAML are preserved; only `None` fields are filled in.
 
 This means the `outputs:` section of the YAML, previously required, is now
 entirely optional. An operator who uses only the defaults can omit every MQTT
@@ -57,14 +49,7 @@ The six global topics are derived from `mqtt.topic_prefix` (`p`):
 | `inputs.prices` | `[mimir/input/prices]` (one-element list) |
 | `reporting.notify_topic` | `mimir/status/dump_available` |
 
-`inputs.prices` is the one field in this table that is list-valued rather than
-scalar (see plan 69, "Multi-source price merge"). A bare string in YAML
-coerces to a one-element list. The default-fill validator
-(`_derive_global_topics`) only substitutes the single derived topic when the
-list is empty (`not self.inputs.prices`), so an explicitly configured list —
-including a one-element list — is left untouched. Downstream consumers
-(`ReadinessState`, `MqttClient`) always iterate the list; there is no
-single-topic fallback path left in the code.
+`inputs.prices` is the one field in this table that is list-valued rather than scalar (see [ADR-0012](../mimirheim/docs/adr/0012-merge-price-sources.md)). A bare string in YAML coerces to a one-element list. The default-fill validator (`_derive_global_topics`) only substitutes the single derived topic when the list is empty (`not self.inputs.prices`), so an explicitly configured list — including a one-element list — is left untouched. Downstream consumers (`ReadinessState`, `MqttClient`) always iterate the list; there is no single-topic fallback path left in the code.
 
 Two further topics are not configurable and are always constructed directly from
 the prefix in the IO layer:

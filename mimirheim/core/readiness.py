@@ -183,7 +183,7 @@ class ReadinessState:
                 self._sensor_topics.add(ev_cfg.inputs.soc.topic)
                 self._sensor_topics.add(ev_cfg.inputs.plugged_in_topic)
 
-        # Hybrid inverter SOC (plan 24): presence-only sensor check.
+        # Hybrid inverter SOC: presence-only sensor check.
         # The PV forecast topic is also presence-gated; it is resampled in snapshot().
         for hi_cfg in config.hybrid_inverters.values():
             if hi_cfg.inputs is not None:
@@ -191,12 +191,12 @@ class ReadinessState:
             # PV forecast is always required whenever the device is in the config.
             self._sensor_topics.add(hi_cfg.topic_pv_forecast)
 
-        # Thermal boiler current temperature (plan 25): presence-only sensor check.
+        # Thermal boiler current temperature: presence-only sensor check.
         for tb_cfg in config.thermal_boilers.values():
             if tb_cfg.inputs is not None:
                 self._sensor_topics.add(tb_cfg.inputs.topic_current_temp)
 
-        # Space heating demand (plan 26): presence-only sensor check.
+        # Space heating demand: presence-only sensor check.
         # When BTM is also configured, the indoor temp and outdoor forecast
         # topics are also required.
         for sh_cfg in config.space_heating_hps.values():
@@ -209,7 +209,7 @@ class ReadinessState:
                 self._sensor_topics.add(sh_cfg.building_thermal.inputs.topic_current_indoor_temp_c)
                 self._sensor_topics.add(sh_cfg.building_thermal.inputs.topic_outdoor_temp_forecast_c)
 
-        # Combi HP temp + SH demand (plan 27): presence-only sensor checks.
+        # Combi HP temp + SH demand: presence-only sensor checks.
         # When BTM is also configured, the indoor temp and outdoor forecast
         # topics are also required.
         for chp_cfg in config.combi_heat_pumps.values():
@@ -691,7 +691,7 @@ class ReadinessState:
                 if entry is not None:
                     deferrable_start_times[name] = entry[0]
 
-            # Hybrid inverter inputs (plan 24): SOC + per-device PV forecast.
+            # Hybrid inverter inputs: SOC + per-device PV forecast.
             hybrid_inverter_inputs: dict[str, HybridInverterInputs] = {}
             for name, cfg in self._config.hybrid_inverters.items():
                 pv_entry = self._entries.get(cfg.topic_pv_forecast)
@@ -716,7 +716,7 @@ class ReadinessState:
                     pv_forecast_kw=pv_forecast_kw,
                 )
 
-            # Thermal boiler inputs (plan 25): current tank temperature.
+            # Thermal boiler inputs: current tank temperature.
             thermal_boiler_inputs: dict[str, ThermalBoilerInputs] = {}
             for name, cfg in self._config.thermal_boilers.items():
                 if cfg.inputs is None:
@@ -728,7 +728,7 @@ class ReadinessState:
                     current_temp_c=temp_entry[0],
                 )
 
-            # Space heating inputs (plan 26): demand + optional BTM fields.
+            # Space heating inputs: demand + optional BTM fields.
             space_heating_inputs: dict[str, SpaceHeatingInputs] = {}
             for name, cfg in self._config.space_heating_hps.items():
                 if cfg.inputs is None:
@@ -758,7 +758,7 @@ class ReadinessState:
                     outdoor_temp_forecast_c=outdoor_temp_forecast_c,
                 )
 
-            # Combi HP inputs (plan 27): DHW temp + SH demand + optional BTM fields.
+            # Combi HP inputs: DHW temp + SH demand + optional BTM fields.
             combi_hp_inputs: dict[str, CombiHeatPumpInputs] = {}
             for name, cfg in self._config.combi_heat_pumps.items():
                 if cfg.inputs is None:
