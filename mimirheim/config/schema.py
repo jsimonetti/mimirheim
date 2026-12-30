@@ -1127,8 +1127,8 @@ class BatteryConfig(BaseModel):
     continuous interpolation.
 
     Exactly one of ``charge_segments`` or ``charge_efficiency_curve`` must be
-    provided for each direction. Providing both, or neither, raises a
-    ``ValidationError``.
+    provided for each direction, and both directions must use the same model.
+    Anything else raises a ``ValidationError``.
 
     Attributes:
         capacity_kwh: Usable battery capacity in kWh.
@@ -1174,7 +1174,8 @@ class BatteryConfig(BaseModel):
         min_length=1,
         description=(
             "Stacked-segment efficiency model for charging. Mutually exclusive with "
-            "charge_efficiency_curve. Exactly one must be provided."
+            "charge_efficiency_curve. Exactly one must be provided. Both directions must use "
+            "segments, or both a curve."
         ),
     )
     discharge_segments: list[EfficiencySegment] | None = Field(
@@ -1182,7 +1183,8 @@ class BatteryConfig(BaseModel):
         min_length=1,
         description=(
             "Stacked-segment efficiency model for discharging. Mutually exclusive with "
-            "discharge_efficiency_curve. Exactly one must be provided."
+            "discharge_efficiency_curve. Exactly one must be provided. Both directions must use "
+            "segments, or both a curve."
         ),
     )
     charge_efficiency_curve: list[EfficiencyBreakpoint] | None = Field(
@@ -1190,8 +1192,8 @@ class BatteryConfig(BaseModel):
         min_length=2,
         description=(
             "SOS2 piecewise-linear efficiency curve for charging. First breakpoint must be at "
-            "power_kw=0.0. Mutually exclusive with charge_segments. The solver interpolates "
-            "between breakpoints."
+            "power_kw=0.0. Mutually exclusive with charge_segments. Both directions must use "
+            "a curve, or both segments. The solver interpolates between breakpoints."
         ),
     )
     discharge_efficiency_curve: list[EfficiencyBreakpoint] | None = Field(
@@ -1199,8 +1201,8 @@ class BatteryConfig(BaseModel):
         min_length=2,
         description=(
             "SOS2 piecewise-linear efficiency curve for discharging. First breakpoint must be "
-            "at power_kw=0.0. Mutually exclusive with discharge_segments. The solver "
-            "interpolates between breakpoints."
+            "at power_kw=0.0. Mutually exclusive with discharge_segments. Both directions must "
+            "use a curve, or both segments. The solver interpolates between breakpoints."
         ),
     )
     wear_cost_eur_per_kwh: float = Field(
@@ -1211,7 +1213,8 @@ class BatteryConfig(BaseModel):
             "in EUR. The solver subtracts this cost from every kWh cycled, so it will not "
             "dispatch the battery for a price spread smaller than this value. "
             "Set to 0.0 (default) to optimise purely on energy prices without modelling "
-            "wear. To estimate a representative value: divide the battery replacement cost "
+            "wear. Setting a value is recommended: without one, the solver may use the battery "
+            "at a constant price for almost no gain. To estimate a representative value: divide the battery replacement cost "
             "by the expected lifetime throughput. "
             "Example: a 10 kWh battery costing \u20ac3,000 with 3,000 expected full cycles "
             "has \u20ac3,000 / (3,000 \u00d7 10 kWh) = \u20ac0.10/kWh of throughput. "
@@ -1325,7 +1328,7 @@ class BatteryConfig(BaseModel):
 
     @model_validator(mode="after")
     def _validate_efficiency_models(self) -> "BatteryConfig":
-        """Validate that exactly one efficiency model is provided for each direction."""
+        """Validate that both directions have one efficiency model, and the same one."""
         for direction, segments, curve in (
             ("charge", self.charge_segments, self.charge_efficiency_curve),
             ("discharge", self.discharge_segments, self.discharge_efficiency_curve),
@@ -1356,6 +1359,19 @@ class BatteryConfig(BaseModel):
                             f"Breakpoint {i} ({curve[i].power_kw}) <= breakpoint {i - 1} "
                             f"({curve[i - 1].power_kw})."
                         )
+        # The solver model of a battery is built for one efficiency model.
+        if (self.charge_efficiency_curve is None) != (self.discharge_efficiency_curve is None):
+            curve_in, segments_in = (
+                ("discharge", "charge")
+                if self.charge_efficiency_curve is None
+                else ("charge", "discharge")
+            )
+            raise ValueError(
+                f"{curve_in}_efficiency_curve and {segments_in}_segments cannot be combined: "
+                "a battery uses the same efficiency model in both directions. "
+                f"Replace {curve_in}_efficiency_curve with {curve_in}_segments, "
+                f"or {segments_in}_segments with {segments_in}_efficiency_curve."
+            )
         return self
 
     @model_validator(mode="after")
@@ -1623,6 +1639,8 @@ class EvConfig(BaseModel):
             "The solver subtracts this cost from every kWh charged or discharged (V2H), "
             "so it will not cycle the vehicle battery for a price spread smaller than "
             "this value. Set to 0.0 (default) to optimise purely on energy prices. "
+            "Setting a value is recommended for V2H: without one, the solver may use the "
+            "vehicle battery at a constant price for almost no gain. "
             "To estimate: divide the expected battery replacement cost by the expected "
             "lifetime throughput. "
             "Example: a 60 kWh vehicle battery with a \u20ac8,000 pack and 1,500 full "
@@ -2205,6 +2223,8 @@ class HybridInverterConfig(BaseModel):
             "Battery degradation cost per kWh of DC throughput (charge + discharge), "
             "in EUR. Applied to the DC-side energy flow, before inverter conversion losses. "
             "Set to 0.0 (default) to optimise purely on energy prices. "
+            "Setting a value is recommended: without one, the solver may use the battery at a "
+            "constant price for almost no gain. "
             "To estimate: divide the battery replacement cost by the expected lifetime "
             "DC throughput. "
             "Example: a 10 kWh battery costing \u20ac3,000 with 3,000 full cycles "

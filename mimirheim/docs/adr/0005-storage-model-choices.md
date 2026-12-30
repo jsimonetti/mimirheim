@@ -9,7 +9,7 @@ Date: 2026-12-30 (recorded; the decision was taken earlier, in plans 21-24, 38 (
 
 **Power is reduced linearly near full and near empty.** Real inverters do this, and the straight line costs one constraint per step without a yes/no variable. Outside the reduced zone the line lies above the normal maximum and has no effect.
 
-**There are two efficiency models.** Stacked segments suit a rough split into low and high power. A curve (`charge_efficiency_curve`, SOS2) suits measured efficiencies at several power levels, and interpolates between neighbouring points. A device uses one or the other per direction.
+**There are two efficiency models.** Stacked segments suit a rough split into low and high power. A curve (`charge_efficiency_curve`, SOS2) suits measured efficiencies at several power levels, and interpolates between neighbouring points. A battery uses the same model in both directions, and the configuration rejects a mix (decided on 2026-12-30). EV chargers have segments only.
 
 **Minimum power is a config field.** `min_charge_kw` and `min_discharge_kw` mean: off, or at least this much. An EV charger cannot go below 6 A per phase (IEC 61851), which is 1.38 kW on one phase and 4.14 kW on three. mimirheim cannot detect the number of phases. Using the first efficiency segment as the minimum was rejected, because segments can be very small.
 

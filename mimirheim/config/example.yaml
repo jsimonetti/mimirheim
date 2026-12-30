@@ -35,7 +35,7 @@ grid:
 #     The solver interpolates efficiency continuously between breakpoints.
 #     Use when you have manufacturer-measured efficiency at several power levels.
 #
-# The two models are mutually exclusive per direction. Mixing them raises an error.
+# A battery uses the same model for charging and discharging. Mixing them raises an error.
 
 batteries:
   # --- Example 1: stacked-segment model (original model) ---
@@ -63,6 +63,8 @@ batteries:
     # Degradation cost per kWh of energy throughput in EUR.
     # Prevents the solver from cycling to exploit tiny price spreads that do not
     # justify the wear. Typical range: 0.02 – 0.05 EUR/kWh.
+    # Recommended for every battery, also in a hybrid inverter or a V2H car: the
+    # default of 0.0 lets the solver use it at a constant price for almost no gain.
     wear_cost_eur_per_kwh: 0.02
 
     # --- SOC penalty ---
