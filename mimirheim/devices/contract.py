@@ -7,26 +7,37 @@ contract at its entry in the registry.
 
 The order of the calls in a solve is fixed:
 
-1. ``add_variables``, then ``add_constraints``.
-2. ``net_power``, ``objective_terms`` and ``stored_energy``, to build the rest
+1. ``check_inputs``, once per device type.
+2. ``add_variables``, then ``add_constraints_from``.
+3. ``net_power``, ``objective_terms`` and ``stored_energy``, to build the rest
    of the model.
-3. After a solve that found a schedule: ``baseline_power_kw``. Expressions from
-   step 2 can then be evaluated with ``ctx.solver.var_value``.
+4. After a solve that found a schedule: ``read_setpoint`` and
+   ``baseline_power_kw``. Expressions from step 3 can then be evaluated with
+   ``ctx.solver.var_value``.
 
-``add_constraints`` is not in the contract, because its inputs differ per device
-type. ``Grid`` is not a ``Device``: there is always exactly one, it has no name,
-and its variables carry the prices.
+What only some types do is in a Protocol of its own: ``SharesDirection``,
+``ChoosesStart`` and ``ChargesFully``. A class takes part by having the members,
+and central code finds it with ``isinstance``. ``test_device_type_lists.py``
+records which types take part.
+
+``Grid`` is not a ``Device``: there is always exactly one, it has no name, and
+its variables carry the prices.
 
 What this module does not do:
     - Hold behaviour that devices share. There is no base class.
     - Describe what a device sends or receives over MQTT.
 """
 
+from collections.abc import Collection
 from dataclasses import dataclass
-from typing import Any, ClassVar, Protocol
+from typing import Any, ClassVar, Literal, Protocol, runtime_checkable
 
-from mimirheim.core.bundle import DeviceType
+from mimirheim.core.battery_care import CarePlan
+from mimirheim.core.bundle import BatteryCareStatus, DeviceSetpoint, DeviceType, SolveBundle
 from mimirheim.core.context import ModelContext
+
+# The fields of ``SolveBundle`` that hold a total for the whole household.
+type HouseholdTotal = Literal["pv_forecast", "base_load_forecast"]
 
 
 @dataclass(frozen=True)
@@ -43,7 +54,8 @@ class StoredEnergy:
             is the electricity needed to heat the water again.
         initial_kwh: The energy at the start of the horizon, on the same scale.
             None if the device gets no ``soc_credit_eur``. That holds for heat
-            in a tank, which the objective does value.
+            in a tank: the objective gives it a value, so that the tank is not
+            left cold, but the reported costs do not count it.
         output_efficiency: The part of a stored kWh that reaches the AC side.
             The credit counts this loss. The objective does not yet, see
             ``ObjectiveBuilder._terminal_soc_terms``.
@@ -63,13 +75,41 @@ class Device(Protocol):
     Attributes:
         name: The name of the device in the configuration.
         setpoint_type: The ``type`` of its setpoints in the schedule.
+        baseline_total: The household total in the bundle that the baselines of
+            this type replace, or None. The naive cost counts a total from the
+            bundle only when the household has no device that replaces it.
     """
 
     name: str
     setpoint_type: ClassVar[DeviceType]
+    baseline_total: ClassVar[HouseholdTotal | None]
+
+    def __init__(self, name: str, config: Any) -> None:
+        """Create the device from its entry in the configuration."""
+
+    @classmethod
+    def check_inputs(cls, bundle: SolveBundle, names: Collection[str]) -> None:
+        """Check that the bundle has what the devices of this type need.
+
+        This is also called when there are none, because the bundle can still
+        have inputs for a device that was removed.
+
+        Args:
+            bundle: The runtime inputs of this solve.
+            names: The names of all configured devices of this type.
+
+        Raises:
+            ValueError: If the inputs and the devices do not match.
+        """
 
     def add_variables(self, ctx: ModelContext) -> None:
         """Declare the solver variables that do not depend on runtime inputs."""
+
+    def add_constraints_from(self, ctx: ModelContext, bundle: SolveBundle) -> None:
+        """Take the inputs of this device from the bundle and add its constraints.
+
+        ``check_inputs`` has accepted the bundle.
+        """
 
     def net_power(self, t: int) -> Any:
         """Return the power in step ``t``: a solver expression or a number."""
@@ -94,3 +134,74 @@ class Device(Protocol):
         delivers the same service as in the solved plan, at the time it would
         without mimirheim. Storage that can return its energy stays idle.
         """
+
+    def read_setpoint(self, ctx: ModelContext, t: int, power_kw: float) -> DeviceSetpoint:
+        """Return the solved setpoint for step ``t``.
+
+        A flag that ``control_arbitration`` sets later is False here if the
+        device has the capability and None if it does not.
+
+        Args:
+            ctx: The context of a solve that found a schedule.
+            t: Time step index.
+            power_kw: The solved value of ``net_power(t)``.
+        """
+
+
+@runtime_checkable
+class SharesDirection(Protocol):
+    """A device that must not discharge while another of its type charges."""
+
+    def set_external_mode(self, mode_vars: dict[int, Any]) -> None:
+        """Use these direction variables, one per step, instead of its own.
+
+        ``build_and_solve`` calls this before ``add_variables`` when the
+        household has two or more devices of the type.
+        """
+
+
+@runtime_checkable
+class ChoosesStart(Protocol):
+    """A device for which the solver chooses the start of a run."""
+
+    def chosen_start_step(self, ctx: ModelContext) -> int | None:
+        """Return the step in which the planned run starts.
+
+        None if this solve did not plan a run, for example because the device
+        is already running.
+        """
+
+
+@runtime_checkable
+class ChargesFully(Protocol):
+    """A store with a policy that charges it completely from time to time.
+
+    Attributes:
+        name: The name of the device in the configuration.
+        config: Its configuration, with ``capacity_kwh``.
+        soc: Solver expression for the charge in kWh at the end of each step.
+        initial_soc_kwh: The measured charge at the start of the horizon.
+        care: What the policy asks in this solve. None if it is disabled.
+        care_target: The target that was imposed: step, charge in kWh and steps
+            to hold it. None if there is none.
+    """
+
+    name: str
+    config: Any
+    soc: dict[int, Any]
+    initial_soc_kwh: float | None
+    care: CarePlan | None
+    care_target: tuple[int, float, int] | None
+
+    def enforce_care_target(
+        self,
+        ctx: ModelContext,
+        step: int,
+        target_kwh: float,
+        boundaries: int = 1,
+        hold_steps: int = 0,
+    ) -> None:
+        """Require the charge ``target_kwh`` from ``step`` on."""
+
+    def care_status(self) -> BatteryCareStatus | None:
+        """Return the state of the policy, or None if it is disabled."""

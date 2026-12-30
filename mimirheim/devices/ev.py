@@ -24,14 +24,16 @@ This module does not import from ``mimirheim.io``. All solver interactions go th
 """
 
 import math
+from collections.abc import Collection
 from datetime import datetime
 from typing import Any, ClassVar
 
 from mimirheim.config.schema import EvConfig
-from mimirheim.core.bundle import DeviceType, EvInputs
+from mimirheim.core.bundle import DeviceSetpoint, DeviceType, EvInputs, SolveBundle
 from mimirheim.core.context import ModelContext
-from mimirheim.devices.contract import StoredEnergy
+from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.efficiency import average_discharge_efficiency
+from mimirheim.devices.inputs import require_inputs
 
 
 def _datetime_to_step(dt_value: datetime, solve_time: datetime, dt_hours: float) -> int:
@@ -209,6 +211,7 @@ class EvDevice:
     """
 
     setpoint_type: ClassVar[DeviceType] = "ev_charger"
+    baseline_total: ClassVar[HouseholdTotal | None] = None
 
     def __init__(self, name: str, config: EvConfig) -> None:
         """Initialise the EV device.
@@ -773,3 +776,26 @@ class EvDevice:
             needed_kwh -= step_kwh * share
             soc_kwh += step_kwh * share
         return power
+
+    @classmethod
+    def check_inputs(cls, bundle: SolveBundle, names: Collection[str]) -> None:
+        """Require an entry in ``bundle.ev_inputs`` for each device."""
+        require_inputs(bundle, "ev_inputs", "EV charger", names)
+
+    def add_constraints_from(self, ctx: ModelContext, bundle: SolveBundle) -> None:
+        """Add the constraints with the inputs of this device in the bundle."""
+        self.add_constraints(
+            ctx, bundle.ev_inputs[self.name], solve_time_utc=bundle.solve_time_utc
+        )
+
+    def read_setpoint(self, ctx: ModelContext, t: int, power_kw: float) -> DeviceSetpoint:
+        """Return the solved setpoint for step ``t``."""
+        # Arbitration sets the flags later. None means no such capability.
+        caps = self.config.capabilities
+        return DeviceSetpoint(
+            kw=power_kw,
+            type=self.setpoint_type,
+            zero_exchange_active=False if caps.zero_exchange else None,
+            loadbalance_active=False if caps.loadbalance else None,
+            soc_kwh=ctx.solver.var_value(self.soc[t]),
+        )

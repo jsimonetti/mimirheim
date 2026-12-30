@@ -12,12 +12,14 @@ as a ``ThermalBoilerInputs`` argument to ``add_constraints``. All solver interac
 go through ``ModelContext.solver``.
 """
 
+from collections.abc import Collection
 from typing import Any, ClassVar
 
 from mimirheim.config.schema import ThermalBoilerConfig
-from mimirheim.core.bundle import DeviceType, ThermalBoilerInputs
+from mimirheim.core.bundle import DeviceSetpoint, DeviceType, SolveBundle, ThermalBoilerInputs
 from mimirheim.core.context import ModelContext
-from mimirheim.devices.contract import StoredEnergy
+from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
+from mimirheim.devices.inputs import require_inputs
 
 # Specific heat capacity of water: 4186 J/(kg·K) = 4186/3600 Wh/(kg·K).
 # One litre of water weighs approximately 1 kg.
@@ -48,6 +50,7 @@ class ThermalBoilerDevice:
     """
 
     setpoint_type: ClassVar[DeviceType] = "thermal_boiler"
+    baseline_total: ClassVar[HouseholdTotal | None] = None
 
     def __init__(self, name: str, config: ThermalBoilerConfig) -> None:
         """Initialise the ThermalBoilerDevice.
@@ -287,3 +290,16 @@ class ThermalBoilerDevice:
     def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
         """Return zero power: the baseline leaves the electricity for heat out."""
         return [0.0] * len(ctx.T)
+
+    @classmethod
+    def check_inputs(cls, bundle: SolveBundle, names: Collection[str]) -> None:
+        """Require an entry in ``bundle.thermal_boiler_inputs`` for each device."""
+        require_inputs(bundle, "thermal_boiler_inputs", "Thermal boiler", names)
+
+    def add_constraints_from(self, ctx: ModelContext, bundle: SolveBundle) -> None:
+        """Add the constraints with the inputs of this device in the bundle."""
+        self.add_constraints(ctx, bundle.thermal_boiler_inputs[self.name])
+
+    def read_setpoint(self, ctx: ModelContext, t: int, power_kw: float) -> DeviceSetpoint:
+        """Return the solved setpoint for step ``t``."""
+        return DeviceSetpoint(kw=power_kw, type=self.setpoint_type)

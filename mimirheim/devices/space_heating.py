@@ -32,13 +32,15 @@ The module does not import from ``mimirheim.io``. The demand value is passed as 
 through ``ModelContext.solver``.
 """
 
+from collections.abc import Collection
 from typing import Any, ClassVar
 
 from mimirheim.config.schema import HeatingStage, SpaceHeatingConfig
-from mimirheim.core.bundle import DeviceType, SpaceHeatingInputs
+from mimirheim.core.bundle import DeviceSetpoint, DeviceType, SolveBundle, SpaceHeatingInputs
 from mimirheim.core.building_thermal import add_building_thermal_constraints
 from mimirheim.core.context import ModelContext
-from mimirheim.devices.contract import StoredEnergy
+from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
+from mimirheim.devices.inputs import require_inputs
 
 
 class SpaceHeatingDevice:
@@ -71,6 +73,7 @@ class SpaceHeatingDevice:
     """
 
     setpoint_type: ClassVar[DeviceType] = "space_heating_hp"
+    baseline_total: ClassVar[HouseholdTotal | None] = None
 
     def __init__(self, name: str, config: SpaceHeatingConfig) -> None:
         """Initialise the SpaceHeatingDevice.
@@ -441,3 +444,16 @@ class SpaceHeatingDevice:
     def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
         """Return zero power: the baseline leaves the electricity for heat out."""
         return [0.0] * len(ctx.T)
+
+    @classmethod
+    def check_inputs(cls, bundle: SolveBundle, names: Collection[str]) -> None:
+        """Require an entry in ``bundle.space_heating_inputs`` for each device."""
+        require_inputs(bundle, "space_heating_inputs", "Space heating HP", names)
+
+    def add_constraints_from(self, ctx: ModelContext, bundle: SolveBundle) -> None:
+        """Add the constraints with the inputs of this device in the bundle."""
+        self.add_constraints(ctx, bundle.space_heating_inputs[self.name])
+
+    def read_setpoint(self, ctx: ModelContext, t: int, power_kw: float) -> DeviceSetpoint:
+        """Return the solved setpoint for step ``t``."""
+        return DeviceSetpoint(kw=power_kw, type=self.setpoint_type)
