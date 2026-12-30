@@ -6,7 +6,7 @@ Usage::
     uv run python scripts/check.py        # full tier, before every commit
 
 Both tiers run lint, import boundaries and tests. The core tier leaves out the
-tests of ``mimirheim_helpers``. CI runs the full tier.
+tests of ``mimirheim_helpers`` and the integration tests. CI runs the full tier.
 
 The output is one line per step, followed by a shortened report for each step
 that failed. The complete output of a failed step is in ``.check-logs/``.
@@ -86,6 +86,8 @@ def build_steps() -> list[Step]:
             Step(f"tests:{path}", [*pytest, path], core=not path.startswith("mimirheim_helpers/"))
             for path in _testpaths()
         ),
+        # The configured addopts deselect these tests; this -m replaces that.
+        Step("integration", [*pytest, "-m", "integration", "tests/integration"], core=False),
     ]
 
 
