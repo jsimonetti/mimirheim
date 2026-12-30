@@ -20,6 +20,7 @@ says "did not prove its limit within the budget".
 from __future__ import annotations
 
 from collections.abc import Iterator
+from dataclasses import replace
 
 import pytest
 from _pytest.mark import ParameterSet
@@ -204,6 +205,18 @@ def test_a_valid_household_gets_a_valid_schedule(seed: int) -> None:
     excused = excused_rules(household)
     problems = [v for v in _violations(household) if v.rule not in excused]
     assert not problems, _report(seed, list(map(str, problems)))
+
+
+@pytest.mark.parametrize("strategy", STRATEGIES)
+def test_an_empty_battery_without_import_has_a_schedule(strategy: str) -> None:
+    """CBC once claimed to prove that this household has none (ticket 58)."""
+    household = generate(4262)
+    bundle = household.bundle.model_copy(update={"strategy": strategy})
+    excused = excused_rules(household)
+    problems = [
+        v for v in _violations(replace(household, bundle=bundle)) if v.rule not in excused
+    ]
+    assert not problems, _report(4262, list(map(str, problems)))
 
 
 def test_a_failure_names_the_seed(monkeypatch: pytest.MonkeyPatch) -> None:

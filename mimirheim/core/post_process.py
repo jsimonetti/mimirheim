@@ -86,9 +86,10 @@ def apply_gain_threshold(
     - Any deferrable load is running or has a committed start. The baseline
       draws such a load exactly as the plan does, so its cost does not lower
       the gain, and idling an appliance that has started is not possible.
-    - Any battery had a full-charge target enforced on this solve. The balance
-      charge is mandatory work; idling the battery would strip it out while the
-      retained status still reported the target as met.
+    - Any battery had a full-charge target above 0 enforced on this solve. The
+      balance charge is mandatory work; idling the battery would strip it out
+      while the retained status still reported the target as met. A target of 0
+      requires nothing.
     - A battery, a hybrid inverter or a connected EV starts outside its range of
       charge and can return to it. Idle storage would stay outside.
     - The gain is negative (the optimised schedule is already worse than naive,
@@ -126,7 +127,7 @@ def apply_gain_threshold(
         return result
 
     if any(
-        status.enforced_target_kwh is not None
+        status.enforced_target_kwh is not None and status.enforced_target_kwh > 0.0
         for status in result.battery_care.values()
     ):
         return result

@@ -49,29 +49,7 @@ def excused_rules(household: Household) -> set[str]:
     return {rule for fault in KNOWN_FAULTS if fault.applies(household) for rule in fault.rules}
 
 
-def _empty_storage_without_import(household: Household) -> bool:
-    """Return whether nothing may be imported while a battery or car is at its minimum."""
-    config, bundle = household.config, household.bundle
-    if 0.0 not in (config.grid.import_limit_kw, config.constraints.max_import_kw):
-        return False
-    return any(
-        bundle.battery_inputs[name].soc_kwh == battery.min_soc_kwh
-        for name, battery in config.batteries.items()
-    ) or any(
-        bundle.ev_inputs[name].available and bundle.ev_inputs[name].soc_kwh == car.min_soc_kwh
-        for name, car in config.ev_chargers.items()
-    )
-
-
-KNOWN_FAULTS = (
-    KnownFault(
-        ticket=58,
-        what="CBC wrongly proves that there is no schedule for an empty battery or car without import",
-        rules=frozenset({"BAL-02"}),
-        applies=_empty_storage_without_import,
-        seed=4262,
-    ),
-)
+KNOWN_FAULTS: tuple[KnownFault, ...] = ()
 
 # Ticket 60: CBC can report an optimum that is more than 0.5 percent off. In
 # these households a battery with panels and an equivalent hybrid inverter then

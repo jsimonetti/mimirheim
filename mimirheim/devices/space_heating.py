@@ -32,13 +32,14 @@ The module does not import from ``mimirheim.io``. The demand value is passed as 
 through ``ModelContext.solver``.
 """
 
-from typing import Any
+from typing import Any, ClassVar
 
 from mimirheim.config.schema import HeatingStage, SpaceHeatingConfig
-from mimirheim.core.bundle import SpaceHeatingInputs
+from mimirheim.core.bundle import DeviceType, SpaceHeatingInputs
 from mimirheim.core.building_thermal import add_building_thermal_constraints, allow_room_recovery
 from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import reachable_demand
+from mimirheim.devices.contract import StoredEnergy
 
 
 class SpaceHeatingDevice:
@@ -69,6 +70,8 @@ class SpaceHeatingDevice:
         name: Device name matching the key in ``config.space_heating_hps``.
         config: Static space heating heat pump configuration.
     """
+
+    setpoint_type: ClassVar[DeviceType] = "space_heating_hp"
 
     def __init__(self, name: str, config: SpaceHeatingConfig) -> None:
         """Initialise the SpaceHeatingDevice.
@@ -462,3 +465,11 @@ class SpaceHeatingDevice:
             return [cfg.wear_cost_eur_per_kwh * elec * self._dt]
 
         return [cfg.wear_cost_eur_per_kwh * cfg.elec_power_kw * self._dt * self._hp_on[t]]  # type: ignore[operator]
+
+    def stored_energy(self, ctx: ModelContext) -> StoredEnergy | None:
+        """Return None: heat in the building is not valued."""
+        return None
+
+    def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
+        """Return zero power: the baseline leaves the electricity for heat out."""
+        return [0.0] * len(ctx.T)

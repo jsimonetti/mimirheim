@@ -25,12 +25,14 @@ This module does not import from ``mimirheim.io``. All solver interactions go th
 
 import math
 from datetime import datetime
-from typing import Any
+from typing import Any, ClassVar
 
 from mimirheim.config.schema import EvConfig
-from mimirheim.core.bundle import EvInputs
+from mimirheim.core.bundle import DeviceType, EvInputs
 from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import allow_recovery
+from mimirheim.devices.contract import StoredEnergy
+from mimirheim.devices.efficiency import average_discharge_efficiency
 
 
 def _datetime_to_step(dt_value: datetime, solve_time: datetime, dt_hours: float) -> int:
@@ -207,6 +209,8 @@ class EvDevice:
             discharge segments exist.
     """
 
+    setpoint_type: ClassVar[DeviceType] = "ev_charger"
+
     def __init__(self, name: str, config: EvConfig) -> None:
         """Initialise the EV device.
 
@@ -238,6 +242,7 @@ class EvDevice:
         # Used by terminal_soc_var to determine whether the SOC variable
         # at the last step is physically meaningful.
         self._available: bool = False
+        self._initial_soc_kwh: float = 0.0
 
     def add_variables(self, ctx: ModelContext) -> None:
         """Declare all MIP variables for this EV charger.
@@ -426,6 +431,7 @@ class EvDevice:
         # terminal value to a free variable would distort the objective without
         # reflecting any physical reality.
         self._available = inputs.available
+        self._initial_soc_kwh = inputs.soc_kwh
 
         if not inputs.available:
             # Availability gate: vehicle not plugged in. Force all power to
@@ -761,3 +767,42 @@ class EvDevice:
             * (total_charge + total_discharge)
             * self._dt
         )
+
+    def stored_energy(self, ctx: ModelContext) -> StoredEnergy | None:
+        """Return the energy in the car, if it is plugged in and can discharge."""
+        final_kwh = self.terminal_soc_var(ctx)
+        if final_kwh is None:
+            return None
+        return StoredEnergy(
+            final_kwh,
+            self._initial_soc_kwh,
+            average_discharge_efficiency(self.config.discharge_segments, None),
+        )
+
+    def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
+        """Return the power of a car that charges at full power from the first step.
+
+        It stops when the car holds the energy that it holds at the end of the
+        plan. Zero for a car that can discharge, because that is storage, and
+        for a car that is not plugged in.
+        """
+        power = [0.0] * len(ctx.T)
+        if not self._available or self.config.discharge_segments:
+            return power
+        full_kw = sum(seg.power_max_kw for seg in self.config.charge_segments)
+        derate_line = charge_derate_line(self.config)
+        soc_kwh = self._initial_soc_kwh
+        needed_kwh = ctx.solver.var_value(self.soc[ctx.T[-1]]) - soc_kwh
+        for t in ctx.T:
+            step_kw = full_kw
+            if derate_line is not None:
+                step_kw = min(full_kw, max(0.0, derate_line[0] * soc_kwh + derate_line[1]))
+            step_kwh = max_charge_energy_kwh(self.config, soc_kwh, ctx.dt)
+            # A remainder this small is solver rounding, not energy to deliver.
+            if needed_kwh <= 1e-9 or step_kwh <= 0.0:
+                break
+            share = min(1.0, needed_kwh / step_kwh)
+            power[t] = -step_kw * share
+            needed_kwh -= step_kwh * share
+            soc_kwh += step_kwh * share
+        return power

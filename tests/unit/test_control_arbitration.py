@@ -1257,6 +1257,15 @@ def test_battery_in_care_hold_not_enforcer() -> None:
     assert _flags(out.schedule[2]) == _BAT_ENFORCES
 
 
+def test_a_care_target_of_zero_is_not_a_hold() -> None:
+    """A target of 0 kWh means that no charge is possible, so there is nothing to protect."""
+    result = _result([_zex_step(0, 0.0, 5.0)]).model_copy(
+        update={"battery_care": _care(0.0, step=0, hold_steps=0)}
+    )
+    out = assign_control_authority(result, _bundle_with_battery_soc(5.0), _config_soc_aware())
+    assert _flags(out.schedule[0]) == _BAT_ENFORCES
+
+
 def test_top_hold_entered_slightly_low_not_enforcer() -> None:
     """Idle step starting at 99.5 % and ending at 100 % is a hold at the top."""
     config = _config_soc_aware()

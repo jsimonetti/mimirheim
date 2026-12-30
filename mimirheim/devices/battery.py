@@ -12,14 +12,16 @@ its static parameters from ``BatteryConfig``. All solver interactions go through
 """
 
 from datetime import datetime
-from typing import Any
+from typing import Any, ClassVar
 
 from mimirheim.config.schema import BatteryConfig
 from mimirheim.core.battery_care import CarePlan, care_plan
-from mimirheim.core.bundle import BatteryInputs
+from mimirheim.core.bundle import BatteryInputs, DeviceType
 from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import allow_recovery
+from mimirheim.devices.contract import StoredEnergy
 from mimirheim.devices.derating import charge_ceiling_line, discharge_ceiling_line
+from mimirheim.devices.efficiency import average_discharge_efficiency
 
 
 class Battery:
@@ -45,6 +47,8 @@ class Battery:
         mode: Maps ``t`` to the binary mode variable at step ``t``.
             1 = charging, 0 = discharging. Populated by ``add_variables``.
     """
+
+    setpoint_type: ClassVar[DeviceType] = "battery"
 
     def __init__(self, name: str, config: BatteryConfig) -> None:
         """Initialise the Battery device.
@@ -625,15 +629,18 @@ class Battery:
         Args:
             ctx: The current solve context.
             step: First horizon step the target applies to.
-            target_kwh: SOC required across the run, in kWh.
+            target_kwh: SOC required across the run, in kWh. 0 requires
+                nothing: it is recorded, but adds no constraint.
             boundaries: Consecutive ``soc[t]`` to constrain, from ``step``.
                 At least one is always pinned. Clipped to the horizon.
             hold_steps: Whole intervals at the top this represents, recorded
                 in ``care_target`` for the status topic. 0 is a touch.
         """
         run = range(step, min(step + max(1, boundaries), len(ctx.T)))
-        for t in run:
-            ctx.solver.add_constraint(self.soc[t] >= target_kwh)
+        if target_kwh > 0.0:
+            # soc[t] is never below 0, so a target of 0 needs no constraint.
+            for t in run:
+                ctx.solver.add_constraint(self.soc[t] >= target_kwh)
         # If the horizon clipped the run, the intervals shrink by the same
         # number of boundaries lost.
         lost = max(1, boundaries) - len(run)
@@ -804,3 +811,20 @@ class Battery:
             terms = terms + penalty
 
         return terms
+
+    def stored_energy(self, ctx: ModelContext) -> StoredEnergy | None:
+        """Return the energy in the cells."""
+        final_kwh = self.terminal_soc_var(ctx)
+        if final_kwh is None:
+            return None
+        return StoredEnergy(
+            final_kwh,
+            self.initial_soc_kwh,
+            average_discharge_efficiency(
+                self.config.discharge_segments, self.config.discharge_efficiency_curve
+            ),
+        )
+
+    def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
+        """Return zero power: without optimisation the battery stays idle."""
+        return [0.0] * len(ctx.T)

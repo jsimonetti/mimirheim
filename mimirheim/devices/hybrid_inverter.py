@@ -12,12 +12,13 @@ per-step PV forecast) are passed as a ``HybridInverterInputs`` argument to
 ``add_constraints``. All solver interactions go through ``ModelContext.solver``.
 """
 
-from typing import Any
+from typing import Any, ClassVar
 
 from mimirheim.config.schema import HybridInverterConfig
-from mimirheim.core.bundle import HybridInverterInputs
+from mimirheim.core.bundle import DeviceType, HybridInverterInputs
 from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import allow_recovery
+from mimirheim.devices.contract import StoredEnergy
 from mimirheim.devices.derating import charge_ceiling_line, discharge_ceiling_line
 from mimirheim.devices.pv import clip_forecast
 
@@ -50,6 +51,8 @@ class HybridInverterDevice:
         config: Static hybrid inverter configuration.
     """
 
+    setpoint_type: ClassVar[DeviceType] = "hybrid_inverter"
+
     def __init__(self, name: str, config: HybridInverterConfig) -> None:
         """Initialise the HybridInverterDevice.
 
@@ -80,6 +83,10 @@ class HybridInverterDevice:
         self._active: dict[int, Any] = {}
 
         self._dt: float = 0.25  # set from ctx in add_variables
+        # Set by add_constraints: the measured charge, and what the panels can
+        # deliver to the house per step.
+        self._initial_soc_kwh: float = 0.0
+        self._panel_ac_kw: list[float] = []
 
     def add_variables(self, ctx: ModelContext) -> None:
         """Declare all MILP variables for this hybrid inverter.
@@ -221,6 +228,8 @@ class HybridInverterDevice:
                 ``ctx.horizon``.
         """
         cfg = self.config
+        self._initial_soc_kwh = inputs.soc_kwh
+        self._panel_ac_kw = inputs.panel_ac_power_kw(cfg.max_pv_kw, cfg.inverter_efficiency)
         # Naming: eff_* are efficiencies in (0, 1]; one_over_eff_* are their
         # reciprocals, precomputed because they appear inside constraints built
         # once per step. Note that "inv" elsewhere in this module means the
@@ -461,3 +470,18 @@ class HybridInverterDevice:
             )
 
         return terms
+
+    def stored_energy(self, ctx: ModelContext) -> StoredEnergy | None:
+        """Return the energy in the cells, which reaches the house through two conversions."""
+        final_kwh = self.terminal_soc_var(ctx)
+        if final_kwh is None:
+            return None
+        return StoredEnergy(
+            final_kwh,
+            self._initial_soc_kwh,
+            self.config.battery_discharge_efficiency * self.config.inverter_efficiency,
+        )
+
+    def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
+        """Return what the panels deliver through the inverter while the battery is idle."""
+        return self._panel_ac_kw[: len(ctx.T)]

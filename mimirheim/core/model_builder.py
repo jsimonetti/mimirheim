@@ -39,6 +39,7 @@ from mimirheim.core.recovery import settle_shortfalls
 from mimirheim.core.solver_backend import CBCSolverBackend
 from mimirheim.devices.battery import Battery
 from mimirheim.devices.deferrable_load import DeferrableLoad, first_start_step
+from mimirheim.devices.efficiency import average_discharge_efficiency
 from mimirheim.devices.ev import EvDevice, charge_derate_line, max_charge_energy_kwh
 from mimirheim.devices.grid import Grid
 from mimirheim.devices.hybrid_inverter import HybridInverterDevice
@@ -175,12 +176,9 @@ def _probe_care_targets(
             # but it was asked for a touch and a touch reports 0.
             intervals = min(bat.care.hold_steps, len(run) - (0 if arrived_full else 1))
             run_min = min(witness[t] for t in run)
-            enforced = target if run_min >= target else run_min - _CARE_EPS_KWH
-            if enforced <= 0.0:
-                # Only reachable with a target below the tolerance itself, but
-                # a negative value would fail the status model and take the
-                # solve down over a reporting field. Same guard as below.
-                continue
+            # Not below 0, which the status model rejects. Only a target below
+            # the tolerance itself gets there.
+            enforced = target if run_min >= target else max(0.0, run_min - _CARE_EPS_KWH)
             if intervals < bat.care.hold_steps:
                 # debug, not info: while the deadline sits near the horizon end
                 # this fires on every rolling solve until the run fits, and
@@ -213,9 +211,9 @@ def _probe_care_targets(
         # witness managed. The epsilon keeps a constraint built from a solver
         # reading from being marginally tighter than the reading itself.
         best_step = max(window, key=lambda t: witness[t])
-        best_kwh = witness[best_step] - _CARE_EPS_KWH
-        if best_kwh <= 0.0:
-            continue
+        # A best charge of 0 is reported as well: an empty target would say
+        # that the solver ran out of time.
+        best_kwh = max(0.0, witness[best_step] - _CARE_EPS_KWH)
         logger.info(
             "Battery %s cannot reach its full-charge target of %.2f kWh in "
             "this horizon; requiring %.2f kWh at step %d instead.",
@@ -1055,36 +1053,6 @@ def _compute_optimised_cost(
     )
 
 
-def _avg_discharge_efficiency(
-    segments: list | None,
-    curve: list | None,
-) -> float:
-    """Return the power-weighted average discharge efficiency for a storage device.
-
-    Used to convert a cell-energy SOC delta into its AC-side value when
-    computing ``soc_credit_eur``: each kWh stored in the cell delivers
-    ``avg_discharge_eff`` kWh of AC on the way out, which displaces that
-    much grid import.
-
-    Args:
-        segments: List of ``EfficiencySegment`` from the stacked-segment
-            model, or None.
-        curve: List of ``EfficiencyBreakpoint`` from the SOS2 model, or None.
-
-    Returns:
-        A scalar efficiency in (0, 1]. Returns 1.0 when neither model is
-        provided.
-    """
-    if segments:
-        total_kw = sum(s.power_max_kw for s in segments)
-        if total_kw == 0.0:
-            return sum(s.efficiency for s in segments) / len(segments)
-        return sum(s.efficiency * s.power_max_kw for s in segments) / total_kw
-    if curve:
-        return sum(bp.efficiency for bp in curve) / len(curve)
-    return 1.0
-
-
 def _terminal_soc_kwh(schedule: list[ScheduleStep], name: str) -> float | None:
     """Return a device's cell SOC at the final step of the schedule.
 
@@ -1160,7 +1128,7 @@ def _compute_soc_credit(
         terminal_soc = _terminal_soc_kwh(schedule, name)
         if bat_cfg is None or terminal_soc is None:
             continue
-        discharge_eff = _avg_discharge_efficiency(
+        discharge_eff = average_discharge_efficiency(
             bat_cfg.discharge_segments,
             bat_cfg.discharge_efficiency_curve,
         )
@@ -1181,7 +1149,7 @@ def _compute_soc_credit(
         # what it charges is consumption, like a deferrable load, not storage.
         if not ev_cfg.discharge_segments:
             continue
-        discharge_eff = _avg_discharge_efficiency(
+        discharge_eff = average_discharge_efficiency(
             ev_cfg.discharge_segments,
             None,  # EvConfig uses only the segments model; no SOS2 curve
         )
