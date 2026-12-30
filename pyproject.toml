@@ -215,6 +215,7 @@ testpaths = [
     "mimirheim_shared/tests",
 ]
 markers = [
+    "rule(id): names the rule in a docs/specs/ file that the test protects (checked by scripts/spec_rules.py)",
     "integration: marks tests that use an in-process MQTT broker (run with -m integration)",
     "benchmark: marks performance benchmark tests (measured by pytest-benchmark, never fail on timing; run with -m benchmark)",
 ]

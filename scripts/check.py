@@ -5,10 +5,10 @@ Usage::
     uv run python scripts/check.py core   # after every edit
     uv run python scripts/check.py        # full tier, before every commit
 
-Both tiers run lint, import boundaries, type checks, tests and a comparison
-with the contract snapshot. The core tier leaves out the tests of
-``mimirheim_helpers``, the integration tests and the generated households. CI
-runs the full tier.
+Both tiers run lint, import boundaries, type checks, tests, a comparison with
+the contract snapshot, and a comparison of the specs with the tests. The core
+tier leaves out the tests of ``mimirheim_helpers``, the integration tests and
+the generated households. CI runs the full tier.
 
 The output is one line per step, followed by a shortened report for each step
 that failed. The complete output of a failed step is in ``.check-logs/``.
@@ -129,6 +129,7 @@ def build_steps() -> list[Step]:
     return [
         Step("lint", [str(BIN / "ruff"), "check", "--quiet", "--output-format=concise", "."]),
         Step("imports", [sys.executable, "scripts/import_boundaries.py"]),
+        Step("specs", [sys.executable, "scripts/spec_rules.py"]),
         Step("types", [sys.executable, "scripts/type_check.py"]),
         Step("contract", [sys.executable, "scripts/contract_snapshot.py", "--check"]),
         # First of the tests, because they take longest and mostly wait. The

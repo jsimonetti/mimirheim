@@ -1,12 +1,15 @@
-"""Rules for space heating heat pumps, SH-01 to SH-03, and for the building model, BTM-01.
+"""Rules for space heating heat pumps, SH, and for the building model, BTM.
 
-BTM-01 covers combined heat pumps too, because the building does not depend on
-what heats it.
+The rules and their IDs are those of ``mimirheim/docs/specs/space-heating.md``.
+Some rules there are not about a schedule, and have only a test.
+
+The BTM rules cover combined heat pumps too, because the building does not
+depend on what heats it.
 """
 
 from collections.abc import Iterator
 
-from mimirheim.config.schema import CombiHeatPumpConfig, SpaceHeatingConfig
+from mimirheim.config.schema import BuildingThermalConfig, CombiHeatPumpConfig, SpaceHeatingConfig
 from mimirheim.core.bundle import CombiHeatPumpInputs, SpaceHeatingInputs
 from tests.validator.engine import STEP_HOURS, TOLERANCE, Case, Finding, rule
 from tests.validator.thermal import (
@@ -16,6 +19,7 @@ from tests.validator.thermal import (
     room_findings,
     short_runs,
     staged_heat_kw,
+    starts_outside,
 )
 
 
@@ -72,31 +76,48 @@ def _possible_space_heat_kw(
     return possible
 
 
+def _degree_days(
+    case: Case,
+) -> Iterator[tuple[str, SpaceHeatingConfig, SpaceHeatingInputs, list[float]]]:
+    """Yield the heat pumps without a building model. With one, the demand is ignored."""
+    return (found for found in _heat_pumps(case) if found[1].building_thermal is None)
+
+
+def _out_of_reach(needed_kwh: float, at_best_kw: list[float]) -> bool:
+    """Return whether the heat pump cannot meet a demand, even at its best in every step."""
+    return needed_kwh > len(at_best_kw) * max(at_best_kw) * STEP_HOURS
+
+
 @rule("SH-01")
 def heat_demand_is_met(case: Case) -> Iterator[Finding]:
-    """The heat over the horizon is at least ``heat_needed_kwh``.
-
-    A demand of zero means that the heat pump stays off
-    (``SpaceHeatingInputs``). With a building model the demand is ignored. When
-    the demand is more than the heat pump can give, it gives all that it can.
-    """
-    for name, config, inputs, power in _heat_pumps(case):
-        if config.building_thermal is not None:
-            continue
-        if inputs.heat_needed_kwh == 0:
-            for t, kw in enumerate(power):
-                if kw > TOLERANCE:
-                    yield Finding(f"runs at {kw:.4f} kW without heat demand", t, name)
-            continue
+    """The heat over the horizon is at least ``heat_needed_kwh``."""
+    for name, config, inputs, power in _degree_days(case):
         heat = sum(_heat_kw(config, power)) * STEP_HOURS
-        required = inputs.heat_needed_kwh
+        needed = inputs.heat_needed_kwh
+        if _out_of_reach(needed, _possible_heat_kw(case, config, power)):
+            continue  # SH-05
+        if heat < needed - TOLERANCE:
+            yield Finding(f"gives {heat:.4f} kWh of heat, but needs {needed:.4f} kWh", device=name)
+
+
+@rule("SH-04")
+def heat_pump_is_off_without_demand(case: Case) -> Iterator[Finding]:
+    """A demand of zero means that the heat pump stays off (``SpaceHeatingInputs``)."""
+    for name, _, inputs, power in _degree_days(case):
+        for t, kw in enumerate(power):
+            if inputs.heat_needed_kwh == 0 and kw > TOLERANCE:
+                yield Finding(f"runs at {kw:.4f} kW without heat demand", t, name)
+
+
+@rule("SH-05")
+def demand_out_of_reach_gets_all_heat(case: Case) -> Iterator[Finding]:
+    """When the demand is more than the heat pump can give, it gives all that it can."""
+    for name, config, inputs, power in _degree_days(case):
+        heat = sum(_heat_kw(config, power)) * STEP_HOURS
         at_best = _possible_heat_kw(case, config, power)
-        if required > len(power) * max(at_best) * STEP_HOURS:
-            required = sum(at_best) * STEP_HOURS
-        if heat < required - TOLERANCE:
-            yield Finding(
-                f"gives {heat:.4f} kWh of heat, but needs {required:.4f} kWh", device=name
-            )
+        possible = sum(at_best) * STEP_HOURS
+        if _out_of_reach(inputs.heat_needed_kwh, at_best) and heat < possible - TOLERANCE:
+            yield Finding(f"gives {heat:.4f} kWh of heat, but can give {possible:.4f} kWh", device=name)
 
 
 @rule("SH-02")
@@ -127,14 +148,15 @@ def heat_pump_runs_for_its_minimum(case: Case) -> Iterator[Finding]:
         yield from short_runs(name, power, config.min_run_steps)
 
 
-@rule("BTM-01")
-def room_stays_comfortable(case: Case) -> Iterator[Finding]:
-    """The indoor temperature stays between ``comfort_min_c`` and ``comfort_max_c``, or returns."""
+def _rooms(
+    case: Case,
+) -> Iterator[tuple[str, BuildingThermalConfig, float | None, list[float] | None, list[float], list[float]]]:
+    """Yield what ``room_findings`` needs for each room, whatever heats it."""
     for name, config, inputs, power in _heat_pumps(case):
         if config.building_thermal is not None:
-            yield from room_findings(
-                config.building_thermal,
+            yield (
                 name,
+                config.building_thermal,
                 inputs.current_indoor_temp_c,
                 inputs.outdoor_temp_forecast_c,
                 _heat_kw(config, power),
@@ -143,11 +165,27 @@ def room_stays_comfortable(case: Case) -> Iterator[Finding]:
     for name, combi in case.config.combi_heat_pumps.items():
         if combi.building_thermal is not None and name in case.bundle.combi_hp_inputs:
             state = case.bundle.combi_hp_inputs[name]
-            yield from room_findings(
-                combi.building_thermal,
+            yield (
                 name,
+                combi.building_thermal,
                 state.current_indoor_temp_c,
                 state.outdoor_temp_forecast_c,
                 [kw * combi.cop_sh for kw in case.internal(name, "space_heating_kw")],
                 _possible_space_heat_kw(case, name, combi, state),
             )
+
+
+@rule("BTM-01")
+def room_stays_comfortable(case: Case) -> Iterator[Finding]:
+    """A room that starts between ``comfort_min_c`` and ``comfort_max_c`` stays there."""
+    for name, building, start_c, outdoor_c, heat_kw, possible_kw in _rooms(case):
+        if start_c is None or not starts_outside(building, start_c):
+            yield from room_findings(building, name, start_c, outdoor_c, heat_kw, possible_kw)
+
+
+@rule("BTM-02")
+def room_returns_to_comfort(case: Case) -> Iterator[Finding]:
+    """A room that starts outside its comfort band returns as fast as it can, and stays there."""
+    for name, building, start_c, outdoor_c, heat_kw, possible_kw in _rooms(case):
+        if start_c is not None and starts_outside(building, start_c):
+            yield from room_findings(building, name, start_c, outdoor_c, heat_kw, possible_kw)
