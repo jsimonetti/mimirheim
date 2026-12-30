@@ -76,6 +76,7 @@ class SpaceHeatingDevice:
 
     setpoint_type: ClassVar[DeviceType] = "space_heating_hp"
     baseline_total: ClassVar[HouseholdTotal | None] = None
+    is_load: ClassVar[bool] = True
 
     def __init__(self, name: str, config: SpaceHeatingConfig) -> None:
         """Initialise the SpaceHeatingDevice.
@@ -488,6 +489,14 @@ class SpaceHeatingDevice:
             assert cfg.elec_power_kw is not None
             most_kw = cfg.elec_power_kw
         return from_first_step(ctx, self.net_power, most_kw)
+
+    def idle_power_kw(self, bundle: SolveBundle) -> list[float] | None:
+        """Return None: heat stays mandatory when the gain is small."""
+        return None
+
+    def must_act(self, bundle: SolveBundle) -> bool:
+        """Return False: idling does not change this device."""
+        return False
 
     @classmethod
     def check_inputs(cls, bundle: SolveBundle, names: Collection[str]) -> None:

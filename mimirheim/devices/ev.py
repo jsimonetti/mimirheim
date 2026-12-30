@@ -29,12 +29,13 @@ from datetime import datetime
 from typing import Any, ClassVar
 
 from mimirheim.config.schema import EvConfig
-from mimirheim.core.bundle import DeviceSetpoint, DeviceType, EvInputs, SolveBundle
+from mimirheim.core.bundle import DeviceSetpoint, DeviceType, EvInputs, SolveBundle, SolveResult
 from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import allow_recovery
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.efficiency import average_discharge_efficiency
 from mimirheim.devices.inputs import require_inputs
+from mimirheim.devices.storage import headroom_kw, is_outside_range, segment_efficiency
 
 
 def _datetime_to_step(dt_value: datetime, solve_time: datetime, dt_hours: float) -> int:
@@ -213,6 +214,9 @@ class EvDevice:
 
     setpoint_type: ClassVar[DeviceType] = "ev_charger"
     baseline_total: ClassVar[HouseholdTotal | None] = None
+    is_load: ClassVar[bool] = True
+    enforcer_priority: ClassVar[int] = 2
+    stops_load_balancing: ClassVar[bool] = False
 
     def __init__(self, name: str, config: EvConfig) -> None:
         """Initialise the EV device.
@@ -816,6 +820,65 @@ class EvDevice:
             needed_kwh -= step_kwh * share
             soc_kwh += step_kwh * share
         return power
+
+    def idle_power_kw(self, bundle: SolveBundle) -> list[float] | None:
+        """Return zero power: the car keeps its charge."""
+        return [0.0] * len(bundle.horizon_prices)
+
+    def must_act(self, bundle: SolveBundle) -> bool:
+        """Return whether a connected car has a deadline ahead or must return to its range.
+
+        Too much charge does not count without V2H, because the charger cannot
+        discharge the car.
+        """
+        inputs = bundle.ev_inputs[self.name]
+        if not inputs.available:
+            return False
+        if (
+            inputs.target_soc_kwh is not None
+            and inputs.window_latest is not None
+            and inputs.window_latest > bundle.solve_time_utc
+        ):
+            return True
+        highest_kwh = self.config.capacity_kwh if self.config.discharge_segments else math.inf
+        return is_outside_range(inputs.soc_kwh, self.config.min_soc_kwh, highest_kwh)
+
+    def is_connected(self, bundle: SolveBundle) -> bool:
+        """Return whether a car is plugged in. Without a signal there is none."""
+        inputs = bundle.ev_inputs.get(self.name)
+        return inputs is not None and inputs.available
+
+    @property
+    def can_balance_load(self) -> bool:
+        """Whether the charger has a load-balancing mode and a topic for it."""
+        return self.config.has_loadbalance_output
+
+    @property
+    def can_enforce(self) -> bool:
+        """Whether the charger has a zero-exchange mode."""
+        return self.config.capabilities.zero_exchange
+
+    @property
+    def enforcer_wear_eur_per_kwh(self) -> float:
+        """Zero: arbitration does not count the wear cost of a car."""
+        return 0.0
+
+    def enforcer_headroom_kw(
+        self, result: SolveResult, bundle: SolveBundle, margin_kw: float
+    ) -> list[float | None]:
+        """Return how much more the car can charge, if one is plugged in.
+
+        Its state of charge is not considered.
+        """
+        if not self.is_connected(bundle):
+            return [None] * len(result.schedule)
+        limit_kw = sum(s.power_max_kw for s in self.config.charge_segments)
+        setpoints = [step.devices.get(self.name) for step in result.schedule]
+        return [None if sp is None else headroom_kw(limit_kw, sp.kw) for sp in setpoints]
+
+    def enforcer_efficiency(self, power_kw: float) -> float:
+        """Return the charge efficiency at this power."""
+        return segment_efficiency(self.config.charge_segments, power_kw)
 
     @classmethod
     def check_inputs(cls, bundle: SolveBundle, names: Collection[str]) -> None:

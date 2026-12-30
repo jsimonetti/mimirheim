@@ -282,7 +282,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Implementation > `mimirheim/config/schema.py` — `PvCapabilitiesConfig` | in-code | `mimirheim/config/schema.py::class PvCapabilitiesConfig(BaseModel)` |
 | Implementation > `mimirheim/devices/pv.py` — `PvDevice` | in-code | `mimirheim/devices/pv.py::def add_constraints`. The planned `pv_on` binary became `pv_curtailed`, with the reason at that place. |
 | Implementation > `mimirheim/core/model_builder.py` | in-code | `mimirheim/core/model_builder.py::def _eval_net_power` |
-| Implementation > `mimirheim/io/mqtt_publisher.py` | in-code | `mimirheim/io/mqtt_publisher.py::def _publish_pv_controls` |
+| Implementation > `mimirheim/io/mqtt_publisher.py` | in-code | `mimirheim/io/device_outputs.py::def _pv_controls` |
 | Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
 | Done | obsolete | Instruction to move the plan file. |
 
@@ -476,9 +476,9 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Implementation > `mimirheim/devices/space_heating.py` — BTM branch | in-code | `mimirheim/devices/space_heating.py::def _add_btm_constraints` |
 | Implementation > `mimirheim/devices/combi_heat_pump.py` — BTM branch | in-code | `mimirheim/devices/combi_heat_pump.py::def _add_btm_sh_constraints` |
 | Implementation > `mimirheim/io/input_parser.py` — new parsing functions | in-code | `mimirheim/io/input_parser.py::def parse_outdoor_temp_forecast` |
-| Implementation > `mimirheim/io/mqtt_client.py` — subscribe to BTM topics | in-code | `mimirheim/io/mqtt_client.py::handlers[btm_inputs.topic_outdoor_temp_forecast_c]` |
+| Implementation > `mimirheim/io/mqtt_client.py` — subscribe to BTM topics | in-code | `mimirheim/core/device_inputs.py::inputs.topic_outdoor_temp_forecast_c` |
 | Implementation > `mimirheim/core/readiness.py` — track BTM topics and assemble bundle | adr | Why the outdoor forecast is checked for presence only, and what that means: `mimirheim/docs/adr/0002-readiness-by-presence-and-coverage.md` |
-| Implementation > `mimirheim/io/ha_discovery.py` — input sensors for BTM | in-code | `mimirheim/io/ha_discovery.py::_outdoor_temp_forecast`. The indoor sensor was left out later, because Home Assistant already has it: `mimirheim/docs/adr/0010-one-discovery-message.md` |
+| Implementation > `mimirheim/io/ha_discovery.py` — input sensors for BTM | in-code | `mimirheim/io/device_outputs.py::outdoor_temp_forecast`. The indoor sensor was left out later, because Home Assistant already has it: `mimirheim/docs/adr/0010-one-discovery-message.md` |
 | Implementation > `mimirheim/config/example.yaml` — BTM configuration example | in-code | `mimirheim/config/example.yaml::Optional: building thermal model` |
 | Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
 | Done | obsolete | Instruction to move the plan file. |
@@ -496,9 +496,9 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Config design > New `EvOutputsConfig` | in-code | `mimirheim/config/schema.py::class EvOutputsConfig(BaseModel)` |
 | `apply_zero_export_flags` logic | obsolete | This function set the flag on every capable device. It was replaced, see `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md`. |
 | Call order in `__main__.py` | in-code | The replacement runs in the same place: `mimirheim/__main__.py::assign_control_authority(result, bundle, config)` |
-| Publisher changes | in-code | `mimirheim/io/mqtt_publisher.py::def _publish_ev_controls` |
+| Publisher changes | in-code | `mimirheim/io/device_outputs.py::def _ev_controls` |
 | `model_builder.py` changes | in-code | `mimirheim/devices/pv.py::zero_exchange_active=False if caps.zero_export else None` |
-| `ha_discovery.py` changes | in-code | `mimirheim/io/ha_discovery.py::if ev_cfg.has_exchange_mode_output` |
+| `ha_discovery.py` changes | in-code | `mimirheim/io/device_outputs.py::def _exchange_mode_entity` |
 | Config validation warning | ticket | The warning does not exist. Ticket 31: Warn when no device can enforce zero export. |
 | Files to modify | obsolete | File list for finished work. |
 | Files to create | obsolete | File list for finished work. |
@@ -715,7 +715,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Design | obsolete | Heading without text of its own; its subsections have their own rows. |
 | Design > Schema changes | in-code | `mimirheim/config/schema.py::def _validate_mutually_exclusive_modes` |
 | Design > Solver changes in `pv.py` | in-code | `mimirheim/devices/pv.py::elif caps.power_limit:` |
-| Design > `ha_discovery.py` | in-code | `mimirheim/io/ha_discovery.py::if pv_cfg.has_power_limit_output` |
+| Design > `ha_discovery.py` | in-code | `mimirheim/io/device_outputs.py::if config.has_power_limit_output` |
 | Design > Documentation | obsolete | List of documents to update. Finished work. |
 | Relevant IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
 | Files to create/edit | obsolete | File list for finished work. |
@@ -737,7 +737,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Mode taxonomy > 2. Capability flags per device class > Battery | in-code | `mimirheim/config/schema.py::class BatteryCapabilitiesConfig(BaseModel)` |
 | Mode taxonomy > 2. Capability flags per device class > EV charger | in-code | `mimirheim/config/schema.py::def _validate_zero_exchange_requires_v2h` |
 | Mode taxonomy > 2. Capability flags per device class > PV | in-code | `mimirheim/config/schema.py::class PvCapabilitiesConfig(BaseModel)` |
-| Activation trigger per device class | in-code | `mimirheim/core/control_arbitration.py::def _build_candidates` |
+| Activation trigger per device class | in-code | `mimirheim/core/enforcement.py::def can_enforce`, answered by each device class |
 | Activation trigger per device class > Battery and EV `zero_exchange` activation | adr | `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
 | Activation trigger per device class > EV `loadbalance` activation | adr | `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
 | Field replacement (breaking change, no compat layer) | obsolete | Heading without text of its own; its subsections have their own rows. |
@@ -898,7 +898,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Design decisions > 4. Min power floors follow Battery exactly | in-code | `mimirheim/devices/hybrid_inverter.py::self.bat_charge_dc[t] >= cfg.min_charge_kw * self.mode[t]` |
 | Design decisions > 5. `capabilities` and `outputs` config classes are new, minimal | in-code | `mimirheim/config/schema.py::class HybridInverterCapabilitiesConfig(BaseModel)` |
 | Design decisions > 6. `model_builder` adds `zero_exchange_active` to hybrid setpoints | in-code | `mimirheim/devices/hybrid_inverter.py::zero_exchange_active=False if self.config.capabilities.zero_exchange else None` |
-| Design decisions > 7. Publisher adds a hybrid inverter `exchange_mode` publishing block | in-code | `mimirheim/io/mqtt_publisher.py::def _publish_hybrid_inverter_controls` |
+| Design decisions > 7. Publisher adds a hybrid inverter `exchange_mode` publishing block | in-code | `mimirheim/io/device_outputs.py::def _exchange_mode` |
 | Design decisions > 8. `objective_terms()` wear cost uses AC net power | adr | `mimirheim/docs/adr/0005-storage-model-choices.md` |
 | Design decisions > 9. Config validators follow Battery's `_validate_derating` | in-code | `tests/unit/test_config_schema.py::class TestHybridInverterConfigStorageFields` |
 | TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |
@@ -910,9 +910,9 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | TDD workflow > Step 2 — implement > 2a. `mimirheim/config/schema.py` | in-code | `mimirheim/config/schema.py::class HybridInverterConfig(BaseModel)` |
 | TDD workflow > Step 2 — implement > 2b. `mimirheim/devices/hybrid_inverter.py` | in-code | `mimirheim/devices/hybrid_inverter.py::def add_constraints` |
 | TDD workflow > Step 2 — implement > 2c. `mimirheim/core/model_builder.py` | in-code | `mimirheim/devices/hybrid_inverter.py::zero_exchange_active=False if self.config.capabilities.zero_exchange else None` |
-| TDD workflow > Step 2 — implement > 2d. `mimirheim/io/mqtt_publisher.py` | in-code | `mimirheim/io/mqtt_publisher.py::def _publish_hybrid_inverter_controls` |
+| TDD workflow > Step 2 — implement > 2d. `mimirheim/io/mqtt_publisher.py` | in-code | `mimirheim/io/device_outputs.py::def _exchange_mode` |
 | TDD workflow > Step 3 — verify | obsolete | Commands and checks for finished work, all covered by the test suite. |
-| Acceptance criteria | in-code | All 16 unticked boxes were checked and are built: `mimirheim/devices/hybrid_inverter.py`, `mimirheim/config/schema.py::class HybridInverterConfig(BaseModel)`, `mimirheim/io/mqtt_publisher.py::def _publish_hybrid_inverter_controls` and their tests. |
+| Acceptance criteria | in-code | All 16 unticked boxes were checked and are built: `mimirheim/devices/hybrid_inverter.py`, `mimirheim/config/schema.py::class HybridInverterConfig(BaseModel)`, `mimirheim/io/device_outputs.py::def _exchange_mode` and their tests. |
 | Out of scope | adr | `mimirheim/docs/adr/0005-storage-model-choices.md` |
 
 ### plans/done/55_hybrid_inverter_post_solve_integration.md
@@ -924,30 +924,30 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Relevant source locations | obsolete | File list for finished work. |
 | IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
 | Design decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
-| Design decisions > D1. Hybrid inverter type priority sits between EV and PV in arbitration | in-code | `mimirheim/core/control_arbitration.py::"hybrid_inverter": 2` |
+| Design decisions > D1. Hybrid inverter type priority sits between EV and PV in arbitration | in-code | `mimirheim/devices/hybrid_inverter.py::enforcer_priority: ClassVar[int] = 2` |
 | Design decisions > D2. `_max_charge_kw` for hybrid inverters uses `max_charge_kw` from config | in-code | `tests/unit/test_control_arbitration.py::def test_hybrid_inverter_max_charge_kw_uses_ac_side` |
 | Design decisions > D3. `_efficiency_at_power` for hybrid inverters uses `inverter_efficiency` | in-code | `tests/unit/test_control_arbitration.py::def test_hybrid_inverter_efficiency_uses_inverter_efficiency` |
 | Design decisions > D4. Wear cost lookup in `_build_candidates` adds a hybrid inverter branch | in-code | `tests/unit/test_control_arbitration.py::def test_hybrid_inverter_wear_cost_penalises_selection` |
-| Design decisions > D5. `_build_idle_result` must zero hybrid inverter kW | in-code | `mimirheim/core/post_process.py::"hybrid_inverter"` |
+| Design decisions > D5. `_build_idle_result` must zero hybrid inverter kW | in-code | `mimirheim/devices/hybrid_inverter.py::def idle_power_kw` |
 | Design decisions > D6. `_compute_soc_credit` uses `hybrid_inverter_inputs` SOC delta | adr | Read the solved state of charge, do not add up AC power: `mimirheim/docs/adr/0005-storage-model-choices.md`. The value is now `soc_kwh` on each device setpoint instead of a separate field. |
 | Design decisions > D7. F4 and F5 are mechanical changes, no design risk | in-code | `mimirheim/io/mqtt_client.py::_DEBOUNCE_SECONDS: float` |
 | TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |
 | TDD workflow > Step 1 — Run the baseline | obsolete | Commands and checks for finished work, all covered by the test suite. |
 | TDD workflow > Step 2 — Write failing tests | obsolete | Heading without text of its own; its subsections have their own rows. |
-| TDD workflow > Step 2 — Write failing tests > `tests/unit/test_control_arbitration.py` | in-code | `tests/unit/test_control_arbitration.py::def test_hybrid_inverter_type_priority_equals_ev` |
+| TDD workflow > Step 2 — Write failing tests > `tests/unit/test_control_arbitration.py` | in-code | `tests/unit/test_control_arbitration.py::def test_type_priority` |
 | TDD workflow > Step 2 — Write failing tests > `tests/unit/test_post_process.py` | in-code | `tests/unit/test_post_process.py::def test_idle_schedule_grid_balance_correct_with_hybrid_inverter` |
 | TDD workflow > Step 2 — Write failing tests > `tests/unit/test_model_builder.py` | in-code | `tests/unit/test_model_builder.py::def test_soc_credit_of_a_hybrid_inverter_follows_the_cell_not_the_ac_side` |
 | TDD workflow > Step 3 — Implement F4 and F5 (mqtt_client.py) | in-code | `mimirheim/io/mqtt_client.py::_connect_flags` |
-| TDD workflow > Step 4 — Implement F2 (`post_process.py`) | in-code | `mimirheim/core/post_process.py::_CONTROLLABLE_TYPES` |
+| TDD workflow > Step 4 — Implement F2 (`post_process.py`) | in-code | `mimirheim/devices/contract.py::def idle_power_kw` |
 | TDD workflow > Step 5 — Implement F3 (`model_builder.py` + `bundle.py`) | obsolete | Heading without text of its own; its subsections have their own rows. |
 | TDD workflow > Step 5 — Implement F3 (`model_builder.py` + `bundle.py`) > 5a. Extend `ScheduleStep` in `bundle.py` | in-code | Built as a field on the device setpoint: `mimirheim/core/bundle.py::soc_kwh: float \| None` |
 | TDD workflow > Step 5 — Implement F3 (`model_builder.py` + `bundle.py`) > 5b. Populate `device_soc_kwh` in `build_and_solve` | in-code | `mimirheim/devices/battery.py::soc_kwh=ctx.solver.var_value(self.soc[t])` |
 | TDD workflow > Step 5 — Implement F3 (`model_builder.py` + `bundle.py`) > 5c. Rewrite `_compute_soc_credit` to use `device_soc_kwh` | in-code | `mimirheim/core/model_builder.py::def _compute_soc_credit` |
 | TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) | obsolete | Heading without text of its own; its subsections have their own rows. |
-| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6a. `_TYPE_PRIORITY` | in-code | `mimirheim/core/control_arbitration.py::_TYPE_PRIORITY` |
-| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6b. `_max_charge_kw` — add hybrid inverter branch | in-code | `mimirheim/core/control_arbitration.py::def _max_charge_kw` |
-| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6c. `_efficiency_at_power` — add hybrid inverter branch | in-code | `mimirheim/core/control_arbitration.py::def _efficiency_at_power` |
-| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6d. Wear cost in `_build_candidates` — add hybrid inverter branch | in-code | `mimirheim/core/control_arbitration.py::elif sp.type == "hybrid_inverter"` |
+| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6a. `_TYPE_PRIORITY` | in-code | `mimirheim/core/enforcement.py::enforcer_priority` |
+| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6b. `_max_charge_kw` — add hybrid inverter branch | in-code | `mimirheim/devices/hybrid_inverter.py::def enforcer_headroom_kw` |
+| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6c. `_efficiency_at_power` — add hybrid inverter branch | in-code | `mimirheim/devices/hybrid_inverter.py::def enforcer_efficiency` |
+| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6d. Wear cost in `_build_candidates` — add hybrid inverter branch | in-code | `mimirheim/devices/hybrid_inverter.py::def enforcer_wear_eur_per_kwh` |
 | TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6e. `_collect_zex_capable` — add hybrid inverter iteration | adr | That a hybrid enforcer does not switch off load balancing is a known limitation: `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
 | TDD workflow > Step 7 — Full test suite | obsolete | Commands and checks for finished work, all covered by the test suite. |
 | Files to create or edit | obsolete | File list for finished work. |
@@ -963,9 +963,9 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Scope | obsolete | Scope of this step. |
 | Decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
 | Decisions > Source topic | adr | `mimirheim/docs/adr/0010-one-discovery-message.md` |
-| Decisions > Template strategy | in-code | `mimirheim/io/ha_discovery.py::if device_name in storage_device_names` |
+| Decisions > Template strategy | in-code | `mimirheim/io/ha_discovery.py::if has_charge` |
 | Decisions > Template shape per device type | in-code | `mimirheim/io/ha_discovery.py::_GRID_ATTR_TEMPLATE`. The two grid sensors became one, with the keys `import` and `export`. |
-| Decisions > Device type classification in ha_discovery.py | in-code | `mimirheim/io/ha_discovery.py::storage_device_names: set[str]` |
+| Decisions > Device type classification in ha_discovery.py | in-code | `mimirheim/io/device_outputs.py::has_charge: bool` |
 | Decisions > `enabled_by_default` | obsolete | Said that a default is not changed. |
 | Decisions > HA recorder and attribute size | adr | `mimirheim/docs/adr/0010-one-discovery-message.md` |
 | Files to create or edit | obsolete | File list for finished work. |
@@ -991,7 +991,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Properties to add > `PvConfig` | in-code | `mimirheim/config/schema.py::def is_controllable` |
 | Properties to add > `HybridInverterConfig` | in-code | `tests/unit/test_config_schema.py::def test_hybrid_has_exchange_mode_output_true_when_cap_and_topic_set` |
 | Callers to update | obsolete | Heading without text of its own; its subsections have their own rows. |
-| Callers to update > `mimirheim/io/mqtt_publisher.py` | in-code | `mimirheim/io/mqtt_publisher.py::cfg.has_exchange_mode_output` |
+| Callers to update > `mimirheim/io/mqtt_publisher.py` | in-code | `mimirheim/io/device_outputs.py::config.has_exchange_mode_output` |
 | Callers to update > `mimirheim/io/ha_discovery.py` | ticket | Built, except that discovery has no entity for the hybrid inverter. Ticket 29: Show the hybrid inverter's exchange mode in Home Assistant. |
 | TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |
 | TDD workflow > Step 1 — Confirm baseline | obsolete | Commands and checks for finished work, all covered by the test suite. |

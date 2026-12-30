@@ -15,7 +15,6 @@ sys.path.insert(0, str(Path(__file__).parents[1]))
 # Each accepted import that scripts/import_boundaries.py records as an exception.
 _ACCEPTED = {
     "mimirheim/config/schema.py": "import helper_common.topics as topics\n",
-    "mimirheim/core/control_arbitration.py": "from mimirheim.devices.derating import line\n",
     "mimirheim/core/model_builder.py": (
         "from mimirheim.devices.contract import Device\nfrom mimirheim.devices.grid import Grid\n"
         "from mimirheim.devices.registry import DEVICE_CLASSES\n"

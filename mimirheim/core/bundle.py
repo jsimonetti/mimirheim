@@ -302,6 +302,10 @@ class SolveBundle(BaseModel):
     at assembly time. Passed as a single validated argument to
     ``build_and_solve()``, which is a pure function with no I/O.
 
+    Every list in this model and in the models inside it has one value per step.
+    The solve loop relies on this when it cuts a bundle to the longest horizon,
+    so another kind of collection must not be a list.
+
     ``model_dump()`` of this object is the canonical format for debug dump
     input files and golden file input files (see IMPLEMENTATION_DETAILS §4, §5).
 

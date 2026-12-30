@@ -15,9 +15,16 @@ The order of the calls in a solve is fixed:
    ``baseline_power_kw``. Expressions from step 3 can then be evaluated with
    ``ctx.solver.var_value``.
 
+``idle_power_kw`` and ``must_act`` work without a solve, on a device that was
+only created. What runs after the solve must not need solver variables: it
+starts from the finished schedule, which may come from a dump file, and creates
+its own devices with ``create_devices``. So a device answers these from its
+configuration and the bundle.
+
 What only some types do is in a Protocol of its own: ``SharesDirection``,
 ``ChoosesStart`` and ``ChargesFully``. A class takes part by having the members,
-and central code finds it with ``isinstance``. ``test_device_type_lists.py``
+and central code finds it with ``isinstance``. Two more, ``Enforcer`` and
+``LoadBalancer``, are in ``mimirheim.core.enforcement``. ``test_device_type_lists.py``
 records which types take part.
 
 ``Grid`` is not a ``Device``: there is always exactly one, it has no name, and
@@ -78,11 +85,15 @@ class Device(Protocol):
         baseline_total: The household total in the bundle that the baselines of
             this type replace, or None. The naive cost counts a total from the
             bundle only when the household has no device that replaces it.
+        is_load: Whether the power that it draws is consumption of the house.
+            False for storage and for production. The self-sufficiency counts
+            this. The reporter has a list of its own, which a test compares.
     """
 
     name: str
     setpoint_type: ClassVar[DeviceType]
     baseline_total: ClassVar[HouseholdTotal | None]
+    is_load: ClassVar[bool]
 
     def __init__(self, name: str, config: Any) -> None:
         """Create the device from its entry in the configuration."""
@@ -134,6 +145,24 @@ class Device(Protocol):
         delivers the same service as in the solved plan, at the time it would
         without mimirheim, but not before the plan may. It never exceeds what
         the device can draw. Storage that can return its energy stays idle.
+        """
+
+    def idle_power_kw(self, bundle: SolveBundle) -> list[float] | None:
+        """Return the power per step when the plan is not worth carrying out.
+
+        ``apply_gain_threshold`` then replaces the plan by an idle schedule.
+
+        Returns:
+            One value per step of the horizon, or None if the device keeps its
+            planned power. That holds for a forecast, which is no decision, and
+            for heat, which stays mandatory when the gain is small.
+        """
+
+    def must_act(self, bundle: SolveBundle) -> bool:
+        """Return whether idling would leave something undone that cannot wait.
+
+        If one device must act, the whole plan is carried out. False for a
+        device that keeps its planned power in an idle schedule.
         """
 
     def read_setpoint(self, ctx: ModelContext, t: int, power_kw: float) -> DeviceSetpoint:

@@ -13,10 +13,12 @@ Per-device retained topics follow the pattern:
     ``{topic_prefix}/device/{device_name}/setpoint``
 
 They carry the current-step setpoint for each device, retained so that
-automations using the topic can read the latest value at any time.
+automations using the topic can read the latest value at any time. What a device
+type sends besides that is in ``mimirheim.io.device_outputs``.
 
-This module imports from ``mimirheim.core.bundle`` and ``mimirheim.config.schema`` but
-never from ``mimirheim.io.input_parser`` or ``mimirheim.core.readiness``.
+This module imports from ``mimirheim.core.bundle``, ``mimirheim.config.schema`` and
+``mimirheim.devices.registry`` but never from ``mimirheim.io.input_parser`` or
+``mimirheim.core.readiness``.
 """
 
 import json
@@ -29,32 +31,20 @@ from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.battery_care import care_plan, is_newer, is_older
 from mimirheim.core.bundle import (
     BatteryCareStatus,
-    DeviceSetpoint,
     ScheduleStep,
     SolveResult,
 )
+from mimirheim.devices.registry import DEVICE_CLASSES
+from mimirheim.io.device_outputs import DEVICE_OUTPUTS, DeviceOutputs
 
 logger = logging.getLogger("mimirheim.publisher")
 
 _STEP_HOURS: float = 15 / 60.0
 
-# Delivered EV charge power above this counts as an active charge.
-_EV_ACTIVE_TOLERANCE_KW: float = 1e-3
-
-# Device types whose negative ``kw`` is energy the house consumes. Kept in step
-# with ``_LOAD_TYPES`` in the reporter's ``metrics.py`` so the published
-# self-sufficiency and the reports agree. Batteries and hybrid inverters are
-# storage, not load.
-_LOAD_TYPES = frozenset(
-    {
-        "static_load",
-        "deferrable_load",
-        "ev_charger",
-        "thermal_boiler",
-        "space_heating_hp",
-        "combi_heat_pump",
-    }
-)
+# Device types whose negative ``kw`` is energy the house consumes. The reporter
+# must not import this package, so it has its own list in ``metrics.py``.
+# ``tests/unit/test_device_type_lists.py`` compares the two.
+_LOAD_TYPES = frozenset(cls.setpoint_type for cls in DEVICE_CLASSES.values() if cls.is_load)
 
 
 def _schedule_summary(schedule: list[ScheduleStep]) -> dict[str, float]:
@@ -119,6 +109,13 @@ class MqttPublisher:
         self._client = client
         self._config = config
         self._last_result: SolveResult | None = None
+        # What each device sends, with its configuration, by device name. Names
+        # are unique over all sections.
+        self._devices: dict[str, tuple[DeviceOutputs, Any]] = {
+            name: (outputs, device)
+            for section, outputs in DEVICE_OUTPUTS.items()
+            for name, device in getattr(config, section).items()
+        }
         # Freshest observed full-charge timestamps, set by the solve loop just
         # before publishing. See set_battery_care_overrides.
         # The solve loop and the MQTT network thread both set and publish care
@@ -252,26 +249,26 @@ class MqttPublisher:
 
             # 3-7. Per-device topics.
             #
-            # One pass over the devices, dispatching on type. The setpoint
-            # topic is published for every device; the control topics that
-            # follow it depend on which capabilities and output topics the
-            # device declares. Publishing per device rather than per topic
-            # family keeps the "which topics does this device get" question
-            # answerable in one place.
+            # One pass over the devices. The setpoint topic is published for every
+            # device. The control topics that follow it depend on its type, the
+            # capabilities and the output topics that it declares.
             prefix = self._config.mqtt.topic_prefix
             for device_name, setpoint in current.devices.items():
-                self._client.publish(
+                kw = setpoint.kw
+                controls: list[tuple[str, str]] = []
+                if device_name in self._devices:
+                    outputs, device = self._devices[device_name]
+                    kw = outputs.setpoint_kw(device, setpoint)
+                    controls = list(outputs.controls(device, setpoint))
+                self._publish_retained(
                     f"{prefix}/device/{device_name}/setpoint",
-                    json.dumps({"kw": self._setpoint_kw(device_name, setpoint), "type": setpoint.type}),
-                    qos=1,
-                    retain=True,
+                    json.dumps({"kw": kw, "type": setpoint.type}),
                 )
-                handler = self._CONTROL_PUBLISHERS.get(setpoint.type)
-                if handler is not None:
-                    handler(self, device_name, setpoint)
+                for topic, payload in controls:
+                    self._publish_retained(topic, payload)
 
-            # 8. Deferrable load recommended-start output topics.
-            self._publish_deferrable_recommended_starts(result)
+            # 8. The starts that the solver recommends.
+            self._publish_recommended_starts(result)
 
         # 9. Full-charge policy status, outside the schedule guard: the floor
         # and the last-full timestamp are true whether or not this solve
@@ -505,160 +502,27 @@ class MqttPublisher:
                 retain=True,
             )
 
-    def _publish_deferrable_recommended_starts(self, result: SolveResult) -> None:
-        """Publish solver-recommended start datetimes for deferrable loads.
+    def _publish_retained(self, topic: str, payload: str) -> None:
+        """Publish a retained message."""
+        self._client.publish(topic, payload, qos=1, retain=True)
 
-        Only publishes when a deferrable load was in binary scheduling state
-        (i.e. its name appears in ``result.deferrable_recommended_starts``) and
-        its configuration includes a ``topic_recommended_start_time``.
+    def _publish_recommended_starts(self, result: SolveResult) -> None:
+        """Publish the start that the solver chose for each load it planned.
 
-        The payload is an ISO 8601 UTC datetime string with second precision,
-        e.g. ``2025-06-01T06:30:00Z``. The message is published retained so
-        that Home Assistant reads the most recent value on reconnect.
+        The payload is an ISO 8601 UTC time with second precision, such as
+        ``2025-06-01T06:30:00Z``. A load that is already running, or whose
+        configuration has no topic for this, gets no message.
 
         Args:
             result: The completed ``SolveResult`` from the current solve cycle.
         """
-        for device_name, rec_start in result.deferrable_recommended_starts.items():
-            dl_cfg = self._config.deferrable_loads.get(device_name)
-            if dl_cfg is None or dl_cfg.topic_recommended_start_time is None:
+        for device_name, start in result.deferrable_recommended_starts.items():
+            if device_name not in self._devices:
                 continue
-            self._client.publish(
-                dl_cfg.topic_recommended_start_time,
-                rec_start.strftime("%Y-%m-%dT%H:%M:%SZ"),
-                qos=1,
-                retain=True,
-            )
-
-    def _publish_bool(self, topic: str | None, value: bool | None) -> None:
-        """Publish a boolean control flag to ``topic`` as "true" or "false".
-
-        Does nothing when either argument is None. Both are optional for the
-        same reason: a device only receives a control topic when its config
-        declares one, and only carries a flag when the matching capability is
-        enabled. Publishing on a half-configured device would either target no
-        topic or carry no decision.
-
-        Args:
-            topic: The configured output topic, or None if not configured.
-            value: The flag from the device setpoint, or None if the device has
-                no such capability.
-        """
-        if topic is None or value is None:
-            return
-        self._client.publish(topic, "true" if value else "false", qos=1, retain=True)
-
-    def _publish_pv_controls(self, name: str, sp: DeviceSetpoint) -> None:
-        """Publish the control topics for one PV array.
-
-        These are separate retained topics rather than fields inside the
-        generic setpoint payload so that an inverter automation can subscribe
-        to a single, purpose-specific topic without parsing JSON.
-
-        Args:
-            name: Device name, used to look the array up in config.
-            sp: The array's setpoint for the current step.
-        """
-        cfg = self._config.pv_arrays.get(name)
-        if cfg is None:
-            return
-
-        if cfg.has_power_limit_output and sp.power_limit_kw is not None:
-            self._client.publish(
-                cfg.outputs.power_limit_kw, str(sp.power_limit_kw), qos=1, retain=True
-            )
-        if cfg.has_zero_export_output:
-            self._publish_bool(cfg.outputs.zero_export_mode, sp.zero_exchange_active)
-        if cfg.has_on_off_output:
-            # Payload semantics: "true" = inverter is ON (producing), "false" =
-            # OFF. The internal solver variable is pv_curtailed with the
-            # opposite polarity; on_off_active has already inverted it.
-            self._publish_bool(cfg.outputs.on_off_mode, sp.on_off_active)
-        # Mode-agnostic curtailment signal: true means mimirheim is holding PV
-        # output below the available forecast. Published for staged,
-        # power_limit and on_off arrays; a fixed-mode array is not controllable
-        # so has_is_curtailed_output is False. Using the same property that
-        # ha_discovery uses to advertise the entity keeps the two in step.
-        if cfg.has_is_curtailed_output:
-            self._publish_bool(cfg.outputs.is_curtailed, sp.pv_is_curtailed)
-
-    def _setpoint_kw(self, name: str, sp: DeviceSetpoint) -> float:
-        """Return the power to publish on the device setpoint topic.
-
-        For an EV charger with charge derating and ``min_charge_kw`` configured,
-        an active charge is floored at ``min_charge_kw``: the planned delivered
-        power can fall below the EVSE minimum in the derated zone, but the
-        EVSE cannot be offered less. All other devices publish ``sp.kw``.
-
-        Args:
-            name: Device name.
-            sp: The device's setpoint for the current step.
-
-        Returns:
-            Power in kW, negative when charging.
-        """
-        if sp.type != "ev_charger":
-            return sp.kw
-        cfg = self._config.ev_chargers.get(name)
-        if (
-            cfg is None
-            or cfg.min_charge_kw is None
-            or cfg.reduce_charge_above_soc_kwh is None
-        ):
-            return sp.kw
-        delivered_kw = -sp.kw
-        if delivered_kw <= _EV_ACTIVE_TOLERANCE_KW:
-            return sp.kw
-        return -max(delivered_kw, cfg.min_charge_kw)
-
-    def _publish_ev_controls(self, name: str, sp: DeviceSetpoint) -> None:
-        """Publish the closed-loop control topics for one EV charger.
-
-        Args:
-            name: Device name, used to look the charger up in config.
-            sp: The charger's setpoint for the current step.
-        """
-        cfg = self._config.ev_chargers.get(name)
-        if cfg is None:
-            return
-        if cfg.has_exchange_mode_output:
-            self._publish_bool(cfg.outputs.exchange_mode, sp.zero_exchange_active)
-        if cfg.has_loadbalance_output:
-            self._publish_bool(cfg.outputs.loadbalance_cmd, sp.loadbalance_active)
-
-    def _publish_battery_controls(self, name: str, sp: DeviceSetpoint) -> None:
-        """Publish the exchange-mode topic for one battery.
-
-        Args:
-            name: Device name, used to look the battery up in config.
-            sp: The battery's setpoint for the current step.
-        """
-        cfg = self._config.batteries.get(name)
-        if cfg is None or not cfg.has_exchange_mode_output:
-            return
-        self._publish_bool(cfg.outputs.exchange_mode, sp.zero_exchange_active)
-
-    def _publish_hybrid_inverter_controls(self, name: str, sp: DeviceSetpoint) -> None:
-        """Publish the exchange-mode topic for one hybrid inverter.
-
-        Args:
-            name: Device name, used to look the inverter up in config.
-            sp: The inverter's setpoint for the current step.
-        """
-        cfg = self._config.hybrid_inverters.get(name)
-        if cfg is None or not cfg.has_exchange_mode_output:
-            return
-        self._publish_bool(cfg.outputs.exchange_mode, sp.zero_exchange_active)
-
-    # Device type to control-topic publisher. Types absent from this table
-    # (static loads, deferrable loads, the three heat pump types) have no
-    # control topics beyond the generic setpoint.
-    _CONTROL_PUBLISHERS = {
-        "pv": _publish_pv_controls,
-        "ev_charger": _publish_ev_controls,
-        "battery": _publish_battery_controls,
-        "hybrid_inverter": _publish_hybrid_inverter_controls,
-    }
+            outputs, device = self._devices[device_name]
+            topic = outputs.recommended_start_topic(device)
+            if topic is not None:
+                self._publish_retained(topic, start.strftime("%Y-%m-%dT%H:%M:%SZ"))
 
     def publish_last_solve_status(
         self, result: SolveResult | None, error: str | None

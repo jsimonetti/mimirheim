@@ -31,13 +31,12 @@ from mimirheim.config.schema import (
     MimirheimConfig,
 )
 from mimirheim.core.bundle import DeviceSetpoint, EvInputs, ScheduleStep, SolveBundle, SolveResult
-from mimirheim.core.control_arbitration import (
-    _TYPE_PRIORITY,
-    _collect_zex_capable,
-    _efficiency_at_power,
-    _max_charge_kw,
-    assign_control_authority,
-)
+from mimirheim.core.control_arbitration import assign_control_authority
+from mimirheim.devices.battery import Battery
+from mimirheim.devices.ev import EvDevice
+from mimirheim.devices.hybrid_inverter import HybridInverterDevice
+from mimirheim.devices.pv import PvDevice
+from mimirheim.devices.storage import soc_trajectory
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -749,60 +748,41 @@ def _config_with_battery_and_hybrid_zex(
     return MimirheimConfig.model_validate(raw)
 
 
-def test_hybrid_inverter_included_in_zex_capable() -> None:
-    """A hybrid inverter with zero_exchange=True appears in _collect_zex_capable."""
-    config = _config_with_hybrid_zex()
-    capable = _collect_zex_capable(config)
-    assert "hi" in capable
+def _hybrid(config: MimirheimConfig) -> HybridInverterDevice:
+    return HybridInverterDevice("hi", config.hybrid_inverters["hi"])
 
 
-def test_hybrid_inverter_not_in_zex_capable_when_flag_false() -> None:
-    """A hybrid inverter with zero_exchange=False is absent from _collect_zex_capable."""
-    raw = _minimal_config_dict()
-    raw["hybrid_inverters"] = {
-        "hi": {
-            "capacity_kwh": 10.0,
-            "max_charge_kw": 5.0,
-            "max_discharge_kw": 5.0,
-            "max_pv_kw": 6.0,
-            "capabilities": {"zero_exchange": False},
-        }
-    }
-    config = MimirheimConfig.model_validate(raw)
-    capable = _collect_zex_capable(config)
-    assert "hi" not in capable
+@pytest.mark.parametrize("capable", [True, False])
+def test_a_hybrid_inverter_can_enforce_only_with_the_capability(capable: bool) -> None:
+    raw = _config_with_hybrid_zex().model_dump()
+    raw["hybrid_inverters"]["hi"]["capabilities"]["zero_exchange"] = capable
+    assert _hybrid(MimirheimConfig.model_validate(raw)).can_enforce is capable
 
 
 def test_hybrid_inverter_max_charge_kw_uses_ac_side() -> None:
-    """_max_charge_kw for a hybrid_inverter returns max_charge_kw / inverter_efficiency.
+    """The headroom of an idle inverter is max_charge_kw / inverter_efficiency.
 
-    The AC-side import limit is the DC charge limit divided by inverter efficiency.
     DeviceSetpoint.kw is net AC power, so the headroom calculation must use the
     AC limit, not the DC-bus limit.
     """
-    config = _config_with_hybrid_zex(max_charge_kw=5.0, inverter_efficiency=0.97)
-    expected_ac_limit = 5.0 / 0.97
-    result = _max_charge_kw("hi", "hybrid_inverter", config)
-    assert abs(result - expected_ac_limit) < 1e-9
-
-
-def test_hybrid_inverter_max_charge_kw_unknown_name_returns_zero() -> None:
-    """_max_charge_kw returns 0.0 for an unknown hybrid inverter name."""
-    config = _config_with_hybrid_zex()
-    assert _max_charge_kw("nonexistent", "hybrid_inverter", config) == 0.0
+    idle = DeviceSetpoint(kw=0.0, type="hybrid_inverter")
+    plan = _result([_step(t=0, grid_import_kw=0.0, grid_export_kw=0.0, devices={"hi": idle})])
+    device = _hybrid(_config_with_hybrid_zex(max_charge_kw=5.0, inverter_efficiency=0.97))
+    [headroom] = device.enforcer_headroom_kw(plan, _minimal_bundle_no_ev(), 0.5)
+    assert headroom == pytest.approx(5.0 / 0.97)
 
 
 def test_hybrid_inverter_efficiency_uses_inverter_efficiency() -> None:
-    """_efficiency_at_power for a hybrid_inverter returns config.inverter_efficiency."""
-    config = _config_with_hybrid_zex(inverter_efficiency=0.97)
-    result = _efficiency_at_power("hi", "hybrid_inverter", power_kw=3.0, config=config)
-    assert abs(result - 0.97) < 1e-9
+    device = _hybrid(_config_with_hybrid_zex(inverter_efficiency=0.97))
+    assert device.enforcer_efficiency(3.0) == pytest.approx(0.97)
 
 
-def test_hybrid_inverter_type_priority_equals_ev() -> None:
-    """_TYPE_PRIORITY["hybrid_inverter"] == 2 (same as ev_charger, above pv)."""
-    assert _TYPE_PRIORITY.get("hybrid_inverter") == 2
-    assert _TYPE_PRIORITY.get("hybrid_inverter") > _TYPE_PRIORITY.get("pv", 1)
+def test_type_priority() -> None:
+    """A battery regulates fastest, and curtailing panels is the last resort."""
+    priorities = [
+        cls.enforcer_priority for cls in (Battery, HybridInverterDevice, EvDevice, PvDevice)
+    ]
+    assert priorities == [3, 2, 2, 1]
 
 
 def test_hybrid_inverter_selected_as_enforcer_when_only_candidate() -> None:
@@ -1480,11 +1460,9 @@ def test_zero_margin_tolerates_rounding_at_min_soc() -> None:
 
 def test_soc_trajectory_carries_forward_from_power() -> None:
     """Without a published soc_kwh a battery's end SoC follows the planned power, unclamped below min."""
-    from mimirheim.core.control_arbitration import _soc_trajectory
-
     steps = [_zex_step(0, 2.0, None), _zex_step(1, 0.0, None)]
-    assert _soc_trajectory("bat", 5.0, 10.0, steps, True) == [(5.0, 4.5), (4.5, 4.5)]
-    assert _soc_trajectory("bat", 0.5, 10.0, steps[1:], True) == [(0.5, 0.5)]
+    assert soc_trajectory("bat", 5.0, 10.0, steps, True) == [(5.0, 4.5), (4.5, 4.5)]
+    assert soc_trajectory("bat", 0.5, 10.0, steps[1:], True) == [(0.5, 0.5)]
 
 
 def test_zero_margin_ignores_charge_noise_at_min_soc() -> None:

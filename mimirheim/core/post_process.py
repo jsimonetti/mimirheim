@@ -9,8 +9,9 @@ Current transformations, applied in order by the solve loop in ``__main__``:
 
 1. ``apply_gain_threshold`` — if the benefit of the optimised schedule over the
    naive baseline, stored energy included, is below
-   ``config.objectives.min_dispatch_gain_eur``, replace the schedule with an idle one (all storage idle, grid covers what is left),
-   unless that idle schedule would break a grid limit.
+   ``config.objectives.min_dispatch_gain_eur``, replace the schedule with an
+   idle one (all storage idle, grid covers what is left), unless that idle
+   schedule would break a grid limit.
 
 Closed-loop enforcer assignment (setting ``DeviceSetpoint.zero_exchange_active``)
 is performed by ``mimirheim.core.control_arbitration.assign_control_authority``,
@@ -26,28 +27,18 @@ What this module does not do:
 """
 
 import logging
-from datetime import datetime, timedelta
 
 from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.bundle import DeviceSetpoint, ScheduleStep, SolveBundle, SolveResult
+from mimirheim.core.model_builder import create_devices
 
 logger = logging.getLogger("mimirheim.post_process")
-
-# Device types whose kw setpoint is replaced in an idle schedule: by zero, or for
-# a hybrid inverter by what its own panels deliver. PV and static_load setpoints
-# are derived from forecasts and are independent of the dispatch decision; they
-# are preserved unchanged.
-_CONTROLLABLE_TYPES: frozenset[str] = frozenset({"battery", "ev_charger", "deferrable_load", "hybrid_inverter"})
 
 # Strategies for which the gain threshold is meaningful. The threshold compares
 # EUR costs, so it is only applicable when the objective involves EUR. The
 # minimize_consumption strategy minimises kWh from the grid, not EUR, so a
 # cost-based threshold would have no semantic relationship to its objective.
 _THRESHOLD_STRATEGIES: frozenset[str] = frozenset({"minimize_cost", "balanced"})
-
-# How far, in kWh, a measured charge may lie outside its range before it has to
-# return. It absorbs the rounding of a percentage that was converted to kWh.
-_RANGE_TOLERANCE_KWH: float = 1e-4
 
 # How far, in kW, idle grid power may pass a limit before it counts as a breach.
 # The setpoints it is summed from are rounded to 0.0001 kW, so without this a
@@ -99,9 +90,9 @@ def apply_gain_threshold(
       requires nothing.
     - A battery, a hybrid inverter or a connected EV starts outside its range of
       charge and can return to it. Idle storage would stay outside.
-    - The gain is negative by more than the solver gap. The baseline knows no limits, so it can be out of
-      reach: it heats a tank before there is room for the heat, or passes a grid
-      limit. The idle schedule has to do that work too, and can cost more than
+    - The gain is negative by more than the solver gap. The baseline knows no
+      limits, so it can be out of reach: it heats a tank before there is room
+      for the heat, or passes a grid limit. The idle schedule has to do that work too, and can cost more than
       the plan. A plan can also cost money on purpose, for self-sufficiency or
       a low-SOC penalty.
     - The idle schedule would exceed a connection limit (``config.grid``) or a
@@ -129,10 +120,8 @@ def apply_gain_threshold(
     if bundle.strategy not in _THRESHOLD_STRATEGIES:
         return result
 
-    if _has_active_deadline(bundle, config):
-        return result
-
-    if _must_recover(bundle, config):
+    devices = create_devices(config)
+    if any(device.must_act(bundle) for device in devices):
         return result
 
     if any(
@@ -151,7 +140,8 @@ def apply_gain_threshold(
     if gain < -solver_gap_eur or gain >= threshold:
         return result
 
-    idle = _build_idle_result(result, bundle, config)
+    idle_kw = {d.name: kw for d in devices if (kw := d.idle_power_kw(bundle)) is not None}
+    idle = _build_idle_result(result, idle_kw)
     breach = _first_limit_breach(idle.schedule, config)
     if breach is not None:
         logger.info(
@@ -201,148 +191,29 @@ def _first_limit_breach(schedule: list[ScheduleStep], config: MimirheimConfig) -
     return None
 
 
-def _has_active_deadline(bundle: SolveBundle, config: MimirheimConfig) -> bool:
-    """Return True if any controllable device has a mandatory deadline this cycle.
-
-    An EV deadline is active when a vehicle is plugged in, has a target SOC,
-    and the deadline has not yet passed. A deferrable load deadline is active
-    when the load has a scheduling window registered in the bundle.
-
-    A battery full-charge deadline counts too, and for the same reason. The
-    idle schedule zeroes battery power, so suppressing dispatch on a cycle
-    where the solver was required to reach ``full_threshold_pct`` would strip
-    out the balance charge while the retained status still reported the target
-    as enforced — the policy would look satisfied on every topic and never
-    actually run. The gain threshold exists to avoid cycling the battery for a
-    few cents; it must not also veto mandatory work.
-
-    A deferrable load with a start time is mandatory while its run has not
-    ended: committed to a future start, or running now. A retained start time
-    from a run that has ended is not.
-
-    Args:
-        bundle: The current solve inputs.
-        config: Static configuration providing each deferrable load's profile.
-
-    Returns:
-        True if at least one active deadline exists.
-    """
-    for ev_inputs in bundle.ev_inputs.values():
-        if (
-            ev_inputs.available
-            and ev_inputs.target_soc_kwh is not None
-            and ev_inputs.window_latest is not None
-            and _is_future(ev_inputs.window_latest, bundle.solve_time_utc)
-        ):
-            return True
-
-    if bundle.deferrable_windows:
-        return True
-
-    step = timedelta(minutes=15)
-    for name, start in bundle.deferrable_start_times.items():
-        dl_cfg = config.deferrable_loads.get(name)
-        if dl_cfg is not None and start + step * len(dl_cfg.power_profile) > bundle.solve_time_utc:
-            return True
-
-    return False
-
-
-def _must_recover(bundle: SolveBundle, config: MimirheimConfig) -> bool:
-    """Return whether any storage starts outside its range and can return to it.
-
-    Args:
-        bundle: The current solve inputs, with the measured charge.
-        config: Static configuration with the range of each device.
-
-    Returns:
-        True if at least one battery, hybrid inverter or connected EV is below
-        its minimum or above its capacity. An EV without V2H that is above its
-        capacity does not count, because its charger cannot discharge it.
-    """
-
-    def too_low(soc_kwh: float, min_soc_kwh: float) -> bool:
-        return soc_kwh < min_soc_kwh - _RANGE_TOLERANCE_KWH
-
-    def too_high(soc_kwh: float, capacity_kwh: float) -> bool:
-        return soc_kwh > capacity_kwh + _RANGE_TOLERANCE_KWH
-
-    for name, battery in config.batteries.items():
-        soc = bundle.battery_inputs[name].soc_kwh
-        if too_low(soc, battery.min_soc_kwh) or too_high(soc, battery.capacity_kwh):
-            return True
-    for name, inverter in config.hybrid_inverters.items():
-        soc = bundle.hybrid_inverter_inputs[name].soc_kwh
-        if too_low(soc, inverter.min_soc_kwh) or too_high(soc, inverter.capacity_kwh):
-            return True
-    for name, car in config.ev_chargers.items():
-        ev = bundle.ev_inputs[name]
-        if ev.available and (
-            too_low(ev.soc_kwh, car.min_soc_kwh)
-            or (bool(car.discharge_segments) and too_high(ev.soc_kwh, car.capacity_kwh))
-        ):
-            return True
-    return False
-
-
-def _is_future(dt: datetime, reference: datetime) -> bool:
-    """Return True if ``dt`` is strictly after ``reference``, timezone-aware.
-
-    Args:
-        dt: The datetime to test.
-        reference: The reference point (typically ``bundle.solve_time_utc``).
-
-    Returns:
-        True if ``dt > reference``.
-    """
-    return dt > reference
-
-
-def _build_idle_result(
-    result: SolveResult, bundle: SolveBundle, config: MimirheimConfig
-) -> SolveResult:
+def _build_idle_result(result: SolveResult, idle_kw: dict[str, list[float]]) -> SolveResult:
     """Build a SolveResult whose schedule idles all controllable devices.
 
-    Batteries, EV chargers and deferrable loads are set to 0 kW. Suppression
-    exists to avoid cycling storage for a gain too small to justify the wear,
-    and those are the devices whose dispatch is discretionary.
-
-    A hybrid inverter keeps its battery at rest too, but its panels sit behind
-    the same AC connection. Its setpoint is therefore what the panels deliver
-    through the inverter, as in the naive baseline. At 0 kW the house would lose
-    that power, and idling could cost far more than the baseline it was chosen
-    for.
-
-    Everything else keeps the setpoint the solver chose. For PV and static
-    loads that is because they are forecasts rather than decisions. For the
-    three heat pump types it is because their output is a decision, but one
-    driven by a thermal demand or comfort band that does not stop being
-    mandatory when the arbitrage gain is small; zeroing them would leave the
-    tank cold or the house below its comfort floor.
+    Suppression exists to avoid cycling storage for a gain too small to justify
+    the wear, so only devices whose dispatch is discretionary change. Every other
+    device keeps the setpoint the solver chose. Each device decides for itself,
+    see ``Device.idle_power_kw``.
 
     Grid import and export are recomputed from the power balance to reflect
     the reduced dispatch.
 
     ``naive_cost_eur``, ``optimised_cost_eur`` and ``soc_credit_eur`` from the
     original result are preserved. They represent what the solver found, not
-    what the idle schedule costs. This gives operators visibility into the quantitative
-    reason for suppression on the status topic.
+    what the idle schedule costs. This gives operators visibility into the
+    quantitative reason for suppression on the status topic.
 
     Args:
         result: The original solved ``SolveResult``. Not mutated.
-        bundle: The solve inputs, for the PV forecast of each hybrid inverter.
-        config: Static configuration of each hybrid inverter.
+        idle_kw: Per device that idling changes, its power in each step.
 
     Returns:
         A new ``SolveResult`` with an idle schedule and ``dispatch_suppressed=True``.
     """
-    # AC power per step of each hybrid inverter with its battery at rest.
-    panel_kw = {
-        name: bundle.hybrid_inverter_inputs[name].panel_ac_power_kw(
-            hi_cfg.max_pv_kw, hi_cfg.inverter_efficiency
-        )
-        for name, hi_cfg in config.hybrid_inverters.items()
-    }
     idle_schedule: list[ScheduleStep] = []
 
     for step in result.schedule:
@@ -350,7 +221,7 @@ def _build_idle_result(
         net_kw = 0.0
 
         for name, sp in step.devices.items():
-            if sp.type in _CONTROLLABLE_TYPES:
+            if name in idle_kw:
                 # Idle the controllable device but carry the auxiliary fields
                 # across unchanged. The solve loop runs
                 # assign_control_authority after this function, so the
@@ -358,7 +229,7 @@ def _build_idle_result(
                 # here; copying them keeps this function from deciding
                 # something that is not its business.
                 idle_devices[name] = DeviceSetpoint(
-                    kw=panel_kw[name][step.t] if sp.type == "hybrid_inverter" else 0.0,
+                    kw=idle_kw[name][step.t],
                     type=sp.type,
                     power_limit_kw=sp.power_limit_kw,
                     zero_exchange_active=sp.zero_exchange_active,

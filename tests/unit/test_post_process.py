@@ -16,6 +16,7 @@ from mimirheim.config.schema import (
     BatteryConfig,
     DeferrableLoadConfig,
     EfficiencySegment,
+    EvConfig,
     GridConfig,
     HybridInverterConfig,
     MimirheimConfig,
@@ -302,9 +303,15 @@ def test_a_negative_gain_is_not_idled() -> None:
     assert apply_gain_threshold(result, case.bundle, case.config) is result
 
 
+def _config_with_car(threshold: float) -> MimirheimConfig:
+    """The standard config plus a 50 kWh car."""
+    car = EvConfig(capacity_kwh=50.0, charge_segments=[_seg()])
+    return _make_config(threshold=threshold).model_copy(update={"ev_chargers": {"car": car}})
+
+
 def test_no_suppression_when_ev_has_active_deadline() -> None:
     """Suppression must be bypassed when an EV with a charge deadline is plugged in."""
-    config = _make_config(threshold=0.50)
+    config = _config_with_car(threshold=0.50)
     ev = EvInputs(soc_kwh=10.0, available=True, target_soc_kwh=30.0, window_latest=_LATER)
     res = _result(naive_cost=0.10, optimised_cost=0.09)  # gain = 0.01, below threshold
 
@@ -316,7 +323,7 @@ def test_no_suppression_when_ev_has_active_deadline() -> None:
 
 def test_no_suppression_when_ev_has_no_deadline() -> None:
     """An EV without a target SOC or deadline must not bypass suppression."""
-    config = _make_config(threshold=0.50)
+    config = _config_with_car(threshold=0.50)
     # EV is available but has no hard deadline
     ev = EvInputs(soc_kwh=10.0, available=True, target_soc_kwh=None, window_latest=None)
     res = _result(naive_cost=0.10, optimised_cost=0.09)  # gain = 0.01, below threshold
@@ -329,7 +336,7 @@ def test_no_suppression_when_ev_has_no_deadline() -> None:
 
 def test_no_suppression_when_ev_deadline_is_past() -> None:
     """An EV whose deadline has already passed must not bypass suppression."""
-    config = _make_config(threshold=0.50)
+    config = _config_with_car(threshold=0.50)
     past = _NOW - timedelta(hours=1)
     ev = EvInputs(soc_kwh=10.0, available=True, target_soc_kwh=30.0, window_latest=past)
     res = _result(naive_cost=0.10, optimised_cost=0.09)  # gain below threshold
@@ -341,7 +348,7 @@ def test_no_suppression_when_ev_deadline_is_past() -> None:
 
 def test_no_suppression_when_deferrable_window_active() -> None:
     """Suppression must be bypassed when a deferrable load has an active window."""
-    config = _make_config(threshold=0.50)
+    config = _config_with_dishwasher(threshold=0.50)
     window = DeferrableWindow(earliest=_NOW, latest=_LATER)
     res = _result(naive_cost=0.10, optimised_cost=0.09)
 

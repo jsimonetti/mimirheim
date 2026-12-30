@@ -4,6 +4,7 @@ The committed snapshot itself is compared by the ``contract`` step of
 ``scripts/check.py``. These tests show that a change of the contract is seen.
 """
 
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,7 @@ import helper_common.topics as topic_names
 import pytest
 
 from mimirheim.config.schema import MimirheimConfig
-from mimirheim.io import mqtt_client
+from mimirheim.io import device_outputs, mqtt_client
 from mimirheim.io.mqtt_publisher import MqttPublisher
 
 
@@ -36,9 +37,9 @@ def changed() -> dict[str, str]:
     class Config(MimirheimConfig):
         added_option: int = 3
 
-    def _publish_bool(self: MqttPublisher, topic: str | None, value: bool | None) -> None:
-        if topic is not None and value is not None:
-            self._client.publish(topic, "ON" if value else "OFF", qos=1, retain=True)
+    def _flag(enabled: bool, topic: str | None, value: bool | None) -> Iterator[tuple[str, str]]:
+        if enabled and topic is not None and value is not None:
+            yield topic, "ON" if value else "OFF"
 
     original_status = MqttPublisher.publish_last_solve_status
 
@@ -49,7 +50,7 @@ def changed() -> dict[str, str]:
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(contract_snapshot, "MimirheimConfig", Config)
         patch.setattr(topic_names, "schedule_topic", lambda prefix: f"{prefix}/renamed")
-        patch.setattr(MqttPublisher, "_publish_bool", _publish_bool)
+        patch.setattr(device_outputs, "_flag", _flag)
         patch.setattr(MqttPublisher, "publish_last_solve_status", _status)
         patch.setattr(mqtt_client, "parse_strategy", lambda payload: float(payload))
         return contract_snapshot.read_contract().files
