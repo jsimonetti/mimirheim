@@ -1050,567 +1050,567 @@ Locations are written as a path, optionally followed by `::` and text that occur
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 39 — Config editor service: foundation, CRUD component, batteries, PV proof | open | |
-| Purpose | open | |
-| References | open | |
-| Architecture overview | open | |
-| Architecture overview > Why stdlib `http.server` rather than FastAPI | open | |
-| Architecture overview > No build step for the frontend | open | |
-| Files to create | open | |
-| Files to modify | open | |
-| Editor service config model (`config.py`) | open | |
-| HTTP API | open | |
-| HTTP API > `GET /` | open | |
-| HTTP API > `GET /static/<filename>` | open | |
-| HTTP API > `GET /api/schema` | open | |
-| HTTP API > `GET /api/config` | open | |
-| HTTP API > `POST /api/config` | open | |
-| Frontend architecture (`app.js`) | open | |
-| Frontend architecture (`app.js`) > Schema reader | open | |
-| Frontend architecture (`app.js`) > Form builder | open | |
-| Frontend architecture (`app.js`) > CRUD component | open | |
-| Frontend architecture (`app.js`) > Tab bar | open | |
-| s6 service (`container/etc/s6-overlay/s6-rc.d/config-editor/run`) | open | |
-| Tests | open | |
-| Tests > `tests/unit/test_config_editor_server.py` | open | |
-| Tests > `tests/unit/test_config_editor_crud_generic.py` | open | |
-| Wiki page (`wiki/Helpers/Config-Editor.md`) | open | |
-| Acceptance criteria | open | |
-| Commit | open | |
+| Step 39 — Config editor service: foundation, CRUD component, batteries, PV proof | obsolete | Title without text of its own. |
+| Purpose | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Architecture overview | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| Architecture overview > Why stdlib `http.server` rather than FastAPI | adr | `mimirheim_helpers/docs/adr/0009-config-editor-is-a-small-server-without-login.md::FastAPI with uvicorn` |
+| Architecture overview > No build step for the frontend | adr | `mimirheim_helpers/docs/adr/0009-config-editor-is-a-small-server-without-login.md::No build step for the browser part`. The editor now loads Bootstrap, from its own package. |
+| Files to create | obsolete | File list for finished work. |
+| Files to modify | obsolete | File list for finished work. |
+| Editor service config model (`config.py`) | in-code | `mimirheim_helpers/config_editor/config_editor/config.py::class ConfigEditorConfig(BaseModel)`. The config directory setting is gone, because the editor no longer writes files itself. |
+| HTTP API | obsolete | Heading without text of its own; its subsections have their own rows. |
+| HTTP API > `GET /` | in-code | The first page now lists the programs that can be configured: `mimirheim_helpers/config_editor/config_editor/server.py::def _render_index` |
+| HTTP API > `GET /static/<filename>` | in-code | `mimirheim_helpers/config_editor/tests/unit/test_server.py::def test_static_asset_disallowed_extension_is_rejected`, `mimirheim_helpers/config_editor/tests/unit/test_server.py::def test_static_asset_path_traversal_is_rejected` |
+| HTTP API > `GET /api/schema` | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| HTTP API > `GET /api/config` | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| HTTP API > `POST /api/config` | adr | Atomic writing: `mimirheim_shared/docs/adr/0015-saving-keeps-comments.md::Writing is atomic`. The JSON interface was replaced by a form. |
+| Frontend architecture (`app.js`) | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| Frontend architecture (`app.js`) > Schema reader | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| Frontend architecture (`app.js`) > Form builder | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| Frontend architecture (`app.js`) > CRUD component | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| Frontend architecture (`app.js`) > Tab bar | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| s6 service (`container/etc/s6-overlay/s6-rc.d/config-editor/run`) | adr | A service starts only when its environment variable is "true", not when its file exists: `mimirheim_shared/docs/adr/0013-container-enablement-env-var-only-fail-closed.md` |
+| Tests | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Tests > `tests/unit/test_config_editor_server.py` | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| Tests > `tests/unit/test_config_editor_crud_generic.py` | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| Wiki page (`wiki/Helpers/Config-Editor.md`) | obsolete | Instructions for a wiki page. The page exists in the wiki, which is a separate repository. |
+| Acceptance criteria | obsolete | Checks of the first config editor, which was replaced. That a program without its switch does not start is recorded in mimirheim_shared ADR-0013. |
+| Commit | obsolete | Instructions for branches and commits of finished work. |
 
 ### plans/done/40_config_editor_completion.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 40 — Config editor completion: remaining devices and helper tabs | open | |
-| Purpose | open | |
-| References | open | |
-| Remaining device tabs | open | |
-| Helper tabs | open | |
-| Helper tabs > Helper tabs | open | |
-| Helper tabs > Baseload tab — variant selector | open | |
-| New API endpoints | open | |
-| New API endpoints > `GET /api/helper-configs` | open | |
-| New API endpoints > `POST /api/helper-config/<filename>` | open | |
-| New API endpoints > `GET /api/helper-schemas` | open | |
-| Files to modify | open | |
-| Tests | open | |
-| Tests > `tests/unit/test_config_editor_server.py` additions | open | |
-| Tab ordering in the UI | open | |
-| Wiki updates | open | |
-| Wiki updates > `wiki/Helpers/Config-Editor.md` extension | open | |
-| Wiki updates > `wiki/Quick-Start.md` addition | open | |
-| Acceptance criteria | open | |
-| Commit | open | |
+| Step 40 — Config editor completion: remaining devices and helper tabs | obsolete | Title without text of its own. |
+| Purpose | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| References | obsolete | Reading list for finished work, without content of its own. |
+| Remaining device tabs | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| Helper tabs | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| Helper tabs > Helper tabs | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| Helper tabs > Baseload tab — variant selector | obsolete | The three base load helpers were mutually exclusive in the first editor. The editor no longer switches services on or off, and each helper can now fill its own static load. |
+| New API endpoints | obsolete | Heading without text of its own; its subsections have their own rows. |
+| New API endpoints > `GET /api/helper-configs` | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| New API endpoints > `POST /api/helper-config/<filename>` | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| New API endpoints > `GET /api/helper-schemas` | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| Files to modify | obsolete | File list for finished work. |
+| Tests | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Tests > `tests/unit/test_config_editor_server.py` additions | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| Tab ordering in the UI | obsolete | Tab order of the first config editor. Each program now has its own page, with tabs from its form description. |
+| Wiki updates | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Wiki updates > `wiki/Helpers/Config-Editor.md` extension | obsolete | Instructions for a wiki page. The page exists in the wiki, which is a separate repository. |
+| Wiki updates > `wiki/Quick-Start.md` addition | obsolete | Instructions for a wiki page. The page exists in the wiki, which is a separate repository. |
+| Acceptance criteria | obsolete | Checks of the first config editor, which was replaced. The current editor writes no files and accepts no file names. |
+| Commit | obsolete | Instructions for branches and commits of finished work. |
 
 ### plans/done/40_scheduler_apscheduler_rewrite.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 40 — Rewrite scheduler to use APScheduler | open | |
-| Motivation | open | |
-| Relevant documentation | open | |
-| Decision: APScheduler version | open | |
-| Decision: config format | open | |
-| Files to create or modify | open | |
-| New `scheduler/loop.py` design | open | |
-| New tests in `tests/unit/test_loop.py` | open | |
-| New tests in `tests/unit/test_loop.py` > Tests to write (before implementing) | open | |
-| APScheduler logging | open | |
-| Acceptance criteria | open | |
-| TDD workflow | open | |
+| Plan 40 — Rewrite scheduler to use APScheduler | obsolete | Title without text of its own. |
+| Motivation | adr | `mimirheim_helpers/docs/adr/0002-scheduler-uses-a-library.md::two timing bugs` |
+| Relevant documentation | obsolete | Reading list for finished work, without content of its own. |
+| Decision: APScheduler version | adr | `mimirheim_helpers/docs/adr/0002-scheduler-uses-a-library.md::Version 3, not 4` |
+| Decision: config format | adr | The plan's claim that cron expressions are read the same way was wrong and was corrected: `mimirheim_helpers/docs/adr/0002-scheduler-uses-a-library.md::Day of the week follows standard cron` |
+| Files to create or modify | obsolete | File list for finished work. |
+| New `scheduler/loop.py` design | in-code | `mimirheim_helpers/scheduler/scheduler/loop.py::def run(` |
+| New tests in `tests/unit/test_loop.py` | obsolete | Heading without text of its own; its subsections have their own rows. |
+| New tests in `tests/unit/test_loop.py` > Tests to write (before implementing) | in-code | `mimirheim_helpers/scheduler/tests/unit/test_loop.py::def test_run_registers_cron_triggers`, `mimirheim_helpers/scheduler/tests/unit/test_loop.py::def test_a_firing_schedule_publishes_an_empty_trigger_to_its_topic` |
+| APScheduler logging | in-code | `mimirheim_helpers/scheduler/tests/unit/test_main.py::def test_apscheduler_is_quietened_to_warning` |
+| Acceptance criteria | obsolete | Checks for finished work. The croniter package is gone and the tests exist. Starting the program against a broker was a manual check. |
+| TDD workflow | obsolete | Order of work for finished work, or a step without content of its own. |
 
 ### plans/done/41_pv_ml_forecast_helper.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 41 — ML-based PV forecast helper (pv_ml_learner) | open | |
-| Overview | open | |
-| Critical concerns — read before implementing anything | open | |
-| Critical concerns — read before implementing anything > 1. Meteoserver API | open | |
-| Critical concerns — read before implementing anything > 2. KNMI data access via knmi-py | open | |
-| Critical concerns — read before implementing anything > 3. Training window and Home Assistant database access | open | |
-| Critical concerns — read before implementing anything > 4. Cold start and minimum seasonal coverage | open | |
-| Critical concerns — read before implementing anything > 5. Night-hour detection via measured irradiance | open | |
-| Critical concerns — read before implementing anything > 6. Feature alignment between training and inference | open | |
-| Critical concerns — read before implementing anything > 7. Inverter on/off and production-limiting state | open | |
-| Critical concerns — read before implementing anything > 8. Model persistence and daemon restart safety | open | |
-| Critical concerns — read before implementing anything > 9. Confidence values | open | |
-| Dependencies | open | |
-| Implementation sequence | open | |
-| Implementation sequence > Step 1 — Scaffold | open | |
-| Implementation sequence > Step 2 — Config schema (`config.py`) | open | |
-| Implementation sequence > Step 3 — Persistent storage (`storage.py`) | open | |
-| Implementation sequence > Step 4 — KNMI fetcher (`knmi_fetcher.py`) | open | |
-| Implementation sequence > Step 5 — HA actuals ingester (`ha_actuals.py`) | open | |
-| Implementation sequence > Step 6 — Meteoserver fetcher (`meteoserver_fetcher.py`) | open | |
-| Implementation sequence > Step 7 — Dataset builder (`dataset_builder.py`) | open | |
-| Implementation sequence > Step 8 — Feature engineering (`features.py`) | open | |
-| Implementation sequence > Step 9 — Model trainer (`trainer.py`) | open | |
-| Implementation sequence > Step 10 — Predictor (`predictor.py`) | open | |
-| Implementation sequence > Step 11 — Publisher (`publisher.py`) | open | |
-| Implementation sequence > Step 12 — Main daemon (`__main__.py`) | open | |
-| Acceptance criteria (full tool) | open | |
-| What this plan explicitly does not cover | open | |
+| Plan 41 — ML-based PV forecast helper (pv_ml_learner) | obsolete | Title without text of its own. |
+| Overview | adr | `mimirheim_helpers/docs/adr/0006-pv-forecast-learned-from-own-production.md::## Context` |
+| Critical concerns — read before implementing anything | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Critical concerns — read before implementing anything > 1. Meteoserver API | obsolete | Describes data from KNMI or Meteoserver, which Open-Meteo replaced in #236. |
+| Critical concerns — read before implementing anything > 2. KNMI data access via knmi-py | obsolete | Describes data from KNMI or Meteoserver, which Open-Meteo replaced in #236. |
+| Critical concerns — read before implementing anything > 3. Training window and Home Assistant database access | adr | `mimirheim_helpers/docs/adr/0006-pv-forecast-learned-from-own-production.md::Raw sensor states from Home Assistant`. The tables are called `statistics` and `statistics_meta`, not `long_term_statistics`. |
+| Critical concerns — read before implementing anything > 4. Cold start and minimum seasonal coverage | adr | `mimirheim_helpers/docs/adr/0006-pv-forecast-learned-from-own-production.md::twelve different calendar months` |
+| Critical concerns — read before implementing anything > 5. Night-hour detection via measured irradiance | adr | `mimirheim_helpers/docs/adr/0006-pv-forecast-learned-from-own-production.md::Night is decided by radiation`. The radiation now comes from Open-Meteo. |
+| Critical concerns — read before implementing anything > 6. Feature alignment between training and inference | adr | `mimirheim_helpers/docs/adr/0006-pv-forecast-learned-from-own-production.md::Units are converted when data is fetched` |
+| Critical concerns — read before implementing anything > 7. Inverter on/off and production-limiting state | ticket | 35: Leave out hours with limited production. The setting exists but fails. The reason for leaving hours out is in `mimirheim_helpers/docs/adr/0006-pv-forecast-learned-from-own-production.md`. The rest of the section, on storing the model, is in `mimirheim_helpers/pv/pv_ml_learner/pv_ml_learner/trainer.py::def train_model` |
+| Critical concerns — read before implementing anything > 8. Model persistence and daemon restart safety | adr | This heading holds the text about confidence: `mimirheim_helpers/docs/adr/0006-pv-forecast-learned-from-own-production.md::Confidence comes from the measured error of the model` |
+| Critical concerns — read before implementing anything > 9. Confidence values | obsolete | File list for finished work. |
+| Dependencies | in-code | `pyproject.toml::pv-ml-learner = [`. numpy, matplotlib and seaborn are not listed there. |
+| Implementation sequence | obsolete | Order of work for finished work, or a step without content of its own. |
+| Implementation sequence > Step 1 — Scaffold | obsolete | File list for finished work. |
+| Implementation sequence > Step 2 — Config schema (`config.py`) | in-code | `mimirheim_helpers/pv/pv_ml_learner/pv_ml_learner/config.py::class PvLearnerConfig(BaseModel)`, `mimirheim_helpers/pv/pv_ml_learner/tests/unit/test_config.py::def test_empty_sum_entity_ids_rejected`. Arrays became a map, so a duplicate name cannot occur. |
+| Implementation sequence > Step 3 — Persistent storage (`storage.py`) | in-code | `mimirheim_helpers/pv/pv_ml_learner/pv_ml_learner/storage.py::def upsert_pv_actuals`, `mimirheim_helpers/pv/pv_ml_learner/tests/unit/test_storage.py::def test_upsert_is_idempotent` |
+| Implementation sequence > Step 4 — KNMI fetcher (`knmi_fetcher.py`) | obsolete | Describes data from KNMI or Meteoserver, which Open-Meteo replaced in #236. |
+| Implementation sequence > Step 5 — HA actuals ingester (`ha_actuals.py`) | in-code | `mimirheim_helpers/pv/pv_ml_learner/pv_ml_learner/ha_actuals.py::def compute_hourly_kwh`, `mimirheim_helpers/pv/pv_ml_learner/tests/unit/test_ha_actuals.py::def test_gap_in_data_produces_no_row` |
+| Implementation sequence > Step 6 — Meteoserver fetcher (`meteoserver_fetcher.py`) | obsolete | Describes data from KNMI or Meteoserver, which Open-Meteo replaced in #236. |
+| Implementation sequence > Step 7 — Dataset builder (`dataset_builder.py`) | in-code | `mimirheim_helpers/pv/pv_ml_learner/pv_ml_learner/dataset_builder.py::def build_training_rows`, `mimirheim_helpers/pv/pv_ml_learner/tests/unit/test_dataset_builder.py::def test_missing_history_temp_produces_none_not_zero`. Weather history now comes from Open-Meteo. |
+| Implementation sequence > Step 8 — Feature engineering (`features.py`) | in-code | `mimirheim_helpers/pv/pv_ml_learner/pv_ml_learner/features.py::def build_inference_row`, `mimirheim_helpers/pv/pv_ml_learner/tests/unit/test_features.py::def test_unknown_feature_raises`. The hour of the day was replaced by the position of the sun, and the quarter was dropped. |
+| Implementation sequence > Step 9 — Model trainer (`trainer.py`) | in-code | `mimirheim_helpers/pv/pv_ml_learner/pv_ml_learner/trainer.py::TimeSeriesSplit`, `mimirheim_helpers/pv/pv_ml_learner/tests/unit/test_trainer.py::def test_insufficient_months_raises` |
+| Implementation sequence > Step 10 — Predictor (`predictor.py`) | in-code | `mimirheim_helpers/pv/pv_ml_learner/pv_ml_learner/predictor.py::def predict_forecast`, `mimirheim_helpers/pv/pv_ml_learner/tests/unit/test_predictor.py::def test_predictions_clamped_at_peak_power` |
+| Implementation sequence > Step 11 — Publisher (`publisher.py`) | in-code | `mimirheim_helpers/pv/pv_ml_learner/pv_ml_learner/publisher.py::def publish_forecast`, `mimirheim_helpers/pv/pv_ml_learner/tests/unit/test_publisher.py::def test_json_contains_exactly_ts_kw_confidence` |
+| Implementation sequence > Step 12 — Main daemon (`__main__.py`) | in-code | `mimirheim_helpers/pv/pv_ml_learner/pv_ml_learner/__main__.py::def run_training_cycle`, `mimirheim_helpers/pv/pv_ml_learner/tests/integration/test_daemon.py::def test_model_not_ready_skips_one_array` |
+| Acceptance criteria (full tool) | obsolete | Checks for finished work. The tests cover the cycles with substitutes for the broker and weather service. The accuracy of 0.3 kWh per hour was a one-time manual check and not a requirement. |
+| What this plan explicitly does not cover | adr | `mimirheim_helpers/docs/adr/0006-pv-forecast-learned-from-own-production.md::Several models at once`. The limit to the Netherlands is gone since Open-Meteo. |
 
 ### plans/done/45_reporter_and_render_improvements.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 45 — mimirheim reporter: rendering library, analyse improvements, and event-driven reporting daemon | open | |
-| Motivation | open | |
-| Critical design decisions | open | |
-| Critical design decisions > The rendering library is the primary artifact | open | |
-| Critical design decisions > Dumps stay on the filesystem; MQTT carries only a notification | open | |
-| Critical design decisions > `reporting:` is decoupled from `debug:` | open | |
-| Critical design decisions > The reporter is a `HelperDaemon` subclass | open | |
-| Critical design decisions > The output is fully static HTML | open | |
-| Relevant source locations | open | |
-| Part A — mimirheim changes | open | |
-| Part A — mimirheim changes > A1. `ReportingConfig` schema | open | |
-| Part A — mimirheim changes > A2. Notification in `__main__.py` | open | |
-| Part A — mimirheim changes > A3. `example.yaml` addition | open | |
-| Part A — mimirheim changes > A4. Tests | open | |
-| Part B — `reporter/render.py` (rendering library) | open | |
-| Part B — `reporter/render.py` (rendering library) > Package location | open | |
-| Part B — `reporter/render.py` (rendering library) > Public API | open | |
-| Part B — `reporter/render.py` (rendering library) > R1 — Grid import/export bars + net exchange line (was Plan 45 Improvement 1) | open | |
-| Part B — `reporter/render.py` (rendering library) > R2 — Summary dashboard panel (was Plan 45 Improvement 2) | open | |
-| Part B — `reporter/render.py` (rendering library) > R3 — Closed-loop shading in SOC chart rows (was Plan 45 Improvement 3) | open | |
-| Part B — `reporter/render.py` (rendering library) > R4 — Closed-loop flag columns in data table (was Plan 45 Improvement 4) | open | |
-| Part B — `reporter/render.py` (rendering library) > R5 — Table row colour-coding (was Plan 45 Improvement 5) | open | |
-| Part B — `reporter/render.py` (rendering library) > R6 — Shared plotly.js (was Plan 45 Improvement 7) | open | |
-| Part C — `scripts/analyse_dump.py` changes | open | |
-| Part C — `scripts/analyse_dump.py` changes > C1. Replace inline rendering with import | open | |
-| Part C — `scripts/analyse_dump.py` changes > C2. Batch CLI modes (`--all`, `--last N`) | open | |
-| Part D — `mimirheim-reporter` daemon | open | |
-| Part D — `mimirheim-reporter` daemon > D1. Package layout | open | |
-| Part D — `mimirheim-reporter` daemon > D2. `pyproject.toml` | open | |
-| Part D — `mimirheim-reporter` daemon > D3. `ReporterConfig` schema (`reporter/config.py`) | open | |
-| Part D — `mimirheim-reporter` daemon > D4. `ReporterDaemon` (`reporter/daemon.py`) | open | |
-| Part D — `mimirheim-reporter` daemon > D5. Inventory management (`reporter/inventory.py`) | open | |
-| Part D — `mimirheim-reporter` daemon > D6. `index.html` (`reporter/static/index.html`) | open | |
-| Part D — `mimirheim-reporter` daemon > D7. Garbage collection (`reporter/gc.py`) | open | |
-| Part D — `mimirheim-reporter` daemon > D8. Tests | open | |
-| Part E — Docker | open | |
-| Implementation sequence | open | |
-| Acceptance criteria | open | |
-| Acceptance criteria > Part A | open | |
-| Acceptance criteria > Part B + C | open | |
-| Acceptance criteria > Part D | open | |
+| Plan 45 — mimirheim reporter: rendering library, analyse improvements, and event-driven reporting daemon | obsolete | Title without text of its own. |
+| Motivation | adr | `mimirheim_helpers/docs/adr/0008-reporter-reads-files.md::## Context` |
+| Critical design decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Critical design decisions > The rendering library is the primary artifact | adr | `mimirheim_helpers/docs/adr/0008-reporter-reads-files.md::All drawing code is in the reporter package` |
+| Critical design decisions > Dumps stay on the filesystem; MQTT carries only a notification | adr | `mimirheim_helpers/docs/adr/0008-reporter-reads-files.md::The data goes through a shared directory` |
+| Critical design decisions > `reporting:` is decoupled from `debug:` | adr | `mimirheim_helpers/docs/adr/0008-reporter-reads-files.md::is separate from` |
+| Critical design decisions > The reporter is a `HelperDaemon` subclass | in-code | The reporter uses the more general base class, because it has no trigger topic: `mimirheim_helpers/reporter/reporter/daemon.py::class ReporterDaemon(MqttDaemon)` |
+| Critical design decisions > The output is fully static HTML | adr | `mimirheim_helpers/docs/adr/0008-reporter-reads-files.md::Reports are static files` |
+| Relevant source locations | obsolete | File list for finished work. |
+| Part A — mimirheim changes | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Part A — mimirheim changes > A1. `ReportingConfig` schema | in-code | `mimirheim/config/schema.py::class ReportingConfig(BaseModel)` |
+| Part A — mimirheim changes > A2. Notification in `__main__.py` | ticket | 38: Keep the household page after a failed solve. The plan sent no message for an infeasible solve; the code does. The rest is built in `mimirheim/__main__.py::def _publish_reporting_notification` and explained in `mimirheim_helpers/docs/adr/0008-reporter-reads-files.md` |
+| Part A — mimirheim changes > A3. `example.yaml` addition | in-code | `mimirheim/config/example.yaml::reporting:` |
+| Part A — mimirheim changes > A4. Tests | in-code | `tests/unit/test_main_reporting_notification.py::def test_notification_published_after_successful_solve`. The planned test for an infeasible solve does not exist, see ticket 38. |
+| Part B — `reporter/render.py` (rendering library) | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Part B — `reporter/render.py` (rendering library) > Package location | in-code | `mimirheim_helpers/reporter/reporter/render.py::def build_report_html` |
+| Part B — `reporter/render.py` (rendering library) > Public API | in-code | One figure became a page with several: `mimirheim_helpers/reporter/reporter/render.py::def build_report_html` |
+| Part B — `reporter/render.py` (rendering library) > R1 — Grid import/export bars + net exchange line (was Plan 45 Improvement 1) | in-code | `mimirheim_helpers/reporter/reporter/_render_helpers.py::R1: Net exchange line` |
+| Part B — `reporter/render.py` (rendering library) > R2 — Summary dashboard panel (was Plan 45 Improvement 2) | in-code | `mimirheim_helpers/reporter/reporter/render.py::def _render_summary_html` |
+| Part B — `reporter/render.py` (rendering library) > R3 — Closed-loop shading in SOC chart rows (was Plan 45 Improvement 3) | in-code | `mimirheim_helpers/reporter/reporter/_render_helpers.py::def _closed_loop_shapes_and_annotations` |
+| Part B — `reporter/render.py` (rendering library) > R4 — Closed-loop flag columns in data table (was Plan 45 Improvement 4) | in-code | `mimirheim_helpers/reporter/reporter/_render_helpers.py::R4 addition` |
+| Part B — `reporter/render.py` (rendering library) > R5 — Table row colour-coding (was Plan 45 Improvement 5) | in-code | `mimirheim_helpers/reporter/reporter/_render_helpers.py::75th-percentile import price threshold` |
+| Part B — `reporter/render.py` (rendering library) > R6 — Shared plotly.js (was Plan 45 Improvement 7) | in-code | `mimirheim_helpers/reporter/reporter/render.py::<script src="plotly.min.js"></script>`, `mimirheim_helpers/reporter/tests/unit/test_daemon_install_static.py::def test_installs_plotly_js_when_absent` |
+| Part C — `scripts/analyse_dump.py` changes | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Part C — `scripts/analyse_dump.py` changes > C1. Replace inline rendering with import | in-code | `scripts/analyse_dump.py::from reporter.render import build_report_html` |
+| Part C — `scripts/analyse_dump.py` changes > C2. Batch CLI modes (`--all`, `--last N`) | in-code | `scripts/analyse_dump.py::--all and --last require --dir` |
+| Part D — `mimirheim-reporter` daemon | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Part D — `mimirheim-reporter` daemon > D1. Package layout | obsolete | File list for finished work. |
+| Part D — `mimirheim-reporter` daemon > D2. `pyproject.toml` | obsolete | The reporter has no project file of its own. All helpers are in one package, with an extra per helper in the root pyproject.toml. |
+| Part D — `mimirheim-reporter` daemon > D3. `ReporterConfig` schema (`reporter/config.py`) | in-code | `mimirheim_helpers/reporter/reporter/config.py::class ReporterReportingSection(BaseModel)` |
+| Part D — `mimirheim-reporter` daemon > D4. `ReporterDaemon` (`reporter/daemon.py`) | in-code | `mimirheim_helpers/reporter/reporter/daemon.py::def _on_notification`, `mimirheim_helpers/reporter/reporter/daemon.py::def _catch_up` |
+| Part D — `mimirheim-reporter` daemon > D5. Inventory management (`reporter/inventory.py`) | in-code | `mimirheim_helpers/reporter/reporter/inventory.py::def rebuild_from_disk`, `mimirheim_helpers/reporter/tests/unit/test_inventory.py::def test_update_sorted_newest_first` |
+| Part D — `mimirheim-reporter` daemon > D6. `index.html` (`reporter/static/index.html`) | in-code | `mimirheim_helpers/reporter/reporter/static/index.html::id="sparkline"`, `mimirheim_helpers/reporter/tests/unit/test_daemon_install_static.py::def test_does_not_overwrite_existing_index_html` |
+| Part D — `mimirheim-reporter` daemon > D7. Garbage collection (`reporter/gc.py`) | in-code | `mimirheim_helpers/reporter/reporter/gc.py::def collect`, `mimirheim_helpers/reporter/tests/unit/test_gc.py::def test_gc_removes_oldest_beyond_limit` |
+| Part D — `mimirheim-reporter` daemon > D8. Tests | in-code | `mimirheim_helpers/reporter/tests/unit/test_gc.py::def test_gc_zero_limit_is_unlimited`, `mimirheim_helpers/reporter/tests/integration/test_render_against_fixture.py::def test_render_html_references_plotlyjs` |
+| Part E — Docker | adr | There is no separate reporter image. All programs are in one: `docs/adr/0002-one-image-for-docker-and-home-assistant.md` |
+| Implementation sequence | obsolete | Order of work for finished work, or a step without content of its own. |
+| Acceptance criteria | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Acceptance criteria > Part A | ticket | 38: Keep the household page after a failed solve. "No notification on infeasible solve" is the one check that does not hold. The other checks are tested in `tests/unit/test_main_reporting_notification.py` and `tests/unit/test_config_schema.py` |
+| Acceptance criteria > Part B + C | obsolete | Checks for finished work. The drawing functions and the command line options are in the code. How the page looks was checked by eye. |
+| Acceptance criteria > Part D | obsolete | Checks for finished work, covered by the reporter tests, except opening index.html in a browser, which was a manual check. |
 
 ### plans/done/46_helper_stats_and_ha_device.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 46 — Helper run statistics and extended HA discovery | open | |
-| Motivation | open | |
-| Critical design decisions | open | |
-| Critical design decisions > `CycleResult` replaces `datetime \| None` as the return type of `_run_cycle()` | open | |
-| Critical design decisions > `stats_topic` is a standalone config field, independent of HA discovery | open | |
-| Critical design decisions > Timing and stats are collected by `HelperDaemon`, not by the helper | open | |
-| Critical design decisions > Stale discovery cleanup is `HelperDaemon`'s responsibility | open | |
-| Stats payload | open | |
-| Relevant source locations | open | |
-| Tests first | open | |
-| Tests first > `mimirheim_helpers/common/tests/unit/test_daemon.py` — new test cases | open | |
-| Tests first > `mimirheim_helpers/common/tests/unit/test_discovery.py` — new file | open | |
-| Implementation | open | |
-| Implementation > Step 1 — `helper_common/cycle.py` (new file) | open | |
-| Implementation > Step 2 — `helper_common/discovery.py` (extend) | open | |
-| Implementation > Step 3 — `helper_common/daemon.py` (modify) | open | |
-| Implementation > Step 4 — Migrate all five concrete helpers | open | |
-| Config schema additions | open | |
-| Acceptance criteria | open | |
+| Plan 46 — Helper run statistics and extended HA discovery | obsolete | Title without text of its own. |
+| Motivation | adr | `mimirheim_helpers/docs/adr/0001-helpers-report-every-run.md::## Context` |
+| Critical design decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Critical design decisions > `CycleResult` replaces `datetime \| None` as the return type of `_run_cycle()` | adr | `mimirheim_helpers/docs/adr/0001-helpers-report-every-run.md::Keeping the old return type` |
+| Critical design decisions > `stats_topic` is a standalone config field, independent of HA discovery | adr | `mimirheim_helpers/docs/adr/0001-helpers-report-every-run.md::The topic does not depend on Home Assistant` |
+| Critical design decisions > Timing and stats are collected by `HelperDaemon`, not by the helper | adr | `mimirheim_helpers/docs/adr/0001-helpers-report-every-run.md::The daemon base class measures and publishes` |
+| Critical design decisions > Stale discovery cleanup is `HelperDaemon`'s responsibility | adr | `mimirheim_helpers/docs/adr/0003-one-home-assistant-device-per-helper.md::Cleaning up needs no search` |
+| Stats payload | in-code | `mimirheim_helpers/common/helper_common/daemon.py::def _publish_stats`. The duration is published without rounding. |
+| Relevant source locations | obsolete | File list for finished work. |
+| Tests first | obsolete | Order of work for finished work, or a step without content of its own. |
+| Tests first > `mimirheim_helpers/common/tests/unit/test_daemon.py` — new test cases | in-code | `mimirheim_helpers/common/tests/unit/test_daemon.py::def test_stats_published_after_unhandled_exception` |
+| Tests first > `mimirheim_helpers/common/tests/unit/test_discovery.py` — new file | in-code | `mimirheim_helpers/common/tests/unit/test_discovery.py::def test_stale_sensors_deleted_when_stats_topic_none` |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > Step 1 — `helper_common/cycle.py` (new file) | in-code | `mimirheim_helpers/common/helper_common/cycle.py::class CycleResult` |
+| Implementation > Step 2 — `helper_common/discovery.py` (extend) | in-code | `mimirheim_helpers/common/helper_common/discovery.py::_STATS_SENSOR_IDS` |
+| Implementation > Step 3 — `helper_common/daemon.py` (modify) | in-code | `mimirheim_helpers/common/helper_common/daemon.py::result = CycleResult(success=False)` |
+| Implementation > Step 4 — Migrate all five concrete helpers | in-code | `mimirheim_helpers/prices/nordpool/nordpool/__main__.py::CycleResult(horizon_hours=len(steps) * step_hours)` |
+| Config schema additions | in-code | `mimirheim_helpers/prices/nordpool/nordpool/config.py::stats_topic` |
+| Acceptance criteria | obsolete | Commands and manual checks for finished work. Publishing the figures and clearing old entities are covered by the test suite. |
 
 ### plans/done/48_reporter_ha_apex_charts.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 48 — Reporter MQTT topics for HA ApexCharts visualisation | open | |
-| Motivation | open | |
-| Critical design decisions | open | |
-| Critical design decisions > Why MQTT and not direct HA WebSocket/REST API | open | |
-| Critical design decisions > One payload per chart topic, replaced after every solve | open | |
-| Critical design decisions > Data format: JSON object with named series arrays | open | |
-| Critical design decisions > Only device types present in the dump are included | open | |
-| Critical design decisions > The summary payload mirrors the render helpers' economic summary | open | |
-| Critical design decisions > HA discovery is optional, controlled by `ha_discovery.enabled` in reporter config | open | |
-| Critical design decisions > The reporter does NOT need `HomeAssistantConfig` from `helper_common` | open | |
-| Critical design decisions > Chart and summary topics are independent of `reporting.enabled` | open | |
-| Relevant source locations | open | |
-| Tests first | open | |
-| Tests first > `tests/unit/test_config_schema.py` — additions | open | |
-| Tests first > `tests/unit/test_chart_publisher.py` — new file | open | |
-| Tests first > `tests/unit/test_daemon_chart.py` — new file | open | |
-| Implementation | open | |
-| Implementation > Step 1 — `reporter/config.py` additions | open | |
-| Implementation > Step 2 — `reporter/chart_publisher.py` (new file) | open | |
-| Implementation > Step 3 — `reporter/daemon.py` modifications | open | |
-| Example HA dashboard | open | |
-| Acceptance criteria | open | |
+| Plan 48 — Reporter MQTT topics for HA ApexCharts visualisation | obsolete | Title without text of its own. |
+| Motivation | obsolete | Describes the chart and summary topics of the reporter. They were built and later removed (plans 62 and 64). |
+| Critical design decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Critical design decisions > Why MQTT and not direct HA WebSocket/REST API | adr | `mimirheim_helpers/docs/adr/0008-reporter-reads-files.md::Sending charts to Home Assistant through its own interface` |
+| Critical design decisions > One payload per chart topic, replaced after every solve | obsolete | Describes the chart and summary topics of the reporter. They were built and later removed (plans 62 and 64). |
+| Critical design decisions > Data format: JSON object with named series arrays | obsolete | Describes the chart and summary topics of the reporter. They were built and later removed (plans 62 and 64). |
+| Critical design decisions > Only device types present in the dump are included | obsolete | Describes the chart and summary topics of the reporter. They were built and later removed (plans 62 and 64). |
+| Critical design decisions > The summary payload mirrors the render helpers' economic summary | obsolete | Describes the chart and summary topics of the reporter. They were built and later removed (plans 62 and 64). |
+| Critical design decisions > HA discovery is optional, controlled by `ha_discovery.enabled` in reporter config | obsolete | Describes the chart and summary topics of the reporter. They were built and later removed (plans 62 and 64). |
+| Critical design decisions > The reporter does NOT need `HomeAssistantConfig` from `helper_common` | obsolete | Describes the chart and summary topics of the reporter. They were built and later removed (plans 62 and 64). |
+| Critical design decisions > Chart and summary topics are independent of `reporting.enabled` | obsolete | Describes the chart and summary topics of the reporter. They were built and later removed (plans 62 and 64). |
+| Relevant source locations | obsolete | File list for finished work. |
+| Tests first | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Tests first > `tests/unit/test_config_schema.py` — additions | obsolete | Describes the chart and summary topics of the reporter. They were built and later removed (plans 62 and 64). |
+| Tests first > `tests/unit/test_chart_publisher.py` — new file | obsolete | Describes the chart and summary topics of the reporter. They were built and later removed (plans 62 and 64). |
+| Tests first > `tests/unit/test_daemon_chart.py` — new file | obsolete | Describes the chart and summary topics of the reporter. They were built and later removed (plans 62 and 64). |
+| Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Implementation > Step 1 — `reporter/config.py` additions | obsolete | Describes the chart and summary topics of the reporter. They were built and later removed (plans 62 and 64). |
+| Implementation > Step 2 — `reporter/chart_publisher.py` (new file) | obsolete | Describes the chart and summary topics of the reporter. They were built and later removed (plans 62 and 64). |
+| Implementation > Step 3 — `reporter/daemon.py` modifications | obsolete | Describes the chart and summary topics of the reporter. They were built and later removed (plans 62 and 64). |
+| Example HA dashboard | obsolete | Describes the chart and summary topics of the reporter. They were built and later removed (plans 62 and 64). |
+| Acceptance criteria | obsolete | Describes the chart and summary topics of the reporter. They were built and later removed (plans 62 and 64). |
 
 ### plans/done/51_baseload_ha_db_energy_sensors.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 51 — Energy sensor support and outlier detection for baseload_ha_db | open | |
-| Motivation | open | |
-| Relevant source locations | open | |
-| Design decisions | open | |
-| Design decisions > Sensor type detection — automatic from the database | open | |
-| Design decisions > Energy sensor delta computation | open | |
-| Design decisions > Outlier detection -- P95 relative threshold | open | |
-| Design decisions > Uniform output format | open | |
-| Design decisions > Config changes -- minimal | open | |
-| Tests to write first (all must fail before implementation begins) | open | |
-| Tests to write first (all must fail before implementation begins) > `tests/unit/test_fetcher.py` additions | open | |
-| Tests to write first (all must fail before implementation begins) > `tests/unit/test_forecast.py` additions | open | |
-| Tests to write first (all must fail before implementation begins) > `tests/unit/test_config.py` additions | open | |
-| Implementation sequence | open | |
-| Acceptance criteria | open | |
+| Plan 51 — Energy sensor support and outlier detection for baseload_ha_db | obsolete | Title without text of its own. |
+| Motivation | adr | `mimirheim_helpers/docs/adr/0007-base-load-from-recorder-statistics.md::## Context` |
+| Relevant source locations | obsolete | File list for finished work. |
+| Design decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Design decisions > Sensor type detection — automatic from the database | adr | `mimirheim_helpers/docs/adr/0007-base-load-from-recorder-statistics.md::The unit decides how a sensor is read` |
+| Design decisions > Energy sensor delta computation | in-code | `mimirheim_helpers/baseload/homeassistant_db/baseload_ha_db/fetcher.py::def _compute_deltas`, `mimirheim_helpers/baseload/homeassistant_db/tests/unit/test_fetcher.py::def test_energy_entity_fetches_extra_pre_window_row` |
+| Design decisions > Outlier detection -- P95 relative threshold | adr | Built with the 99th percentile instead of the 95th: `mimirheim_helpers/docs/adr/0007-base-load-from-recorder-statistics.md::The 95th percentile` |
+| Design decisions > Uniform output format | adr | `mimirheim_helpers/docs/adr/0007-base-load-from-recorder-statistics.md::Everything is converted to kWh per hour` |
+| Design decisions > Config changes -- minimal | in-code | `mimirheim_helpers/baseload/homeassistant_db/baseload_ha_db/config.py::outlier_factor`. The unit mW was not added: `mimirheim_helpers/baseload/homeassistant_db/tests/unit/test_config.py::def test_mw_unit_rejected` |
+| Tests to write first (all must fail before implementation begins) | obsolete | Order of work for finished work, or a step without content of its own. |
+| Tests to write first (all must fail before implementation begins) > `tests/unit/test_fetcher.py` additions | in-code | `mimirheim_helpers/baseload/homeassistant_db/tests/unit/test_fetcher.py::def test_energy_sensor_uses_sum_deltas` |
+| Tests to write first (all must fail before implementation begins) > `tests/unit/test_forecast.py` additions | in-code | `mimirheim_helpers/baseload/homeassistant_db/tests/unit/test_forecast.py::def test_from_readings_does_not_accept_unit_parameter` |
+| Tests to write first (all must fail before implementation begins) > `tests/unit/test_config.py` additions | in-code | `mimirheim_helpers/baseload/homeassistant_db/tests/unit/test_config.py::def test_outlier_factor_defaults_to_ten` |
+| Implementation sequence | obsolete | Order of work for finished work, or a step without content of its own. |
+| Acceptance criteria | in-code | All 14 unticked boxes were checked. 11 are built as written, for example `mimirheim_helpers/baseload/homeassistant_db/tests/unit/test_fetcher.py::def test_unknown_unit_raises_fetch_error`. Three differ: the fallback for idle devices uses a percentile instead of the highest value, the error for an unknown unit names the unit but not the sensor, and the `dev` directory no longer exists. |
 
 ### plans/done/52_ha_addon_repository.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Home Assistant Add-on Repository — Conversion Plan | open | |
-| Overview | open | |
-| Reference material | open | |
-| Target repository layout | open | |
-| Target repository layout > Source layout (inside `hioo`) | open | |
-| Target repository layout > Published layout (`simonetti/hassio-addons` — user-facing) | open | |
-| Step 1 — Create the GitHub repositories | open | |
-| Step 2 — Add-on config.yaml | open | |
-| Step 2 — Add-on config.yaml > `mimirheim/config.yaml` (stable) | open | |
-| Step 2 — Add-on config.yaml > `mimirheim-beta/config.yaml` (testing / edge) | open | |
-| Step 3 — Dockerfile adaptation | open | |
-| Step 3 — Dockerfile adaptation > Base image change | open | |
-| Step 3 — Dockerfile adaptation > Remove manual s6-overlay installation | open | |
-| Step 3 — Dockerfile adaptation > Replace apt with apk | open | |
-| Step 3 — Dockerfile adaptation > Add required OCI and HA labels | open | |
-| Step 3 — Dockerfile adaptation > Config path — backwards-compatible symlink | open | |
-| Step 3 — Dockerfile adaptation > Non-root user | open | |
-| Step 3 — Dockerfile adaptation > VOLUME directive | open | |
-| Step 3 — Dockerfile adaptation > Full Stage 2 structure after changes | open | |
-| Step 4 — Directory mapping: config, data, and share | open | |
-| Step 6 — Automatic MQTT injection from the HA broker integration | open | |
-| Step 6 — Automatic MQTT injection from the HA broker integration > 5.1 — config.yaml: declare the MQTT service dependency | open | |
-| Step 6 — Automatic MQTT injection from the HA broker integration > 5.2 — cont-init.d script: read credentials and publish to s6 environment | open | |
-| Step 6 — Automatic MQTT injection from the HA broker integration > 5.3 — s6 run scripts: use with-contenv | open | |
-| Step 6 — Automatic MQTT injection from the HA broker integration > 5.4 — Python: env var override applied before Pydantic validation | open | |
-| Step 6 — Automatic MQTT injection from the HA broker integration > 5.5 — client_id in YAML config remains required | open | |
-| Step 6 — Per-service enable/disable and config-editor ingress | open | |
-| Step 6 — Per-service enable/disable and config-editor ingress > 6.1 — cont-init.d: read options and publish service enable flags | open | |
-| Step 6 — Per-service enable/disable and config-editor ingress > 6.2 — s6 run scripts: check the enable flag | open | |
-| Step 6 — Per-service enable/disable and config-editor ingress > 6.3 — Config-editor: ingress and IP allowlist | open | |
-| Step 7 — Shared image, dual-channel tag strategy | open | |
-| Step 8 — GitHub Actions CI/CD | open | |
-| Step 8 — GitHub Actions CI/CD > `hioo/.github/workflows/deploy-hassio.yaml` — subtree push to `hassio-addons` | open | |
-| Step 8 — GitHub Actions CI/CD > `hassio-repository/.github/workflows/builder.yaml` — dispatcher | open | |
-| Step 8 — GitHub Actions CI/CD > `hassio-repository/.github/workflows/build-app.yaml` — reusable per-app builder | open | |
-| Step 9 — Version management | open | |
-| Step 10 — Translations and user-facing text | open | |
-| Step 11 — Documentation files | open | |
-| Step 11 — Documentation files > `DOCS.md` | open | |
-| Step 11 — Documentation files > `CHANGELOG.md` | open | |
-| Step 12 — Icon and logo | open | |
-| Step 13 — Migration checklist | open | |
-| Step 14 — Open questions and decisions before implementation | open | |
-| Summary of files to create | open | |
+| Home Assistant Add-on Repository — Conversion Plan | obsolete | Title without text of its own. |
+| Overview | adr | `docs/adr/0002-one-image-for-docker-and-home-assistant.md::## Context` |
+| Reference material | obsolete | Reading list for finished work, without content of its own. |
+| Target repository layout | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Target repository layout > Source layout (inside `hioo`) | adr | `docs/adr/0002-one-image-for-docker-and-home-assistant.md::The add-on files are kept here` |
+| Target repository layout > Published layout (`simonetti/hassio-addons` — user-facing) | obsolete | Layout of the published repository. It is now `jsimonetti/hassio-apps` with a stable and an edge entry, and has no build workflows. |
+| Step 1 — Create the GitHub repositories | obsolete | One-time creation of the repository and its key. The key is used in deploy-hassio.yaml. The file repository.yaml is not kept here; the workflow leaves existing files in the target repository alone. |
+| Step 2 — Add-on config.yaml | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Step 2 — Add-on config.yaml > `mimirheim/config.yaml` (stable) | in-code | `hassio-repository/mimirheim/config.yaml::slug: mimirheim` |
+| Step 2 — Add-on config.yaml > `mimirheim-beta/config.yaml` (testing / edge) | adr | Edge replaced beta: `docs/adr/0002-one-image-for-docker-and-home-assistant.md::A fixed version` |
+| Step 3 — Dockerfile adaptation | adr | `docs/adr/0002-one-image-for-docker-and-home-assistant.md::A separate image for the add-on` |
+| Step 3 — Dockerfile adaptation > Base image change | obsolete | Changes for a separate add-on image. It was not made; the add-on uses the normal image (docs/adr/0002). |
+| Step 3 — Dockerfile adaptation > Remove manual s6-overlay installation | obsolete | Changes for a separate add-on image. It was not made; the add-on uses the normal image (docs/adr/0002). |
+| Step 3 — Dockerfile adaptation > Replace apt with apk | obsolete | Changes for a separate add-on image. It was not made; the add-on uses the normal image (docs/adr/0002). |
+| Step 3 — Dockerfile adaptation > Add required OCI and HA labels | obsolete | Changes for a separate add-on image. It was not made; the add-on uses the normal image (docs/adr/0002). |
+| Step 3 — Dockerfile adaptation > Config path — backwards-compatible symlink | in-code | No link is needed, because the add-on directory is mounted at `/config`: `hassio-repository/mimirheim/config.yaml::type: addon_config` |
+| Step 3 — Dockerfile adaptation > Non-root user | obsolete | Changes for a separate add-on image. It was not made; the add-on uses the normal image (docs/adr/0002). |
+| Step 3 — Dockerfile adaptation > VOLUME directive | obsolete | Changes for a separate add-on image. It was not made; the add-on uses the normal image (docs/adr/0002). |
+| Step 3 — Dockerfile adaptation > Full Stage 2 structure after changes | obsolete | Changes for a separate add-on image. It was not made; the add-on uses the normal image (docs/adr/0002). |
+| Step 4 — Directory mapping: config, data, and share | adr | `docs/adr/0002-one-image-for-docker-and-home-assistant.md::Files are placed by who needs them` |
+| Step 6 — Automatic MQTT injection from the HA broker integration | adr | `docs/adr/0002-one-image-for-docker-and-home-assistant.md::MQTT settings from the environment replace those in the YAML file` |
+| Step 6 — Automatic MQTT injection from the HA broker integration > 5.1 — config.yaml: declare the MQTT service dependency | in-code | `hassio-repository/mimirheim/config.yaml::mqtt:need` |
+| Step 6 — Automatic MQTT injection from the HA broker integration > 5.2 — cont-init.d script: read credentials and publish to s6 environment | in-code | One script for all Home Assistant settings: `container/etc/s6-overlay/s6-rc.d/hassio-env/hassio-env.sh::MQTT_HOST` |
+| Step 6 — Automatic MQTT injection from the HA broker integration > 5.3 — s6 run scripts: use with-contenv | in-code | Every start script reads that environment, for example container/etc/s6-overlay/s6-rc.d/nordpool/run. The values come from `container/etc/s6-overlay/s6-rc.d/hassio-env/hassio-env.sh::/var/run/s6/container_environment` |
+| Step 6 — Automatic MQTT injection from the HA broker integration > 5.4 — Python: env var override applied before Pydantic validation | in-code | `mimirheim_helpers/common/helper_common/config.py::def apply_mqtt_env_overrides`, `mimirheim_helpers/common/tests/unit/test_load_helper_config.py::def test_applies_mqtt_env_overrides` |
+| Step 6 — Automatic MQTT injection from the HA broker integration > 5.5 — client_id in YAML config remains required | adr | `docs/adr/0002-one-image-for-docker-and-home-assistant.md::The client ID is not supplied` |
+| Step 6 — Per-service enable/disable and config-editor ingress | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Step 6 — Per-service enable/disable and config-editor ingress > 6.1 — cont-init.d: read options and publish service enable flags | in-code | `container/etc/s6-overlay/s6-rc.d/hassio-env/hassio-env.sh::for SERVICE in` |
+| Step 6 — Per-service enable/disable and config-editor ingress > 6.2 — s6 run scripts: check the enable flag | adr | Changed later: a service without a switch does not start, also outside Home Assistant: `mimirheim_shared/docs/adr/0013-container-enablement-env-var-only-fail-closed.md` |
+| Step 6 — Per-service enable/disable and config-editor ingress > 6.3 — Config-editor: ingress and IP allowlist | adr | `mimirheim_helpers/docs/adr/0009-config-editor-is-a-small-server-without-login.md::In the Home Assistant add-on, Home Assistant does the login` |
+| Step 7 — Shared image, dual-channel tag strategy | adr | `docs/adr/0002-one-image-for-docker-and-home-assistant.md::There is a stable and an edge version` |
+| Step 8 — GitHub Actions CI/CD | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Step 8 — GitHub Actions CI/CD > `hioo/.github/workflows/deploy-hassio.yaml` — subtree push to `hassio-addons` | in-code | `.github/workflows/deploy-hassio.yaml::publish_dir: ./hassio-repository` |
+| Step 8 — GitHub Actions CI/CD > `hassio-repository/.github/workflows/builder.yaml` — dispatcher | obsolete | Build workflows for the add-on repository. They were not needed, because the image is built in this repository by build-edge.yaml and build-release.yaml. |
+| Step 8 — GitHub Actions CI/CD > `hassio-repository/.github/workflows/build-app.yaml` — reusable per-app builder | obsolete | Build workflows for the add-on repository. They were not needed, because the image is built in this repository by build-edge.yaml and build-release.yaml. |
+| Step 9 — Version management | in-code | The release workflow writes the version: `.github/workflows/build-release.yaml::hassio-repository/mimirheim/config.yaml` |
+| Step 10 — Translations and user-facing text | in-code | `hassio-repository/mimirheim/translations/en.yaml` |
+| Step 11 — Documentation files | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Step 11 — Documentation files > `DOCS.md` | in-code | `hassio-repository/mimirheim/DOCS.md` |
+| Step 11 — Documentation files > `CHANGELOG.md` | obsolete | Asked for a change log in each add-on. Only the edge add-on has one here. Whether the stable entry has one in the target repository cannot be seen from this repository. |
+| Step 12 — Icon and logo | obsolete | Asked for an icon and a logo. They are not in this repository. Whether they are in the target repository cannot be seen from here. |
+| Step 13 — Migration checklist | obsolete | Order of work for a finished move, with manual checks. Each step has its own section above. |
+| Step 14 — Open questions and decisions before implementation | obsolete | Open questions that the current setup answers: account `jsimonetti`, one image with all helpers, built from the same Dockerfile, settings in files, version from the release tag. |
+| Summary of files to create | obsolete | File list for finished work. |
 
 ### plans/done/53_pv_ml_learner_ha_db_url.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 53 — Multi-backend HA database support for pv_ml_learner | open | |
-| Motivation | open | |
-| Relevant source locations | open | |
-| IMPLEMENTATION_DETAILS sections | open | |
-| Design decisions | open | |
-| Design decisions > Config field: `db_path` → `db_url` | open | |
-| Design decisions > Engine factory: SQLite read-only gate | open | |
-| Design decisions > `_ingest_pv_actuals_from_ha` signature | open | |
-| Design decisions > Driver extras in pyproject.toml | open | |
-| TDD workflow | open | |
-| TDD workflow > Step 1 — write failing tests | open | |
-| TDD workflow > Step 1 — write failing tests > `tests/unit/test_config.py` — add to `TestPvLearnerConfig` | open | |
-| TDD workflow > Step 1 — write failing tests > `tests/unit/test_ha_actuals.py` — update existing engine test | open | |
-| TDD workflow > Step 2 — implement | open | |
-| TDD workflow > Step 3 — verify | open | |
-| Acceptance criteria | open | |
+| Plan 53 — Multi-backend HA database support for pv_ml_learner | obsolete | Title without text of its own. |
+| Motivation | adr | `mimirheim_helpers/docs/adr/0006-pv-forecast-learned-from-own-production.md::Home Assistant's database is only read` |
+| Relevant source locations | obsolete | File list for finished work. |
+| IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
+| Design decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Design decisions > Config field: `db_path` → `db_url` | adr | `mimirheim_helpers/docs/adr/0006-pv-forecast-learned-from-own-production.md::A path to the database file` |
+| Design decisions > Engine factory: SQLite read-only gate | in-code | `mimirheim_helpers/pv/pv_ml_learner/pv_ml_learner/ha_actuals.py::db_url.startswith("sqlite")`, `mimirheim_helpers/pv/pv_ml_learner/tests/unit/test_ha_actuals.py::def test_build_ha_engine_sqlite_path_url_gets_readonly_flag` |
+| Design decisions > `_ingest_pv_actuals_from_ha` signature | in-code | `mimirheim_helpers/pv/pv_ml_learner/pv_ml_learner/__main__.py::cfg.homeassistant.db_url` |
+| Design decisions > Driver extras in pyproject.toml | in-code | `pyproject.toml::pv-ml-learner-postgres` |
+| TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |
+| TDD workflow > Step 1 — write failing tests | obsolete | Heading without text of its own; its subsections have their own rows. |
+| TDD workflow > Step 1 — write failing tests > `tests/unit/test_config.py` — add to `TestPvLearnerConfig` | in-code | `mimirheim_helpers/pv/pv_ml_learner/tests/unit/test_config.py::def test_homeassistant_rejects_bare_path` |
+| TDD workflow > Step 1 — write failing tests > `tests/unit/test_ha_actuals.py` — update existing engine test | in-code | `mimirheim_helpers/pv/pv_ml_learner/tests/unit/test_ha_actuals.py::def test_build_ha_engine_accepts_sqlite_url` |
+| TDD workflow > Step 2 — implement | obsolete | Order of work for finished work, or a step without content of its own. |
+| TDD workflow > Step 3 — verify | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Acceptance criteria | in-code | All 9 unticked boxes were checked and are built, for example `mimirheim_helpers/pv/pv_ml_learner/tests/unit/test_config.py::def test_homeassistant_rejects_old_db_path_field` |
 
 ### plans/done/56_config_editor_comment_preservation.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 56 — Config editor YAML comment preservation | open | |
-| Motivation | open | |
-| Current behavior | open | |
-| Relevant source locations | open | |
-| Design decisions | open | |
-| Design decisions > D1. Use ruamel.yaml for comment-preserving round-trip editing | open | |
-| Design decisions > D2. Deep merge strategy preserves existing structure | open | |
-| Design decisions > D3. Handle new keys gracefully (no comments on additions) | open | |
-| Design decisions > D4. Atomic writes with temp file remain unchanged | open | |
-| Design decisions > D5. Extract to helper function for reuse | open | |
-| Design decisions > D6. Graceful handling of malformed existing YAML | open | |
-| Design decisions > D7. Preserve ruamel.yaml formatting preferences | open | |
-| TDD workflow | open | |
-| TDD workflow > Step 1 — Install dependency and import | open | |
-| TDD workflow > Step 2 — Write the helper function | open | |
-| TDD workflow > Step 3 — Write failing unit test | open | |
-| TDD workflow > Step 4 — Replace yaml.dump() calls with helper | open | |
-| TDD workflow > Step 5 — Verify test passes | open | |
-| TDD workflow > Step 6 — Manual integration test | open | |
-| TDD workflow > Step 7 — Edge case tests | open | |
-| Files to modify | open | |
-| Acceptance criteria | open | |
-| Risks and mitigations | open | |
-| Follow-up work (out of scope) | open | |
-| References | open | |
+| Plan 56 — Config editor YAML comment preservation | obsolete | Title without text of its own. |
+| Motivation | adr | `mimirheim_shared/docs/adr/0015-saving-keeps-comments.md::## Context` |
+| Current behavior | obsolete | Describes the behaviour before the change. |
+| Relevant source locations | obsolete | File list for finished work. |
+| Design decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Design decisions > D1. Use ruamel.yaml for comment-preserving round-trip editing | adr | `mimirheim_shared/docs/adr/0015-saving-keeps-comments.md::## Rejected options` |
+| Design decisions > D2. Deep merge strategy preserves existing structure | adr | `mimirheim_shared/docs/adr/0015-saving-keeps-comments.md::The existing file is changed, not replaced` |
+| Design decisions > D3. Handle new keys gracefully (no comments on additions) | adr | `mimirheim_shared/docs/adr/0015-saving-keeps-comments.md::New sections get no comments` |
+| Design decisions > D4. Atomic writes with temp file remain unchanged | adr | `mimirheim_shared/docs/adr/0015-saving-keeps-comments.md::Writing is atomic` |
+| Design decisions > D5. Extract to helper function for reuse | in-code | `mimirheim_shared/mimirheim_shared/atomic_write.py::def write_yaml_preserving_comments` |
+| Design decisions > D6. Graceful handling of malformed existing YAML | ticket | 34: Repair a configuration file that is not valid YAML from the editor. The planned fallback to a fresh file does not exist. |
+| Design decisions > D7. Preserve ruamel.yaml formatting preferences | in-code | `mimirheim_shared/mimirheim_shared/atomic_write.py::_yaml.width = 4096` |
+| TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |
+| TDD workflow > Step 1 — Install dependency and import | in-code | `mimirheim_shared/pyproject.toml::ruamel.yaml>=0.18` |
+| TDD workflow > Step 2 — Write the helper function | in-code | `mimirheim_shared/mimirheim_shared/atomic_write.py::def overlay_values` |
+| TDD workflow > Step 3 — Write failing unit test | in-code | `mimirheim_shared/tests/unit/test_atomic_write.py::def test_preserves_comments_on_update` |
+| TDD workflow > Step 4 — Replace yaml.dump() calls with helper | obsolete | Steps in the old server code. The editor no longer writes files; each program writes its own file. |
+| TDD workflow > Step 5 — Verify test passes | obsolete | Order of work for finished work, or a step without content of its own. |
+| TDD workflow > Step 6 — Manual integration test | obsolete | Order of work for finished work, or a step without content of its own. |
+| TDD workflow > Step 7 — Edge case tests | ticket | 34: Repair a configuration file that is not valid YAML from the editor. The other cases are tested, for example `mimirheim_shared/tests/unit/test_atomic_write.py::def test_creates_new_file_when_absent` |
+| Files to modify | obsolete | File list for finished work. |
+| Acceptance criteria | obsolete | Checks for finished work. The ticked item about malformed files no longer holds, see ticket 34. The other items hold, in mimirheim_shared instead of the editor. |
+| Risks and mitigations | adr | The remaining risk is a changed layout: `mimirheim_shared/docs/adr/0015-saving-keeps-comments.md::Spacing and list layout` |
+| Follow-up work (out of scope) | adr | `mimirheim_shared/docs/adr/0015-saving-keeps-comments.md::Comments cannot be edited in the editor` |
+| References | obsolete | Reading list for finished work, without content of its own. |
 
 ### plans/done/57_config_editor_mqtt_topic_ux.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 57 — Config editor MQTT topic UX improvements | open | |
-| Motivation | open | |
-| Scope and non-goals | open | |
-| Current behaviour | open | |
-| Current behaviour > Problem 1 — Placeholders show templates, not values | open | |
-| Current behaviour > Problem 2 — `mimir_topic_prefix` is per-helper and siloed | open | |
-| Current behaviour > Problem 3 — Device names must match but no link is shown | open | |
-| Relevant source locations | open | |
-| Design decisions | open | |
-| Design decisions > D1. Phase 1: Resolve placeholders to real values in the frontend | open | |
-| Design decisions > D2. Phase 2: Auto-propagate `mimir_topic_prefix` across helpers | open | |
-| Design decisions > D3. Phase 3: Device name dropdowns for coupled fields | open | |
-| Design decisions > D4. Test coverage strategy | open | |
-| Design decisions > D5. Ordering of phases | open | |
-| TDD workflow | open | |
-| TDD workflow > Phase 3 — Schema `ui_source` metadata | open | |
-| TDD workflow > Phase 1 — Placeholder resolution (JS, manual verification) | open | |
-| TDD workflow > Phase 2 — Prefix propagation (JS, manual verification) | open | |
-| Files to create or edit | open | |
-| Files to create or edit > Phase 3 (Python) | open | |
-| Files to create or edit > Phase 1 (JavaScript) | open | |
-| Files to create or edit > Phase 2 (JavaScript) | open | |
-| Acceptance criteria | open | |
-| Acceptance criteria > Phase 3 | open | |
-| Acceptance criteria > Phase 1 | open | |
-| Acceptance criteria > Phase 2 | open | |
+| Plan 57 — Config editor MQTT topic UX improvements | obsolete | Title without text of its own. |
+| Motivation | ticket | 33: Show topics and device names in the config editor. The current editor has none of the three parts. |
+| Scope and non-goals | obsolete | Scope of work in the first config editor, which was replaced. |
+| Current behaviour | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Current behaviour > Problem 1 — Placeholders show templates, not values | ticket | 33: Show topics and device names in the config editor. |
+| Current behaviour > Problem 2 — `mimir_topic_prefix` is per-helper and siloed | ticket | 33: Show topics and device names in the config editor. |
+| Current behaviour > Problem 3 — Device names must match but no link is shown | ticket | 33: Show topics and device names in the config editor. |
+| Relevant source locations | obsolete | File list for finished work. |
+| Design decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Design decisions > D1. Phase 1: Resolve placeholders to real values in the frontend | ticket | 33: Show topics and device names in the config editor. |
+| Design decisions > D2. Phase 2: Auto-propagate `mimir_topic_prefix` across helpers | ticket | 33: Show topics and device names in the config editor. |
+| Design decisions > D3. Phase 3: Device name dropdowns for coupled fields | ticket | 33: Show topics and device names in the config editor. |
+| Design decisions > D4. Test coverage strategy | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| Design decisions > D5. Ordering of phases | obsolete | Order of work for finished work, or a step without content of its own. |
+| TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |
+| TDD workflow > Phase 3 — Schema `ui_source` metadata | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| TDD workflow > Phase 1 — Placeholder resolution (JS, manual verification) | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| TDD workflow > Phase 2 — Prefix propagation (JS, manual verification) | obsolete | Describes the first config editor, a page in JavaScript with a JSON interface. It was replaced by pages that the server renders (mimirheim_shared ADR-0003). |
+| Files to create or edit | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Files to create or edit > Phase 3 (Python) | obsolete | File list for finished work. |
+| Files to create or edit > Phase 1 (JavaScript) | obsolete | File list for finished work. |
+| Files to create or edit > Phase 2 (JavaScript) | obsolete | File list for finished work. |
+| Acceptance criteria | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Acceptance criteria > Phase 3 | obsolete | The 3 unticked boxes are about `ui_source`, a field in the JSON schema of the first editor. It is nowhere in the code. The wish behind it is in ticket 33. |
+| Acceptance criteria > Phase 1 | ticket | 33: Show topics and device names in the config editor. None of the 4 unticked boxes is built in the current editor. |
+| Acceptance criteria > Phase 2 | ticket | 33: Show topics and device names in the config editor. None of the 5 unticked boxes is built in the current editor. |
 
 ### plans/done/58_zonneplan_prices_helper.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 58 — Zonneplan prices helper | open | |
-| Purpose | open | |
-| Relevant IMPLEMENTATION_DETAILS sections | open | |
-| API reference | open | |
-| API reference > Authentication flow | open | |
-| API reference > Token refresh | open | |
-| API reference > Account discovery | open | |
-| API reference > Price data | open | |
-| Package location and layout | open | |
-| Configuration schema (`config.py`) | open | |
-| Token and pending-auth state (`token.py`) | open | |
-| API client (`api.py`) | open | |
-| In-daemon authentication flow (`auth.py`) | open | |
-| In-daemon authentication flow (`auth.py`) > Logging during auth | open | |
-| Fetcher (`fetcher.py`) | open | |
-| Daemon (`__main__.py`) | open | |
-| Status reporting | open | |
-| Output format | open | |
-| Tests to write first (TDD) | open | |
-| Tests to write first (TDD) > `tests/test_config.py` | open | |
-| Tests to write first (TDD) > `tests/test_token.py` | open | |
-| Tests to write first (TDD) > `tests/test_fetcher.py` | open | |
-| Tests to write first (TDD) > `tests/test_auth.py` | open | |
-| Tests to write first (TDD) > `tests/test_api.py` | open | |
-| Implementation sequence | open | |
-| Acceptance criteria | open | |
+| Step 58 — Zonneplan prices helper | obsolete | Title without text of its own. |
+| Purpose | adr | `mimirheim_helpers/docs/adr/0004-supplier-prices-from-zonneplan.md::## Context` |
+| Relevant IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
+| API reference | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/api.py::x-app-version` |
+| API reference > Authentication flow | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/api.py::def poll_activation` |
+| API reference > Token refresh | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/api.py::def refresh_token` |
+| API reference > Account discovery | obsolete | Looking up the account was removed, because the price charts need no connection ID (plan 65). |
+| API reference > Price data | obsolete | The summary per connection was replaced by the price charts (plan 65). The scale of the prices is the same. |
+| Package location and layout | adr | `mimirheim_helpers/docs/adr/0004-supplier-prices-from-zonneplan.md::cannot clash with a future` |
+| Configuration schema (`config.py`) | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/config.py::class ZonneplanApiConfig(BaseModel)` |
+| Token and pending-auth state (`token.py`) | adr | `mimirheim_helpers/docs/adr/0004-supplier-prices-from-zonneplan.md::The login state is stored in files` |
+| API client (`api.py`) | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/api.py::class ZonneplanClient` |
+| In-daemon authentication flow (`auth.py`) | ticket | 37: Complete a Zonneplan login that is confirmed late. The function itself is in `mimirheim_helpers/prices/zonneplan/zonneplan_prices/auth.py::def attempt_auth` |
+| In-daemon authentication flow (`auth.py`) > Logging during auth | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/auth.py::Still waiting for Zonneplan activation` |
+| Fetcher (`fetcher.py`) | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/fetcher.py::def fetch_prices` |
+| Daemon (`__main__.py`) | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/__main__.py::class ZonneplanPricesDaemon(HelperDaemon)` |
+| Status reporting | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/auth.py::Login email sent. Check your inbox` |
+| Output format | in-code | `mimirheim_helpers/prices/zonneplan/tests/test_fetcher.py::def test_ts_field_is_iso8601_utc` |
+| Tests to write first (TDD) | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Tests to write first (TDD) > `tests/test_config.py` | in-code | `mimirheim_helpers/prices/zonneplan/tests/test_config.py::def test_invalid_import_formula_rejected`. A missing trigger topic is now derived instead of refused. |
+| Tests to write first (TDD) > `tests/test_token.py` | in-code | `mimirheim_helpers/prices/zonneplan/tests/test_token.py::def test_returns_false_when_requested_at_is_6_minutes_ago` |
+| Tests to write first (TDD) > `tests/test_fetcher.py` | in-code | `mimirheim_helpers/prices/zonneplan/tests/test_fetcher.py::def test_excl_tax_formula_applied` |
+| Tests to write first (TDD) > `tests/test_auth.py` | in-code | `mimirheim_helpers/prices/zonneplan/tests/test_auth.py::def test_resumes_polling_existing_uuid_on_restart` |
+| Tests to write first (TDD) > `tests/test_api.py` | in-code | `mimirheim_helpers/prices/zonneplan/tests/test_api.py::def test_returns_none_when_not_activated` |
+| Implementation sequence | obsolete | Order of work for finished work, or a step without content of its own. |
+| Acceptance criteria | ticket | 37: Complete a Zonneplan login that is confirmed late. "The next trigger cycle completes authentication" only holds within four minutes of the email. The other checks are built. |
 
 ### plans/done/59_helper_forecast_sensors.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 59 — HA forecast sensors for input helpers | open | |
-| Purpose | open | |
-| Relevant IMPLEMENTATION_DETAILS sections | open | |
-| Scope | open | |
-| Decisions | open | |
-| Decisions > What is the sensor state value? | open | |
-| Decisions > How is the current step extracted in HA? | open | |
-| Decisions > Should the sensor have a device_class? | open | |
-| Decisions > Does the sensor history pollute the HA recorder? | open | |
-| Decisions > One sensor per helper or one sensor per output topic? | open | |
-| Decisions > Stale topic cleanup | open | |
-| Files to create or edit | open | |
-| TDD workflow | open | |
-| TDD workflow > Step 1 — config.py: add `forecast_sensor` field | open | |
-| TDD workflow > Step 2 — discovery.py: publish_forecast_sensor() | open | |
-| TDD workflow > Step 3 — concrete helper overrides | open | |
-| TDD workflow > Step 4 — run full suite | open | |
-| Acceptance criteria | open | |
-| Acceptance criteria > Step 5 — documentation updates | open | |
+| Plan 59 — HA forecast sensors for input helpers | obsolete | Title without text of its own. |
+| Purpose | adr | `mimirheim_helpers/docs/adr/0003-one-home-assistant-device-per-helper.md::## Context` |
+| Relevant IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
+| Scope | obsolete | Scope of finished work. |
+| Decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Decisions > What is the sensor state value? | in-code | `mimirheim_helpers/prices/nordpool/nordpool/__main__.py::FORECAST_VALUE_TEMPLATE` |
+| Decisions > How is the current step extracted in HA? | adr | `mimirheim_helpers/docs/adr/0003-one-home-assistant-device-per-helper.md::shows the first element of the published list` |
+| Decisions > Should the sensor have a device_class? | adr | `mimirheim_helpers/docs/adr/0003-one-home-assistant-device-per-helper.md::Price sensors have no device class` |
+| Decisions > Does the sensor history pollute the HA recorder? | adr | Built the other way around: `mimirheim_helpers/docs/adr/0003-one-home-assistant-device-per-helper.md::Sensors that are disabled by default` |
+| Decisions > One sensor per helper or one sensor per output topic? | adr | `mimirheim_helpers/docs/adr/0003-one-home-assistant-device-per-helper.md::When an array is removed` |
+| Decisions > Stale topic cleanup | in-code | `mimirheim_helpers/common/tests/unit/test_discovery.py::def test_forecast_sensor_deleted_when_disabled` |
+| Files to create or edit | obsolete | File list for finished work. |
+| TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |
+| TDD workflow > Step 1 — config.py: add `forecast_sensor` field | in-code | The default became true: `mimirheim_helpers/prices/nordpool/tests/unit/test_config.py::def test_forecast_sensor_defaults_to_true` |
+| TDD workflow > Step 2 — discovery.py: publish_forecast_sensor() | in-code | `mimirheim_helpers/common/tests/unit/test_discovery.py::def test_forecast_sensor_published_when_enabled` |
+| TDD workflow > Step 3 — concrete helper overrides | in-code | The base class does it for all helpers: `mimirheim_helpers/common/helper_common/daemon.py::FORECAST_VALUE_TEMPLATE`. For the arrays of the PV learner: `mimirheim_helpers/pv/pv_ml_learner/tests/unit/test_discovery.py::def test_multi_array_produces_one_call_per_array` |
+| TDD workflow > Step 4 — run full suite | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Acceptance criteria | in-code | All 10 unticked boxes were checked. They are built, with two differences: the sensor is on by default, and Home Assistant shows it without enabling it first. `mimirheim_helpers/common/tests/unit/test_discovery.py::def test_forecast_sensor_enabled_by_default_is_true` |
+| Acceptance criteria > Step 5 — documentation updates | obsolete | Instructions for a wiki page. The page exists in the wiki, which is a separate repository. |
 
 ### plans/done/60_discovery_multi_button.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 60 — HA discovery: shared device for multi-button helpers | open | |
-| Purpose | open | |
-| Relevant IMPLEMENTATION_DETAILS sections | open | |
-| Scope | open | |
-| Decisions | open | |
-| Decisions > Option A — shared `device_id` parameter (chosen) | open | |
-| Decisions > Option B — accept a list of buttons in a single call (rejected) | open | |
-| Decisions > Stats sensors under the merged device | open | |
-| Decisions > Naming | open | |
-| Files to create or edit | open | |
-| TDD workflow | open | |
-| TDD workflow > Step 1 — test_discovery.py: device_id parameter | open | |
-| TDD workflow > Step 2 — discovery.py: implement device_id parameter | open | |
-| TDD workflow > Step 3 — pv_ml_learner/tests/unit/test_discovery.py: new test file | open | |
-| TDD workflow > Step 4 — pv_ml_learner/__main__.py: pass shared device_id | open | |
-| TDD workflow > Step 5 — complete the unit tests in test_discovery.py | open | |
-| TDD workflow > Step 6 — run the full test suite | open | |
-| Acceptance criteria | open | |
-| Acceptance criteria > Step 7 — documentation updates | open | |
+| Plan 60 — HA discovery: shared device for multi-button helpers | obsolete | Title without text of its own. |
+| Purpose | adr | `mimirheim_helpers/docs/adr/0003-one-home-assistant-device-per-helper.md::Several calls can share a device` |
+| Relevant IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
+| Scope | obsolete | Scope of finished work. |
+| Decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Decisions > Option A — shared `device_id` parameter (chosen) | in-code | `mimirheim_helpers/common/helper_common/discovery.py::device_id` |
+| Decisions > Option B — accept a list of buttons in a single call (rejected) | adr | `mimirheim_helpers/docs/adr/0003-one-home-assistant-device-per-helper.md::One call with a list of buttons` |
+| Decisions > Stats sensors under the merged device | ticket | 36: Separate run statistics for training and prediction. The sensors exist, but both sets read the same topic. |
+| Decisions > Naming | in-code | `mimirheim_helpers/pv/pv_ml_learner/pv_ml_learner/__main__.py::device_id="pv_ml_learner"` |
+| Files to create or edit | obsolete | File list for finished work. |
+| TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |
+| TDD workflow > Step 1 — test_discovery.py: device_id parameter | in-code | `mimirheim_helpers/common/tests/unit/test_discovery.py::def test_device_label_falls_back_to_tool_label_when_not_supplied` |
+| TDD workflow > Step 2 — discovery.py: implement device_id parameter | in-code | `mimirheim_helpers/common/tests/unit/test_discovery.py::def test_topic_names_are_still_based_on_tool_name_not_device_id` |
+| TDD workflow > Step 3 — pv_ml_learner/tests/unit/test_discovery.py: new test file | in-code | `mimirheim_helpers/pv/pv_ml_learner/tests/unit/test_discovery.py::def test_device_identifier_is_pv_ml_learner` |
+| TDD workflow > Step 4 — pv_ml_learner/__main__.py: pass shared device_id | in-code | `mimirheim_helpers/pv/pv_ml_learner/pv_ml_learner/__main__.py::tool_name="pv_ml_learner_infer"` |
+| TDD workflow > Step 5 — complete the unit tests in test_discovery.py | in-code | `mimirheim_helpers/pv/pv_ml_learner/tests/unit/test_discovery.py::def test_train_and_infer_buttons_share_device_id` |
+| TDD workflow > Step 6 — run the full test suite | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| Acceptance criteria | in-code | All 9 unticked boxes were checked and are built, for example `mimirheim_helpers/common/tests/unit/test_discovery.py::def test_two_calls_with_same_device_id_produce_same_device_block` |
+| Acceptance criteria > Step 7 — documentation updates | obsolete | Instructions for a wiki page. The page exists in the wiki, which is a separate repository. |
 
 ### plans/done/62_reporter_chart_topic_removal.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 62 — Deprecate and remove reporter chart_topic | open | |
-| Purpose | open | |
-| Prerequisites | open | |
-| Semantic differences to document before starting | open | |
-| Semantic differences to document before starting > 1. PV and baseload aggregation | open | |
-| Semantic differences to document before starting > 2. Timestamps | open | |
-| Semantic differences to document before starting > 3. Battery charge_kw sign convention | open | |
-| Semantic differences to document before starting > 4. Battery SOC series starting point | open | |
-| Relevant IMPLEMENTATION_DETAILS sections | open | |
-| Scope | open | |
-| Decisions | open | |
-| Decisions > Config field removal strategy | open | |
-| Decisions > HA discovery entity removal | open | |
-| Decisions > chart_publisher.py or summary_publisher.py | open | |
-| Files to delete | open | |
-| TDD workflow | open | |
-| TDD workflow > Step 1 — confirm baseline | open | |
-| TDD workflow > Step 2 — delete test_daemon_chart.py | open | |
-| TDD workflow > Step 3 — remove chart_topic from test_config_schema.py | open | |
-| TDD workflow > Step 4 — remove chart_topic from config.py | open | |
-| TDD workflow > Step 5 — remove chart methods from daemon.py | open | |
-| TDD workflow > Step 6 — remove or rename chart_publisher.py | open | |
-| TDD workflow > Step 7 — update wiki and docs | open | |
-| TDD workflow > Step 8 — final test run | open | |
-| Acceptance criteria | open | |
+| Plan 62 — Deprecate and remove reporter chart_topic | obsolete | Title without text of its own. |
+| Purpose | adr | `mimirheim_helpers/docs/adr/0008-reporter-reads-files.md::Chart data on MQTT, published by the reporter` |
+| Prerequisites | obsolete | Order of plans that are all finished. |
+| Semantic differences to document before starting | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Semantic differences to document before starting > 1. PV and baseload aggregation | obsolete | Help for users who moved away from the removed chart topic. It is in the wiki page of the reporter. |
+| Semantic differences to document before starting > 2. Timestamps | obsolete | Marked as solved in the plan itself: every entry has a timestamp. |
+| Semantic differences to document before starting > 3. Battery charge_kw sign convention | obsolete | Help for users who moved away from the removed chart topic. It is in the wiki page of the reporter. |
+| Semantic differences to document before starting > 4. Battery SOC series starting point | obsolete | Help for users who moved away from the removed chart topic. It is in the wiki page of the reporter. |
+| Relevant IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
+| Scope | obsolete | Scope of finished work. |
+| Decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Decisions > Config field removal strategy | adr | `mimirheim_helpers/docs/adr/0008-reporter-reads-files.md::Accepting the removed settings silently` |
+| Decisions > HA discovery entity removal | obsolete | Details of a removal that is finished. The reporter no longer publishes any discovery message, and both files are gone. |
+| Decisions > chart_publisher.py or summary_publisher.py | obsolete | Details of a removal that is finished. The reporter no longer publishes any discovery message, and both files are gone. |
+| Files to delete | obsolete | File list for finished work. |
+| TDD workflow | obsolete | Order of work for finished work, or a step without content of its own. |
+| TDD workflow > Step 1 — confirm baseline | obsolete | Order of work for finished work, or a step without content of its own. |
+| TDD workflow > Step 2 — delete test_daemon_chart.py | obsolete | Order of work for finished work, or a step without content of its own. |
+| TDD workflow > Step 3 — remove chart_topic from test_config_schema.py | obsolete | Order of work for finished work, or a step without content of its own. |
+| TDD workflow > Step 4 — remove chart_topic from config.py | obsolete | Order of work for finished work, or a step without content of its own. |
+| TDD workflow > Step 5 — remove chart methods from daemon.py | obsolete | Order of work for finished work, or a step without content of its own. |
+| TDD workflow > Step 6 — remove or rename chart_publisher.py | obsolete | Order of work for finished work, or a step without content of its own. |
+| TDD workflow > Step 7 — update wiki and docs | obsolete | Help for users who moved away from the removed chart topic. It is in the wiki page of the reporter. |
+| TDD workflow > Step 8 — final test run | obsolete | Order of work for finished work, or a step without content of its own. |
+| Acceptance criteria | in-code | All 10 unticked boxes were checked. The chart topic is gone everywhere, and plan 64 later removed the summary topic too, which this list wanted to keep: `mimirheim_helpers/reporter/tests/unit/test_config_schema.py::def test_reporter_config_extra_field_rejected` |
 
 ### plans/done/64_reporter_mqtt_removal.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 64 — Remove all MQTT publishing from the reporter | open | |
-| Purpose | open | |
-| Prerequisites | open | |
-| Decisions | open | |
-| Decisions > Where the schedule aggregation lives | open | |
-| Decisions > HA discovery: `last_solve` attributes | open | |
-| Decisions > Config field removal strategy | open | |
-| Decisions > Reporter becomes a pure subscriber | open | |
-| Relevant IMPLEMENTATION_DETAILS sections | open | |
-| Scope | open | |
-| Scope > In scope (core — `mimirheim/`) | open | |
-| Scope > In scope (reporter — `mimirheim_helpers/reporter/`) | open | |
-| Scope > In scope (wiki/docs) | open | |
-| Scope > Not in scope | open | |
-| Files to delete | open | |
-| TDD workflow | open | |
-| TDD workflow > Step 1 — confirm baseline | open | |
-| TDD workflow > Step 2 — write failing tests for the three new `last_solve` fields | open | |
-| TDD workflow > Step 3 — implement `_schedule_summary()` and update `publish_last_solve_status` | open | |
-| TDD workflow > Step 4 — delete reporter summary tests | open | |
-| TDD workflow > Step 5 — remove reporter MQTT code | open | |
-| TDD workflow > Step 6 — update wiki and docs | open | |
-| TDD workflow > Step 7 — final test run | open | |
-| Acceptance criteria | open | |
+| Plan 64 — Remove all MQTT publishing from the reporter | obsolete | Title without text of its own. |
+| Purpose | adr | `mimirheim_helpers/docs/adr/0008-reporter-reads-files.md::The reporter publishes no results` |
+| Prerequisites | obsolete | Order of plans that are all finished. |
+| Decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Decisions > Where the schedule aggregation lives | adr | `mimirheim_helpers/docs/adr/0008-reporter-reads-files.md::are not part of`. All consuming devices are counted now, not only static and deferrable loads. |
+| Decisions > HA discovery: `last_solve` attributes | in-code | `mimirheim/io/mqtt_publisher.py::"self_sufficiency_pct": summary["self_sufficiency_pct"]` |
+| Decisions > Config field removal strategy | adr | `mimirheim_helpers/docs/adr/0008-reporter-reads-files.md::Accepting the removed settings silently` |
+| Decisions > Reporter becomes a pure subscriber | adr | `mimirheim_helpers/docs/adr/0008-reporter-reads-files.md::The reporter publishes no results`. It does publish its settings for the config editor, which came later. |
+| Relevant IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
+| Scope | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Scope > In scope (core — `mimirheim/`) | obsolete | Scope of finished work. |
+| Scope > In scope (reporter — `mimirheim_helpers/reporter/`) | obsolete | Scope of finished work. |
+| Scope > In scope (wiki/docs) | obsolete | Scope of finished work. |
+| Scope > Not in scope | obsolete | Scope of finished work. |
+| Files to delete | obsolete | File list for finished work. |
+| TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |
+| TDD workflow > Step 1 — confirm baseline | obsolete | Order of work for finished work, or a step without content of its own. |
+| TDD workflow > Step 2 — write failing tests for the three new `last_solve` fields | in-code | `tests/unit/test_mqtt_publisher.py::def test_last_solve_status_includes_schedule_metrics_import_heavy` |
+| TDD workflow > Step 3 — implement `_schedule_summary()` and update `publish_last_solve_status` | in-code | `mimirheim/io/mqtt_publisher.py::def _schedule_summary` |
+| TDD workflow > Step 4 — delete reporter summary tests | obsolete | Order of work for finished work, or a step without content of its own. |
+| TDD workflow > Step 5 — remove reporter MQTT code | obsolete | Order of work for finished work, or a step without content of its own. |
+| TDD workflow > Step 6 — update wiki and docs | obsolete | Order of work for finished work, or a step without content of its own. |
+| TDD workflow > Step 7 — final test run | obsolete | Order of work for finished work, or a step without content of its own. |
+| Acceptance criteria | in-code | All 13 unticked boxes were checked and are built. The reporter's own code makes no publish call; the shared config service does. `tests/unit/test_mqtt_publisher.py::def test_last_solve_status_includes_schedule_metrics_fully_local_load` |
 
 ### plans/done/65_zonneplan_quarterly_prices.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Plan 65 — Zonneplan quarterly prices via the consumer-prices chart endpoint | open | |
-| Purpose | open | |
-| Branch | open | |
-| Prerequisites | open | |
-| Decisions | open | |
-| Decisions > 1. Endpoint and client method | open | |
-| Decisions > 2. Response parsing | open | |
-| Decisions > 3. Staleness filter — use `end_date`, not a fixed time-floor | open | |
-| Decisions > 4. Configurable chart source | open | |
-| Decisions > 5. `fetch_prices` signature change | open | |
-| Decisions > 6. `__main__.py` — remove connection UUID resolution | open | |
-| Decisions > 7. No config migration needed for existing users | open | |
-| Scope | open | |
-| Scope > In scope | open | |
-| Scope > Not in scope | open | |
-| Scope > Files deleted | open | |
-| TDD workflow | open | |
-| TDD workflow > Step 0 — safety check before deleting anything | open | |
-| TDD workflow > Step 1 — write failing tests for `get_consumer_prices` | open | |
-| TDD workflow > Step 2 — implement `get_consumer_prices`, delete `get_summary`/`get_connection_uuid` | open | |
-| TDD workflow > Step 3 — write failing tests for the new fetcher behaviour | open | |
-| TDD workflow > Step 4 — implement the new fetcher | open | |
-| TDD workflow > Step 5 — config field | open | |
-| TDD workflow > Step 6 — wire up `__main__.py` | open | |
-| TDD workflow > Step 7 — full helper test run | open | |
-| TDD workflow > Step 8 — full repo test run | open | |
-| TDD workflow > Step 9 — documentation | open | |
-| Acceptance criteria | open | |
-| Open risks (updated after live verification) | open | |
+| Plan 65 — Zonneplan quarterly prices via the consumer-prices chart endpoint | obsolete | Title without text of its own. |
+| Purpose | adr | `mimirheim_helpers/docs/adr/0004-supplier-prices-from-zonneplan.md::Prices come from the consumer price charts` |
+| Branch | obsolete | Instructions for branches and commits of finished work. |
+| Prerequisites | obsolete | Order of work for finished work, or a step without content of its own. |
+| Decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Decisions > 1. Endpoint and client method | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/api.py::def get_consumer_prices` |
+| Decisions > 2. Response parsing | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/fetcher.py::_PRICE_SCALE` |
+| Decisions > 3. Staleness filter — use `end_date`, not a fixed time-floor | adr | `mimirheim_helpers/docs/adr/0004-supplier-prices-from-zonneplan.md::An entry counts until its own end time` |
+| Decisions > 4. Configurable chart source | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/fetcher.py::_CHART_NAMES` |
+| Decisions > 5. `fetch_prices` signature change | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/fetcher.py::price_interval: str` |
+| Decisions > 6. `__main__.py` — remove connection UUID resolution | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/__main__.py::price_interval=zp_config.price_interval` |
+| Decisions > 7. No config migration needed for existing users | adr | `mimirheim_helpers/docs/adr/0004-supplier-prices-from-zonneplan.md::Hourly is the default` |
+| Scope | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Scope > In scope | obsolete | Scope of finished work. |
+| Scope > Not in scope | adr | `mimirheim_helpers/docs/adr/0004-supplier-prices-from-zonneplan.md::does not use conditional requests` |
+| Scope > Files deleted | obsolete | File list for finished work. |
+| TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |
+| TDD workflow > Step 0 — safety check before deleting anything | obsolete | Order of work for finished work, or a step without content of its own. |
+| TDD workflow > Step 1 — write failing tests for `get_consumer_prices` | in-code | `mimirheim_helpers/prices/zonneplan/tests/test_api.py::def test_calls_correct_url_with_bearer_token_quarter_hourly` |
+| TDD workflow > Step 2 — implement `get_consumer_prices`, delete `get_summary`/`get_connection_uuid` | obsolete | Order of work for finished work, or a step without content of its own. |
+| TDD workflow > Step 3 — write failing tests for the new fetcher behaviour | in-code | `mimirheim_helpers/prices/zonneplan/tests/test_fetcher.py::def test_in_progress_entry_included` |
+| TDD workflow > Step 4 — implement the new fetcher | obsolete | Order of work for finished work, or a step without content of its own. |
+| TDD workflow > Step 5 — config field | in-code | `mimirheim_helpers/prices/zonneplan/tests/test_config.py::def test_price_interval_rejects_invalid_value` |
+| TDD workflow > Step 6 — wire up `__main__.py` | obsolete | Order of work for finished work, or a step without content of its own. |
+| TDD workflow > Step 7 — full helper test run | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| TDD workflow > Step 8 — full repo test run | obsolete | Commands and checks for finished work, all covered by the test suite. |
+| TDD workflow > Step 9 — documentation | in-code | `mimirheim_helpers/prices/zonneplan/README.md::price_interval` |
+| Acceptance criteria | in-code | All 10 unticked boxes were checked. The code is as described, for example `mimirheim_helpers/prices/zonneplan/tests/test_fetcher.py::def test_quarterly_steps_all_returned_distinctly`. The branch was merged. |
+| Open risks (updated after live verification) | adr | `mimirheim_helpers/docs/adr/0004-supplier-prices-from-zonneplan.md::The rate limits of the interface are not known` |
 
 ### plans/done/69_multi_source_price_merge.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| 69 — Multi-source price merge | open | |
-| 1. Problem | open | |
-| 2. Decisions | open | |
-| 3. Merge algorithm | open | |
-| 4. Horizon computation must union, not intersect, across price sources | open | |
-| 5. Files | open | |
-| 6. Tests first | open | |
-| 7. Acceptance | open | |
-| 8. Known and out of scope | open | |
+| 69 — Multi-source price merge | obsolete | Title without text of its own. |
+| 1. Problem | adr | `mimirheim/docs/adr/0012-merge-price-sources.md::## Context` |
+| 2. Decisions | adr | `mimirheim/docs/adr/0012-merge-price-sources.md::## Decision` |
+| 3. Merge algorithm | in-code | `mimirheim/core/forecast.py::def merge_price_sources`. The reason for the limit is in `mimirheim/docs/adr/0012-merge-price-sources.md::A source only counts within its own data` |
+| 4. Horizon computation must union, not intersect, across price sources | adr | `mimirheim/docs/adr/0012-merge-price-sources.md::The longest source sets the price horizon` |
+| 5. Files | obsolete | File list for finished work. |
+| 6. Tests first | in-code | `tests/unit/test_forecast.py::def test_merge_prices_short_high_confidence_source_does_not_extrapolate_forward`, `tests/unit/test_readiness.py::def test_readiness_battery_grid_only_driven_by_price_coverage_alone` |
+| 7. Acceptance | obsolete | Commands for finished work. The file schema.json, which had to be regenerated, no longer exists. |
+| 8. Known and out of scope | adr | `mimirheim/docs/adr/0012-merge-price-sources.md::A helper that makes predictions sets a falling confidence itself`. The prediction helper was built in plan 70. |
 
 ### plans/done/70_epexpredictor_prices_helper.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| Step 70 - EpexPredictor prices helper | open | |
-| Purpose | open | |
-| Relevant IMPLEMENTATION_DETAILS sections | open | |
-| API reference | open | |
-| API reference > `GET /prices` | open | |
-| Package location and layout | open | |
-| Configuration schema (`config.py`) | open | |
-| Fetcher (`fetcher.py`) | open | |
-| Series / confidence (`series.py`) | open | |
-| Daemon (`__main__.py`) | open | |
-| Output format | open | |
-| Tests to write first (TDD) | open | |
-| Tests to write first (TDD) > `tests/unit/test_config.py` | open | |
-| Tests to write first (TDD) > `tests/unit/test_fetcher.py` | open | |
-| Tests to write first (TDD) > `tests/unit/test_series.py` | open | |
-| Tests to write first (TDD) > `tests/unit/test_publisher.py` | open | |
-| Tests to write first (TDD) > `tests/unit/test_main.py` | open | |
-| Implementation sequence | open | |
-| Acceptance criteria | open | |
-| Known and out of scope | open | |
+| Step 70 - EpexPredictor prices helper | obsolete | Title without text of its own. |
+| Purpose | adr | `mimirheim_helpers/docs/adr/0005-predicted-prices-from-epexpredictor.md::Confidence falls with the distance from the moment of fetching` |
+| Relevant IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
+| API reference | in-code | `mimirheim_helpers/prices/epexpredictor/epexpredictor_prices/config.py::https://epexpredictor.batzill.com` |
+| API reference > `GET /prices` | adr | `mimirheim_helpers/docs/adr/0005-predicted-prices-from-epexpredictor.md::The full`. The request is in `mimirheim_helpers/prices/epexpredictor/epexpredictor_prices/fetcher.py::"unit": "EUR_PER_KWH"` |
+| Package location and layout | obsolete | File list for finished work. |
+| Configuration schema (`config.py`) | in-code | `mimirheim_helpers/prices/epexpredictor/epexpredictor_prices/config.py::class EpexPredictorApiConfig(BaseModel)`. The warning about the shared topic is in `mimirheim_helpers/prices/epexpredictor/README.md::set one of the two` |
+| Fetcher (`fetcher.py`) | in-code | `mimirheim_helpers/prices/epexpredictor/epexpredictor_prices/fetcher.py::class FetchResult` |
+| Series / confidence (`series.py`) | in-code | `mimirheim_helpers/prices/epexpredictor/epexpredictor_prices/series.py::def build_price_steps` |
+| Daemon (`__main__.py`) | in-code | `mimirheim_helpers/prices/epexpredictor/epexpredictor_prices/__main__.py::class EpexPredictorPricesDaemon(HelperDaemon)` |
+| Output format | in-code | `mimirheim_helpers/prices/epexpredictor/tests/unit/test_series.py::def test_ts_format_matches_nordpool_isoformat` |
+| Tests to write first (TDD) | obsolete | Heading without text of its own; its subsections have their own rows. |
+| Tests to write first (TDD) > `tests/unit/test_config.py` | in-code | `mimirheim_helpers/prices/epexpredictor/tests/unit/test_config.py::def test_unknown_area_rejected` |
+| Tests to write first (TDD) > `tests/unit/test_fetcher.py` | in-code | `mimirheim_helpers/prices/epexpredictor/tests/unit/test_fetcher.py::def test_never_sends_nonzero_surcharge_or_tax` |
+| Tests to write first (TDD) > `tests/unit/test_series.py` | in-code | `mimirheim_helpers/prices/epexpredictor/tests/unit/test_series.py::def test_known_until_confidence_boundary_is_inclusive` |
+| Tests to write first (TDD) > `tests/unit/test_publisher.py` | in-code | `mimirheim_helpers/prices/epexpredictor/tests/unit/test_publisher.py::def test_publishes_with_retain_and_qos1` |
+| Tests to write first (TDD) > `tests/unit/test_main.py` | in-code | `mimirheim_helpers/prices/epexpredictor/tests/unit/test_main.py::def test_fetch_error_returns_none_and_does_not_publish` |
+| Implementation sequence | obsolete | Order of work for finished work, or a step without content of its own. |
+| Acceptance criteria | obsolete | Commands and checks for finished work. The tests cover everything except the run against the live interface, which was a manual check. |
+| Known and out of scope | obsolete | Two options left out on purpose without a lasting reason: logging `knownUntil`, and the evaluation mode of the interface, which is meant for its operator. |
 
 ## implementation-details
 
