@@ -166,6 +166,23 @@ class HybridInverterInputs(BaseModel):
         description="PV DC power forecast in kW per step for this inverter.",
     )
 
+    def panel_ac_power_kw(self, max_pv_kw: float, inverter_efficiency: float) -> list[float]:
+        """Return the AC power per step that the panels deliver while the battery rests.
+
+        The naive baseline and the idle schedule both use this, because they
+        must agree: idling is chosen because it should cost about what the
+        baseline does.
+
+        Args:
+            max_pv_kw: Peak power of the panels in kW, from the configuration.
+            inverter_efficiency: Fraction of DC power that reaches the AC side.
+
+        Returns:
+            Power in kW per step: the forecast clipped to ``[0, max_pv_kw]``,
+            after the conversion loss of the inverter. Never negative.
+        """
+        return [min(max(0.0, kw), max_pv_kw) * inverter_efficiency for kw in self.pv_forecast_kw]
+
 
 class SpaceHeatingInputs(BaseModel):
     """Live space heating demand received from MQTT, validated at the system boundary.

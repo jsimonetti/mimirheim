@@ -9,7 +9,7 @@ Current transformations, applied in order by the solve loop in ``__main__``:
 
 1. ``apply_gain_threshold`` — if the benefit of the optimised schedule over the
    naive baseline is below ``config.objectives.min_dispatch_gain_eur``, replace
-   the schedule with an idle one (all storage idle, grid covers base load),
+   the schedule with an idle one (all storage idle, grid covers what is left),
    unless that idle schedule would break a grid limit.
 
 Closed-loop enforcer assignment (setting ``DeviceSetpoint.zero_exchange_active``)
@@ -33,9 +33,10 @@ from mimirheim.core.bundle import DeviceSetpoint, ScheduleStep, SolveBundle, Sol
 
 logger = logging.getLogger("mimirheim.post_process")
 
-# Device types whose kw setpoint is set to zero in an idle schedule. PV and
-# static_load setpoints are derived from forecasts and are independent of the
-# dispatch decision; they are preserved unchanged.
+# Device types whose kw setpoint is replaced in an idle schedule: by zero, or for
+# a hybrid inverter by what its own panels deliver. PV and static_load setpoints
+# are derived from forecasts and are independent of the dispatch decision; they
+# are preserved unchanged.
 _CONTROLLABLE_TYPES: frozenset[str] = frozenset({"battery", "ev_charger", "deferrable_load", "hybrid_inverter"})
 
 # Strategies for which the gain threshold is meaningful. The threshold compares
@@ -63,8 +64,9 @@ def apply_gain_threshold(
     When the gain is below ``config.objectives.min_dispatch_gain_eur``, cycling
     storage would cause wear for a benefit too small to justify it. In that
     case this function returns a new ``SolveResult`` whose schedule is idle
-    (all controllable device setpoints zero) and whose ``dispatch_suppressed``
-    flag is ``True``. The ``naive_cost_eur`` and ``optimised_cost_eur`` fields
+    (all controllable device setpoints zero, except that a hybrid inverter
+    delivers what its panels give) and whose ``dispatch_suppressed`` flag is
+    ``True``. The ``naive_cost_eur`` and ``optimised_cost_eur`` fields
     are preserved from the original solve so the status topic still reports the
     quantitative reason for suppression.
 
@@ -130,7 +132,7 @@ def apply_gain_threshold(
     if gain < 0.0 or gain >= threshold:
         return result
 
-    idle = _build_idle_result(result)
+    idle = _build_idle_result(result, bundle, config)
     breach = _first_limit_breach(idle.schedule, config)
     if breach is not None:
         logger.info(
@@ -240,13 +242,20 @@ def _is_future(dt: datetime, reference: datetime) -> bool:
     return dt > reference
 
 
-def _build_idle_result(result: SolveResult) -> SolveResult:
+def _build_idle_result(
+    result: SolveResult, bundle: SolveBundle, config: MimirheimConfig
+) -> SolveResult:
     """Build a SolveResult whose schedule idles all controllable devices.
 
-    Every device type in ``_CONTROLLABLE_TYPES`` is set to 0 kW: batteries,
-    EV chargers, deferrable loads and hybrid inverters. Suppression exists to
-    avoid cycling storage for a gain too small to justify the wear, and those
-    are the devices whose dispatch is discretionary.
+    Batteries, EV chargers and deferrable loads are set to 0 kW. Suppression
+    exists to avoid cycling storage for a gain too small to justify the wear,
+    and those are the devices whose dispatch is discretionary.
+
+    A hybrid inverter keeps its battery at rest too, but its panels sit behind
+    the same AC connection. Its setpoint is therefore what the panels deliver
+    through the inverter, as in the naive baseline. At 0 kW the house would lose
+    that power, and idling could cost far more than the baseline it was chosen
+    for.
 
     Everything else keeps the setpoint the solver chose. For PV and static
     loads that is because they are forecasts rather than decisions. For the
@@ -265,26 +274,35 @@ def _build_idle_result(result: SolveResult) -> SolveResult:
 
     Args:
         result: The original solved ``SolveResult``. Not mutated.
+        bundle: The solve inputs, for the PV forecast of each hybrid inverter.
+        config: Static configuration of each hybrid inverter.
 
     Returns:
         A new ``SolveResult`` with an idle schedule and ``dispatch_suppressed=True``.
     """
+    # AC power per step of each hybrid inverter with its battery at rest.
+    panel_kw = {
+        name: bundle.hybrid_inverter_inputs[name].panel_ac_power_kw(
+            hi_cfg.max_pv_kw, hi_cfg.inverter_efficiency
+        )
+        for name, hi_cfg in config.hybrid_inverters.items()
+    }
     idle_schedule: list[ScheduleStep] = []
 
     for step in result.schedule:
         idle_devices: dict[str, DeviceSetpoint] = {}
-        net_non_controllable = 0.0
+        net_kw = 0.0
 
         for name, sp in step.devices.items():
             if sp.type in _CONTROLLABLE_TYPES:
-                # Zero the controllable device's power but carry the auxiliary
-                # fields across unchanged. The solve loop runs
+                # Idle the controllable device but carry the auxiliary fields
+                # across unchanged. The solve loop runs
                 # assign_control_authority after this function, so the
                 # closed-loop flags still hold their build_and_solve defaults
                 # here; copying them keeps this function from deciding
                 # something that is not its business.
                 idle_devices[name] = DeviceSetpoint(
-                    kw=0.0,
+                    kw=panel_kw[name][step.t] if sp.type == "hybrid_inverter" else 0.0,
                     type=sp.type,
                     power_limit_kw=sp.power_limit_kw,
                     zero_exchange_active=sp.zero_exchange_active,
@@ -292,16 +310,15 @@ def _build_idle_result(result: SolveResult) -> SolveResult:
                 )
             else:
                 idle_devices[name] = sp
-                # Sign convention: kw > 0 means producing (PV), kw < 0 means
-                # consuming (static load). Sum gives the net non-controllable
-                # power contribution at this step.
-                net_non_controllable += sp.kw
+            # Sign convention: kw > 0 means producing (PV), kw < 0 means
+            # consuming (static load).
+            net_kw += idle_devices[name].kw
 
-        # Power balance with all controllable devices zeroed:
-        #   grid_import - grid_export = -net_non_controllable
+        # Power balance of the idle schedule:
+        #   grid_import - grid_export = -net_kw
         # Positive net (PV surplus) → export; negative net (load deficit) → import.
-        grid_import_kw = max(0.0, -net_non_controllable)
-        grid_export_kw = max(0.0, net_non_controllable)
+        grid_import_kw = max(0.0, -net_kw)
+        grid_export_kw = max(0.0, net_kw)
 
         idle_schedule.append(ScheduleStep(
             t=step.t,
