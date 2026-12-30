@@ -331,10 +331,12 @@ def test_ev_05_the_minimum_does_not_apply_where_the_limit_is_lower() -> None:
     assert_breaks(_case(15.5, [15.7], **fields), "EV-05", step=0, device="car")
 
 
-def _pair(right: list[float]) -> Case:
+def _pair(right: list[float], *, left_v2h: bool = True) -> Case:
+    """Two cars, of which the left one charges in both steps."""
     left = [-2.0, -2.0]
+    cars = {"left": _car(**(_V2H if left_v2h else {})), "right": _car(**_V2H)}
     return Case(
-        config=household(ev_chargers={n: _car(**_V2H) for n in ("left", "right")}),
+        config=household(ev_chargers=cars),
         bundle=bundle(
             2, ev_inputs={n: {"soc_kwh": 5.0, "available": True} for n in ("left", "right")}
         ),
@@ -351,6 +353,10 @@ def _pair(right: list[float]) -> Case:
 def test_ev_06_cars_in_opposite_directions() -> None:
     assert check(_pair([-2.0, 0.0])) == []
     assert_breaks(_pair([-2.0, 1.0]), "EV-06", step=1)
+
+
+def test_ev_06_a_car_without_v2h_may_be_charged_from_another() -> None:
+    assert check(_pair([-2.0, 1.0], left_v2h=False)) == []
 
 
 # --- Solved schedules -------------------------------------------------------
@@ -589,17 +595,14 @@ def test_solved_car_with_one_minimum_is_not_forced_to_run(
     assert_valid(case)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownFault,
-    reason="A car without V2H does not take part in the shared direction (ticket 46)",
-)
-def test_solved_car_without_v2h_shares_the_direction() -> None:
-    """The first car must charge while prices are high, and the other sells to it."""
+def test_solved_car_without_v2h_is_charged_from_another() -> None:
+    """The first car must charge while prices are high, and the other supplies it."""
     cars = {"car": _car(**_LOSSY), "other": _car(**_BOTH_WAYS)}
     states = {"car": _leaves(11.0, 30), "other": {"soc_kwh": 15.0}}
     case = _solved(cars, states, prices=[0.6, 0.6, 0.05, 0.05], export_prices=0.0)
-    assert_valid(case, known_faults={"EV-06"})
+    first = {name: next(case.setpoints(name))[1].kw for name in cars}
+    assert first["car"] < -0.5 and first["other"] > 0.5
+    assert_valid(case)
 
 
 @pytest.mark.xfail(

@@ -306,5 +306,10 @@ def power_is_derated_and_not_below_the_minimum(case: Case) -> Iterator[Finding]:
 
 @rule("EV-06")
 def cars_share_one_direction(case: Case) -> Iterator[Finding]:
-    """No car charges while another discharges; that only loses energy."""
-    yield from opposing_directions(case, list(case.config.ev_chargers), "cars")
+    """No V2H car charges while another discharges; that only loses energy.
+
+    A car without V2H may charge from another car, because it can have a
+    deadline during expensive hours.
+    """
+    v2h = [name for name, config in case.config.ev_chargers.items() if config.discharge_segments]
+    yield from opposing_directions(case, v2h, "cars")
