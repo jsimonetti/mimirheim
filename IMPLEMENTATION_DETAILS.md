@@ -54,7 +54,7 @@ paho-mqtt background thread, main-thread solve loop, `ReadinessState` locking, s
 
 ## 12. Fault resilience
 
-Behaviour on infeasible solves, solver exceptions, stale inputs, MQTT disconnection, config load failure, and the `last_solve` status topic. See [`IMPLEMENTATION_DETAILS/12_fault_resilience.md`](IMPLEMENTATION_DETAILS/12_fault_resilience.md).
+Behaviour on infeasible solves, solver exceptions, solves that hang, stale inputs, MQTT disconnection, config load failure, and the `last_solve` status topic. See [`IMPLEMENTATION_DETAILS/12_fault_resilience.md`](IMPLEMENTATION_DETAILS/12_fault_resilience.md).
 
 ## 13. Development environment and dependency management
 

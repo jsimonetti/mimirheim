@@ -8,7 +8,19 @@ Infeasibility usually means a config error (such as an import limit too low to c
 
 ## Solver exception
 
-Any exception raised inside `build_and_solve()` is caught in the main thread's solve loop, logged at ERROR with a full traceback, and the loop continues waiting for the next bundle. The retained MQTT schedule is not touched. The process does not exit.
+Any exception raised inside `build_and_solve()` is caught in the main thread's solve loop, logged at ERROR with a full traceback, and the loop continues waiting for the next bundle. The retained MQTT schedule is not touched. The process does not exit. The only solve that ends the process is one that hangs, see below.
+
+## Solve that hangs
+
+CBC can ignore its time limit. In one generated household, a solve with a limit of 23.6 s was still running after 20 minutes, in a search for cuts that never looks at the clock. Nothing in the process can stop it, so the solve loop has a watchdog (`_solve_watchdog` in `mimirheim/__main__.py`). When a solve cycle takes far too long, the watchdog ends the process with exit code 70, and whatever supervises the process starts it again.
+
+- **A thread can do this.** python-mip releases Python's interpreter lock while CBC works. With the saved model of that household, another thread kept running normally, with one thread for CBC and with all cores.
+- **It ends the process with `os._exit`.** A normal exit, a signal handler and an exception all need the main thread, which is stuck in CBC. For the same reason mimirheim does not react to SIGTERM during a hang.
+- **How long is too long.** Twice `solver.time_limit_seconds` plus 5 minutes: about 7 minutes by default. The limit covers the whole cycle, but not the time to build the model, and each run of CBC can wait 10 seconds for nothing (section 2, "CBC tuning parameters"). A cycle has at most 8 runs: two for each of the recovery, the full-charge probe and the two phases of `minimize_consumption`. A restart during a healthy solve is worse than one that comes some minutes late, so the margin is wide. It is not configurable.
+- **What is reported.** An ERROR in the log, an error status on the `last_solve` topic, the battery care state (a full charge seen during the hang is only in memory), and `offline` on the availability topic. The watchdog waits until the broker has confirmed the last message. All of this gets at most 10 seconds, after which the process ends anyway. The retained schedule is not touched.
+- **After the restart.** The error status stays until the next solve. The retained inputs come back, but a restart does not start a solve: only a trigger does, and triggers are not retained. If the next solve hangs too, the process ends again after the same time. So there is at most one restart in 7 minutes, and no limit on restarts is needed. Meanwhile time has passed and the inputs have changed, so the next model is a different one.
+
+A crash inside CBC also ends the process, without a log line of mimirheim. The broker then publishes `offline` by itself. See `container/README.md` for what restarts mimirheim.
 
 ## Stale inputs
 
@@ -31,7 +43,7 @@ Awaiting configuration is intended behaviour. It is not a partial startup: a mis
 
 ## `mimir/status/last_solve` topic
 
-After every solve attempt, successful or not, the main thread publishes a **retained** status message to `mimir/status/last_solve` (configurable). This is published even when the schedule is not updated (infeasible, exception). The MQTT client also publishes an error status when a trigger arrives while required inputs are missing.
+After every solve attempt, successful or not, the main thread publishes a **retained** status message to `mimir/status/last_solve` (configurable). This is published even when the schedule is not updated (infeasible, exception). The MQTT client also publishes an error status when a trigger arrives while required inputs are missing, and the watchdog does so when a solve hangs.
 
 The status is published after any schedule publish and before the debug dump and the reporting step. Each of these three steps (status, debug dump, reporting) catches and logs its own failure, so that a broker problem or a full disk affects neither the other steps nor the next solve.
 

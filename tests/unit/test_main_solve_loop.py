@@ -11,7 +11,9 @@ from __future__ import annotations
 import json
 import logging
 import sys
+import threading
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -19,11 +21,13 @@ from unittest.mock import patch
 
 import pytest
 import yaml
+from paho.mqtt.client import MQTTMessageInfo
 
 import mimirheim.__main__ as entry_point
 from mimirheim.core.bundle import SolveBundle
 
 STATUS_TOPIC = "mimir/status/last_solve"
+AVAILABILITY_TOPIC = "mimir/status/availability"
 NOTIFY_TOPIC = "mimir/status/dump_available"
 SLOT = datetime(2026, 4, 2, 14, 0, tzinfo=UTC)
 
@@ -35,9 +39,12 @@ class FakePaho:
         self.messages: list[tuple[str, Any]] = []
         self.on_publish: Callable[[str], None] = lambda topic: None
 
-    def publish(self, topic: str, payload: Any = None, **_kwargs: Any) -> None:
+    def publish(self, topic: str, payload: Any = None, **_kwargs: Any) -> MQTTMessageInfo:
         self.on_publish(topic)
         self.messages.append((topic, payload))
+        delivered = MQTTMessageInfo(len(self.messages))
+        delivered._set_as_published()
+        return delivered
 
     def statuses(self) -> list[str]:
         """Return the ``status`` field of each last-solve message, in order."""
@@ -77,6 +84,7 @@ def run_loop(
         *bundles: SolveBundle,
         debug_dir: Path = tmp_path / "debug",
         reporting_dir: Path = tmp_path / "reporting",
+        solver: dict[str, Any] | None = None,
     ) -> None:
         config_path = tmp_path / "mimirheim.yaml"
         config_path.write_text(
@@ -84,8 +92,12 @@ def run_loop(
                 {
                     "mqtt": {"host": "localhost", "client_id": "mimir"},
                     "grid": {"import_limit_kw": 5.0, "export_limit_kw": 5.0},
-                    "outputs": {"last_solve": STATUS_TOPIC},
+                    "outputs": {
+                        "last_solve": STATUS_TOPIC,
+                        "availability": AVAILABILITY_TOPIC,
+                    },
                     "static_loads": {"base_load": {}},
+                    "solver": solver or {},
                     "debug": {"enabled": True, "dump_dir": str(debug_dir)},
                     "reporting": {
                         "enabled": True,
@@ -254,3 +266,117 @@ def test_failure_after_the_solve_still_dumps_what_was_solved(
     assert client.statuses() == ["error", "error"]
     dumps = sorted((tmp_path / "debug").glob("*_output.json"))
     assert [len(json.loads(d.read_text())["schedule"]) for d in dumps] == [4, 4]
+
+
+@dataclass
+class _Exit:
+    """What the world looked like when the watchdog ended the process."""
+
+    code: int
+    statuses: list[str]
+    last_message: tuple[str, Any] | None
+
+
+@pytest.fixture
+def exits(monkeypatch: pytest.MonkeyPatch, client: FakePaho) -> list[_Exit]:
+    """Make the first solve hang until the process would have ended, and record that end.
+
+    The time that a solve may take is set to a fraction of a second.
+    """
+    ended = threading.Event()
+    recorded: list[_Exit] = []
+
+    def _exit(code: int) -> None:
+        last = client.messages[-1] if client.messages else None
+        recorded.append(_Exit(code, client.statuses(), last))
+        ended.set()
+
+    def _hang(*_args: Any) -> None:
+        assert ended.wait(10.0), "the watchdog did not end the process"
+        raise RuntimeError("the test goes on after the end of the process")
+
+    monkeypatch.setattr(entry_point.os, "_exit", _exit)
+    monkeypatch.setattr(entry_point, "build_and_solve", _hang)
+    monkeypatch.setattr(entry_point, "_longest_solve_seconds", lambda _limit: 0.1)
+    return recorded
+
+
+def test_hanging_solve_is_reported_and_ends_the_process(
+    run_loop: Callable[..., None], exits: list[_Exit], caplog: pytest.LogCaptureFixture
+) -> None:
+    """The log and the retained status say what happened before the process ends."""
+    run_loop(_bundle(7))
+
+    assert exits == [_Exit(70, ["error"], (AVAILABILITY_TOPIC, "offline"))]
+    first_error = next(r.getMessage() for r in caplog.records if r.levelno == logging.ERROR)
+    assert "2026-04-02T14:07:00+00:00" in first_error
+    assert "59" in first_error  # the configured limit
+
+
+def test_process_ends_when_the_hanging_solve_cannot_be_reported(
+    run_loop: Callable[..., None],
+    client: FakePaho,
+    exits: list[_Exit],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A publish that never returns does not keep the process alive."""
+    monkeypatch.setattr(entry_point, "_REPORT_SECONDS", 0.1)
+
+    def _block(_topic: str) -> None:
+        if not exits:
+            threading.Event().wait(10.0)
+
+    client.on_publish = _block
+
+    run_loop(_bundle(1))
+
+    assert [e.code for e in exits] == [70]
+
+
+def test_process_ends_when_reporting_the_hanging_solve_fails(
+    run_loop: Callable[..., None], client: FakePaho, exits: list[_Exit]
+) -> None:
+    """A failed publish skips neither the next message nor the end."""
+
+    def _fail(topic: str) -> None:
+        if topic == STATUS_TOPIC and not exits:
+            raise RuntimeError("broker gone")
+
+    client.on_publish = _fail
+
+    run_loop(_bundle(1))
+
+    assert exits == [_Exit(70, [], (AVAILABILITY_TOPIC, "offline"))]
+
+
+def test_finished_solve_leaves_no_watchdog_behind(
+    run_loop: Callable[..., None], client: FakePaho
+) -> None:
+    """A watchdog that outlives its solve would end a healthy process later."""
+    before = set(threading.enumerate())
+
+    run_loop(_bundle(1), _bundle(2))
+
+    assert client.statuses() == ["ok", "ok"]
+    for thread in set(threading.enumerate()) - before:
+        thread.join(5.0)
+        assert not thread.is_alive()
+
+
+@pytest.mark.parametrize("limit", [0.5, 59.0, 600.0])
+def test_slow_solves_are_not_taken_for_a_hang(limit: float) -> None:
+    """One cycle has at most 8 runs of CBC, and each can take a harmless 10 s too long."""
+    assert entry_point._longest_solve_seconds(limit) > 2 * (limit + 8 * 10)
+
+
+def test_unlimited_solve_time_is_accepted(
+    run_loop: Callable[..., None], client: FakePaho, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The configuration has no highest time limit, and a thread cannot wait forever."""
+    failures: list[Any] = []
+    monkeypatch.setattr(threading, "excepthook", failures.append)
+
+    run_loop(_bundle(1), solver={"time_limit_seconds": 1e300})
+
+    assert client.statuses() == ["ok"]
+    assert failures == []

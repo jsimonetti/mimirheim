@@ -393,8 +393,8 @@ class MqttPublisher:
         #
         # Holding a non-reentrant lock across client.publish() is safe here,
         # and worth stating because it does not look it. paho's publish()
-        # enqueues and returns; nothing in mimirheim calls wait_for_publish or
-        # bounds the queue with max_queued_messages_set, so it never waits on
+        # enqueues and returns; nothing calls wait_for_publish under this lock
+        # or bounds the queue with max_queued_messages_set, so it never waits on
         # the network thread. That matters because the not-ready trigger path
         # calls this *from* that thread, and a publish that blocked on it would
         # deadlock against itself. Nothing re-enters either: the only other

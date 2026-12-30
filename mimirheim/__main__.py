@@ -14,7 +14,7 @@ This module is the application's main entry point. It is responsible for:
 5. Starting the MQTT network loop.
 6. Running the solve loop on the main thread until SIGTERM, SIGINT, or a
    Restart Request (ADR-0012).
-7. Exiting cleanly.
+7. Exiting cleanly, or at once when a solve hangs.
 
 What this module does not do:
 - Solving: delegated to ``model_builder.build_and_solve``.
@@ -31,11 +31,14 @@ What this module does not do:
 import argparse
 import json
 import logging
+import os
 import queue
 import signal
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +58,12 @@ from mimirheim.io.mqtt_client import MqttClient
 from mimirheim.io.mqtt_publisher import MqttPublisher
 
 logger = logging.getLogger("mimirheim")
+
+# Exit code when a solve hangs. Startup errors use 1.
+_EXIT_SOLVE_HANGS = 70
+
+# How long reporting a hanging solve may take before the process exits anyway.
+_REPORT_SECONDS = 10.0
 
 
 def _clip_bundle(bundle: SolveBundle, max_steps: int) -> SolveBundle:
@@ -127,6 +136,112 @@ def solve_steps(
     result = apply_gain_threshold(result, bundle, config)
     yield bundle, result
     yield bundle, assign_control_authority(result, bundle, config)
+
+
+def _longest_solve_seconds(time_limit_seconds: float) -> float:
+    """Return after how many seconds a solve cycle counts as hanging.
+
+    A healthy cycle can take longer than its limit: the time to build the model
+    does not count towards it, and each run of CBC can wait 10 seconds for
+    nothing. This is far above that, because a restart during a healthy solve is
+    worse than one that comes some minutes late. See IMPLEMENTATION_DETAILS.md
+    §12, subsection "Solve that hangs".
+
+    Args:
+        time_limit_seconds: The configured limit for one solve cycle.
+    """
+    return 2.0 * time_limit_seconds + 300.0
+
+
+@contextmanager
+def _solve_watchdog(seconds: float, report: Callable[[], None]) -> Iterator[None]:
+    """End the process if the enclosed solve takes longer than ``seconds``.
+
+    CBC can ignore its time limit, and nothing in the process can stop it. A
+    normal exit would wait for it, so this ends the process at once. That is
+    left to a thread, which runs during a solve because python-mip releases the
+    interpreter lock while CBC works.
+
+    Args:
+        seconds: How long the enclosed code may take.
+        report: Tells the operator what happened. It gets ``_REPORT_SECONDS``
+            before the process ends, whether or not it is done by then.
+    """
+
+    def _end_process() -> None:
+        try:
+            reporter = threading.Thread(target=report, name="solve-watchdog-report", daemon=True)
+            reporter.start()
+            reporter.join(_REPORT_SECONDS)
+        finally:
+            os._exit(_EXIT_SOLVE_HANGS)
+
+    # A thread cannot wait longer than TIMEOUT_MAX, and the limit has no maximum.
+    timer = threading.Timer(min(seconds, threading.TIMEOUT_MAX), _end_process)
+    timer.name = "solve-watchdog"
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
+
+
+def _report_hanging_solve(
+    bundle: SolveBundle,
+    config: MimirheimConfig,
+    readiness: ReadinessState,
+    publisher: MqttPublisher,
+    paho_client: paho.Client,
+) -> None:
+    """Log and publish that a solve hangs, and wait until the broker has it.
+
+    Runs on a thread of its own while the main thread is stuck in the solver.
+    Each step logs its own failure, so that it does not affect the next one.
+
+    Args:
+        bundle: The bundle of the solve that hangs.
+        config: The validated static configuration.
+        readiness: Holds the full charges observed since the last publish.
+        publisher: Publishes the status and the battery care state.
+        paho_client: The client that ``publisher`` uses.
+    """
+    logger.error(
+        "The solve for the bundle triggered at %s is still running long after its limit "
+        "of %g s, and the solver cannot be stopped. mimirheim exits with code %d so that "
+        "it can be restarted; the published schedule is left unchanged.",
+        (bundle.triggered_at_utc or bundle.solve_time_utc).isoformat(),
+        config.solver.time_limit_seconds,
+        _EXIT_SOLVE_HANGS,
+    )
+    try:
+        publisher.publish_last_solve_status(
+            None,
+            "The solver did not stop at its time limit. mimirheim exited to be restarted; "
+            "the published schedule was not updated.",
+        )
+    except Exception:
+        logger.exception("Could not publish the last-solve status.")
+    try:
+        # A full charge observed since the last cycle is only in memory.
+        publisher.set_battery_care_overrides(
+            readiness.battery_care_observations(),
+            readiness.battery_care_baselines(),
+            readiness.battery_care_history(),
+        )
+        publisher.publish_battery_care(None)
+    except Exception:
+        logger.exception("Could not publish battery care state.")
+    try:
+        # The process ends without a goodbye to the broker. When the broker has
+        # confirmed this message, the ones before it have been sent too.
+        availability = config.outputs.availability
+        assert availability is not None  # The schema fills it in from the topic prefix.
+        paho_client.publish(
+            availability, payload="offline", qos=1, retain=True
+        ).wait_for_publish(_REPORT_SECONDS)
+    except Exception:
+        logger.exception("Could not tell the broker that mimirheim is offline.")
 
 
 def _format_solve_error(exc: BaseException) -> str:
@@ -404,7 +519,8 @@ def main() -> None:
     6. If reporting is enabled, writes a reporting dump and announces it.
 
     A failure in step 4, 5 or 6 is logged and does not affect the other steps
-    or the next iteration.
+    or the next iteration. A solve that runs far past its time limit ends the
+    process with a non-zero exit code, see ``_solve_watchdog``.
     """
     parser = argparse.ArgumentParser(
         description="Home Integrated Energy Optimiser — solve and publish energy schedules.",
@@ -499,9 +615,15 @@ def main() -> None:
         error_msg: str | None = None
 
         try:
-            for step in solve_steps(received, config):
-                # Assigned per step, so that the last one is kept if a later one raises.
-                bundle, result = step
+            with _solve_watchdog(
+                _longest_solve_seconds(config.solver.time_limit_seconds),
+                partial(
+                    _report_hanging_solve, received, config, readiness, publisher, paho_client
+                ),
+            ):
+                for step in solve_steps(received, config):
+                    # Assigned per step, so that the last one is kept if a later one raises.
+                    bundle, result = step
             assert result is not None  # solve_steps yields at least once, or raises.
             # Hand over any full charge observed since the snapshot was taken,
             # so a slow solve cannot publish a stale timestamp over a fresher
