@@ -214,7 +214,9 @@ If `building_thermal` is configured, indoor temperature tracking follows the sam
 
 ### Minimum run length
 
-Thermal boilers, space heating heat pumps and combi heat pumps have `min_run_steps`. Once such a device starts, the plan keeps it on for at least that many steps. Only the end of the horizon may cut a run short, because that part of the plan is never executed.
+Thermal boilers, space heating heat pumps and combi heat pumps have `min_run_steps`. Once such a device starts, the plan keeps it on for at least that many steps. The end of the horizon may cut a run short, because that part of the plan is never executed.
+
+A device that heats a tank may also end a run early when the tank is full, that is, when one more step of heating would take the water above `setpoint_c`. Otherwise a tank that cannot hold the heat of a complete minimum run would leave the whole house without a schedule. A combi heat pump then first heats the house, for as long as the house can use the heat: until the published heat demand has been delivered or, with `building_thermal`, until one more step would take the room above `comfort_max_c`. It ends the run early only when both are full. A space heating heat pump always completes its minimum run.
 
 Known limitation: mimirheim does not know whether a device is already running, so each solve plans as if the device was off before the first step. A new solve can stop a run that an earlier solve started, before it reaches the minimum. If a compressor must not make short cycles, make sure that the device or your automation prevents them too.
 

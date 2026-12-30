@@ -55,4 +55,4 @@ KNOWN_FAULTS: tuple[KnownFault, ...] = ()
 # these households a battery with panels and an equivalent hybrid inverter then
 # get different objectives. That check is expected to fail for them, and fails
 # the run when it passes. The first is always solved.
-GAP_SEEDS = (329, 376, 401)
+GAP_SEEDS = (401,)

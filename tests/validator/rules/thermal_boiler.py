@@ -4,7 +4,13 @@ from collections.abc import Iterator
 
 from mimirheim.config.schema import ThermalBoilerConfig
 from tests.validator.engine import Case, Finding, rule
-from tests.validator.thermal import off_or_rated, possible_power, short_runs, tank_findings
+from tests.validator.thermal import (
+    off_or_rated,
+    possible_power,
+    short_runs,
+    tank_findings,
+    tank_is_full,
+)
 
 
 def _boilers(case: Case) -> Iterator[tuple[str, ThermalBoilerConfig, list[float]]]:
@@ -38,6 +44,13 @@ def boiler_tank_stays_in_range(case: Case) -> Iterator[Finding]:
 
 @rule("TB-03")
 def boiler_runs_for_its_minimum(case: Case) -> Iterator[Finding]:
-    """A boiler that starts keeps running for ``min_run_steps``."""
+    """A boiler that starts keeps running for ``min_run_steps``, or until its tank is full.
+
+    The tank is full when one more step of heat would pass ``setpoint_c``.
+    """
     for name, config, power in _boilers(case):
-        yield from short_runs(name, power, config.min_run_steps)
+        start = case.bundle.thermal_boiler_inputs[name].current_temp_c
+        full = tank_is_full(
+            config, start, [kw * config.cop for kw in power], config.elec_power_kw * config.cop
+        )
+        yield from short_runs(name, power, config.min_run_steps, full)

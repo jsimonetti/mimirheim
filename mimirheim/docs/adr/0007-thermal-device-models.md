@@ -9,6 +9,8 @@ Date: 2026-12-30 (recorded; the decision was taken earlier, in plans 25-28)
 
 **A combined heat pump is a device of its own.** It heats either the tank or the building, never both, and two separate devices cannot express that. It also has a COP per use, because tap water needs a higher temperature than a floor. The minimum run time applies to the compressor, so the unit may switch between the two uses during a run.
 
+**A full tank may end a minimum run.** A minimum run can hold more heat than the tank. The minimum run gives way then, because a real unit stops at its setpoint too, and because the alternative was no schedule for the whole house. A combined heat pump first continues by heating the house, as long as the house can use the heat. Letting the tank go above its setpoint, and rejecting such a configuration, were rejected.
+
 **Two models for heating a building:**
 
 | Situation | Model |

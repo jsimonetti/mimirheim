@@ -14,6 +14,7 @@ The numbers are chosen so that temperatures can be followed by hand:
   16 kW of heat adds 2 C.
 """
 
+import random
 from dataclasses import replace
 from typing import Any
 
@@ -165,6 +166,25 @@ def test_tb_03_run_is_shorter_than_the_minimum(kw: list[float], step: int) -> No
 @pytest.mark.parametrize("kw", [[0.0, 0.0, 0.0, 4.0], [0.0, 0.0, 4.0, 4.0], [4.0], [0.0, 0.0]])
 def test_tb_03_the_end_of_the_horizon_may_cut_a_run_short(kw: list[float]) -> None:
     assert check(_boiler(kw, min_run_steps=3)) == []
+
+
+def test_tb_03_a_full_tank_may_end_a_run() -> None:
+    # Two steps make it 59.4 and 59.9 C, and a third would make it 60.4 C.
+    assert check(_boiler([4.0, 4.0, 0.0, 0.0], 58.9, min_run_steps=4)) == []
+
+
+@pytest.mark.parametrize(
+    ("start", "kw", "step"),
+    [
+        (58.0, [4.0, 4.0, 0.0, 0.0], 0),  # 59.0 C, and a third step makes it 59.5 C
+        (52.0, [4.0, 0.0, 0.0, 0.0], 0),
+        (58.9, [4.0, 4.0, 0.0, 0.0, 4.0, 0.0], 4),  # full, then 59.4 C and not full
+    ],
+)
+def test_tb_03_a_run_may_not_end_early_below_the_setpoint(
+    start: float, kw: list[float], step: int
+) -> None:
+    assert_breaks(_boiler(kw, start, min_run_steps=4), "TB-03", step=step, device="dev")
 
 
 # --- SH: space heating heat pump --------------------------------------------
@@ -390,6 +410,40 @@ def test_chp_03_run_is_shorter_than_the_minimum() -> None:
     assert_breaks(case, "CHP-03", step=0, device="dev")
 
 
+def test_chp_03_a_full_tank_may_end_a_run_when_the_house_needs_no_heat() -> None:
+    assert check(_combi([4.0, 4.0, 0.0, 0.0], [0.0] * 4, start=58.9, min_run_steps=4)) == []
+    case = _combi([4.0, 4.0, 0.0, 0.0], [0.0] * 4, start=58.0, min_run_steps=4)
+    assert_breaks(case, "CHP-03", step=0, device="dev")
+
+
+def test_chp_03_a_full_tank_does_not_end_a_run_while_the_house_needs_heat() -> None:
+    # One step gives the house the 3 kWh it needs. It has to come before the end of the run.
+    late = _combi([4.0, 4.0, 0.0, 0.0], [0.0, 0.0, 0.0, 4.0], start=58.9, needed=3.0, min_run_steps=4)
+    assert_breaks(late, "CHP-03", step=0, device="dev")
+    first = _combi([0.0, 4.0, 4.0, 0.0], [4.0, 0.0, 0.0, 0.0], start=59.4, needed=3.0, min_run_steps=4)
+    assert check(first) == []
+
+
+def test_chp_03_a_full_tank_does_not_end_a_run_while_the_room_can_take_heat() -> None:
+    # A step of space heating adds 1.5 C, and the room may not pass 21 C.
+    def case(indoor: float) -> Case:
+        return _case(
+            "combi_heat_pump",
+            [4.0, 0.0],
+            _COMBI | {"building_thermal": _HOUSE, "min_run_steps": 2},
+            {
+                "current_temp_c": 59.4,
+                "heat_needed_kwh": 0.0,
+                "current_indoor_temp_c": indoor,
+                "outdoor_temp_forecast_c": [20.0, 20.0],
+            },
+            {"hot_water_kw": [4.0, 0.0], "space_heating_kw": [0.0, 0.0]},
+        )
+
+    assert check(case(20.0)) == []
+    assert_breaks(case(19.2), "CHP-03", step=0, device="dev")
+
+
 def test_btm_01_a_combi_heats_the_house_only_with_space_heating() -> None:
     # 12 kW of heat adds 1.5 C, so 20 C becomes 20.5 C, and then 19.45 C.
     assert check(_combi([0.0, 4.0], [4.0, 0.0], indoor=20.0)) == []
@@ -489,6 +543,78 @@ def test_a_solved_run_from_step_0_honours_its_minimum(
         state = state | {"current_temp_c": 52.0}  # leaves room for four steps of heat
     case = _solved(kind, config | {"min_run_steps": 4}, state, [-0.90] + [0.10] * 7)
     assert _on(case)[:4] == [0, 1, 2, 3]
+    assert_valid(case)
+
+
+# One minimum run heats this tank by about 21 C, and its range is 15 C.
+_SMALL_TANK = {
+    "volume_liters": 200.0,
+    "elec_power_kw": 2.0,
+    "setpoint_c": 60.0,
+    "min_temp_c": 45.0,
+    "cooling_rate_k_per_hour": 1.0,
+    "min_run_steps": 4,
+}
+
+
+@pytest.mark.parametrize("needed", [0.0, 1.0, 10.0])
+def test_a_combi_has_a_schedule_when_a_minimum_run_does_not_fit_in_the_tank(needed: float) -> None:
+    config = _SMALL_TANK | {"cop_dhw": 2.5, "cop_sh": 4.0}
+    state = {"current_temp_c": 50.0, "heat_needed_kwh": needed}
+    case = _solved("combi_heat_pump", config, state, _PRICES * 2)
+    assert max(case.internal("dev", "hot_water_kw")) > 1.0
+    assert_valid(case)
+
+
+def test_a_boiler_has_a_schedule_when_a_minimum_run_does_not_fit_in_the_tank() -> None:
+    config = _SMALL_TANK | {"cop": 2.5}
+    case = _solved("thermal_boiler", config, {"current_temp_c": 50.0}, _PRICES * 2)
+    assert _on(case)
+    assert_valid(case)
+
+
+def test_a_combi_has_a_schedule_when_neither_the_tank_nor_the_room_can_take_a_minimum_run() -> None:
+    config = _SMALL_TANK | {"cop_dhw": 2.5, "cop_sh": 4.0} | _MODELLED
+    # It is 21 C outside, so the room does not cool, and a step of heat adds 0.25 C.
+    state = {
+        "current_temp_c": 50.0,
+        "heat_needed_kwh": 0.0,
+        "current_indoor_temp_c": 20.8,
+        "outdoor_temp_forecast_c": [21.0] * 24,
+    }
+    case = _solved("combi_heat_pump", config, state, _PRICES * 2)
+    assert max(case.internal("dev", "hot_water_kw")) > 1.0
+    assert_valid(case)
+
+
+@pytest.mark.parametrize(
+    ("kind", "config", "state"),
+    [
+        (
+            "thermal_boiler",
+            {"elec_power_kw": 3.0, "cooling_rate_k_per_hour": 1.5},
+            {"current_temp_c": 52.0},
+        ),
+        (
+            "combi_heat_pump",
+            {"elec_power_kw": 4.0, "cop_dhw": 2.8, "cop_sh": 3.5},
+            {"current_temp_c": 52.0, "heat_needed_kwh": 480.0},
+        ),
+    ],
+    ids=["boiler", "combi"],
+)
+def test_a_tank_has_a_schedule_for_72_hours(
+    kind: str, config: dict[str, Any], state: dict[str, Any]
+) -> None:
+    """Prices that differ in every step leave the solver many equally good moments to heat."""
+    draw = random.Random(1)
+    prices = [round(0.25 + draw.uniform(-0.12, 0.12), 4) for _ in range(288)]
+    household_config, inputs = _inputs(
+        kind, 288, _SMALL_TANK | {"min_run_steps": 2} | config, state, prices=prices
+    )
+    household_config.solver.time_limit_seconds = 10.0
+    case = solve(household_config, inputs)
+    assert case.result.solve_status == "optimal"
     assert_valid(case)
 
 
