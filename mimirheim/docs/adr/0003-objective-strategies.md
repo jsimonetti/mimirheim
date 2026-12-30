@@ -2,6 +2,7 @@
 
 Status: accepted
 Date: 2026-12-30 (recorded; the decision was taken earlier, in plans 12, 17 and 44)
+Extended: 2026-12-30, with the model details that were in IMPLEMENTATION_DETAILS
 
 ## Context
 
@@ -22,3 +23,33 @@ A user chooses between lowest cost, lowest grid import, and a mix. Several detai
 - **A second solve that only maximises export revenue.** This was the first design for `minimize_consumption`. It did not look at import prices, so the import happened at arbitrary moments.
 - **A separate `zero_exchange` strategy.** Under net metering, `minimize_cost` with a small `exchange_shaping_weight` and a realistic wear cost gives the same result. Another strategy would add a choice for the user without a real difference.
 - **Penalties in the first solve of `minimize_consumption`.** That solve sees only constraints. Anything that must hold under every strategy has to be a constraint.
+
+## Units of the objective
+
+The objective is in EUR/h: the cost of energy enters it as price times power (EUR/kWh x kW), without the length of the step. Every other term must be on the same scale, or it counts for too much or too little against the price of energy.
+
+- **Device costs** are in EUR per step, so that a device can be understood on its own. The objective builder divides them by the length of the step. Before it did, wear counted at a quarter of its configured value, and nobody noticed: a device term with the length of the step looks right on its own, and so does the energy term without it.
+- **Tie-breakers of PV arrays** pass through the same conversion. They are not costs. At about 1e-6 they stay far below any price.
+- **The value of stored energy** is the average import price divided by the length of the step.
+
+## Stored energy counts after losses
+
+A kWh in the cells saves less than a kWh of import, so it is worth the average import price times the efficiency of taking it out. `soc_credit_eur` uses the same value. The objective therefore equals the reported net cost plus wear, penalties and confidence, apart from a constant and the value of heat. With the full price, which was used before, the plan stored panel power that was worth more when used at once. The consequences:
+
+- A store serves the house whenever the import price is above the average of the horizon.
+- At a constant price, using and keeping stored energy are worth the same. Without `wear_cost_eur_per_kwh` the solver may choose either. Where the efficiency depends on the power, it does use the store, at its most efficient power, because the value is based on the average efficiency. A wear cost or `min_dispatch_gain_eur` prevents such cycles.
+
+## The solves of one cycle
+
+`build_and_solve` is one call with one result, but it can solve up to four times. In this order, all within `solver.time_limit_seconds`:
+
+1. Recovery, when a measured state is outside its range (ADR 0013).
+2. The full charge of a battery, when one is due (ADR 0011).
+3. The lowest import, only with `minimize_consumption`.
+4. The schedule itself.
+
+**When the lowest import is not proven.** If the third solve finds no plan, there is no volume to keep, and the last solve looks at cost alone. If it stops at the time limit, the volume that it found is kept, although a lower one may exist. In both cases the schedule is published under the requested strategy, with `strategy_degraded` set.
+
+## The size of `exchange_shaping_weight`
+
+At 0.0001 EUR/kWh, an exchange of 10 kW for 24 hours adds 0.0001 x 10 x 24 = 0.024 EUR. That is far below what makes a battery worth using, so the term decides only between plans that cost the same. With `minimize_consumption` it counts in the last solve only, so that it does not disturb the search for the lowest import.

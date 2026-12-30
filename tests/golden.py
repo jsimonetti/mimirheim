@@ -2,8 +2,39 @@
 
 A golden records what a schedule achieves, not the schedule itself, because
 different schedules can be equally good. ``Outcome`` is the content of the
-file. IMPLEMENTATION_DETAILS.md section 4, "Golden file format", explains the
-choices made here and has the numbers behind the tolerances.
+file. ``input.json`` is a ``SolveBundle``, with the forecasts already on the
+15-minute grid.
+
+**Costs.** The net cost is the grid cost minus the credit for stored energy. The
+grid cost alone is no use: energy can be stored or sold at almost the same
+objective. Within the solver gap, the grid cost of
+``pv_staged_negative_export_medium_battery`` can be anything from 0.000 to
+0.044 EUR.
+
+**Tolerance.** CBC stops within 0.5 % of the best objective, so two right solves
+can differ by that much. The objective is in EUR/h, so 0.5 % of it times 0.25 h
+is the gap in EUR. The net cost can move a little further than the gap, because
+the objective also counts wear, and because the ``balanced`` strategy counts
+costs for half. When this was measured, on seven scenarios, the largest
+deviation was 1.14 times the gap.
+
+**Flags** follow the schedule per step, so they are compared as the set of values
+that occur: ``[false]`` is never on, ``[true]`` always. That finds a flag that is
+stuck, missing or never set. A count of steps is not stable: equally good
+schedules of ``pv_staged_negative_export_near_full_zex`` have an enforcer in two
+or in three of the four steps.
+
+**What a golden cannot detect:**
+
+- An error in the objective below 0.5 %, or one in the costs below 0.25 % of the
+  objective read as EUR. The objective includes the value of all stored energy, so
+  a scenario with a full battery and few steps has a wide tolerance for its small
+  costs. To protect a small cost, such as wear, make a scenario in which it
+  decides what the battery does. Rule ACC-01 of the validator finds smaller
+  errors in the reported costs, and the other rules find errors in the physics.
+- A flag that is on in the wrong step. The ARB and PV rules of the validator check
+  enforcers, load balancing and on/off commands per step. ``pv_is_curtailed`` has
+  only its unit tests for that.
 
 ``run_scenario`` uses the solve steps of the real solve loop. It does not check
 whether a schedule is allowed; that is what ``tests/validator`` is for.
@@ -30,8 +61,8 @@ from tests.validator.rules.costs import recomputed_costs
 SOLVER_GAP = 5e-3
 
 # The gap in EUR times this is the tolerance on costs. Costs can move a little
-# further than the objective, which also counts wear and values stored energy
-# before losses, and in which the balanced strategy counts costs for half.
+# further than the objective, which also counts wear, and in which the balanced
+# strategy counts costs for half.
 COST_MARGIN = 2.0
 
 # Smallest tolerance, for an objective close to zero.
