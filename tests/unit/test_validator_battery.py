@@ -401,12 +401,15 @@ def test_solved_full_charge_of_a_larger_model_is_valid(count: int, fields: dict[
     assert_valid(_solved(count, **fields, **_OVERDUE), known_faults=broken)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownFault,
-    reason="A full charge due before the first step ends is not planned (ticket 40)",
-)
-def test_solved_full_charge_due_within_the_first_step_is_valid() -> None:
-    """The charge is due 10 minutes after this solve, so within the horizon."""
-    due_soon = {"soc_ratchet": _POLICY, "last_full_utc": T0 - timedelta(days=7, minutes=-10)}
-    assert_valid(_solved(**_SINGLE, **due_soon), known_faults={"BAT-08"})
+@pytest.mark.parametrize("start", [4.0, 10.0], ids=["to-be-charged", "held-full"])
+@pytest.mark.parametrize("seconds", [-300, -1, 0, 1], ids=["5-min-before", "before", "on", "after"])
+def test_solved_full_charge_due_around_the_end_of_the_first_step_is_valid(
+    seconds: int, start: float
+) -> None:
+    """The first step is executed, so a battery that is held full must stay full in it."""
+    due_at = T0 + timedelta(minutes=15, seconds=seconds)
+    due_soon = {"soc_ratchet": _POLICY, "last_full_utc": due_at - timedelta(days=7)}
+    case = _solved(start=start, **_SINGLE, **due_soon)
+    assert_valid(case)
+    if start == 10.0:
+        assert case.result.schedule[0].devices["bat0"].soc_kwh == pytest.approx(10.0)

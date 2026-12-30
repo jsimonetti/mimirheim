@@ -124,8 +124,10 @@ ARRAY_CONFIG_FORM_SPEC = FormSpec(
         "exclude_limiting_entity_ids": FieldSpec(
             label="Exclude limiting entities",
             description=(
-                "Binary/numeric sensors indicating active inverter limiting. "
-                "Matching training hours are excluded from the dataset."
+                "Numeric sensors that are above 0 while the inverter limits production. "
+                "Hours with a mean above 0 are excluded from training. "
+                "Each needs state_class measurement; an on/off sensor needs a "
+                "numeric helper sensor in Home Assistant."
             ),
             tier=Tier.EXPERT,
         ),

@@ -45,8 +45,9 @@ class CarePlan:
             The caller combines it with the configured ``min_soc_kwh``; this
             value on its own is not the enforced floor.
         deadline_step: The step the due time falls on — the last step ending at
-            or before it, or 0 when the target is already overdue. None when no
-            full charge is due inside this horizon. This is the clock's answer
+            or before it, or 0 when the target is already overdue or falls due
+            before step 0 ends. None when no full charge is due inside this
+            horizon. This is the clock's answer
             alone, and it is a lower bound on when the charge must land, not a
             prediction that it can: whether the model can deliver by then is
             settled later by ``model_builder._probe_care_targets``, which
@@ -360,6 +361,9 @@ def _deadline(
     - The due time falls inside the horizon: the last step that ends at or
       before it, so charging after the deadline is not counted as having met
       it, and the solver has the whole window to find cheap quarter-hours in.
+      When it falls before the end of step 0, no step ends in time, and step 0
+      is used as for an overdue charge. That step is executed, so leaving the
+      target out would let a battery that is being held full discharge in it.
 
     There is deliberately no reachability test here. Deciding whether the model
     can climb from here to the target in a given number of steps means
@@ -378,13 +382,11 @@ def _deadline(
 
     # soc[t] is the SOC at the END of step t, so anchor on the last step whose
     # end does not pass the deadline. The epsilon absorbs float error so an
-    # exact step boundary maps to the step ending on it.
+    # exact step boundary maps to the step ending on it. A deadline inside step
+    # 0 gives -1, which becomes step 0. The check above already ruled out a
+    # deadline beyond the horizon, and with it a horizon of zero steps.
     delta_hours = (due_at - solve_time_utc).total_seconds() / 3600.0
-    step = int(delta_hours / dt + 1e-9) - 1
-    if step < 0 or step >= horizon:
-        return None, None
-
-    return step, target_kwh
+    return max(0, int(delta_hours / dt + 1e-9) - 1), target_kwh
 
 
 def _full_threshold_kwh(config: SocRatchetConfig, capacity_kwh: float) -> float:

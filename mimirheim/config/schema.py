@@ -120,7 +120,8 @@ class ObjectivesConfig(BaseModel):
             to disable the check. Applies only to ``minimize_cost`` and
             ``balanced`` strategies. Has no effect when an EV with an active
             charge deadline is connected, or when a deferrable load has an
-            active scheduling window or is running or committed.
+            active scheduling window or is running or committed, or when the
+            idle schedule would exceed a grid limit or a cap in ``constraints``.
         exchange_shaping_weight: Weight for the optional secondary exchange-
             minimisation term ``lambda * sum_t(import_t + export_t)``. When
             set to a small positive value (e.g. 1e-4), this term breaks solver
@@ -652,15 +653,16 @@ class EfficiencySegment(BaseModel):
         power_max_kw: Maximum power that can flow through this segment, in kW.
             The sum of all segment power_max_kw values is the maximum power for
             the direction (charge or discharge). There is no separate cap field.
-        efficiency: Round-trip efficiency fraction for power in this segment.
-            Must be strictly greater than zero and at most 1.0. A value of 0.95
-            means 5% of the energy is lost as heat.
+        efficiency: One-way efficiency fraction for power in this segment, in the
+            direction (charge or discharge) the segment belongs to. Must be
+            strictly greater than zero and at most 1.0. A value of 0.95 means
+            5% of the energy is lost as heat.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     power_max_kw: float = Field(gt=0, description="Maximum power through this segment in kW.")
-    efficiency: float = Field(gt=0, le=1.0, description="Round-trip efficiency fraction [0, 1].")
+    efficiency: float = Field(gt=0, le=1.0, description="One-way efficiency fraction for this direction (0, 1].")
 
 class EfficiencyBreakpoint(BaseModel):
     """A single point on a piecewise-linear battery efficiency curve.
@@ -673,14 +675,15 @@ class EfficiencyBreakpoint(BaseModel):
     Attributes:
         power_kw: AC power at this breakpoint, in kW. The first breakpoint must be
             at 0.0 kW (idle). Subsequent breakpoints must be strictly increasing.
-        efficiency: Round-trip efficiency fraction at this power level. Must be
-            strictly greater than 0 and at most 1.0.
+        efficiency: One-way efficiency fraction at this power level, in the
+            direction (charge or discharge) the curve belongs to. Must be strictly
+            greater than 0 and at most 1.0.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     power_kw: float = Field(ge=0.0, description="AC power in kW at this breakpoint.")
-    efficiency: float = Field(gt=0.0, le=1.0, description="Round-trip efficiency fraction.")
+    efficiency: float = Field(gt=0.0, le=1.0, description="One-way efficiency fraction for this direction (0, 1].")
 
 class BatteryInputsConfig(BaseModel):
     """MQTT input topic configuration for a battery device.
@@ -706,9 +709,8 @@ class BatteryCapabilitiesConfig(BaseModel):
     Attributes:
         staged_power: True if the hardware only accepts discrete power
             setpoints (e.g. 0%, 25%, 50%, 100%) rather than any continuous
-            value. When True, mimirheim will round schedule setpoints to the
-            nearest supported stage before publishing. Default False
-            (continuous control assumed).
+            value. Currently has no effect: setpoints are published without
+            rounding. Default False.
         zero_exchange: True if the battery inverter supports a closed-loop
             zero-exchange firmware mode triggered by a boolean register. When
             True, the inverter uses its own current transformers to continuously
@@ -721,7 +723,10 @@ class BatteryCapabilitiesConfig(BaseModel):
 
     staged_power: bool = Field(
         default=False,
-        description="Hardware accepts only discrete power stages, not continuous values.",
+        description=(
+            "Hardware accepts only discrete power stages, not continuous values. "
+            "Currently has no effect."
+        ),
     )
     zero_exchange: bool = Field(
         default=False,
@@ -1348,7 +1353,8 @@ class EvCapabilitiesConfig(BaseModel):
 
     Attributes:
         staged_power: True if the hardware only accepts discrete power
-            setpoints rather than continuous values.
+            setpoints rather than continuous values. Currently has no effect:
+            setpoints are published without rounding. Default False.
         zero_exchange: True if the EVSE supports a closed-loop zero-exchange
             firmware mode. When True, the charger firmware uses local current
             transformers to continuously hold grid exchange near zero until the
@@ -1360,16 +1366,19 @@ class EvCapabilitiesConfig(BaseModel):
             power flow). Required when ``zero_exchange`` is True. Default False.
         loadbalance: True if the EVSE firmware supports autonomous charge-only
             excess-PV following. When asserted, the charger measures net grid
-            current and clamps charge power to available PV surplus. mimirheim does
-            not send a numeric setpoint when this mode is asserted; the EVSE
-            self-regulates. Orthogonal to ``zero_exchange``. Default False.
+            current and clamps charge power to available PV surplus. mimirheim still
+            publishes the planned power setpoint while this mode is asserted.
+            Orthogonal to ``zero_exchange``. Default False.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     staged_power: bool = Field(
         default=False,
-        description="Hardware accepts only discrete power stages, not continuous values.",
+        description=(
+            "Hardware accepts only discrete power stages, not continuous values. "
+            "Currently has no effect."
+        ),
     )
     zero_exchange: bool = Field(
         default=False,
@@ -1606,7 +1615,8 @@ class PvCapabilitiesConfig(BaseModel):
     cycle. Capabilities that are False are never published, even if an output
     topic is configured.
 
-    PV arrays support four mutually exclusive (or partially exclusive) control modes:
+    PV arrays support four mutually exclusive control modes (1 to 4 below), and a
+    separate zero-export capability that can be combined with any of them:
 
     1. **Fixed** (no capabilities, no ``production_stages``): mimirheim treats the
        per-step forecast as a constant. No output topics are published. All other
@@ -1619,8 +1629,7 @@ class PvCapabilitiesConfig(BaseModel):
 
     3. **On/off** (``on_off: true``): mimirheim adds a binary per step. The array
        either produces the full forecast or is switched off completely. Mutually
-       exclusive with ``power_limit``. Both may be combined: ``pv_kw[t]`` is then
-       bounded by ``forecast[t] * pv_on[t]``.
+       exclusive with ``power_limit``; the schema rejects the combination.
 
     4. **Staged** (``production_stages`` list in ``PvConfig``): the inverter only
        accepts specific discrete power levels. mimirheim adds one binary variable
@@ -1777,8 +1786,8 @@ class PvConfig(BaseModel):
     any value in ``[0, forecast_kw]``.
 
     **On/off** (``capabilities.on_off: true``): a binary per step. The array
-    either produces the full forecast or is switched off. May be combined with
-    ``power_limit``.
+    either produces the full forecast or is switched off. Mutually exclusive
+    with ``power_limit``.
 
     **Staged** (``production_stages``): the inverter only accepts discrete power
     register values. The solver selects exactly one stage per step. This is the
@@ -1955,7 +1964,7 @@ class HybridInverterOutputsConfig(BaseModel):
         exchange_mode: Topic to publish the closed-loop zero-exchange mode flag
             (``"true"`` or ``"false"``). Published only when
             ``capabilities.zero_exchange`` is True. Defaults to None (not
-            published).
+            published); unlike the battery and EV topics it is not derived.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1964,8 +1973,7 @@ class HybridInverterOutputsConfig(BaseModel):
         default=None,
         description=(
             "MQTT topic for the closed-loop zero-exchange mode boolean flag. "
-            "Defaults to '{mqtt.topic_prefix}/output/hybrid/{name}/exchange_mode' "
-            "when not set."
+            "Not derived: nothing is published when not set."
         ),
     )
 
@@ -1997,9 +2005,9 @@ class HybridInverterConfig(BaseModel):
             Must be in (0, 1].
         battery_discharge_efficiency: Fraction of battery cell energy that
             appears on the DC bus during discharge. Must be in (0, 1].
-        inverter_efficiency: Round-trip AC-to-DC (and DC-to-AC) conversion
-            efficiency of the shared inverter stage. Applied symmetrically to
-            both import and export directions. Must be in (0, 1].
+        inverter_efficiency: One-way conversion efficiency of the shared
+            inverter stage. Applied to AC-to-DC and to DC-to-AC conversion
+            separately. Must be in (0, 1].
         max_pv_kw: Peak PV power at the MPPT input in kW. Used to clip
             unreasonably large forecast values that may indicate sensor errors.
         wear_cost_eur_per_kwh: Battery degradation cost per kWh of DC
