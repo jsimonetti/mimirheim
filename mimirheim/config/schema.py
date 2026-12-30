@@ -2759,7 +2759,8 @@ class ThermalBoilerConfig(BaseModel):
         default=0,
         description=(
             "Minimum consecutive active steps once started. 0 = free cycling. Avoids short "
-            "cycling. Not enforced for a run that starts at the first step of the horizon."
+            "cycling. Only the end of the horizon may cut a run short. A run that an earlier "
+            "solve started is not protected."
         ),
     )
     wear_cost_eur_per_kwh: float = Field(
@@ -2915,8 +2916,8 @@ class SpaceHeatingConfig(BaseModel):
     )
     min_run_steps: int = Field(
         ge=0, default=4, description=(
-            "Minimum consecutive active steps once started. Currently not enforced with "
-            "stages and building_thermal together."
+            "Minimum consecutive active steps once started. Only the end of the horizon may "
+            "cut a run short. A run that an earlier solve started is not protected."
         ),
     )
     wear_cost_eur_per_kwh: float = Field(
@@ -3069,7 +3070,8 @@ class CombiHeatPumpConfig(BaseModel):
         ge=0, default=4,
         description=(
             "Minimum consecutive active steps. A switch between DHW and space heating counts "
-            "as one continuous run."
+            "as one continuous run. Only the end of the horizon may cut a run short. A run "
+            "that an earlier solve started is not protected."
         ),
     )
     wear_cost_eur_per_kwh: float = Field(

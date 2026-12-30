@@ -88,8 +88,9 @@ class ThermalBoilerDevice:
           heater transitions from off to on (heater_on[t]=1, heater_on[t-1]=0).
           Used by the minimum run constraint to enforce that once started, the
           heater stays on for at least ``min_run_steps`` consecutive steps.
-          Not created for t=0 (no previous step to compare) or when the minimum
-          run length is 0 or 1 (no minimum run to enforce).
+          Not created for t=0 (no previous step to compare; add_constraints
+          covers a run from step 0 directly) or when the minimum run length is
+          0 or 1 (no minimum run to enforce).
 
         Args:
             ctx: The current solve context. Variables are registered on
@@ -161,10 +162,17 @@ class ThermalBoilerDevice:
             ctx.solver.add_constraint(self._T_tank[t] >= cfg.min_temp_c)
             ctx.solver.add_constraint(self._T_tank[t] <= cfg.setpoint_c)
 
-        # Minimum run length (e.g. a compressor that must run in blocks). See
-        # IMPLEMENTATION_DETAILS.md §8, subsection "Thermal boiler and DHW
-        # tank dynamics", for the start-sentinel mechanism.
+        # Minimum run length (e.g. a compressor that must run in blocks). The
+        # end of the horizon may cut a run short. See IMPLEMENTATION_DETAILS.md
+        # §8, subsection "Thermal boiler and DHW tank dynamics", for the
+        # start-sentinel mechanism.
         if cfg.min_run_steps > 1:
+            # A run that starts at step 0 has no start[t] variable, because
+            # there is no earlier step to compare with. Its minimum is set
+            # directly.
+            for tau in range(1, min(cfg.min_run_steps, len(ctx.T))):
+                ctx.solver.add_constraint(self._heater_on[tau] >= self._heater_on[0])
+
             for t in range(1, len(ctx.T)):
                 ctx.solver.add_constraint(
                     self._start[t] >= self._heater_on[t] - self._heater_on[t - 1]
