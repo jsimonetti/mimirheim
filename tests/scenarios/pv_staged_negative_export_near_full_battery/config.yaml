@@ -3,6 +3,10 @@
 # Battery has only 0.05 kWh headroom. Solver pre-discharges slightly at
 # t=0 to create room for a single productive PV step later, accepting a
 # tiny export penalty that is outweighed by the SoC credit.
+#
+# Exporting is cheapest at t=0, so that this is the one best schedule. With
+# equal export prices the pre-discharge step is interchangeable, and which one
+# the solver picks depends on its thread count.
 
 mqtt:
   host: localhost

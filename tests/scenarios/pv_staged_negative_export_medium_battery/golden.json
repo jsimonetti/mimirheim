@@ -2,12 +2,12 @@
   "strategy": "minimize_cost",
   "strategy_degraded": false,
   "solve_time_utc": "2026-04-07T13:00:00Z",
-  "objective_value": -4.8413105,
+  "objective_value": -4.832116999999999,
   "solve_status": "optimal",
   "dispatch_suppressed": false,
   "naive_cost_eur": 0.10812500000000001,
   "optimised_cost_eur": 0.009375000000000001,
-  "soc_credit_eur": 0.1381953124999998,
+  "soc_credit_eur": 0.13819531250000003,
   "schedule": [
     {
       "t": 0,
@@ -96,7 +96,7 @@
           "on_off_active": null,
           "loadbalance_active": null,
           "pv_is_curtailed": null,
-          "soc_kwh": 4.881874999999999
+          "soc_kwh": 4.881875
         },
         "solar_roof": {
           "kw": 0.0,
@@ -133,7 +133,7 @@
           "on_off_active": null,
           "loadbalance_active": null,
           "pv_is_curtailed": null,
-          "soc_kwh": 4.881874999999999
+          "soc_kwh": 4.881875
         },
         "solar_roof": {
           "kw": 0.0,

@@ -2,27 +2,27 @@
   "strategy": "minimize_cost",
   "strategy_degraded": false,
   "solve_time_utc": "2026-04-07T13:00:00Z",
-  "objective_value": -4.994389886249999,
+  "objective_value": -4.9958280450000006,
   "solve_status": "optimal",
   "dispatch_suppressed": false,
-  "naive_cost_eur": 0.395,
-  "optimised_cost_eur": 0.001201875000000045,
+  "naive_cost_eur": 0.316,
+  "optimised_cost_eur": 0.0002403750000000152,
   "soc_credit_eur": 0.011874999999999957,
   "schedule": [
     {
       "t": 0,
       "grid_import_kw": 0.0,
-      "grid_export_kw": 0.0480750000000018,
+      "grid_export_kw": 0.04807500000000304,
       "devices": {
         "bat": {
-          "kw": 0.0980750000000018,
+          "kw": 0.09807500000000303,
           "type": "battery",
           "power_limit_kw": null,
           "zero_exchange_active": null,
           "on_off_active": null,
           "loadbalance_active": null,
           "pv_is_curtailed": null,
-          "soc_kwh": 4.924190789473684
+          "soc_kwh": 4.924190789473683
         },
         "solar_roof": {
           "kw": 0.0,
@@ -126,7 +126,7 @@
       "grid_export_kw": 0.0,
       "devices": {
         "bat": {
-          "kw": -0.4299999999999999,
+          "kw": -0.43,
           "type": "battery",
           "power_limit_kw": null,
           "zero_exchange_active": null,

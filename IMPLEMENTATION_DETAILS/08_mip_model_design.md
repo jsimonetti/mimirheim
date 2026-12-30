@@ -186,6 +186,16 @@ objective_terms(t)  =  +wear_cost_eur_per_kwh × (total_charge[t] + total_discha
 
 `wear_cost_eur_per_kwh` is a config field on `BatteryConfig` and `EvConfig`. The term is added to the minimisation objective, so a positive value discourages cycling. Setting it to zero disables wear modelling. A typical value for a lithium battery is 0.02–0.05 €/kWh throughput. The correct value depends on the battery's cycle life warranty and replacement cost, so it is left to the user to configure.
 
+## Units of the objective
+
+The objective is in EUR/h. Energy cost enters it as price times power (EUR/kWh × kW) for each step, without the step length `dt`. Every other term must be on the same scale, or it weighs too much or too little against energy prices:
+
+- **Device costs.** `device.objective_terms(t)` returns EUR for the step, so a device can be understood on its own. `ObjectiveBuilder._device_cost_terms` divides it by `dt`. This covers wear costs and the low-SOC penalty of every device type.
+- **PV tie-break terms.** They pass through the same conversion. They are not costs, and at about 1e-6 they stay far below any price.
+- **Terminal SOC value.** `ObjectiveBuilder._terminal_soc_terms` divides the average import price by `dt`.
+
+Before this conversion existed for device costs, they counted at a quarter of their configured value: a device term that includes `dt` looks correct in isolation, and so does the energy term that leaves it out. `tests/unit/test_device_cost_units.py` checks both sides together.
+
 ## Vendor capability flags
 
 `BatteryConfig` and `EvConfig` each carry a `capabilities` sub-object with flags that document hardware behaviour. These do **not** affect the solver model — they control how mimirheim post-processes and publishes the schedule.
@@ -228,7 +238,7 @@ Internally it branches on `bundle.strategy`:
 - **`balanced`** — weighted combination of cost and self-sufficiency terms using `balanced_weights` from config.
 
 All three modes add:
-- Device wear terms from `device.objective_terms(t)` for each device
+- Device cost terms from `device.objective_terms(t) / dt` for each device
 - Import/export hard cap enforcement from `constraints.import_limit_kw` / `constraints.export_limit_kw` (added as constraints, not objective terms)
 - Confidence weighting: every economic term is multiplied by `bundle.horizon_confidence[t]`
 
