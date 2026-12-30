@@ -12,11 +12,8 @@ import yaml
 
 from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.bundle import SolveBundle
-from tests.validator import Case, KnownFault, assert_valid
+from tests.validator import Case, assert_valid
 from tests.validator_support import arbitrated, idle_version, solve
-
-# Exports 0.32 kW when idled, while this household may not export at all.
-_IDLE_BREAKS_GRID_LIMITS = {"pv_staged_negative_export_near_full_zex"}
 
 
 @pytest.fixture
@@ -30,17 +27,5 @@ def test_solved_scenario_is_valid(solved: Case) -> None:
     assert_valid(arbitrated(solved))
 
 
-def test_idle_scenario_is_valid(
-    solved: Case, scenario_dir: Path, request: pytest.FixtureRequest
-) -> None:
-    known_faults: set[str] = set()
-    if scenario_dir.name in _IDLE_BREAKS_GRID_LIMITS:
-        known_faults = {"POST-01"}
-        request.node.add_marker(
-            pytest.mark.xfail(
-                strict=True,
-                raises=KnownFault,
-                reason="F5: the idle schedule ignores grid limits (ticket 11)",
-            )
-        )
-    assert_valid(arbitrated(idle_version(solved)), known_faults=known_faults)
+def test_idle_scenario_is_valid(solved: Case) -> None:
+    assert_valid(arbitrated(idle_version(solved)))

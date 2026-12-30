@@ -35,7 +35,7 @@ EFFICIENCY_SEGMENT_FORM_SPEC = FormSpec(
             label="Max power (kW)", description="Maximum power through this segment in kW.", tier=Tier.BASIC
         ),
         "efficiency": FieldSpec(
-            label="Efficiency", description="Round-trip efficiency fraction [0, 1].", tier=Tier.BASIC
+            label="Efficiency", description="One-way efficiency fraction for this direction (0, 1].", tier=Tier.BASIC
         ),
     }
 )
@@ -46,7 +46,7 @@ EFFICIENCY_BREAKPOINT_FORM_SPEC = FormSpec(
             label="Power (kW)", description="AC power in kW at this breakpoint.", tier=Tier.BASIC
         ),
         "efficiency": FieldSpec(
-            label="Efficiency", description="Round-trip efficiency fraction.", tier=Tier.BASIC
+            label="Efficiency", description="One-way efficiency fraction for this direction (0, 1].", tier=Tier.BASIC
         ),
     }
 )
@@ -74,7 +74,7 @@ BATTERY_CAPABILITIES_FORM_SPEC = FormSpec(
     fields={
         "staged_power": FieldSpec(
             label="Staged power control",
-            description="Hardware accepts only discrete power stages, not continuous values.",
+            description="Hardware accepts only discrete power stages. Currently has no effect.",
             tier=Tier.EXPERT,
         ),
         "zero_exchange": FieldSpec(
@@ -289,7 +289,7 @@ EV_CAPABILITIES_FORM_SPEC = FormSpec(
     fields={
         "staged_power": FieldSpec(
             label="Staged power control",
-            description="Hardware accepts only discrete power stages, not continuous values.",
+            description="Hardware accepts only discrete power stages. Currently has no effect.",
             tier=Tier.EXPERT,
         ),
         "zero_exchange": FieldSpec(

@@ -120,7 +120,7 @@ class ReadinessState:
     def __init__(self, config: MimirheimConfig) -> None:
         """Initialise the readiness tracker.
 
-        Derives all topic sets, staleness windows, and coverage thresholds
+        Derives all topic sets and coverage thresholds
         from the device configuration.
 
         Args:
@@ -603,8 +603,8 @@ class ReadinessState:
                         # Deliverability clamp: a departure target beyond what
                         # the charger can physically deliver by the deadline
                         # would make the whole solve infeasible. Clamping here
-                        # (not in the device model, since build_and_solve is
-                        # pure and must not log) preserves intent as far as
+                        # (not in the device model, so that the solver receives
+                        # a target it can meet) preserves intent as far as
                         # physics allows — other hard constraints (e.g. grid
                         # import capacity) are NOT absorbed and still surface
                         # as infeasible by design. Step arithmetic mirrors
