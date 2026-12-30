@@ -327,6 +327,7 @@ mimirheim_helpers/      # Separate daemons: prices, pv, baseload, reporter, sche
 tests/
   unit/            # one module per unit under test; see the directory listing
   scenarios/       # one directory per golden-file scenario
+  validator/       # independent rules for a solved schedule; shares no code with the solver
   benchmarks/      # pytest-benchmark performance scenarios
   integration/     # use an in-process MQTT broker; run with -m integration
   conftest.py

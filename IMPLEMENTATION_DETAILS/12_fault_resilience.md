@@ -2,7 +2,7 @@
 
 ## Infeasible solve
 
-If `build_and_solve()` returns `solve_status: "infeasible"`, mimirheim must **not** publish a new schedule. The previous retained topics remain on the broker unchanged, so downstream consumers continue operating on the last good schedule. The failure is reported on the `last_solve` status topic. The solve loop does not log an infeasible solve.
+If `build_and_solve()` returns `solve_status: "infeasible"`, mimirheim must **not** publish a new schedule. The previous retained topics remain on the broker unchanged, so downstream consumers continue operating on the last good schedule. The failure is reported on the `last_solve` status topic and logged at ERROR with the time the bundle was triggered. Debug dump files are named after the same time, so the operator can find the matching dump.
 
 Infeasibility usually means a config error (such as an import limit too low to cover the static load) or a demand that cannot be met (such as more heat than the heat pump can deliver, or a comfort band it cannot hold) rather than a transient condition. It should not be silently retried.
 
@@ -33,6 +33,6 @@ Awaiting configuration is intended behaviour. It is not a partial startup: a mis
 
 After every solve attempt, successful or not, the main thread publishes a **retained** status message to `mimir/status/last_solve` (configurable). This is published even when the schedule is not updated (infeasible, exception). The MQTT client also publishes an error status when a trigger arrives while required inputs are missing.
 
-The status is published after any schedule publish and before the debug dump and the reporting step. These three steps are not guarded: an exception in one of them, such as a full disk during the dump, leaves the solve loop and ends the process.
+The status is published after any schedule publish and before the debug dump and the reporting step. Each of these three steps (status, debug dump, reporting) catches and logs its own failure, so that a broker problem or a full disk affects neither the other steps nor the next solve.
 
 The `detail` field on error payloads must be informative enough for an operator to act without reading logs, but must not include raw exception tracebacks (those go to the log only). A one-sentence diagnosis is sufficient.

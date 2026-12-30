@@ -371,10 +371,14 @@ def main() -> None:
     Each iteration:
     1. Waits for a ``SolveBundle`` on the queue (1 s timeout, then retry).
     2. Calls ``build_and_solve`` to produce a ``SolveResult``.
-    3. If the result is feasible, publishes the full schedule.
+    3. If the result is feasible, publishes the full schedule. If it is
+       infeasible, logs an error with the bundle timestamp.
     4. Publishes the last-solve status (success or error) unconditionally.
-    5. If ``debug.enabled`` is set, writes dump files to ``debug.dump_dir``.
-    6. If ``reporting.enabled`` is set, writes a reporting dump and announces it.
+    5. If debug mode is enabled, writes dump files.
+    6. If reporting is enabled, writes a reporting dump and announces it.
+
+    A failure in step 4, 5 or 6 is logged and does not affect the other steps
+    or the next iteration.
     """
     parser = argparse.ArgumentParser(
         description="Home Integrated Energy Optimiser — solve and publish energy schedules.",
@@ -488,6 +492,13 @@ def main() -> None:
             if result.solve_status != "infeasible":
                 publisher.publish_result(result)
             else:
+                # Debug dump files are named after triggered_at_utc, so this
+                # timestamp leads the operator to the matching dump.
+                logger.error(
+                    "Solve is infeasible for the bundle triggered at %s; "
+                    "the published schedule is left unchanged.",
+                    (bundle.triggered_at_utc or bundle.solve_time_utc).isoformat(),
+                )
                 # No schedule to publish, but the policy state still has to
                 # reach the broker: it is the only store of the last measured
                 # full charge, and an infeasible cycle must not lose it.
@@ -523,13 +534,25 @@ def main() -> None:
                 # original error.
                 logger.exception("Could not publish battery care state.")
 
-        publisher.publish_last_solve_status(result, error_msg)
+        # The three steps below only report on a solve that is already done.
+        # Each one logs its own failure, so that a full disk or a failed
+        # publish skips neither the other steps nor the next solve.
+        try:
+            publisher.publish_last_solve_status(result, error_msg)
+        except Exception:
+            logger.exception("Could not publish the last-solve status.")
 
         if result is not None and config.debug.enabled:
-            debug_dump(bundle, result, config, config.debug.dump_dir, config.debug.max_dumps)
+            try:
+                debug_dump(bundle, result, config, config.debug.dump_dir, config.debug.max_dumps)
+            except Exception:
+                logger.exception("Could not write the debug dump.")
 
         if result is not None and config.reporting.enabled:
-            _publish_reporting_notification(bundle, result, config, paho_client)
+            try:
+                _publish_reporting_notification(bundle, result, config, paho_client)
+            except Exception:
+                logger.exception("Could not write or announce the reporting dump.")
 
     mqtt_client.stop()
     logger.info("mimirheim stopped.")
