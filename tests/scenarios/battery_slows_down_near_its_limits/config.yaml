@@ -1,0 +1,39 @@
+# Protects: derating: a battery charges slower when almost full and discharges slower when almost empty.
+#
+# One step is 15 minutes, so 4 kW during one step is 1 kWh. Amounts are in EUR.
+# The limit is 4 kW. Above 2 kWh the charge limit falls to 2 kW at 4 kWh. Below 2 kWh
+# the discharge limit falls to 2 kW at 0 kWh. The house always uses 4 kW, 1 kWh per step.
+# Step 0: at 2 kWh, charges 4 kW = 1 kWh            -> 3 kWh
+# Step 1: at 3 kWh, the limit is 3 kW = 0.75 kWh    -> 3.75 kWh
+# Steps 2 and 3: discharges 4 kW = 1 kWh each       -> 1.75 kWh
+# Step 4: at 1.75 kWh, the limit is 3.75 kW         -> 0.8125 kWh
+# Grid:  house 1.40 + 1.75 kWh at 0.10 - 2.9375 kWh at 0.40 = 0.40
+# Net:   0.40 plus 1.1875 kWh less in the battery at 0.28 = 0.3325. Together 0.7325
+# Objective: 4 x (0.40 - 0.8125 x 0.28) = 0.69
+# Naive: 2 kWh at 0.10 and 3 kWh at 0.40 = 1.40
+# Discharging has no losses here, so ticket 49 does not change this.
+
+mqtt:
+  host: localhost
+  client_id: mimir-test
+
+grid:
+  import_limit_kw: 17.0
+  export_limit_kw: 17.0
+
+static_loads:
+  house: {}
+
+batteries:
+  battery:
+    capacity_kwh: 4.0
+    charge_segments:
+      - power_max_kw: 4.0
+        efficiency: 1.0
+    discharge_segments:
+      - power_max_kw: 4.0
+        efficiency: 1.0
+    reduce_charge_above_soc_kwh: 2.0
+    reduce_charge_min_kw: 2.0
+    reduce_discharge_below_soc_kwh: 2.0
+    reduce_discharge_min_kw: 2.0

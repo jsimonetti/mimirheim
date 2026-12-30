@@ -1073,6 +1073,22 @@ uv run pytest tests/scenarios/ --update-golden  # update golden files after an i
 | `pv_staged_negative_export_near_full_battery` | Battery makes room for PV at the cheapest export step |
 | `pv_staged_negative_export_near_full_zex` | No export at any step when export is forbidden |
 | `pv_staged_positive_export` | Staged PV picks the highest stage and exports the surplus |
+| `ev_charges_before_departure` | A plugged-in car reaches its target before it leaves, in the cheapest steps until then |
+| `ev_powers_the_house` | Vehicle-to-home: a car charges when power is cheap and feeds the house when it is not |
+| `deferrable_load_in_its_window` | A deferrable load runs once, inside its window, at the start that suits its power profile |
+| `hybrid_inverter_stores_its_panels` | A hybrid inverter stores its own solar power behind the inverter, with the loss of each conversion counted once |
+| `boiler_keeps_its_tank_warm` | A boiler heats when power is cheap, runs for its minimum time, and keeps heat for later |
+| `heat_pump_with_power_stages` | A heat pump with power stages meets the heat demand, within its top stage and with the efficiency of each stage |
+| `house_stays_comfortable` | The building thermal model heats ahead of expensive hours, but not above the comfort band |
+| `combi_heat_pump_takes_turns` | A combined heat pump heats water or the house, never both at once, and one run may do both |
+| `two_different_batteries` | Two batteries each keep their own charge, size, power and efficiency |
+| `two_pv_arrays_limited_and_switched` | One PV array is limited to any power and another is only switched, so that no more is exported at a loss than needed |
+| `battery_with_efficiency_curve` | A battery with an efficiency curve loses more at low power, also between two points of the curve |
+| `battery_slows_down_near_its_limits` | Derating: a battery charges slower when almost full and discharges slower when almost empty |
+| `battery_periodic_full_charge` | The periodic full charge fills the battery before its deadline and holds it full, although that costs money |
+| `uncertain_price_counts_less` | A price with a confidence below 1.0 weighs less in the decision, but not in the reported costs |
+| `strategy_minimize_consumption` | The minimize_consumption strategy first imports as little as possible, and only then as cheaply as possible |
+| `strategy_balanced` | The balanced strategy weighs import against cost, and lands between the other two strategies |
 
 **Generated households** (`tests/generated/`): random small households, solved and checked against the rules in `tests/validator/`. A failure names the seed. Run other households than the fixed set with `uv run pytest tests/generated --seeds 1000:2000`.
 

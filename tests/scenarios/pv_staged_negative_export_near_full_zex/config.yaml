@@ -1,5 +1,5 @@
-# Staged PV with negative export price, near-full battery, ZEX constraint.
-# 
+# Protects: staged PV and a nearly full battery export nothing when export is forbidden.
+#
 # Export is forbidden (export_limit_kw=0). Battery has only 0.05 kWh
 # headroom. Solver uses battery discharge to cover base load and selects
 # stage 0 for most steps; no export on any step.

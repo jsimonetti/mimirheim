@@ -1,4 +1,4 @@
-# Staged PV with negative export price and medium-full battery.
+# Protects: staged PV picks the highest stage that the battery can absorb when export costs money.
 #
 # PV is only available at step 0 (forecast 4.0 kW). Battery has 0.70 kWh
 # headroom (soc=4.30, capacity=5.0). Stage 2.5 kW is the highest stage that

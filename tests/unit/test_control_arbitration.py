@@ -1772,7 +1772,7 @@ _SEGMENT = [{"power_max_kw": 5.0, "efficiency": 0.95}]
 
 def _enforcer_of(
     steps: list[dict[str, float]],
-    exchange_kw: float = 0.0,
+    exchange_kw: float | list[float] = 0.0,
     curves: dict[str, list[tuple[float, float]]] | None = None,
     control: dict | None = None,
 ) -> list[str]:
@@ -1781,7 +1781,7 @@ def _enforcer_of(
     Args:
         steps: Planned power in kW per battery, per step, in the order in which
             the schedule lists the batteries.
-        exchange_kw: Planned import in every step.
+        exchange_kw: Planned import, the same in every step or one value per step.
         curves: Efficiency curve as (kW, efficiency) points of the batteries
             that differ from the default of 95 % up to 5 kW.
         control: Raw ``control`` block.
@@ -1799,8 +1799,9 @@ def _enforcer_of(
             "capabilities": {"zero_exchange": True},
             "outputs": {"exchange_mode": f"mimir/{name}/exchange_mode"},
         }
+    imports = exchange_kw if isinstance(exchange_kw, list) else [exchange_kw] * len(steps)
     schedule = [
-        _step(t, exchange_kw, 0.0, {n: DeviceSetpoint(kw=kw, type="battery") for n, kw in powers.items()})
+        _step(t, imports[t], 0.0, {n: DeviceSetpoint(kw=kw, type="battery") for n, kw in powers.items()})
         for t, powers in enumerate(steps)
     ]
     out = assign_control_authority(_result(schedule), _minimal_bundle_no_ev(), MimirheimConfig.model_validate(raw))
@@ -1878,3 +1879,32 @@ def test_a_small_difference_in_wear_cost_still_decides() -> None:
     step = _step(0, 0.0, 0.0, {n: DeviceSetpoint(kw=0.0, type="battery") for n in ("bat1", "bat2")})
     out = assign_control_authority(_result([step]), _minimal_bundle_no_ev(), MimirheimConfig.model_validate(raw))
     assert out.schedule[0].devices["bat1"].zero_exchange_active is True
+
+
+# ---------------------------------------------------------------------------
+# A challenger and the enforcer are compared at the exchange of the same step
+# ---------------------------------------------------------------------------
+
+_NO_DWELL = {"min_enforcer_dwell_steps": 1}
+
+
+@pytest.mark.parametrize("exchange_kw", [0.0, 0.05])
+def test_a_change_of_the_exchange_does_not_move_the_role_between_equal_batteries(exchange_kw: float) -> None:
+    """At 0.05 kW both batteries are 6 percentage points more efficient than at 0 kW."""
+    steps = [{"bat1": -1.0, "bat2": -2.0}, {"bat1": -2.0, "bat2": -1.0}]
+    curves = {"bat1": _RISING, "bat2": _RISING}
+    assert _enforcer_of(steps, [0.0, exchange_kw], curves, _NO_DWELL) == ["bat1", "bat1"]
+
+
+def test_a_challenger_takes_over_when_the_enforcer_loses_its_efficiency() -> None:
+    """The curve gives 96 % at 0.05 kW and 90 % at 0 kW, the other battery always 95.5 %."""
+    steps = [{"curve": -1.0, "flat": -1.0}] * 2
+    curves = {"curve": _RISING, "flat": [(0.0, 0.955), (5.0, 0.955)]}
+    assert _enforcer_of(steps, [0.05, 0.0], curves, _NO_DWELL) == ["curve", "flat"]
+
+
+def test_an_enforcer_without_room_is_replaced_whatever_switch_delta_is() -> None:
+    """Charging at full power leaves no room. The dwell time does not keep the role either."""
+    steps = [{"bat1": -1.0, "bat2": -2.0}, {"bat1": -5.0, "bat2": -2.0}, {"bat1": -1.0, "bat2": -2.0}]
+    control = {"switch_delta": 1.0, "min_enforcer_dwell_steps": 3}
+    assert _enforcer_of(steps, control=control) == ["bat1", "bat2", "bat2"]
