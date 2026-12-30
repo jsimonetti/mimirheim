@@ -191,7 +191,8 @@ def main() -> int:
             + "\n".join(unlisted)
         )
 
-    workers = min(MAX_PARALLEL, os.process_cpu_count() or 1)
+    # One more than the cores, because the integration step mostly waits.
+    workers = min(MAX_PARALLEL, (os.process_cpu_count() or 1) + 1)
     with ThreadPoolExecutor(workers) as pool:
         for future in as_completed([pool.submit(_run, step) for step in steps]):
             step, code, output, seconds = future.result()
