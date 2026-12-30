@@ -707,9 +707,7 @@ class EvDevice:
         soc_kwh = self._initial_soc_kwh
         needed_kwh = ctx.solver.var_value(self.soc[ctx.T[-1]]) - soc_kwh
         for t in ctx.T[self._first_charge_step :]:
-            step_kw = full_kw
-            if derate_line is not None:
-                step_kw = min(full_kw, max(0.0, derate_line[0] * soc_kwh + derate_line[1]))
+            step_kw = ceiling_kw(derate_line, full_kw, 0.0, soc_kwh)
             step_kwh = max_charge_energy_kwh(self.config, soc_kwh, ctx.dt)
             # A remainder this small is solver rounding, not energy to deliver.
             if needed_kwh <= 1e-9 or step_kwh <= 0.0:

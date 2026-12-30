@@ -45,7 +45,7 @@ from mimirheim.core.recovery import reachable_demand
 from mimirheim.devices.baseline import from_first_step
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.inputs import require_inputs
-from mimirheim.devices.minimum_run import StopCondition, add_min_run_until_full
+from mimirheim.devices.minimum_run import StopCondition, add_min_run
 from mimirheim.devices.thermal_boiler import (
     TEMP_SLACK_K,
     add_tank_limits,
@@ -340,8 +340,7 @@ class CombiHeatPumpDevice:
         within a running block counts as continuous operation. A run may end
         early when nothing can take more heat: the tank is full, and the house
         has no use for heat either. The end of the horizon may cut a run short
-        too. See IMPLEMENTATION_DETAILS.md §8, subsection "Minimum run of a
-        device that heats a tank".
+        too. See IMPLEMENTATION_DETAILS.md §8, subsection "Minimum run".
 
         Args:
             ctx: The current solve context.
@@ -357,7 +356,7 @@ class CombiHeatPumpDevice:
             conditions.append(self._room_warm_condition(ctx, inputs))
         elif inputs.heat_needed_kwh > 0.0:
             conditions.append(self._demand_met_condition(ctx, inputs.heat_needed_kwh))
-        add_min_run_until_full(ctx, self._hp_on, cfg.min_run_steps, conditions)
+        add_min_run(ctx, self._hp_on, cfg.min_run_steps, conditions)
 
     def _room_warm_condition(
         self, ctx: ModelContext, inputs: CombiHeatPumpInputs

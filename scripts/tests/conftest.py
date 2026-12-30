@@ -19,7 +19,9 @@ _ACCEPTED = {
         "from mimirheim.devices.contract import Device\nfrom mimirheim.devices.grid import Grid\n"
         "from mimirheim.devices.registry import DEVICE_CLASSES\n"
     ),
-    "mimirheim/core/objective.py": "from mimirheim.devices.grid import Grid\n",
+    "mimirheim/core/objective.py": (
+        "from mimirheim.devices.contract import Device\nfrom mimirheim.devices.grid import Grid\n"
+    ),
     "mimirheim/core/readiness.py": "from mimirheim.devices.ev import limit\n",
     "tests/validator/engine.py": "import importlib\n",
 }

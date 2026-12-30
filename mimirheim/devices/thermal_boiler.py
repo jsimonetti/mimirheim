@@ -23,7 +23,7 @@ from mimirheim.core.recovery import allow_recovery
 from mimirheim.devices.baseline import from_first_step
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.inputs import require_inputs
-from mimirheim.devices.minimum_run import StopCondition, add_min_run_until_full
+from mimirheim.devices.minimum_run import StopCondition, add_min_run
 
 # Specific heat capacity of water: 4186 J/(kg·K). One litre weighs about 1 kg, so
 # dividing by 3600 s/h and 1000 W/kW gives about 0.001163 kWh/(L·K).
@@ -289,8 +289,7 @@ class ThermalBoilerDevice:
         tightened variable bounds; a tank measured outside them returns first,
         see ``allow_tank_recovery``), and, when ``min_run_steps > 1``, the
         minimum run-time constraint. See IMPLEMENTATION_DETAILS.md §8,
-        subsections "Thermal boiler and DHW tank dynamics" and "Minimum run of a
-        device that heats a tank".
+        subsections "Thermal boiler and DHW tank dynamics" and "Minimum run".
 
         Args:
             ctx: The current solve context.
@@ -332,7 +331,7 @@ class ThermalBoilerDevice:
         # Minimum run length (e.g. a compressor that must run in blocks). A full
         # tank and the end of the horizon may cut a run short.
         full = tank_full_condition(ctx, cfg, self._T_tank, reachable, inputs.current_temp_c)
-        add_min_run_until_full(ctx, self._heater_on, cfg.min_run_steps, [full])
+        add_min_run(ctx, self._heater_on, cfg.min_run_steps, [full])
 
     def net_power(self, t: int) -> Any:
         """Net AC power drawn from the home bus at step t, in kW.

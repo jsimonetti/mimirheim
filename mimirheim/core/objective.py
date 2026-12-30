@@ -30,6 +30,7 @@ from mimirheim.config.schema import BalancedWeightsConfig, MimirheimConfig
 from mimirheim.core.bundle import SolveBundle
 from mimirheim.core.confidence import weight_by_confidence
 from mimirheim.core.context import ModelContext
+from mimirheim.devices.contract import Device
 from mimirheim.devices.grid import Grid
 
 logger = logging.getLogger("mimirheim.solver")
@@ -61,7 +62,7 @@ class ObjectiveBuilder:
     def build(
         self,
         ctx: ModelContext,
-        devices: list[Any],
+        devices: list[Device],
         grid: Grid,
         bundle: SolveBundle,
         config: MimirheimConfig,
@@ -162,7 +163,7 @@ class ObjectiveBuilder:
     def _cost_objective_terms(
         self,
         ctx: ModelContext,
-        devices: list[Any],
+        devices: list[Device],
         grid: Grid,
         bundle: SolveBundle,
         config: MimirheimConfig,
@@ -212,7 +213,7 @@ class ObjectiveBuilder:
         return terms
 
     @staticmethod
-    def _device_cost_terms(ctx: ModelContext, device: Any, t: int) -> list[Any]:
+    def _device_cost_terms(ctx: ModelContext, device: Device, t: int) -> list[Any]:
         """Return a device's objective terms at step ``t``, in objective units.
 
         ``Device.objective_terms`` returns a cost in EUR for the step, such as
@@ -230,7 +231,7 @@ class ObjectiveBuilder:
 
         Args:
             ctx: Model context providing the step length ``dt``.
-            device: Any device implementing ``objective_terms(t)``.
+            device: The device whose cost terms are returned.
             t: Time step index.
 
         Returns:
@@ -266,7 +267,7 @@ class ObjectiveBuilder:
     def _minimize_cost(
         self,
         ctx: ModelContext,
-        devices: list[Any],
+        devices: list[Device],
         grid: Grid,
         bundle: SolveBundle,
         config: MimirheimConfig,
@@ -312,7 +313,7 @@ class ObjectiveBuilder:
     def _minimize_consumption(
         self,
         ctx: ModelContext,
-        devices: list[Any],
+        devices: list[Device],
         grid: Grid,
         bundle: SolveBundle,
         config: MimirheimConfig,
@@ -452,7 +453,7 @@ class ObjectiveBuilder:
     def _balanced(
         self,
         ctx: ModelContext,
-        devices: list[Any],
+        devices: list[Device],
         grid: Grid,
         bundle: SolveBundle,
         config: MimirheimConfig,
@@ -553,7 +554,7 @@ class ObjectiveBuilder:
     def _terminal_soc_terms(
         self,
         ctx: ModelContext,
-        devices: list[Any],
+        devices: list[Device],
         bundle: SolveBundle,
     ) -> list[Any]:
         """Build terminal SoC value terms for every storage device.

@@ -80,7 +80,7 @@ RULES = (
                 "mimirheim.devices.grid",
                 "mimirheim.devices.registry",
             ),
-            "mimirheim/core/objective.py": ("mimirheim.devices.grid",),
+            "mimirheim/core/objective.py": ("mimirheim.devices.contract", "mimirheim.devices.grid"),
             "mimirheim/core/readiness.py": ("mimirheim.devices.ev",),
         },
     ),
