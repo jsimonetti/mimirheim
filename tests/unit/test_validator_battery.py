@@ -381,24 +381,46 @@ def test_solved_full_charge_is_valid(fields: dict[str, Any]) -> None:
     assert_valid(idle_version(case))
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownFault,
-    reason="CBC preprocessing returns values that break the model (ticket 39)",
-)
 @pytest.mark.parametrize(
     ("count", "fields"),
     [(2, _SINGLE), (1, _LOSSY), (2, _LOSSY)],
     ids=["two-batteries", "two-segments", "two-of-both"],
 )
 def test_solved_full_charge_of_a_larger_model_is_valid(count: int, fields: dict[str, Any]) -> None:
-    """CBC reports "optimal" here, for batteries that charge above their maximum power.
+    """CBC's preprocessing gave batteries here that charge above their maximum power."""
+    assert_valid(_solved(count, **fields, **_OVERDUE))
 
-    The rules are right: the values also break the rows and bounds of the model
-    that CBC was given, and without preprocessing CBC gives a valid schedule.
+
+def test_minimize_consumption_with_a_full_charge_due_has_a_schedule() -> None:
+    """CBC's preprocessing gave this house no schedule at all.
+
+    It returned impossible values for phase 1, which locked an import volume
+    that no schedule can reach, so phase 2 was infeasible.
     """
-    broken = {"BAT-01", "BAT-02", "BAT-03", "BAT-06", "GRID-01", "GRID-02"}
-    assert_valid(_solved(count, **fields, **_OVERDUE), known_faults=broken)
+    policy, last_full = _OVERDUE["soc_ratchet"], _OVERDUE["last_full_utc"]
+    config = household(
+        static_loads={"house": {}},
+        batteries={
+            "bat0": _battery(**_SINGLE, soc_ratchet=policy),
+            "bat1": _battery(**_LOSSY, soc_ratchet=policy),
+        },
+        solver={"threads": 1},
+    )
+    inputs = bundle(
+        16,
+        strategy="minimize_consumption",
+        load=1.0,
+        prices=_PRICES,
+        export_prices=[p - 0.02 for p in _PRICES],
+        battery_inputs={
+            "bat0": {"soc_kwh": 8.0, "last_full_utc": last_full},
+            "bat1": {"soc_kwh": 7.0, "last_full_utc": last_full},
+        },
+    )
+    case = solve(config, inputs)
+    assert case.result.solve_status == "optimal"
+    assert not case.result.strategy_degraded
+    assert_valid(case)
 
 
 @pytest.mark.xfail(

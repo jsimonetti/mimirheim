@@ -21,6 +21,8 @@ CBC is fast here because it generates Gomory cuts aggressively, and these work w
 mimirheim solves with CBC through `python-mip`, which bundles the solver. All model code talks to the `SolverBackend` protocol and never imports `mip`.
 
 - **Gap 0.5 %.** The gap that branching cannot close within the time limit is about 0.18 % on `prosumer_ev_48h`. A smaller setting spends the rest of the time budget proving improvements that nobody notices.
+- **Preprocessing off.** With it, the CBC in `mip` 2.0.2 sometimes reports `optimal` for values that break the model, such as 8.3 kW from a 4 kW battery, or for a valid plan that is needlessly expensive. It does so with default settings too, in a model of 22 rows. Seen when a storage level is forced to one value, such as a full battery or a car's departure target, but the cause inside CBC is not known, so it is off for every solve.
+- **Values are checked after every solve.** The backend compares them with the bounds, rows and whole numbers of the model, with a tolerance of 1e-4 (0.1 W). Values outside it are logged as an error and discarded, and the solve counts as failed. This does not detect a valid plan that is wrongly called optimal, or a wrong claim that there is no solution.
 - **Search for a feasible solution first.** With the default settings, a 672-step household had no solution at all after 59 seconds. With this setting the first one came in a few seconds.
 - **SOS2 is emulated with binary variables**, using only `add_var` and `add_constraint`. This is deliberate and works with any solver.
 - **Reading a variable without a solution is an error.** `var_value` does not guard against the missing value, because a guard would hide a bug in the caller.
@@ -30,6 +32,8 @@ mimirheim solves with CBC through `python-mip`, which bundles the solver. All mo
 ## Rejected options
 
 - **HiGHS.** It competes well on larger, sparser problems, but is slow on this type of model.
+- **Preprocessing on, with a second solve when the check fails.** Faster, but the check cannot see a plan that is only too expensive.
+- **A second solve when the check fails.** Preprocessing is the only setting that was found to make a difference, and it is already off. The same solve again gives the same values.
 - **A gap of 0.1 %.** Suggested at first. It is below the measured 0.18 %, so some solves would run until the time limit.
 
 ## Consequences

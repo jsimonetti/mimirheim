@@ -1,7 +1,17 @@
 """Unit tests for mimirheim/core/solver_backend.py — SolverBackend Protocol and CBCSolverBackend."""
 
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import timedelta
+from typing import Any
+from unittest.mock import patch
+
+import mip
+import pytest
 
 from mimirheim.core.solver_backend import CBCSolverBackend, SolverBackend
+from tests.validator import validate
+from tests.validator_support import T0, bundle, household, solve
 
 
 # ---------------------------------------------------------------------------
@@ -143,3 +153,121 @@ def test_cbc_backend_all_cores_setting_does_not_raise() -> None:
     backend = CBCSolverBackend(threads=-1)
     assert isinstance(backend, CBCSolverBackend)
 
+
+
+# ---------------------------------------------------------------------------
+# Values that break the model
+# ---------------------------------------------------------------------------
+# CBC has reported "optimal" for such values. The tests below bring that back by
+# letting it solve a looser model than the one that it was given.
+
+_Loosen = Callable[[mip.Model], list[tuple[Any, str, Any]]]
+
+# Each entry names what to change: an object of the model, its attribute, and
+# the looser value. They break a different rule each, by at least 0.5.
+_LOOSER: dict[str, _Loosen] = {
+    "upper-bound": lambda model: [(model.vars[0], "ub", 8.0)],
+    "lower-bound": lambda model: [(model.vars[1], "lb", 0.0)],
+    "integer": lambda model: [(model.vars[2], "var_type", mip.CONTINUOUS)],
+    "row-at-most": lambda model: [(model.constrs[0], "rhs", 8.0)],
+    "row-at-least": lambda model: [(model.constrs[1], "rhs", 0.0)],
+    "row-equal": lambda model: [(model.constrs[2], "rhs", 8.0)],
+}
+
+
+def _model_with_every_rule() -> tuple[CBCSolverBackend, list[Any]]:
+    """Return a model whose best values lie on every kind of rule, and its variables."""
+    backend = CBCSolverBackend(threads=1)
+    limits = [(0.0, 4.5, False), (1.0, 9.0, False), (0.0, 4.5, True), *[(0.0, 9.0, False)] * 3]
+    x = [backend.add_var(lb=lb, ub=ub, integer=integer) for lb, ub, integer in limits]
+    backend.add_constraint(x[3] <= 4.5)
+    backend.add_constraint(x[4] >= 1.0)
+    backend.add_constraint(x[5] == 2.0)
+    backend.set_objective_maximize(x[0] - x[1] + x[2] + x[3] - x[4] + x[5])
+    return backend, x
+
+
+@contextmanager
+def _cbc_solves_a_looser_model(loosen: _Loosen, run: int) -> Iterator[None]:
+    """Make one run of CBC wrong, counted from 1."""
+    count = 0
+    optimize = mip.Model.optimize
+
+    def wrong(model: mip.Model, max_seconds: float) -> mip.OptimizationStatus:
+        nonlocal count
+        count += 1
+        changes = loosen(model) if count == run else []
+        right = [getattr(target, name) for target, name, _ in changes]
+        for target, name, looser in changes:
+            setattr(target, name, looser)
+        status = optimize(model, max_seconds=max_seconds)
+        for (target, name, _), value in zip(changes, right, strict=True):
+            setattr(target, name, value)
+        return status
+
+    with patch.object(mip.Model, "optimize", wrong):
+        yield
+
+
+@pytest.mark.parametrize("loosen", _LOOSER.values(), ids=_LOOSER)
+def test_values_that_break_the_model_are_never_returned(
+    loosen: _Loosen, caplog: pytest.LogCaptureFixture
+) -> None:
+    backend, x = _model_with_every_rule()
+    with _cbc_solves_a_looser_model(loosen, run=1):
+        assert backend.solve() == "infeasible"
+    # This is a fault of the solver, not a proof that no schedule exists.
+    assert backend.last_status_proved_infeasible is False
+    assert backend.objective_value() == 0.0
+    with pytest.raises(TypeError):
+        backend.var_value(x[0])
+    assert _errors(caplog) == 1
+
+
+def _errors(caplog: pytest.LogCaptureFixture) -> int:
+    return sum(r.levelname == "ERROR" and "break the model" in r.message for r in caplog.records)
+
+
+def test_a_later_solve_of_the_same_model_is_not_affected() -> None:
+    backend, x = _model_with_every_rule()
+    with _cbc_solves_a_looser_model(_LOOSER["upper-bound"], run=1):
+        assert backend.solve() == "infeasible"
+        assert backend.solve() == "optimal"
+    assert [backend.var_value(v) for v in x] == pytest.approx([4.5, 1.0, 4.0, 4.5, 1.0, 2.0])
+
+
+@pytest.mark.parametrize("wrong", ["full-charge-probe", "phase-1", "phase-2"])
+def test_a_household_never_gets_values_that_break_the_model(
+    wrong: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """``minimize_consumption`` with a full charge due solves three times."""
+    segments = [{"power_max_kw": 4.0, "efficiency": 0.95}]
+    battery = {
+        "capacity_kwh": 10.0,
+        "charge_segments": segments,
+        "discharge_segments": segments,
+        "soc_ratchet": {"enabled": True, "target_interval_days": 7.0, "step_pct": 20.0},
+    }
+    state = {"soc_kwh": 8.0, "last_full_utc": T0 - timedelta(days=8)}
+    config = household(static_loads={"house": {}}, batteries={"bat": battery})
+    inputs = bundle(8, load=1.0, strategy="minimize_consumption", battery_inputs={"bat": state})
+
+    def negative_power(model: mip.Model) -> list[tuple[Any, str, Any]]:
+        return [(v, "lb", -5.0) for v in model.vars if v.var_type == mip.CONTINUOUS]
+
+    run = ["full-charge-probe", "phase-1", "phase-2"].index(wrong) + 1
+    with _cbc_solves_a_looser_model(negative_power, run=run):
+        case = solve(config, inputs)
+
+    assert _errors(caplog) == 1
+    if wrong == "phase-2":
+        assert case.result.solve_status == "infeasible"
+        assert case.result.schedule == []
+        return
+    # Without the first or second answer there still is a schedule, that says what it lacks.
+    assert case.result.solve_status == "optimal"
+    assert case.result.strategy_degraded == (wrong == "phase-1")
+    enforced = case.result.battery_care["bat"].enforced_target_kwh
+    assert (enforced is None) == (wrong == "full-charge-probe")
+    # BAT-08: the full charge that is due is not in the schedule.
+    assert {v.rule for v in validate(case)} == ({"BAT-08"} if enforced is None else set())

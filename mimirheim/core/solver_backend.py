@@ -14,11 +14,21 @@ code.
 This module does not import from any other ``mimirheim`` module.
 """
 
+import logging
+import math
 from typing import Any, Protocol, runtime_checkable
 
 import mip
 from mip import OptimizationStatus as MipStatus
-from mip.cbc import cbclib
+from mip.cbc import cbclib, ffi
+
+logger = logging.getLogger("mimirheim.solver")
+
+# How far a returned value may lie outside a bound, a row or a whole number, in
+# the unit of the variable or the row. CBC itself works to 1e-6, and rounding an
+# integer variable can multiply that by a coefficient such as a power limit.
+# 1e-4 kW is 0.1 W, which no device can follow.
+_VIOLATION_TOLERANCE = 1e-4
 
 
 @runtime_checkable
@@ -92,6 +102,9 @@ class SolverBackend(Protocol):
         the status is ``"feasible"`` (not ``"optimal"``). The incumbent is
         still available via ``var_value``.
 
+        An implementation must never return ``"optimal"`` or ``"feasible"`` for
+        values that break the model. It reports that as ``"infeasible"``.
+
         Args:
             time_limit_seconds: Maximum wall-clock time to spend solving.
                 Defaults to 59 seconds to fit inside a 60-second solve cycle.
@@ -101,8 +114,8 @@ class SolverBackend(Protocol):
             - ``"optimal"``: the solver proved the solution is globally optimal.
             - ``"feasible"``: a solution was found but optimality is not proven
               (time limit reached with an incumbent).
-            - ``"infeasible"``: no solution satisfies all constraints. The
-              schedule from the previous cycle should be retained unchanged.
+            - ``"infeasible"``: there is no usable solution. The schedule from
+              the previous cycle should be retained unchanged.
         """
         ...
 
@@ -200,10 +213,13 @@ class CBCSolverBackend:
         # unsatisfiable, as opposed to running out of time without an
         # incumbent — both of which solve() reports as "infeasible".
         self.last_status_proved_infeasible = False
-        # Tuning parameters below (gap tolerance, feasibility emphasis,
-        # threads, rounding heuristic): see IMPLEMENTATION_DETAILS.md §2,
+        # Tuning parameters below (preprocessing, gap tolerance, feasibility
+        # emphasis, threads, rounding heuristic): see IMPLEMENTATION_DETAILS.md §2,
         # subsection "CBC tuning parameters", for the benchmark data behind
         # each value.
+        # 0 turns preprocessing off. With it, CBC reports "optimal" for values
+        # that break the model.
+        self._m.preprocess = 0
         self._m.max_mip_gap = 5e-3
         self._m.emphasis = mip.SearchEmphasis.FEASIBILITY
         self._m.threads = threads
@@ -285,6 +301,10 @@ class CBCSolverBackend:
         "no model can do this" and "the solver ran out of time" call for
         opposite responses — has to be able to tell them apart.
 
+        The values are compared with the model afterwards. If they break it, an
+        error is logged, the values are discarded and the result is
+        ``"infeasible"``.
+
         Args:
             time_limit_seconds: Wall-clock time budget for this solve.
 
@@ -292,6 +312,18 @@ class CBCSolverBackend:
             ``"optimal"``, ``"feasible"``, or ``"infeasible"``.
         """
         status = self._m.optimize(max_seconds=time_limit_seconds)
+        if status in (MipStatus.OPTIMAL, MipStatus.FEASIBLE):
+            size, place = self._largest_violation()
+            if size > _VIOLATION_TOLERANCE:
+                # After a reset there are no values left that could be read.
+                self._m.reset()
+                logger.error(
+                    "The solver returned values that break the model by %g (%s); "
+                    "they are not used.",
+                    size,
+                    place,
+                )
+                status = MipStatus.ERROR
         self.last_status_proved_infeasible = status in (
             MipStatus.INFEASIBLE,
             MipStatus.INT_INFEASIBLE,
@@ -305,6 +337,43 @@ class CBCSolverBackend:
         # NO_SOLUTION_FOUND, UNBOUNDED, LOADED, ERROR, or any other status.
         # Treat as infeasible: no schedule can be extracted safely.
         return "infeasible"
+
+    def _largest_violation(self) -> tuple[float, str]:
+        """Compare the values of the last solve with the model that CBC holds.
+
+        Reads rows and bounds from CBC in bulk, because going through the
+        objects of python-mip takes many times longer.
+
+        Returns:
+            How far the worst value lies outside its rule, and which rule that
+            is. Infinity if CBC returned something that is not a number.
+        """
+        model = self._m.solver._model
+        num_cols = self._m.num_cols
+        x = ffi.unpack(cbclib.Cbc_getColSolution(model), num_cols)
+        lower = ffi.unpack(cbclib.Cbc_getColLower(model), num_cols)
+        upper = ffi.unpack(cbclib.Cbc_getColUpper(model), num_cols)
+        if not all(map(math.isfinite, x)):
+            return math.inf, "a value that is not finite"
+
+        worst, place = 0.0, "nothing"
+        for i, (value, low, high) in enumerate(zip(x, lower, upper, strict=True)):
+            outside = max(low - value, value - high)
+            if outside > worst:
+                worst, place = outside, f"bound of variable {i}"
+            if cbclib.Cbc_isInteger(model, i) and abs(value - round(value)) > worst:
+                worst, place = abs(value - round(value)), f"whole number of variable {i}"
+        for row in range(self._m.num_rows):
+            size = cbclib.Cbc_getRowNz(model, row)
+            columns = ffi.unpack(cbclib.Cbc_getRowIndices(model, row), size)
+            factors = ffi.unpack(cbclib.Cbc_getRowCoeffs(model, row), size)
+            excess = sum(f * x[i] for f, i in zip(factors, columns, strict=True))
+            excess -= cbclib.Cbc_getRowRHS(model, row)
+            sense = cbclib.Cbc_getRowSense(model, row)
+            outside = excess if sense == b"L" else -excess if sense == b"G" else abs(excess)
+            if outside > worst:
+                worst, place = outside, f"row {row}"
+        return worst, place
 
     def var_value(self, var: Any) -> float:
         """Return the solver-assigned value of a variable.
