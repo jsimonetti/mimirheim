@@ -50,7 +50,7 @@ from typing import Any
 
 from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.battery_care import is_newer, is_older, track_full_charge
-from mimirheim.devices.ev import max_charge_energy_kwh
+from mimirheim.devices.ev import reachable_soc_kwh
 from mimirheim.core.bundle import (
     BatteryInputs,
     CombiHeatPumpInputs,
@@ -601,7 +601,8 @@ class ReadinessState:
                         ev_state, _ = soc_entry
                         available, _ = plug_entry
                         # Deliverability clamp: a departure target beyond what
-                        # the charger can physically deliver by the deadline
+                        # the charger can physically deliver by the deadline,
+                        # or in the last bit that its minimum power cannot fill,
                         # would make the whole solve infeasible. Clamping here
                         # (not in the device model, so that the solver receives
                         # a target it can meet) preserves intent as far as
@@ -621,8 +622,7 @@ class ReadinessState:
                             # Mirrors devices.ev._deadline_to_step: the last
                             # step ENDING at or before the deadline.
                             # May be negative: no step ends by the deadline,
-                            # so nothing beyond the current SOC is deliverable
-                            # (chargeable_steps floors at 0 below).
+                            # so nothing beyond the current SOC is deliverable.
                             window_step = int(delta_h / 0.25 + 1e-9) - 1
                             # Mirrors devices.ev._earliest_to_step: the first
                             # step STARTING at or after window_earliest.
@@ -636,21 +636,19 @@ class ReadinessState:
                                 earliest_step = max(
                                     0, math.ceil(delta_e / 0.25 - 1e-9)
                                 )
-                            chargeable_steps = max(
-                                0, window_step - earliest_step + 1
+                            # Follows the same per-step limits as the solver:
+                            # charge taper, minimum powers and V2H.
+                            deliverable = min(
+                                cfg_ev.capacity_kwh,
+                                reachable_soc_kwh(
+                                    cfg_ev,
+                                    ev_state.soc,
+                                    target_kwh,
+                                    earliest_step,
+                                    window_step,
+                                    0.25,
+                                ),
                             )
-                            # Same per-step bound as the solver, stepped
-                            # from start-of-step SOC (derate-aware).
-                            deliverable = ev_state.soc
-                            for _ in range(chargeable_steps):
-                                deliverable = min(
-                                    cfg_ev.capacity_kwh,
-                                    deliverable
-                                    + max_charge_energy_kwh(
-                                        cfg_ev, deliverable, 0.25
-                                    ),
-                                )
-                            deliverable = min(cfg_ev.capacity_kwh, deliverable)
                             if target_kwh > deliverable:
                                 logger.warning(
                                     "EV %s: departure target %.2f kWh is not "

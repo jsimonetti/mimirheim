@@ -390,7 +390,7 @@ Both constraints are safe to add unconditionally: outside the derated region the
 
 ## EV charge derating
 
-`EvConfig` accepts the same `reduce_charge_above_soc_kwh`/`reduce_charge_min_kw` pair as `BatteryConfig`. The ceiling line is built by `charge_derate_line` in `mimirheim/devices/ev.py` from the two points `(reduce_charge_above_soc_kwh, sum of charge_segments power_max_kw)` and `(capacity_kwh, reduce_charge_min_kw)`. The constraint has the same form as the battery's (see "Power derating near SOC extremes") and is evaluated against start-of-step SOC. The deliverability clamp for the departure target uses the same line through `max_charge_energy_kwh`, stepping the SOC with the solver's per-step bound and filling segments highest-efficiency first, so a clamped target is exactly reachable.
+`EvConfig` accepts the same `reduce_charge_above_soc_kwh`/`reduce_charge_min_kw` pair as `BatteryConfig`. The ceiling line is built by `charge_derate_line` in `mimirheim/devices/ev.py` from the two points `(reduce_charge_above_soc_kwh, sum of charge_segments power_max_kw)` and `(capacity_kwh, reduce_charge_min_kw)`. The constraint has the same form as the battery's (see "Power derating near SOC extremes") and is evaluated against start-of-step SOC. The deliverability clamp for the departure target uses the same line through `max_charge_energy_kwh`, stepping the SOC with the solver's per-step bound and filling segments highest-efficiency first, so a clamped target is exactly reachable (see "Departure target and minimum charge power" below).
 
 **Delivered power versus setpoint.** `charge_seg[t, i]` is the delivered power: what the vehicle draws. It is bounded by the ceiling line and drives the SOC balance, the power balance and the wear cost. The setpoint published to the EVSE is computed after the solve in the publisher as `max(delivered, min_charge_kw)` when `delivered` exceeds a small tolerance, and 0 otherwise. No solver variable represents it, because it drives nothing physical. Without derating the two coincide.
 
@@ -410,6 +410,22 @@ soc_break - soc_prev <= big_m * (1 - relaxed[t])
 ```
 
 `big_m = capacity_kwh - min_soc_kwh` is the largest possible gap, so the inactive side is always slack. `relaxed[t]` is subtracted from the floor's indicator term (`min_charge_kw * (active[t] - relaxed[t])`, and the analogous V2H form), which removes the floor in the derated zone and leaves it unchanged in the normal zone. Dropping the floor everywhere instead would allow unphysical sub-floor delivered power in the normal zone, which is why the relaxation is region-specific.
+
+### Departure target and minimum charge power
+
+The departure target is a hard lower bound on the SOC at the last step before the departure. A target that the charger cannot reach would leave the whole house without a schedule, so `ReadinessState.snapshot` lowers it first to what `reachable_soc_kwh` in `mimirheim/devices/ev.py` returns.
+
+Charging flat out does not always give the highest SOC. With `min_charge_kw`, a charging step stores at least `min_charge_kw` for one step, through the least efficient segments. A step that would pass `capacity_kwh` cannot be made, so the last bit before full can be unreachable. With a minimum close to the maximum power there are more gaps: at exactly 8 kW without losses, a vehicle at 15 kWh reaches 17 and 19 kWh, but not its capacity of 20 kWh.
+
+The function therefore follows every SOC that the vehicle can have after each step, as a list of ranges. Per step a range can stay, move up by a charging step, or move down by a V2H step. Three details matter:
+
+- A charging step maps an unbroken range to an unbroken range, because the most that a step can reach never falls with a higher starting SOC, up to capacity. Following the ends of each range is enough.
+- Where the taper lies below `min_charge_kw`, the minimum is relaxed (see "EV charge derating floor relaxation"), and a step may store any amount up to the taper. Such a vehicle can always be filled, if there is time.
+- A V2H vehicle can discharge first and then charge to the target. This is counted, because the target is a hard requirement and the solver finds that plan.
+
+The bound is `soc >= target`, so a gap below capacity does no harm when a higher SOC is still in reach. When both powers are fixed the ranges stay points and can multiply. Only the 50 highest are then followed, which can make the result lower than necessary but never unreachable.
+
+Only the charger is considered. A discharge before charging also needs a load or export to take the energy, and other V2H cars must allow the direction. As with a grid connection that is too small, the solve is infeasible when they do not.
 
 ## EV availability gate
 

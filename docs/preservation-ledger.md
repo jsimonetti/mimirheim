@@ -1714,6 +1714,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Power derating near SOC extremes | open | |
 | EV charge derating | open | |
 | EV charge derating > EV charge derating floor relaxation | open | |
+| EV charge derating > Departure target and minimum charge power | open | |
 | EV availability gate | open | |
 | Hybrid inverter DC bus power balance | open | |
 

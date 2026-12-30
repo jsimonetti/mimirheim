@@ -24,6 +24,9 @@ from tests.validator.storage import (
 
 _STEP = timedelta(hours=STEP_HOURS)
 
+# Far below TOLERANCE. Keeps float error from making a step that just fits too large.
+_ROUNDING_KWH = 1e-9
+
 
 @dataclass(frozen=True)
 class _Charger:
@@ -180,22 +183,67 @@ def charge_follows_power(case: Case) -> Iterator[Finding]:
 def _reachable_kwh(charger: _Charger, last_step: int) -> float:
     """Return the highest charge the car can have at the end of ``last_step``.
 
-    README, "EV charge derating": the departure target is clamped to what the
-    taper allows the vehicle to reach before the deadline. Charging at the limit
+    README, "Departure target" and "EV charge derating": the target is lowered
+    to what the charger can reach before the deadline. Charging at the limit
     in every step gives the most, also with a taper: more charge lowers the
     limit of the next step by less than it adds, unless the car is full anyway.
 
-    A minimum charge power can make the last bit before full unreachable. That
-    is not taken into account, and the solver gives no schedule then (ticket 44).
+    A step at the minimum charge power that would pass the capacity cannot be
+    made. So the last bit before full can be unreachable, and so can an amount
+    between what one number of steps and the next can give. Where the taper lies
+    below the minimum, the minimum does not apply.
+
+    A given number of charging steps reaches one unbroken range, from all steps
+    at the least to all at the most. This tries every number of them, and for a
+    V2H car also every number of discharging steps before that. A car that can
+    only do better by charging first is judged too mildly, never too strictly.
     """
     config = charger.config
-    soc = charger.inputs.soc_kwh
-    for _ in range(charger.first_charge_step, last_step + 1):
-        limit = _charge_limit_kw(config, soc)
+    start, capacity = charger.inputs.soc_kwh, config.capacity_kwh
+    minimum = config.min_charge_kw or 0.0
+    full = _max_charge_kw(config)
+    if minimum > full:
+        return start
+    least = cell_power_range_kw(minimum, config.charge_segments, None, charging=True)[0]
+    least *= STEP_HOURS
+
+    def minimum_applies(soc: float) -> bool:
+        return _charge_limit_kw(config, soc) >= minimum
+
+    def most_after_a_step(soc: float) -> float:
         # The highest of the range fills the most efficient segments first.
-        _, stored = cell_power_range_kw(limit, config.charge_segments, None, charging=True)
-        soc = min(config.capacity_kwh, soc + stored * STEP_HOURS)
-    return soc
+        limit = _charge_limit_kw(config, soc)
+        stored = cell_power_range_kw(limit, config.charge_segments, None, charging=True)[1]
+        return min(capacity, soc + stored * STEP_HOURS)
+
+    drawn_least = drawn_most = 0.0
+    given_kw = max_power_kw(config.discharge_segments, None)
+    if given_kw > 0.0 and given_kw >= (config.min_discharge_kw or 0.0):
+        segments = config.discharge_segments
+        lowest = cell_power_range_kw(config.min_discharge_kw or 0.0, segments, None, charging=False)
+        highest = cell_power_range_kw(given_kw, segments, None, charging=False)
+        drawn_least, drawn_most = lowest[0] * STEP_HOURS, highest[1] * STEP_HOURS
+
+    best = start
+    steps = last_step + 1
+    for discharging in range(steps + 1 if drawn_most > 0.0 else 1):
+        low = high = start
+        if discharging:
+            low = max(config.min_soc_kwh, start - discharging * drawn_most)
+            high = start - discharging * drawn_least
+            if high < low:
+                break
+        for _ in range(min(steps - discharging, steps - charger.first_charge_step)):
+            if minimum_applies(high):
+                # Only from here does a step at the minimum still fit.
+                high = min(high, capacity - least + _ROUNDING_KWH)
+            if high < low:
+                break
+            if minimum_applies(low):
+                low += least
+            high = most_after_a_step(high)
+            best = max(best, high)
+    return best
 
 
 @rule("EV-04")
