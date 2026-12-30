@@ -21,7 +21,11 @@ class ModelContext:
 
 ## Device method contract
 
-Every device class in `mimirheim/devices/` has a `name` (except `Grid`) and implements four methods. This is a convention: there is no `Device` Protocol class or base class in the code, and no type checker enforces it.
+`mimirheim/devices/contract.py` defines the `Device` Protocol: `add_variables`, `net_power`, `objective_terms`, `stored_energy`, `baseline_power_kw` and the setpoint type. `mimirheim/devices/registry.py` lists the class for each config section, and the type checker verifies there that each class implements the contract. `tests/unit/test_device_type_lists.py` compares every other list of device types with the registry.
+
+`stored_energy` and `baseline_power_kw` have no caller in the solver yet. `model_builder.py` still works out the baseline and the stored-energy credit per device type, and `tests/unit/test_device_contract.py` shows that both give the same costs for every golden scenario.
+
+`Grid` is not a `Device`: it has no name and there is always one. It does have the four methods below, which every device class has.
 
 ```python
 def add_variables(self, ctx: ModelContext) -> None:
@@ -394,6 +398,8 @@ These are hard bounds in the solver, not soft constraints. If the comfort band c
 **Why sum of per-battery gaps, not total stored energy.** An objective of maximising `Σ soc` across all batteries would reward topping up an already-efficient battery past its own target before charging a less efficient one at all — a jointly optimal trajectory could then leave one battery short even when a trajectory satisfying both exists. Summing each battery's own shortfall avoids this: a kWh only counts toward the objective while that specific battery is below its own target, so there is no incentive to over-fill one at another's expense.
 
 **Known under-enforcement cases.** The gap-sum objective can still prefer a trajectory that never reaches a target that is in fact reachable, in two situations: a battery that hovers just below the threshold for many steps can score better than one that touches it once and is then forced back down; and with two batteries, refilling an already-satisfied one can shave more off the total gap than lifting the other to its own threshold. In both cases the function reduces the enforced target to what the witness actually achieved, which is a strictly correct floor (never infeasible), but understates what was achievable. This is a bounded, self-correcting loss — the next cycle's probe retries with fresh state — rather than a proven optimum. The alternative that avoids it (a binary per battery per step asking "can it reach the target at *some* step") is a disjunction, not a sum, and would add one binary variable per battery per step to answer a question that only matters on the rare cycles a charge is due.
+
+**A target of 0.** When the probe is optimal and the best charge in the witness is 0, the target is reported as 0 rather than left empty, because an empty target means that the probe did not settle the question. The three fields `enforced_target_kwh`, `enforced_step` and `enforced_hold_steps` are then set together, as for any other target. No constraint is added, since `soc[t]` is never below 0. The minimum dispatch gain check and arbitration ignore the target. A battery with `min_soc_kwh` above 0 that cannot charge does not get 0: the best charge in its witness is at least that minimum, and that is what is imposed.
 
 The gap variables exist only for this probe solve and are never added to the economic objective, so they cannot be outbid by a priced preference from any strategy. `_CARE_EPS_KWH` is a small tolerance applied when comparing the witness SOC to the target: CBC returns values a few ULPs off the true optimum, so without it a target sitting exactly on the SOC variable's upper bound could fall into the "unreached" branch on every cycle.
 

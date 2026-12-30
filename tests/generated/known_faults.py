@@ -49,28 +49,7 @@ def excused_rules(household: Household) -> set[str]:
     return {rule for fault in KNOWN_FAULTS if fault.applies(household) for rule in fault.rules}
 
 
-def _full_charge_without_any_source(household: Household) -> bool:
-    """Return whether an empty battery has a full charge due and nothing to charge from."""
-    config, bundle = household.config, household.bundle
-    if 0.0 not in (config.grid.import_limit_kw, config.constraints.max_import_kw):
-        return False
-    if any(bundle.pv_forecast) or config.ev_chargers or config.hybrid_inverters:
-        return False
-    return any(
-        battery.soc_ratchet.enabled and bundle.battery_inputs[name].soc_kwh == 0.0
-        for name, battery in config.batteries.items()
-    )
-
-
-KNOWN_FAULTS = (
-    KnownFault(
-        ticket=61,
-        what="a full charge that is proven impossible is reported as not enforced",
-        rules=frozenset({"BAT-08"}),
-        applies=_full_charge_without_any_source,
-        seed=4262,
-    ),
-)
+KNOWN_FAULTS: tuple[KnownFault, ...] = ()
 
 # Ticket 60: CBC can report an optimum that is more than 0.5 percent off. In
 # these households a battery with panels and an equivalent hybrid inverter then

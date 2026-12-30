@@ -6,29 +6,21 @@ a new device type or strategy has no scenario, or when a scenario is removed.
 
 from pathlib import Path
 
-from mimirheim.config.schema import MimirheimConfig
+from mimirheim.devices.registry import DEVICE_CLASSES
 from tests.golden import load_scenario
 
 SCENARIOS = [path.parent for path in Path(__file__).parent.glob("*/input.json")]
 STRATEGIES = {"minimize_cost", "minimize_consumption", "balanced"}
-
-# The fields of the config that map a device name to a device.
-DEVICE_TYPES = {
-    name
-    for name, field in MimirheimConfig.model_fields.items()
-    if str(field.annotation).startswith("dict[")
-}
 
 
 def test_every_device_type_has_a_scenario() -> None:
     used = {
         device_type
         for path in SCENARIOS
-        for device_type in DEVICE_TYPES
+        for device_type in DEVICE_CLASSES
         if getattr(load_scenario(path)[1], device_type)
     }
-    assert used == DEVICE_TYPES
-    assert "batteries" in DEVICE_TYPES
+    assert used == set(DEVICE_CLASSES)
 
 
 def test_every_strategy_has_a_scenario() -> None:
@@ -39,7 +31,7 @@ def test_a_scenario_has_two_devices_of_one_type() -> None:
     assert any(
         len(getattr(load_scenario(path)[1], device_type)) > 1
         for path in SCENARIOS
-        for device_type in DEVICE_TYPES
+        for device_type in DEVICE_CLASSES
     )
 
 
