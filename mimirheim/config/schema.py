@@ -708,9 +708,9 @@ class EfficiencySegment(BaseModel):
     varies with the power level. Representing this as a list of segments
     keeps the solver model fully linear while approximating the real curve.
 
-    Each segment covers a power range from 0 up to power_max_kw. To model
-    the full charge direction, list segments in order; the solver fills the
-    lowest-efficiency segment first when the curve is concave.
+    Each segment covers a power range from 0 up to power_max_kw. The solver
+    chooses which segments to fill, whatever their order in the list: normally
+    the most efficient first. See ADR 0005, "Efficiency segments".
 
     Attributes:
         power_max_kw: Maximum power that can flow through this segment, in kW.

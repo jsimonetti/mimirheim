@@ -558,11 +558,9 @@ def main() -> None:
     )
 
     # solve_queue carries SolveBundle objects from the MQTT on_message callback
-    # to the solve loop below. maxsize=1 means that if a solve is still in
-    # progress when a new bundle arrives, the new bundle is discarded. This
-    # prevents bundles from queuing up during a slow solve: by the time the
-    # solver is free, a freshly-triggered bundle is more useful than a stale one
-    # from several minutes ago.
+    # to the solve loop below. maxsize=1 means that one bundle can wait while a
+    # solve is in progress, and is solved next. A further one is discarded, so
+    # that old bundles do not queue up during a slow solve.
     solve_queue: queue.Queue = queue.Queue(maxsize=1)
 
     readiness = ReadinessState(config)
