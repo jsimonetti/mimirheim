@@ -71,14 +71,29 @@ arrays:
     model_path: /data/pv_ml_learner_main.joblib
     metadata_path: /data/pv_ml_learner_main_meta.json
 
-    # Optional: binary or numeric sensors that indicate when this array's
-    # inverter was actively limiting production (export cap, grid protection).
-    # Any training hour where any of these sensors reads True or > 0 is excluded
-    # from training. Hours with no recorded value are included normally.
+    # Optional: numeric sensors that are above 0 while this array's inverter
+    # limits production (export cap, grid protection), and 0 otherwise.
+    # An hour is excluded from training when the hourly mean of any of these
+    # sensors is above 0, so also when it was limited for part of the hour.
+    # Hours with no recorded value are included normally.
     # Clipped hours would teach the model a production ceiling that the weather
     # does not explain.
+    #
+    # Each sensor needs state_class: measurement, because Home Assistant stores
+    # no hourly mean without it. An on/off sensor (binary_sensor, switch) has no
+    # hourly statistics and does not work here. Make a numeric helper sensor for
+    # it in the Home Assistant configuration:
+    #   template:
+    #     - sensor:
+    #         - name: "SolarEdge export limited"
+    #           state: "{{ 1 if is_state('binary_sensor.solaredge_export_limited', 'on') else 0 }}"
+    #           state_class: measurement
+    # The helper sensor has statistics only from the moment it exists. Earlier
+    # hours are not excluded, and hours that were already imported stay in the
+    # training data. The log has a warning when a sensor has no hourly mean for
+    # any of the imported hours.
     # exclude_limiting_entity_ids:
-    #   - binary_sensor.solaredge_export_limited
+    #   - sensor.solaredge_export_limited
 
   # Uncomment and fill in to add a second array (e.g. roof-east + roof-west):
   # east:
