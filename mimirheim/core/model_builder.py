@@ -38,6 +38,7 @@ from mimirheim.core.objective import ObjectiveBuilder
 from mimirheim.core.solver_backend import CBCSolverBackend
 from mimirheim.devices.battery import Battery
 from mimirheim.devices.deferrable_load import DeferrableLoad, first_start_step
+from mimirheim.devices.efficiency import average_discharge_efficiency
 from mimirheim.devices.ev import EvDevice, charge_derate_line, max_charge_energy_kwh
 from mimirheim.devices.grid import Grid
 from mimirheim.devices.hybrid_inverter import HybridInverterDevice
@@ -1035,36 +1036,6 @@ def _compute_optimised_cost(
     )
 
 
-def _avg_discharge_efficiency(
-    segments: list | None,
-    curve: list | None,
-) -> float:
-    """Return the power-weighted average discharge efficiency for a storage device.
-
-    Used to convert a cell-energy SOC delta into its AC-side value when
-    computing ``soc_credit_eur``: each kWh stored in the cell delivers
-    ``avg_discharge_eff`` kWh of AC on the way out, which displaces that
-    much grid import.
-
-    Args:
-        segments: List of ``EfficiencySegment`` from the stacked-segment
-            model, or None.
-        curve: List of ``EfficiencyBreakpoint`` from the SOS2 model, or None.
-
-    Returns:
-        A scalar efficiency in (0, 1]. Returns 1.0 when neither model is
-        provided.
-    """
-    if segments:
-        total_kw = sum(s.power_max_kw for s in segments)
-        if total_kw == 0.0:
-            return sum(s.efficiency for s in segments) / len(segments)
-        return sum(s.efficiency * s.power_max_kw for s in segments) / total_kw
-    if curve:
-        return sum(bp.efficiency for bp in curve) / len(curve)
-    return 1.0
-
-
 def _terminal_soc_kwh(schedule: list[ScheduleStep], name: str) -> float | None:
     """Return a device's cell SOC at the final step of the schedule.
 
@@ -1140,7 +1111,7 @@ def _compute_soc_credit(
         terminal_soc = _terminal_soc_kwh(schedule, name)
         if bat_cfg is None or terminal_soc is None:
             continue
-        discharge_eff = _avg_discharge_efficiency(
+        discharge_eff = average_discharge_efficiency(
             bat_cfg.discharge_segments,
             bat_cfg.discharge_efficiency_curve,
         )
@@ -1161,7 +1132,7 @@ def _compute_soc_credit(
         # what it charges is consumption, like a deferrable load, not storage.
         if not ev_cfg.discharge_segments:
             continue
-        discharge_eff = _avg_discharge_efficiency(
+        discharge_eff = average_discharge_efficiency(
             ev_cfg.discharge_segments,
             None,  # EvConfig uses only the segments model; no SOS2 curve
         )

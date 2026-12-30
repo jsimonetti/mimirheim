@@ -44,11 +44,12 @@ indices here, not in the IO layer.
 
 import math
 from datetime import datetime
-from typing import Any
+from typing import Any, ClassVar
 
 from mimirheim.config.schema import DeferrableLoadConfig
-from mimirheim.core.bundle import DeferrableWindow
+from mimirheim.core.bundle import DeferrableWindow, DeviceType
 from mimirheim.core.context import ModelContext
+from mimirheim.devices.contract import StoredEnergy
 
 
 def _datetime_to_step(dt_value: datetime, solve_time: datetime, dt_hours: float) -> int:
@@ -120,6 +121,8 @@ class DeferrableLoad:
             ``-profile[t - _committed_start_step]`` for the run's active steps.
             ``None`` unless in committed state.
     """
+
+    setpoint_type: ClassVar[DeviceType] = "deferrable_load"
 
     def __init__(self, name: str, config: DeferrableLoadConfig) -> None:
         """Initialise the deferrable load device.
@@ -307,3 +310,21 @@ class DeferrableLoad:
         """
         return 0
 
+    def stored_energy(self, ctx: ModelContext) -> StoredEnergy | None:
+        """Return None: a load stores nothing."""
+        return None
+
+    def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
+        """Return the power of a run that starts as soon as its window allows.
+
+        A load that is running or has a committed start is not planned by this
+        solve, so it draws the same as in the plan.
+        """
+        if not self.start:
+            return [float(self.net_power(t)) for t in ctx.T]
+        power = [0.0] * len(ctx.T)
+        # The run fits: every step in ``start`` leaves room for the whole run.
+        first = min(self.start)
+        for offset, kw in enumerate(self.config.power_profile):
+            power[first + offset] = -kw
+        return power

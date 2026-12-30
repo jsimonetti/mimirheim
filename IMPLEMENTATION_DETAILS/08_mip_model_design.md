@@ -21,7 +21,11 @@ class ModelContext:
 
 ## Device method contract
 
-Every device class in `mimirheim/devices/` has a `name` (except `Grid`) and implements four methods. This is a convention: there is no `Device` Protocol class or base class in the code, and no type checker enforces it.
+`mimirheim/devices/contract.py` defines the `Device` Protocol: `add_variables`, `net_power`, `objective_terms`, `stored_energy`, `baseline_power_kw` and the setpoint type. `mimirheim/devices/registry.py` lists the class for each config section, and the type checker verifies there that each class implements the contract. `tests/unit/test_device_type_lists.py` compares every other list of device types with the registry.
+
+`stored_energy` and `baseline_power_kw` have no caller in the solver yet. `model_builder.py` still works out the baseline and the stored-energy credit per device type, and `tests/unit/test_device_contract.py` shows that both give the same costs for every golden scenario.
+
+`Grid` is not a `Device`: it has no name and there is always one. It does have the four methods below, which every device class has.
 
 ```python
 def add_variables(self, ctx: ModelContext) -> None:

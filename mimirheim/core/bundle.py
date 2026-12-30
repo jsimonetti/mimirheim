@@ -20,6 +20,7 @@ vocabulary between the IO layer (which populates the models) and the solver core
 """
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -502,6 +503,21 @@ class SolveBundle(BaseModel):
         return self
 
 
+# Every device type, by the name that its setpoints carry in published payloads.
+# ``mimirheim/devices/registry.py`` has the class for each.
+DeviceType = Literal[
+    "battery",
+    "pv",
+    "ev_charger",
+    "deferrable_load",
+    "static_load",
+    "hybrid_inverter",
+    "thermal_boiler",
+    "space_heating_hp",
+    "combi_heat_pump",
+]
+
+
 class DeviceSetpoint(BaseModel):
     """A single device's power setpoint for one time step.
 
@@ -509,10 +525,8 @@ class DeviceSetpoint(BaseModel):
         kw: Net power in kW. Positive means the device is producing power
             (e.g. V2H discharge, PV generation). Negative means the device is
             consuming power (e.g. battery charging, EV charging).
-        type: Device type string derived from the config section the device
-            belongs to (e.g. ``"battery"``, ``"ev_charger"``, ``"pv"``). Used
-            by the MQTT publisher to route the setpoint to the correct output
-            topic.
+        type: The type of the device. Used by the MQTT publisher to route the
+            setpoint to the correct output topic.
         power_limit_kw: For PV devices only. The production limit setpoint in
             kW that mimirheim instructs the inverter to apply. None for all
             non-PV devices and for PV devices whose inverter does not support
@@ -560,7 +574,7 @@ class DeviceSetpoint(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kw: float
-    type: str
+    type: DeviceType
     power_limit_kw: float | None = None
     zero_exchange_active: bool | None = None
     on_off_active: bool | None = None
