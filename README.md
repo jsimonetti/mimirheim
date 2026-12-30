@@ -200,7 +200,7 @@ If `building_thermal` is configured, indoor temperature is tracked as a decision
 
 ### Combi heat pump
 
-A heat pump that covers both domestic hot water (DHW) and space heating (SH) using a single compressor. DHW and SH are mutually exclusive at each time step — the heat pump can operate in exactly one mode per step (or be idle). The DHW mode maintains the hot-water tank temperature; the SH mode delivers space heating.
+A heat pump that covers both domestic hot water (DHW) and space heating (SH) using a single compressor. DHW and SH are mutually exclusive at each time step — the heat pump can operate in exactly one mode per step (or be idle). The DHW mode maintains the hot-water tank temperature; the SH mode delivers space heating. When the published heat demand is zero and `building_thermal` is not configured, the heat pump does not heat the house, also at negative prices, but it still heats water.
 
 If `building_thermal` is configured, indoor temperature tracking follows the same BTM model as the space heating HP. The DHW tank dynamics are unaffected by the BTM configuration.
 

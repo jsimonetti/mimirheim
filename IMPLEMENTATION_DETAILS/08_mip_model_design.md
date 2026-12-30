@@ -322,7 +322,7 @@ The DHW mode feeds the hot-water tank (same dynamics as `ThermalBoilerDevice`). 
 
 The minimum run length applies to `hp_on[t]`, so a switch between DHW and SH mode counts as one continuous run.
 
-When `building_thermal` is not configured, the SH mode power must satisfy the aggregate demand `heat_needed_kwh` over the horizon (same as the space heating HP degree-days constraint). When `building_thermal` is configured, the BTM replaces the degree-days constraint for the SH portion.
+When `building_thermal` is not configured, the SH mode power must satisfy the aggregate demand `heat_needed_kwh` over the horizon (same as the space heating HP degree-days constraint). When that demand is zero, `sh_mode[t] == 0` at every step, so the house is not heated at any price; the tank still can be. When `building_thermal` is configured, the BTM replaces the degree-days constraint for the SH portion.
 
 ## Building thermal model (BTM)
 

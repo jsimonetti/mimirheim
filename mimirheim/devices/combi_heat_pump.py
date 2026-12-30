@@ -10,7 +10,8 @@ dynamics, hard upper and lower bounds, and a terminal value crediting stored ene
 **Space heating (SH) mode**: The compressor delivers heat to the space heating circuit
 (underfloor heating, radiators). By default the demand model is identical to
 ``SpaceHeatingDevice`` in on/off mode: a total-heat lower-bound constraint
-derived from the externally computed degree-days demand.
+derived from the externally computed degree-days demand. When that demand is zero, SH
+mode is off at every step, also when prices are negative; DHW mode stays available.
 
 When ``config.building_thermal`` is set, the SH mode uses the **building thermal
 model (BTM)** instead of the degree-days demand: the solver tracks indoor temperature
@@ -169,7 +170,8 @@ class CombiHeatPumpDevice:
         Args:
             ctx: The current solve context.
             inputs: Live state for this device. ``current_temp_c`` initialises
-                the DHW tank; ``heat_needed_kwh`` sets the SH demand lower bound.
+                the DHW tank; ``heat_needed_kwh`` sets the SH demand lower bound,
+                and zero rules out SH mode unless a BTM is configured.
         """
         cfg = self.config
 
@@ -207,6 +209,12 @@ class CombiHeatPumpDevice:
                 sum(sh_thermal_per_step * self._sh_mode[t] for t in ctx.T)
                 >= inputs.heat_needed_kwh
             )
+        else:
+            # No heat needed: the HP does not heat the house, but may still
+            # heat water. Cost alone would not do that, because at a negative
+            # price running earns money.
+            for t in ctx.T:
+                ctx.solver.add_constraint(self._sh_mode[t] == 0)
 
         self._add_min_run_constraints(ctx)
 

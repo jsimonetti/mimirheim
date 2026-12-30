@@ -21,7 +21,7 @@ import pytest
 from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.bundle import SolveBundle
 from mimirheim.core.model_builder import build_and_solve
-from tests.validator import Case, KnownFault, assert_valid
+from tests.validator import Case, assert_valid
 from tests.validator_support import (
     assert_breaks,
     bundle,
@@ -497,17 +497,11 @@ def test_an_on_off_heat_pump_stays_off_without_heat_demand() -> None:
     assert_valid(case)
 
 
-# --- Known faults -----------------------------------------------------------
-# Each test shows one fault only, so that fixing it turns that test red.
-
-
-def _fault(reason: str) -> pytest.MarkDecorator:
-    return pytest.mark.xfail(strict=True, raises=KnownFault, reason=reason)
-
-
-@_fault("A combi heats the house without heat demand at negative prices (ticket 43)")
 def test_a_combi_does_not_heat_the_house_without_heat_demand() -> None:
     config = _REAL_TANK | {"cop_dhw": 2.5, "cop_sh": 4.0, "min_run_steps": 0}
-    state = {"current_temp_c": 58.0, "heat_needed_kwh": 0.0}
+    state = {"current_temp_c": 52.0, "heat_needed_kwh": 0.0}
     case = _solved("combi_heat_pump", config, state, [-0.30] * 8)
-    assert_valid(case, known_faults={"CHP-02"})
+    # The tank would get too cold without heat, so the unit does run.
+    assert max(case.internal("dev", "hot_water_kw")) > 1.0
+    assert max(case.internal("dev", "space_heating_kw")) < 0.1
+    assert_valid(case)

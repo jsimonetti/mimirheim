@@ -212,7 +212,8 @@ class CombiHeatPumpInputs(BaseModel):
             first step's temperature-dynamics constraint.
         heat_needed_kwh: Total space heating thermal energy in kWh required
             this horizon. Computed externally from degree-days data. Zero means
-            no space heating is needed — the HP may still run in DHW mode.
+            no space heating is needed: the HP does not heat the house at any
+            price, and may still run in DHW mode.
             Ignored when building_thermal is configured on the device.
         current_indoor_temp_c: Current mean indoor temperature in degrees
             Celsius. Required when the device has building_thermal configured.
