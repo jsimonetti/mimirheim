@@ -35,6 +35,7 @@ import queue
 import signal
 import sys
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 
 import paho.mqtt.client as paho
@@ -101,6 +102,39 @@ def _clip_bundle(bundle: SolveBundle, max_steps: int) -> SolveBundle:
             chp["outdoor_temp_forecast_c"] = chp["outdoor_temp_forecast_c"][:max_steps]
 
     return SolveBundle.model_validate(d)
+
+
+def solve_steps(
+    bundle: SolveBundle, config: MimirheimConfig
+) -> Iterator[tuple[SolveBundle, SolveResult]]:
+    """Run the steps that turn one bundle into the result to publish.
+
+    The golden scenarios in ``tests/scenarios`` run through this function too,
+    so a step added here is tested there. It does no I/O.
+
+    It is a generator so that the solve loop keeps the result of the last step
+    that succeeded when a later step raises. The loop still reports and dumps
+    that result.
+
+    Args:
+        bundle: The bundle taken from the solve queue.
+        config: The validated static configuration.
+
+    Yields:
+        The bundle clipped to the longest horizon, and the result after each
+        step: the solve, the gain threshold, and control arbitration. The last
+        result is the one to publish.
+    """
+    bundle = _clip_bundle(bundle, config.solver.max_horizon_steps)
+    result = build_and_solve(bundle, config)
+    yield bundle, result
+    # Both functions use model_copy() internally and carry all SolveResult
+    # fields through. Do not replace them with functions that construct
+    # SolveResult(...) explicitly: doing so silently drops any field not
+    # listed in the constructor call.
+    result = apply_gain_threshold(result, bundle, config)
+    yield bundle, result
+    yield bundle, assign_control_authority(result, bundle, config)
 
 
 def _format_solve_error(exc: BaseException) -> str:
@@ -465,7 +499,7 @@ def main() -> None:
 
     while running:
         try:
-            bundle = solve_queue.get(timeout=1.0)
+            received = solve_queue.get(timeout=1.0)
         except queue.Empty:
             continue
 
@@ -473,14 +507,10 @@ def main() -> None:
         error_msg: str | None = None
 
         try:
-            bundle = _clip_bundle(bundle, config.solver.max_horizon_steps)
-            result = build_and_solve(bundle, config)
-            # Both functions use model_copy() internally and carry all
-            # SolveResult fields through. Do not replace them with functions
-            # that construct SolveResult(...) explicitly — doing so silently
-            # drops any field not listed in the constructor call.
-            result = apply_gain_threshold(result, bundle, config)
-            result = assign_control_authority(result, bundle, config)
+            for step in solve_steps(received, config):
+                # Assigned per step, so that the last one is kept if a later one raises.
+                bundle, result = step
+            assert result is not None  # solve_steps yields at least once, or raises.
             # Hand over any full charge observed since the snapshot was taken,
             # so a slow solve cannot publish a stale timestamp over a fresher
             # one on the retained policy topic.
