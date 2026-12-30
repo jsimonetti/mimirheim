@@ -3012,10 +3012,12 @@ class SpaceHeatingConfig(BaseModel):
                 raise ValueError(
                     f"First stage must have elec_kw=0.0 (off sentinel), got {powers[0]}."
                 )
-            if len(powers) != len(set(powers)):
-                raise ValueError(
-                    "Stage elec_kw values must be strictly increasing (duplicates not allowed)."
-                )
+            for i in range(1, len(powers)):
+                if powers[i] <= powers[i - 1]:
+                    raise ValueError(
+                        "Stage elec_kw values must be strictly increasing. "
+                        f"Stage {i} ({powers[i]}) is not greater than stage {i - 1} ({powers[i - 1]})."
+                    )
         return self
 
 class CombiHeatPumpInputsConfig(BaseModel):

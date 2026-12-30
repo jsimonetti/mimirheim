@@ -194,10 +194,7 @@ def test_the_configuration_has_one_way_to_give_the_power(config: dict[str, Any])
     [
         [1.0, 2.0],
         [0.0, 2.0, 2.0],
-        pytest.param(
-            [0.0, 5.0, 2.0],
-            marks=pytest.mark.xfail(strict=True, reason="ticket 71: the order is not checked"),
-        ),
+        [0.0, 5.0, 2.0],
     ],
 )
 def test_stages_start_at_zero_and_go_up(powers: list[float]) -> None:
