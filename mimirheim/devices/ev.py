@@ -250,6 +250,8 @@ class EvDevice:
         # at the last step is physically meaningful.
         self._available: bool = False
         self._initial_soc_kwh: float = 0.0
+        # First step in which the vehicle may charge, from window_earliest.
+        self._first_charge_step: int = 0
 
     def add_variables(self, ctx: ModelContext) -> None:
         """Declare all MIP variables for this EV charger.
@@ -439,6 +441,11 @@ class EvDevice:
         # reflecting any physical reality.
         self._available = inputs.available
         self._initial_soc_kwh = inputs.soc_kwh
+        self._first_charge_step = (
+            0
+            if inputs.window_earliest is None
+            else _earliest_to_step(inputs.window_earliest, solve_time_utc, ctx.dt)
+        )
 
         if not inputs.available:
             # Availability gate: vehicle not plugged in. Force all power to
@@ -506,8 +513,7 @@ class EvDevice:
         first_step = 0
         if too_low:
             step_kwh = max_charge_energy_kwh(self.config, start_within_range, ctx.dt)
-            if inputs.window_earliest is not None:
-                first_step = _earliest_to_step(inputs.window_earliest, solve_time_utc, ctx.dt)
+            first_step = self._first_charge_step
         else:
             step_kwh = -ctx.dt * sum(
                 s.power_max_kw / s.efficiency for s in self.config.discharge_segments
@@ -675,7 +681,7 @@ class EvDevice:
         """Return the solver variable for the vehicle's SOC at the last step.
 
         The terminal value prices each kWh retained at the end of the horizon
-        at the average import price, because a V2H-capable vehicle can
+        at the average import price, after discharge losses, because a V2H-capable vehicle can
         discharge it later to displace grid import. Without that value the
         solver could drain a V2H vehicle near the end of the horizon.
 
@@ -787,10 +793,11 @@ class EvDevice:
         )
 
     def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
-        """Return the power of a car that charges at full power from the first step.
+        """Return the power of a car that charges at full power as soon as it may.
 
-        It stops when the car holds the energy that it holds at the end of the
-        plan. Zero for a car that can discharge, because that is storage, and
+        That is from the first step, or from ``window_earliest`` if that is
+        later, because the plan cannot charge before it either. It stops when
+        the car holds the energy that it holds at the end of the plan. Zero for a car that can discharge, because that is storage, and
         for a car that is not plugged in.
         """
         power = [0.0] * len(ctx.T)
@@ -800,7 +807,7 @@ class EvDevice:
         derate_line = charge_derate_line(self.config)
         soc_kwh = self._initial_soc_kwh
         needed_kwh = ctx.solver.var_value(self.soc[ctx.T[-1]]) - soc_kwh
-        for t in ctx.T:
+        for t in ctx.T[self._first_charge_step :]:
             step_kw = full_kw
             if derate_line is not None:
                 step_kw = min(full_kw, max(0.0, derate_line[0] * soc_kwh + derate_line[1]))

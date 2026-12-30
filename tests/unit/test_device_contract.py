@@ -71,10 +71,15 @@ def test_heat_in_a_tank_is_valued_but_earns_no_credit(
     assert result.soc_credit_eur == 0.0
 
 
-def test_an_efficiency_curve_gives_the_average_of_its_points() -> None:
+def test_an_efficiency_curve_is_weighted_by_power() -> None:
+    """The same battery as segments of 1 kW at 0.90 and 4 kW at 0.95: 0.94.
+
+    The point at 0 kW does not count, because no energy flows there.
+    """
     curve = [
-        EfficiencyBreakpoint(power_kw=0.0, efficiency=1.0),
-        EfficiencyBreakpoint(power_kw=5.0, efficiency=0.8),
+        EfficiencyBreakpoint(power_kw=0.0, efficiency=0.80),
+        EfficiencyBreakpoint(power_kw=1.0, efficiency=0.90),
+        EfficiencyBreakpoint(power_kw=5.0, efficiency=0.95),
     ]
     config = BatteryConfig(
         capacity_kwh=10.0, charge_efficiency_curve=curve, discharge_efficiency_curve=curve
@@ -84,4 +89,4 @@ def test_an_efficiency_curve_gives_the_average_of_its_points() -> None:
     battery.add_variables(ctx)
     stored = battery.stored_energy(ctx)
     assert stored is not None
-    assert stored.output_efficiency == pytest.approx(0.9)
+    assert stored.output_efficiency == pytest.approx(0.94)

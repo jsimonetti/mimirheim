@@ -290,3 +290,79 @@ def test_the_naive_car_follows_the_taper_through_a_dump_gap() -> None:
 
     assert per_quarter[1].ev_needed["car"] == pytest.approx(2.2548828125)
     assert per_quarter[1].ev_soc["car"] == pytest.approx(27.7451171875)
+
+
+# --- Charging that may not start yet -------------------------------------------
+
+
+def _windowed(pair: tuple[dict, dict], opens: str) -> tuple[dict, dict]:
+    """The same dump pair, with a car that may charge from ``opens`` on."""
+    pair[0]["ev_inputs"]["car"]["window_earliest"] = opens
+    return pair
+
+
+def test_the_naive_car_waits_for_the_start_of_its_window() -> None:
+    """The plan may not charge earlier either. A window that opens within a
+    quarter allows charging from the next one."""
+    inp, out = _windowed(_tapered_plan("2026-11-02T07:00:00Z", 20.0, 22.75), "2026-11-02T07:20:00Z")
+
+    load = naive_flexible_kw(inp, out["schedule"], 0.25, {})
+
+    assert load == pytest.approx([0.0, 0.0, 11.0, 0.0, 0.0, 0.0])
+
+
+def test_the_naive_car_takes_nothing_in_the_quarters_before_its_window() -> None:
+    """Dumps at 07:00 and 07:15, then a gap until 08:00, on an 8 kW charger.
+    The window opens at 07:30, so the naive car takes its first 2 kWh in the
+    gap, from 07:30, and still owes 2 of the 6 kWh at 08:00."""
+    opens = "2026-11-02T07:30:00Z"
+    first = _windowed(_plan("2026-11-02T07:00:00Z", 20.0, 26.0, 8.0), opens)
+    second = _windowed(_plan("2026-11-02T07:15:00Z", 20.0, 26.0, 8.0), opens)
+    inp, out = _windowed(_plan("2026-11-02T08:00:00Z", 20.0, 26.0, 8.0), opens)
+
+    per_quarter, current = naive_overrides([_entry(first), _entry(second)], inp, out, 0.25)
+
+    assert per_quarter[1].ev_needed["car"] == pytest.approx(6.0)
+    assert current.ev_needed["car"] == pytest.approx(2.0)
+
+
+# --- Heat ----------------------------------------------------------------------
+
+
+def _heat_plan(section: str, kind: str, settings: dict, draws: list[float]) -> tuple[dict, list]:
+    """The input and the schedule of a plan with one heating device."""
+    config = {section: {"heater": settings}} if settings else {}
+    schedule = [{"devices": {"heater": {"kw": -kw, "type": kind}}} for kw in draws]
+    return {"config": config}, schedule
+
+
+@pytest.mark.parametrize(
+    ("section", "kind", "settings", "expected"),
+    [
+        ("thermal_boilers", "thermal_boiler", {"elec_power_kw": 2.0}, [2.0, 2.0, 0.0, 0.0]),
+        ("combi_heat_pumps", "combi_heat_pump", {"elec_power_kw": 2.0}, [2.0, 2.0, 0.0, 0.0]),
+        ("space_heating_hps", "space_heating_hp", {"elec_power_kw": 2.0}, [2.0, 2.0, 0.0, 0.0]),
+        (
+            "space_heating_hps",
+            "space_heating_hp",
+            {"stages": [{"elec_kw": 0.0}, {"elec_kw": 1.0}, {"elec_kw": 3.0}]},
+            [3.0, 1.0, 0.0, 0.0],
+        ),
+        # A dump without the device in its config says nothing about its power.
+        ("thermal_boilers", "thermal_boiler", {}, [0.0, 0.0, 2.0, 2.0]),
+    ],
+)
+def test_heating_uses_the_electricity_of_the_plan_from_the_first_step(
+    section: str, kind: str, settings: dict, expected: list[float]
+) -> None:
+    inp, schedule = _heat_plan(section, kind, settings, [0.0, 0.0, 2.0, 2.0])
+    assert naive_flexible_kw(inp, schedule, 0.25, {}) == pytest.approx(expected)
+
+
+def test_earlier_quarters_draw_heating_as_planned() -> None:
+    """Heating is not followed across plans. Without this, the naive boiler would
+    heat at full power in the first quarter of every earlier plan."""
+    inp, schedule = _heat_plan(
+        "thermal_boilers", "thermal_boiler", {"elec_power_kw": 2.0}, [0.0, 0.0, 2.0, 2.0]
+    )
+    assert naive_flexible_kw(inp, schedule[:1], 0.25, {}) == [0.0]

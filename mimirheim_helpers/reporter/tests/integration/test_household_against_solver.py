@@ -84,6 +84,17 @@ _CONFIG = {
     "static_loads": {"base": {}},
     # 1.5 kWh over an hour; its window opens at 01:00, after the naive van.
     "deferrable_loads": {"dishwasher": {"power_profile": [2.0, 1.5, 1.5, 1.0]}},
+    # The top stage of 1.5 kW sets the pace of the naive heat pump.
+    "space_heating_hps": {
+        "heat_pump": {
+            "stages": [
+                {"elec_kw": 0.0, "cop": 0.0},
+                {"elec_kw": 0.8, "cop": 4.0},
+                {"elec_kw": 1.5, "cop": 3.0},
+            ],
+            "min_run_steps": 1,
+        },
+    },
 }
 
 
@@ -125,10 +136,12 @@ def _bundle() -> SolveBundle:
                 "latest": (_T0 + timedelta(hours=20)).isoformat(),
             },
         },
+        "space_heating_inputs": {"heat_pump": {"heat_needed_kwh": 6.0}},
         "ev_inputs": {
             "car": {"soc_kwh": 30.0, "available": True},
             "van": {
                 "soc_kwh": 10.0, "available": True, "target_soc_kwh": 20.0,
+                "window_earliest": (_T0 + timedelta(minutes=20)).isoformat(),
                 "window_latest": (_T0 + timedelta(hours=10)).isoformat(),
             },
         },
@@ -149,14 +162,16 @@ def _slice(bundle: SolveBundle, i0: int, i1: int) -> SolveBundle:
 
 
 def _without_van(bundle: SolveBundle) -> tuple[SolveBundle, MimirheimConfig]:
-    """The case without the charge-only van and the dishwasher: no flexible
-    load in the baseline, so the baseline depends on the inputs only."""
+    """The case without the charge-only van, the dishwasher and the heat pump: no
+    flexible load in the baseline, so the baseline depends on the inputs only."""
     cfg = json.loads(json.dumps(_CONFIG))
     del cfg["ev_chargers"]["van"]
     del cfg["deferrable_loads"]
+    del cfg["space_heating_hps"]
     d = bundle.model_dump()
     del d["ev_inputs"]["van"]
     d["deferrable_windows"] = {}
+    d["space_heating_inputs"] = {}
     return SolveBundle.model_validate(d), MimirheimConfig.model_validate(cfg)
 
 
@@ -235,18 +250,25 @@ def test_each_days_baseline_is_the_solvers(solved_without_van) -> None:
 
 def test_each_days_baseline_adds_the_solvers_naive_flexible_load(solved, solved_without_van) -> None:
     """Each day's baseline is the input-only baseline plus the solver's own
-    naive flexible load in that day's steps: the van at full power from the
-    first step, the dishwasher from the first step of its window. Both fall in
-    night hours without PV, so their cost adds to the day unchanged."""
+    naive flexible load in that day's steps: the van at full power from its
+    window's first step, the heat pump from the first step of the plan, the
+    dishwasher from the first step of its window. All fall in night hours
+    without PV, so their cost adds to the day unchanged."""
     bundle, config, result, payload = solved
     _, _, _, without = solved_without_van
-    flex = _naive_load_kw(bundle, config, {"van", "dishwasher"})
-    # Guard the case: the van starts at once at its full 7 kW and tapers from
-    # its third step (start-of-step SOC above 12 kWh), the dishwasher
+    van = _naive_load_kw(bundle, config, {"van"})
+    heat = _naive_load_kw(bundle, config, {"heat_pump"})
+    flex = _naive_load_kw(bundle, config, {"van", "dishwasher", "heat_pump"})
+    # Guard the case: the van starts in step 2 at its full 7 kW, because its
+    # window opens during step 1, and tapers from its third step
+    # (start-of-step SOC above 12 kWh). The heat pump starts at once at its top
+    # stage, which the plan does not. The dishwasher
     # sits at its window's first step (step 12, 01:00 local) in the baseline,
     # and the plan moved it, so a baseline that followed the plan would differ.
-    assert flex[0] == pytest.approx(7.0)
-    assert 0.0 < flex[2] < 7.0
+    assert van[:3] == pytest.approx([0.0, 0.0, 7.0])
+    assert 0.0 < van[4] < 7.0
+    assert heat[0] == pytest.approx(1.5)
+    assert result.schedule[0].devices["heat_pump"].kw == pytest.approx(0.0)
     assert flex[12:16] == pytest.approx([2.0, 1.5, 1.5, 1.0])
     assert "dishwasher" in result.deferrable_recommended_starts
     planned = [-step.devices["dishwasher"].kw for step in result.schedule]

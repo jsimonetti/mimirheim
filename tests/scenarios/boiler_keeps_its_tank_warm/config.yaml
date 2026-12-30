@@ -10,8 +10,8 @@
 # The tank ends at 45 - 8 + 7.5 = 44.5 C, so 4.5 C above its minimum: 0.9 kWh, worth
 # the average price of 0.25.
 # Objective: 4 x (0.45 - 0.9 x 0.25) = 0.90
-# Naive: the house only, 0.20. Ticket 48 will add the boiler to it: 0.5 kWh x
-#        (0.30 + 0.30 + 0.10) = 0.35, so 0.55
+# Naive: the same three steps from step 0: 0.5 kWh x (0.30 + 0.30 + 0.10) = 0.35.
+#        With the house 0.55
 
 mqtt:
   host: localhost

@@ -116,7 +116,8 @@ def idle_version(case: Case) -> Case:
             "objectives": case.config.objectives.model_copy(update={"min_dispatch_gain_eur": 1.0})
         }
     )
-    no_gain = case.result.model_copy(update={"naive_cost_eur": case.result.optimised_cost_eur})
+    without_gain = case.result.optimised_cost_eur - case.result.soc_credit_eur
+    no_gain = case.result.model_copy(update={"naive_cost_eur": without_gain})
     idled = apply_gain_threshold(no_gain, case.bundle, config)
     return Case(
         config=case.config,

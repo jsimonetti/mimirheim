@@ -42,6 +42,7 @@ from mimirheim.core.building_thermal import add_building_thermal_constraints, al
 from mimirheim.core.bundle import CombiHeatPumpInputs, DeviceSetpoint, DeviceType, SolveBundle
 from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import reachable_demand
+from mimirheim.devices.baseline import from_first_step
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.inputs import require_inputs
 from mimirheim.devices.thermal_boiler import (
@@ -505,8 +506,11 @@ class CombiHeatPumpDevice:
         return StoredEnergy(final_kwh, initial_kwh=None, output_efficiency=1.0)
 
     def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
-        """Return zero power: the baseline leaves the electricity for heat out."""
-        return [0.0] * len(ctx.T)
+        """Return the electricity of the plan, used at full power from the first step.
+
+        Water and house share one compressor, so their electricity is one total.
+        """
+        return from_first_step(ctx, self.net_power, self.config.elec_power_kw)
 
     def idle_power_kw(self, bundle: SolveBundle) -> list[float] | None:
         """Return None: heat stays mandatory when the gain is small."""

@@ -8,6 +8,7 @@ It does not build solver constraints. Those use the full segments or curve.
 """
 
 from collections.abc import Sequence
+from itertools import pairwise
 
 from mimirheim.config.schema import EfficiencyBreakpoint, EfficiencySegment
 
@@ -18,10 +19,12 @@ def average_discharge_efficiency(
 ) -> float:
     """Return the average discharge efficiency of a storage device.
 
-    Segments are weighted by their power. The points of a curve are not.
+    Segments are weighted by their power. A curve is treated as segments: each
+    point gives its efficiency to the power between the point before it and
+    itself. The first point is at 0 kW, so it does not count.
 
-    Used to convert a cell-energy SOC delta into its AC-side value when
-    computing ``soc_credit_eur``: each kWh stored in the cell delivers
+    Converts energy in the cells into its AC-side value, for the objective and
+    for ``soc_credit_eur``: each kWh stored in the cell delivers
     ``avg_discharge_eff`` kWh of AC on the way out, which displaces that
     much grid import.
 
@@ -40,5 +43,13 @@ def average_discharge_efficiency(
             return sum(s.efficiency for s in segments) / len(segments)
         return sum(s.efficiency * s.power_max_kw for s in segments) / total_kw
     if curve:
-        return sum(bp.efficiency for bp in curve) / len(curve)
+        steps = [
+            (point.efficiency, point.power_kw - before.power_kw)
+            for before, point in pairwise(curve)
+        ]
+        total_kw = sum(kw for _, kw in steps)
+        # A curve with only the point at 0 kW cannot discharge at all.
+        if total_kw == 0.0:
+            return curve[0].efficiency
+        return sum(efficiency * kw for efficiency, kw in steps) / total_kw
     return 1.0

@@ -10,7 +10,8 @@
 # Heat pump: 0.5 kWh x (3 x 0.10 + 0.40) = 0.35
 # House: 0.1 kWh x 2.00 (sum of the prices) = 0.20
 # Net:   0.55. Objective: 4 x 0.55 = 2.20
-# Naive: the house only, 0.20. Ticket 48 will add the heat pump to it.
+# Naive: the same four steps from step 0, all cheap: 2 kWh x 0.10 = 0.20. With the
+#        house 0.40. It costs less than the plan, because it ignores the comfort band.
 
 mqtt:
   host: localhost

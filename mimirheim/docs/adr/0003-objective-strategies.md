@@ -14,7 +14,7 @@ A user chooses between lowest cost, lowest grid import, and a mix. Several detai
 - **The value of stored energy counts only in the second solve.** In the first it would reward charging from the grid, which is what that solve must avoid.
 - **`balanced` uses total import as its self-sufficiency term**, with weights that are normalised to a sum of 1.
 - **Power caps are constraints, not costs.** They hold under every strategy.
-- **Energy left at the end of the horizon is worth the average import price.** That is the best estimate of what it costs to buy it again. Without this value the solver empties every battery at the end of the horizon.
+- **Energy left at the end of the horizon is worth the average import price, after the loss of taking it out of the battery.** That is the best estimate of the import that it will save. Without this value the solver empties every battery at the end of the horizon.
 - **`exchange_shaping_weight` adds a small cost on all grid exchange**, off by default. With flat prices many schedules cost the same, and this prefers the one with the least exchange. Around 0.0001 EUR/kWh is low enough not to influence real price differences.
 
 ## Rejected options
