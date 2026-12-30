@@ -16,7 +16,8 @@ Each function corresponds to one logical MQTT input category:
   (used for both PV generation and static load forecasts).
 - ``parse_strategy``: optimisation strategy selection.
 
-The ``mqtt_client`` module calls these functions from within the ``on_message``
+``PARSERS`` has the function for each kind of value that a device receives. The
+``mqtt_client`` module calls these functions from within the ``on_message``
 callback and passes the results to ``ReadinessState.update()``.
 
 This module imports from ``mimirheim.core.bundle`` (the shared vocabulary of input
@@ -26,10 +27,13 @@ dependency.
 """
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Any
 
 from mimirheim.core.bundle import PowerForecastStep, PriceStep
+from mimirheim.core.device_inputs import InputKind
 
 _VALID_STRATEGIES = {"minimize_cost", "minimize_consumption", "balanced"}
 
@@ -139,8 +143,7 @@ def parse_ev_inputs(payload: bytes | str) -> ParsedEvState:
     same rules as ``parse_datetime`` (naive values are interpreted as UTC).
 
     The plug state is published on a separate ``plugged_in_topic`` and is
-    parsed independently. See the inline ``_parse_plug`` handler in
-    ``mqtt_client.py``.
+    parsed independently by ``parse_plug_state``.
 
     Args:
         payload: Raw MQTT payload from the EV SOC topic.
@@ -199,6 +202,27 @@ def parse_ev_inputs(payload: bytes | str) -> ParsedEvState:
         window_earliest=_optional_dt("window_earliest"),
         window_latest=_optional_dt("window_latest"),
     )
+
+
+def parse_plug_state(payload: bytes | str) -> bool:
+    """Parse whether a car is connected to the charger.
+
+    Args:
+        payload: Raw MQTT payload from the plug state topic: ``true``, ``on``,
+            ``1`` or ``yes``, or the opposite of one of these, in any case.
+
+    Returns:
+        True if a car is connected.
+
+    Raises:
+        ValueError: If the payload is anything else.
+    """
+    text = _decode(payload).strip().lower()
+    if text in ("true", "on", "1", '"true"', "yes"):
+        return True
+    if text in ("false", "off", "0", '"false"', "no"):
+        return False
+    raise ValueError(f"Unrecognised plug state payload: {text!r}")
 
 
 def parse_price_steps(payload: bytes | str) -> list[PriceStep]:
@@ -641,3 +665,21 @@ def parse_outdoor_temp_forecast(payload: bytes | str) -> list[float]:
             ) from exc
 
     return result
+
+
+# The parser for each kind of value that ``DEVICE_INPUTS`` names.
+PARSERS: dict[InputKind, Callable[[bytes | str], Any]] = {
+    "battery_soc": parse_battery_inputs,
+    "hybrid_inverter_soc": parse_hybrid_inverter_soc,
+    "ev_state": parse_ev_inputs,
+    "plug_state": parse_plug_state,
+    "full_charge_history": parse_battery_care,
+    "power_forecast": parse_power_forecast,
+    "time": parse_datetime,
+    "boiler_temperature": parse_thermal_boiler_temp,
+    "combi_temperature": parse_combi_hp_temp,
+    "space_heating_demand": parse_space_heating_demand,
+    "combi_heating_demand": parse_combi_hp_sh_demand,
+    "indoor_temperature": parse_current_indoor_temp,
+    "outdoor_forecast": parse_outdoor_temp_forecast,
+}

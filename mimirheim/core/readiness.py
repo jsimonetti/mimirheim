@@ -48,31 +48,57 @@ import threading
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from mimirheim.config.schema import MimirheimConfig
+from mimirheim.config.schema import EvConfig, MimirheimConfig
 from mimirheim.core.battery_care import is_newer, is_older, track_full_charge
 from mimirheim.devices.ev import reachable_soc_kwh
-from mimirheim.core.bundle import (
-    BatteryInputs,
-    CombiHeatPumpInputs,
-    DeferrableWindow,
-    EvInputs,
-    HybridInverterInputs,
-    PowerForecastStep,
-    PriceStep,
-    SolveBundle,
-    SpaceHeatingInputs,
-    ThermalBoilerInputs,
-)
+from mimirheim.core.bundle import BatteryInputs, EvInputs, PriceStep, SolveBundle
+from mimirheim.core.device_inputs import Received, input_topics, read_inputs
 from mimirheim.core.forecast import (
     compute_horizon_steps,
     compute_price_horizon_steps,
     find_gaps,
     floor_to_15min,
     merge_price_sources,
-    resample_power,
 )
 
 logger = logging.getLogger("mimirheim.readiness")
+
+
+def _total(series: dict[str, list[float]], steps: int) -> list[float]:
+    """Return the sum per step of the forecasts of several devices."""
+    total = [0.0] * steps
+    for values in series.values():
+        for t, value in enumerate(values):
+            total[t] += value
+    return total
+
+
+def _deliverable_kwh(
+    config: EvConfig, car: EvInputs, deadline: datetime, solve_start: datetime
+) -> float:
+    """Return the highest charge that the car can have when it leaves.
+
+    Args:
+        config: The configuration of the charger.
+        car: The current charge and the earliest start of charging.
+        deadline: When the car leaves.
+        solve_start: The start of the first step.
+    """
+    # Mirrors devices.ev._deadline_to_step: the last step that ends at or before
+    # the deadline. It is negative when no step does, and then nothing beyond the
+    # current charge is deliverable.
+    hours_to_end = (deadline - solve_start).total_seconds() / 3600.0
+    last_step = int(hours_to_end / 0.25 + 1e-9) - 1
+    # Mirrors devices.ev._earliest_to_step: the first step that starts at or after
+    # window_earliest.
+    first_step = 0
+    if car.window_earliest is not None:
+        hours_to_start = (car.window_earliest - solve_start).total_seconds() / 3600.0
+        first_step = max(0, math.ceil(hours_to_start / 0.25 - 1e-9))
+    # This follows the charge limits of the solver in each step: the taper and
+    # the minimum power.
+    reachable = reachable_soc_kwh(config, car.soc_kwh, last_step - first_step + 1, 0.25)
+    return min(config.capacity_kwh, reachable)
 
 
 class ReadinessState:
@@ -107,8 +133,6 @@ class ReadinessState:
             forecast series and are required (intersection-based coverage).
             Price topics are tracked separately in ``_prices_topics``.
         _prices_topics: Topic strings for horizon prices, in priority order.
-        _pv_topics: PV forecast topic per array, keyed by device name.
-        _load_topics: Static-load forecast topic per static_loads device name.
         _current_strategy: The currently active strategy string.
         _strategy_topic: MQTT topic for strategy updates.
         _config: Static system configuration.
@@ -140,13 +164,19 @@ class ReadinessState:
         self._warn_below_steps = int(config.readiness.warn_below_hours * 4)
         self._max_gap_hours = config.readiness.max_gap_hours
 
-        # Sensor topics: presence-only check. These must have been received at
-        # least once before a solve is permitted. No staleness window is applied;
-        # the broker's retained message is the authoritative current value.
+        # Which topics a device has, and what a solve needs of them, is in
+        # core/device_inputs.py. No limit applies to the age of a value: the
+        # retained message on the broker is the authoritative current value.
+        # Price topics are tracked separately (self._prices_topics): they use
+        # union coverage and partial-source tolerance, while the forecasts of
+        # devices are all required and limit the horizon together.
         self._sensor_topics: set[str] = set()
-        for bat_cfg in config.batteries.values():
-            if bat_cfg.inputs is not None:
-                self._sensor_topics.add(bat_cfg.inputs.soc.topic)
+        self._forecast_topics: set[str] = set()
+        for device_input in input_topics(config):
+            if device_input.need == "value":
+                self._sensor_topics.add(device_input.topic)
+            elif device_input.need == "coverage":
+                self._forecast_topics.add(device_input.topic)
 
         # Full-charge policy (see core/battery_care.py). Two lookups: from a
         # battery's SOC topic, so an arriving reading can be checked against
@@ -177,74 +207,6 @@ class ReadinessState:
                 self._battery_soc_owner[bat_cfg.inputs.soc.topic] = name
             if bat_cfg.outputs.soc_ratchet is not None:
                 self._battery_care_owner[bat_cfg.outputs.soc_ratchet] = name
-
-        for ev_cfg in config.ev_chargers.values():
-            if ev_cfg.inputs is not None:
-                self._sensor_topics.add(ev_cfg.inputs.soc.topic)
-                self._sensor_topics.add(ev_cfg.inputs.plugged_in_topic)
-
-        # Hybrid inverter SOC: presence-only sensor check.
-        # The PV forecast topic is also presence-gated; it is resampled in snapshot().
-        for hi_cfg in config.hybrid_inverters.values():
-            if hi_cfg.inputs is not None:
-                self._sensor_topics.add(hi_cfg.inputs.soc.topic)
-            # PV forecast is always required whenever the device is in the config.
-            self._sensor_topics.add(hi_cfg.topic_pv_forecast)
-
-        # Thermal boiler current temperature: presence-only sensor check.
-        for tb_cfg in config.thermal_boilers.values():
-            if tb_cfg.inputs is not None:
-                self._sensor_topics.add(tb_cfg.inputs.topic_current_temp)
-
-        # Space heating demand: presence-only sensor check.
-        # When BTM is also configured, the indoor temp and outdoor forecast
-        # topics are also required.
-        for sh_cfg in config.space_heating_hps.values():
-            if sh_cfg.inputs is not None:
-                self._sensor_topics.add(sh_cfg.inputs.topic_heat_needed_kwh)
-            if (
-                sh_cfg.building_thermal is not None
-                and sh_cfg.building_thermal.inputs is not None
-            ):
-                self._sensor_topics.add(sh_cfg.building_thermal.inputs.topic_current_indoor_temp_c)
-                self._sensor_topics.add(sh_cfg.building_thermal.inputs.topic_outdoor_temp_forecast_c)
-
-        # Combi HP temp + SH demand: presence-only sensor checks.
-        # When BTM is also configured, the indoor temp and outdoor forecast
-        # topics are also required.
-        for chp_cfg in config.combi_heat_pumps.values():
-            if chp_cfg.inputs is not None:
-                self._sensor_topics.add(chp_cfg.inputs.topic_current_temp)
-                self._sensor_topics.add(chp_cfg.inputs.topic_heat_needed_kwh)
-            if (
-                chp_cfg.building_thermal is not None
-                and chp_cfg.building_thermal.inputs is not None
-            ):
-                self._sensor_topics.add(chp_cfg.building_thermal.inputs.topic_current_indoor_temp_c)
-                self._sensor_topics.add(
-                    chp_cfg.building_thermal.inputs.topic_outdoor_temp_forecast_c
-                )
-
-        # Forecast topics: coverage-based readiness.
-        self._pv_topics: dict[str, str] = {
-            name: cfg.topic_forecast for name, cfg in config.pv_arrays.items()
-        }
-        self._load_topics: dict[str, str] = {
-            name: cfg.topic_forecast for name, cfg in config.static_loads.items()
-        }
-        # Price topics are tracked separately (self._prices_topics): they use
-        # union coverage and partial-source tolerance, unlike PV/load topics
-        # which remain all-required and intersection-based.
-        self._forecast_topics: set[str] = set(self._pv_topics.values()) | set(self._load_topics.values())
-
-        # Deferrable load topics: window endpoints and optional start_time.
-        # None of these block readiness — all are optional inputs.
-        # _start_time_topics maps start_time topic → device name so snapshot()
-        # can populate deferrable_start_times without iterating config again.
-        self._start_time_topics: dict[str, str] = {}  # topic → device name
-        for name, dl_cfg in config.deferrable_loads.items():
-            if dl_cfg.topic_committed_start_time is not None:
-                self._start_time_topics[dl_cfg.topic_committed_start_time] = name
 
     def update(self, topic: str, validated_input: Any) -> None:
         """Record a fresh validated input for the given topic. Thread-safe.
@@ -547,243 +509,9 @@ class ReadinessState:
                 price_sources, solve_start, n_steps
             )
 
-            # Resample PV forecast per array. Each PvDevice receives its own
-            # series, and the naive-cost baseline is built from the same
-            # per-array series; the summed series is kept for dump-file
-            # compatibility and its consumers. Summing into a single series
-            # and handing it to every device would count PV once per array
-            # in the power balance.
-            pv_forecast = [0.0] * n_steps
-            pv_forecasts: dict[str, list[float]] = {}
-            for pv_name, topic in self._pv_topics.items():
-                entry = self._entries.get(topic)
-                if entry is not None:
-                    pv_steps: list[PowerForecastStep] = entry[0]
-                    series = resample_power(pv_steps, solve_start, n_steps)
-                    pv_forecasts[pv_name] = series
-                    for t, v in enumerate(series):
-                        pv_forecast[t] += v
-
-            # Resample each static load, keep its own series for the power
-            # balance, and sum them for the naive-cost baseline and dumps.
-            base_load_forecast = [0.0] * n_steps
-            static_load_forecasts: dict[str, list[float]] = {}
-            for load_name, topic in self._load_topics.items():
-                entry = self._entries.get(topic)
-                if entry is not None:
-                    load_steps: list[PowerForecastStep] = entry[0]
-                    series = resample_power(load_steps, solve_start, n_steps)
-                    static_load_forecasts[load_name] = series
-                    for t, v in enumerate(series):
-                        base_load_forecast[t] += v
-
-            # Battery inputs: assemble BatteryInputs from stored float.
-            battery_inputs: dict[str, BatteryInputs] = {}
-            for name, cfg in self._config.batteries.items():
-                if cfg.inputs is not None:
-                    entry = self._entries.get(cfg.inputs.soc.topic)
-                    if entry is not None:
-                        soc_kwh, _ = entry
-                        battery_inputs[name] = BatteryInputs(
-                            soc_kwh=soc_kwh,
-                            last_full_utc=self._last_full_utc.get(name),
-                            care_since_utc=self._care_since_utc.get(name),
-                        )
-
-            # EV inputs: combine the parsed EV state (SOC + optional
-            # departure target) with the plug bool into EvInputs.
-            ev_inputs: dict[str, EvInputs] = {}
-            for name, cfg in self._config.ev_chargers.items():
-                if cfg.inputs is not None:
-                    soc_entry = self._entries.get(cfg.inputs.soc.topic)
-                    plug_entry = self._entries.get(cfg.inputs.plugged_in_topic)
-                    if soc_entry is not None and plug_entry is not None:
-                        ev_state, _ = soc_entry
-                        available, _ = plug_entry
-                        # Deliverability clamp: a departure target beyond what
-                        # the charger can physically deliver by the deadline,
-                        # or in the last bit that its minimum power cannot fill,
-                        # would make the whole solve infeasible. Clamping here
-                        # (not in the device model, so that the solver receives
-                        # a target it can meet) preserves intent as far as
-                        # physics allows — other hard constraints (e.g. grid
-                        # import capacity) are NOT absorbed and still surface
-                        # as infeasible by design. Step arithmetic mirrors
-                        # devices.ev._datetime_to_step/_deadline_to_step.
-                        target_kwh = ev_state.target_soc_kwh
-                        if (
-                            target_kwh is not None
-                            and ev_state.window_latest is not None
-                        ):
-                            cfg_ev = self._config.ev_chargers[name]
-                            delta_h = (
-                                ev_state.window_latest - solve_start
-                            ).total_seconds() / 3600.0
-                            # Mirrors devices.ev._deadline_to_step: the last
-                            # step ENDING at or before the deadline.
-                            # May be negative: no step ends by the deadline,
-                            # so nothing beyond the current SOC is deliverable.
-                            window_step = int(delta_h / 0.25 + 1e-9) - 1
-                            # Mirrors devices.ev._earliest_to_step: the first
-                            # step STARTING at or after window_earliest.
-                            # Deliverable energy counts only steps permitted
-                            # by both window endpoints.
-                            earliest_step = 0
-                            if ev_state.window_earliest is not None:
-                                delta_e = (
-                                    ev_state.window_earliest - solve_start
-                                ).total_seconds() / 3600.0
-                                earliest_step = max(
-                                    0, math.ceil(delta_e / 0.25 - 1e-9)
-                                )
-                            # Follows the same per-step charge limits as the
-                            # solver: the taper and the minimum power.
-                            deliverable = min(
-                                cfg_ev.capacity_kwh,
-                                reachable_soc_kwh(
-                                    cfg_ev,
-                                    ev_state.soc,
-                                    window_step - earliest_step + 1,
-                                    0.25,
-                                ),
-                            )
-                            if target_kwh > deliverable:
-                                logger.warning(
-                                    "EV %s: departure target %.2f kWh is not "
-                                    "deliverable by %s (reachable: %.2f kWh "
-                                    "from %.2f kWh); clamping to the "
-                                    "deliverable energy.",
-                                    name,
-                                    target_kwh,
-                                    ev_state.window_latest,
-                                    deliverable,
-                                    ev_state.soc,
-                                )
-                                target_kwh = deliverable
-                        ev_inputs[name] = EvInputs(
-                            soc_kwh=ev_state.soc,
-                            available=available,
-                            target_soc_kwh=target_kwh,
-                            window_earliest=ev_state.window_earliest,
-                            window_latest=ev_state.window_latest,
-                        )
-
-            # Deferrable windows: include only loads that have both endpoints.
-            deferrable_windows: dict[str, DeferrableWindow] = {}
-            for name, cfg in self._config.deferrable_loads.items():
-                earliest_entry = self._entries.get(cfg.topic_window_earliest)
-                latest_entry = self._entries.get(cfg.topic_window_latest)
-                if earliest_entry is not None and latest_entry is not None:
-                    deferrable_windows[name] = DeferrableWindow(
-                        earliest=earliest_entry[0],
-                        latest=latest_entry[0],
-                    )
-
-            # Deferrable start times: present when the automation has published
-            # the actual start datetime for a running load.
-            deferrable_start_times: dict[str, datetime] = {}
-            for topic, name in self._start_time_topics.items():
-                entry = self._entries.get(topic)
-                if entry is not None:
-                    deferrable_start_times[name] = entry[0]
-
-            # Hybrid inverter inputs: SOC + per-device PV forecast.
-            hybrid_inverter_inputs: dict[str, HybridInverterInputs] = {}
-            for name, cfg in self._config.hybrid_inverters.items():
-                pv_entry = self._entries.get(cfg.topic_pv_forecast)
-                if pv_entry is None:
-                    continue
-                pv_steps: list[PowerForecastStep] = pv_entry[0]
-                pv_forecast_kw = resample_power(pv_steps, solve_start, n_steps)
-
-                # Stored SOC values are already in kWh. The topic handler built
-                # by MqttClient applies the percent-to-kWh conversion before
-                # calling update(), so converting again here would divide the
-                # value by the capacity a second time. Batteries and EVs below
-                # rely on the same single conversion site.
-                soc_kwh = 0.0
-                if cfg.inputs is not None:
-                    soc_entry = self._entries.get(cfg.inputs.soc.topic)
-                    if soc_entry is not None:
-                        soc_kwh = soc_entry[0]
-
-                hybrid_inverter_inputs[name] = HybridInverterInputs(
-                    soc_kwh=soc_kwh,
-                    pv_forecast_kw=pv_forecast_kw,
-                )
-
-            # Thermal boiler inputs: current tank temperature.
-            thermal_boiler_inputs: dict[str, ThermalBoilerInputs] = {}
-            for name, cfg in self._config.thermal_boilers.items():
-                if cfg.inputs is None:
-                    continue
-                temp_entry = self._entries.get(cfg.inputs.topic_current_temp)
-                if temp_entry is None:
-                    continue
-                thermal_boiler_inputs[name] = ThermalBoilerInputs(
-                    current_temp_c=temp_entry[0],
-                )
-
-            # Space heating inputs: demand + optional BTM fields.
-            space_heating_inputs: dict[str, SpaceHeatingInputs] = {}
-            for name, cfg in self._config.space_heating_hps.items():
-                if cfg.inputs is None:
-                    continue
-                demand_entry = self._entries.get(cfg.inputs.topic_heat_needed_kwh)
-                if demand_entry is None:
-                    continue
-                heat_needed_kwh: float = demand_entry[0]
-
-                current_indoor_temp_c: float | None = None
-                outdoor_temp_forecast_c: list[float] | None = None
-                if (
-                    cfg.building_thermal is not None
-                    and cfg.building_thermal.inputs is not None
-                ):
-                    btm_in = cfg.building_thermal.inputs
-                    indoor_entry = self._entries.get(btm_in.topic_current_indoor_temp_c)
-                    outdoor_entry = self._entries.get(btm_in.topic_outdoor_temp_forecast_c)
-                    if indoor_entry is not None:
-                        current_indoor_temp_c = indoor_entry[0]
-                    if outdoor_entry is not None:
-                        outdoor_temp_forecast_c = outdoor_entry[0]
-
-                space_heating_inputs[name] = SpaceHeatingInputs(
-                    heat_needed_kwh=heat_needed_kwh,
-                    current_indoor_temp_c=current_indoor_temp_c,
-                    outdoor_temp_forecast_c=outdoor_temp_forecast_c,
-                )
-
-            # Combi HP inputs: DHW temp + SH demand + optional BTM fields.
-            combi_hp_inputs: dict[str, CombiHeatPumpInputs] = {}
-            for name, cfg in self._config.combi_heat_pumps.items():
-                if cfg.inputs is None:
-                    continue
-                temp_entry = self._entries.get(cfg.inputs.topic_current_temp)
-                sh_demand_entry = self._entries.get(cfg.inputs.topic_heat_needed_kwh)
-                if temp_entry is None or sh_demand_entry is None:
-                    continue
-
-                current_indoor_temp_c_chp: float | None = None
-                outdoor_temp_forecast_c_chp: list[float] | None = None
-                if (
-                    cfg.building_thermal is not None
-                    and cfg.building_thermal.inputs is not None
-                ):
-                    btm_in = cfg.building_thermal.inputs
-                    indoor_entry = self._entries.get(btm_in.topic_current_indoor_temp_c)
-                    outdoor_entry = self._entries.get(btm_in.topic_outdoor_temp_forecast_c)
-                    if indoor_entry is not None:
-                        current_indoor_temp_c_chp = indoor_entry[0]
-                    if outdoor_entry is not None:
-                        outdoor_temp_forecast_c_chp = outdoor_entry[0]
-
-                combi_hp_inputs[name] = CombiHeatPumpInputs(
-                    current_temp_c=temp_entry[0],
-                    heat_needed_kwh=sh_demand_entry[0],
-                    current_indoor_temp_c=current_indoor_temp_c_chp,
-                    outdoor_temp_forecast_c=outdoor_temp_forecast_c_chp,
-                )
+            inputs = read_inputs(self._config, Received(self._entries, solve_start, n_steps))
+            self._add_full_charge_history(inputs.get("battery_inputs", {}))
+            self._clamp_departure_targets(inputs.get("ev_inputs", {}), solve_start)
 
             return SolveBundle(
                 strategy=self._current_strategy,
@@ -792,23 +520,65 @@ class ReadinessState:
                 horizon_prices=horizon_prices,
                 horizon_export_prices=horizon_export_prices,
                 horizon_confidence=horizon_confidence,
-                pv_forecast=pv_forecast,
-                pv_forecasts=pv_forecasts,
-                base_load_forecast=base_load_forecast,
-                static_load_forecasts=static_load_forecasts,
-                battery_inputs=battery_inputs,
-                ev_inputs=ev_inputs,
-                deferrable_windows=deferrable_windows,
-                deferrable_start_times=deferrable_start_times,
-                hybrid_inverter_inputs=hybrid_inverter_inputs,
-                thermal_boiler_inputs=thermal_boiler_inputs,
-                space_heating_inputs=space_heating_inputs,
-                combi_hp_inputs=combi_hp_inputs,
+                # Each device has its own series in the bundle, and the solver
+                # uses those. The totals are for dump files and their readers.
+                pv_forecast=_total(inputs.get("pv_forecasts", {}), n_steps),
+                base_load_forecast=_total(inputs.get("static_load_forecasts", {}), n_steps),
+                **inputs,
             )
 
     # ------------------------------------------------------------------
     # Private helpers
     # ------------------------------------------------------------------
+
+    def _add_full_charge_history(self, batteries: dict[str, BatteryInputs]) -> None:
+        """Add what the periodic full charge knows of each battery to its inputs.
+
+        Must only be called when ``_lock`` is already held.
+
+        Args:
+            batteries: The inputs by battery name. The entries are replaced.
+        """
+        for name, battery in batteries.items():
+            batteries[name] = battery.model_copy(
+                update={
+                    "last_full_utc": self._last_full_utc.get(name),
+                    "care_since_utc": self._care_since_utc.get(name),
+                }
+            )
+
+    def _clamp_departure_targets(self, cars: dict[str, EvInputs], solve_start: datetime) -> None:
+        """Lower each departure target to what the charger can deliver in time.
+
+        A target that is out of reach, or whose last bit the minimum power of the
+        charger cannot fill, would make the whole solve infeasible. This is done
+        here and not in the device model, so that the solver receives a target it
+        can meet. Other hard constraints, such as the import limit of the grid,
+        are not considered: those still make the solve infeasible, by design.
+
+        Args:
+            cars: The inputs by charger name. An entry with a lower target is
+                replaced.
+            solve_start: The start of the first step.
+        """
+        for name, car in cars.items():
+            if car.target_soc_kwh is None or car.window_latest is None:
+                continue
+            config = self._config.ev_chargers[name]
+            deliverable = _deliverable_kwh(config, car, car.window_latest, solve_start)
+            if car.target_soc_kwh > deliverable:
+                logger.warning(
+                    "EV %s: departure target %.2f kWh is not "
+                    "deliverable by %s (reachable: %.2f kWh "
+                    "from %.2f kWh); clamping to the "
+                    "deliverable energy.",
+                    name,
+                    car.target_soc_kwh,
+                    car.window_latest,
+                    deliverable,
+                    car.soc_kwh,
+                )
+                cars[name] = car.model_copy(update={"target_soc_kwh": deliverable})
 
     def _is_ready_locked(self) -> bool:
         """Check readiness without acquiring the lock.
