@@ -132,7 +132,7 @@ A closed-loop controller regulates grid exchange and drops the planned battery t
 
 An excluded battery is absent from the candidates. The cascade selects the next eligible device, a battery that loses eligibility mid-dwell is released on that step (dwell never keeps an ineligible enforcer), and loadbalance suppression follows the device actually selected.
 
-**Hysteresis:** a challenger must exceed the current enforcer's efficiency score by `config.control.switch_delta` to trigger a switch.
+**Hysteresis:** a challenger must exceed the current enforcer's efficiency by more than `config.control.switch_delta` to trigger a switch. Both efficiencies are taken at the planned exchange of the step itself. A value from the step in which the enforcer was chosen would not do: on an efficiency curve it changes with the exchange, so the role could move between two identical batteries. When the current enforcer is not eligible in a step, there is nothing to compare, and the best candidate takes the role without a threshold.
 
 **Minimum dwell:** once selected, a device holds the enforcer role for at least `config.control.min_enforcer_dwell_steps` consecutive steps, unless it becomes ineligible.
 

@@ -892,7 +892,6 @@ def assign_control_authority(
     # dwell_remaining: how many more steps the current enforcer is locked in.
     current_enforcer: str | None = None
     dwell_remaining: int = 0
-    current_score: float = -1.0  # Score of the current enforcer at its selection step.
 
     # Start- and end-of-step SoC per zero-exchange battery and hybrid
     # inverter, and the lowest SoC the plan lets each reach (for a battery,
@@ -929,7 +928,6 @@ def assign_control_authority(
             # near-zero-exchange step.
             current_enforcer = None
             dwell_remaining = 0
-            current_score = -1.0
 
             for name, sp in step.devices.items():
                 # The two capabilities are independent, so both are evaluated
@@ -964,35 +962,31 @@ def assign_control_authority(
                 headroom_override=storage_absorb,
             )
 
-            # Determine whether the current enforcer remains eligible.
-            current_still_eligible = (
-                current_enforcer is not None
-                and any(c.name == current_enforcer for c in candidates)
-            )
+            # The current enforcer as a candidate of this step, scored at the
+            # exchange of this step like its challengers. None when there is no
+            # enforcer or when it is not eligible in this step.
+            current = next((c for c in candidates if c.name == current_enforcer), None)
 
-            if not current_still_eligible:
+            if current is None:
                 # Current enforcer is gone (unplugged, lost headroom, full,
                 # empty or held). Select fresh.
                 current_enforcer = None
                 dwell_remaining = 0
-                current_score = -1.0
 
             # Dwell takes priority over switch_delta hysteresis; see
             # IMPLEMENTATION_DETAILS.md §9 for why both exist.
-            if current_enforcer is not None and dwell_remaining > 0:
+            if current is not None and dwell_remaining > 0:
                 dwell_remaining -= 1
-                enforcer_name = current_enforcer
+                enforcer_name: str | None = current.name
             else:
                 # No dwell lock or dwell expired. Apply switch_delta hysteresis.
                 if candidates:
                     best = _best_candidate(candidates)
-                    best_eff = best.efficiency_score
 
-                    if current_enforcer is None:
+                    if current is None:
                         # No current enforcer: select the best candidate.
                         enforcer_name = best.name
                         current_enforcer = best.name
-                        current_score = best_eff
                         dwell_remaining = max(0, ctrl.min_enforcer_dwell_steps - 1)
                     else:
                         # Hysteresis compares level 1 of the ranking only,
@@ -1005,10 +999,10 @@ def assign_control_authority(
                         # role between devices. A gain that equals switch_delta,
                         # give or take rounding, is not enough.
                         required_gain = ctrl.switch_delta + _ROUNDING_TOLERANCE
-                        if best.name != current_enforcer and best_eff - current_score > required_gain:
+                        gain = best.efficiency_score - current.efficiency_score
+                        if gain > required_gain:
                             # Challenger significantly outscores current enforcer: switch.
                             current_enforcer = best.name
-                            current_score = best_eff
                             dwell_remaining = max(0, ctrl.min_enforcer_dwell_steps - 1)
                         enforcer_name = current_enforcer
                 else:
@@ -1024,7 +1018,6 @@ def assign_control_authority(
                     enforcer_name = None
                     current_enforcer = None
                     dwell_remaining = 0
-                    current_score = -1.0
 
                     if zex_capable:
                         logger.debug(
