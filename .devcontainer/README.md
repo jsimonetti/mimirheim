@@ -24,6 +24,7 @@ scripts/dev.sh claude             # Claude Code with normal permission prompts
 scripts/dev.sh shell              # bash in the container
 scripts/dev.sh test -k battery    # uv run pytest, extra args passed through
 scripts/dev.sh lint               # uv run ruff check .
+scripts/dev.sh check              # scripts/check.py; add "core" for the core tier
 scripts/dev.sh agent -w fix-x     # Claude Code in worktree .claude/worktrees/fix-x
 scripts/dev.sh test -w fix-x      # tests in that worktree
 scripts/dev.sh worktrees          # git worktree list

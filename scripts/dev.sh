@@ -33,6 +33,7 @@ Commands:
   exec <cmd...>     Run an arbitrary command in the container
   test [args]       Run uv run pytest (extra args are passed to pytest)
   lint              Run uv run ruff check .
+  check [core]      Run scripts/check.py: lint, import boundaries and tests
   worktrees         List git worktrees
   rebuild           Rebuild the image and recreate the container
   down              Stop the container
@@ -41,7 +42,7 @@ Commands:
 
 Commands that run something in the container start it first if needed.
 
--w NAME (claude, agent, shell, exec, test, lint) runs the command in the git
+-w NAME (claude, agent, shell, exec, test, lint, check) runs the command in the git
 worktree .claude/worktrees/NAME on branch worktree-NAME, creating both if
 needed and syncing that worktree's venv first. Several sessions can run at
 once, each in its own worktree. Remove a finished worktree from the host with
@@ -161,6 +162,9 @@ case "${cmd}" in
         ;;
     lint)
         run uv run ruff check .
+        ;;
+    check)
+        run uv run python scripts/check.py "$@"
         ;;
     worktrees)
         git -C "${ROOT}" worktree list

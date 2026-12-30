@@ -16,3 +16,6 @@ dev/
 # Dev container: per-checkout venv and Claude Code session worktrees.
 .venv-container/
 .claude/worktrees/
+
+# Full output of failed steps of scripts/check.py.
+.check-logs/

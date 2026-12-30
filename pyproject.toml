@@ -177,6 +177,7 @@ asyncio_mode = "auto"
 addopts = "-m 'not integration and not benchmark' --import-mode=importlib"
 testpaths = [
     "tests",
+    "scripts/tests",
     "mimirheim_helpers/common/tests",
     "mimirheim_helpers/scheduler/tests",
     "mimirheim_helpers/prices/nordpool/tests",

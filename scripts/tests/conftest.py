@@ -1,0 +1,38 @@
+"""Shared fixture for the tests of the check command.
+
+The tree is written here instead of copied from the repository. With a copy, a
+mistake in the real sources would also fail these tests and be reported twice.
+"""
+
+from pathlib import Path
+
+import pytest
+
+# Each accepted import that scripts/import_boundaries.py records as an exception.
+_ACCEPTED = {
+    "mimirheim/config/schema.py": "import helper_common.topics as topics\n",
+    "mimirheim/core/control_arbitration.py": "from mimirheim.devices.derating import line\n",
+    "mimirheim/core/model_builder.py": (
+        "from mimirheim.devices.battery import Battery\nfrom mimirheim.devices.pv import PvDevice\n"
+    ),
+    "mimirheim/core/objective.py": "from mimirheim.devices.grid import Grid\n",
+    "mimirheim/core/readiness.py": "from mimirheim.devices.ev import limit\n",
+}
+
+
+@pytest.fixture
+def tree(tmp_path: Path) -> Path:
+    """Return a small source tree that satisfies every import boundary."""
+    for name in (
+        "mimirheim/devices",
+        "mimirheim_helpers/common/helper_common",
+        "mimirheim_helpers/reporter/reporter",
+        "mimirheim_helpers/reporter/tests",
+    ):
+        (tmp_path / name).mkdir(parents=True)
+    for path, source in _ACCEPTED.items():
+        file = tmp_path / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        # The noqa keeps lint quiet about names this stub never uses.
+        file.write_text("# ruff: noqa: F401\n" + source)
+    return tmp_path

@@ -9,14 +9,16 @@ on:
       - ".github/**"
   pull_request:
   workflow_dispatch:
+  # The release build calls this workflow, so it runs the same checks.
+  workflow_call:
 
 concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  lint:
-    name: Run ruff
+  check:
+    name: Run check command
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -33,29 +35,14 @@ jobs:
       - name: Install dependencies
         run: uv sync --all-extras
 
-      - name: Run ruff
-        run: uv run ruff check .
+      - name: Run checks
+        run: uv run python scripts/check.py
 
-  test:
-    name: Run pytest
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
-        with:
-          python-version: "3.14"
-
-      - name: Install dependencies
-        run: uv sync --all-extras
-
-      - name: Run tests
-        run: uv run pytest --tb=short -q
+      # The check command shortens its report. The runner's files are gone after
+      # the job, so the full output of the failed steps goes into the job log.
+      - name: Show full output of failed steps
+        if: failure()
+        run: tail -n +1 .check-logs/*.log
 
   integration-test:
     name: Run integration tests
