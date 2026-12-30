@@ -17,18 +17,13 @@ If any of these files don't exist, proceed silently. Don't flag their absence; d
 ├── GLOSSARY-MAP.md
 ├── docs/adr/                     ← system-wide decisions
 ├── mimirheim/
-│   ├── GLOSSARY.md                ← solver/device domain (not modeled yet)
-│   └── docs/adr/
-├── mimirheim_helpers/
-│   ├── GLOSSARY.md                ← individual helper domains (not modeled yet)
-│   └── docs/adr/
+│   ├── GLOSSARY.md                ← solver/device domain (still empty)
+│   └── docs/adr/                 ← solver, devices, objective, topics
+├── mimirheim_helpers/            ← individual helper domains (no shared glossary or ADRs yet)
+│   └── pv/pv_ml_learner/GLOSSARY.md
 └── mimirheim_shared/
     ├── GLOSSARY.md                ← config service: protocol/vocabulary for exposing and editing config
-    └── docs/adr/
-        ├── 0001-uniform-mqtt-config-service.md
-        ├── 0002-formspec-separate-from-validation-model.md
-        ├── 0003-server-rendered-forms.md
-        └── 0004-mimirheim-shared-package.md
+    └── docs/adr/                 ← config service, config editor, awaiting-configuration
 ```
 
 ## Use the glossary's vocabulary

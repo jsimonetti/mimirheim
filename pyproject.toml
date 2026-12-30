@@ -154,7 +154,7 @@ target-version = "py314"
 line-length = 100
 
 [tool.ruff.lint]
-# Deliberately narrow. These four families catch real defects rather than
+# Deliberately narrow. These three rule sets catch real defects rather than
 # style preferences, and the tree is clean under them, so the CI gate is
 # meaningful from the first commit rather than a wall of pre-existing noise.
 #
@@ -194,7 +194,7 @@ testpaths = [
     "mimirheim_shared/tests",
 ]
 markers = [
-    "integration: marks tests that require a live MQTT broker (run with -m integration)",
+    "integration: marks tests that use an in-process MQTT broker (run with -m integration)",
     "benchmark: marks performance benchmark tests (measured by pytest-benchmark, never fail on timing; run with -m benchmark)",
 ]
 filterwarnings = [

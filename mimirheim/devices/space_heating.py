@@ -18,8 +18,8 @@ runs shorter than the compressor's minimum on-time (typically 4 steps = 1 hour).
 By default the module uses a **degree-days demand** model: ``heat_needed_kwh``
 provides the total thermal energy the HP must deliver over the horizon, and the
 solver schedules runs to satisfy that total at minimum cost. When
-``heat_needed_kwh`` is zero, all on variables are pinned to zero and all other
-constraints are skipped.
+``heat_needed_kwh`` is zero, no constraints are added. The variables stay free,
+and the heat pump stays off only because running it costs money.
 
 When ``config.building_thermal`` is set, the **building thermal model (BTM)** is
 used instead. The solver tracks indoor temperature as a per-step state variable
@@ -167,8 +167,8 @@ class SpaceHeatingDevice:
     def add_constraints(self, ctx: ModelContext, inputs: SpaceHeatingInputs) -> None:
         """Add all MILP constraints for this space heating heat pump.
 
-        When ``inputs.heat_needed_kwh == 0.0`` and no BTM is configured, all
-        ``_hp_on[t]`` are pinned to zero and no further constraints are added.
+        When ``inputs.heat_needed_kwh == 0.0`` and no BTM is configured, no
+        constraints are added and the variables stay free.
         Otherwise, delegates to ``_add_btm_constraints``,
         ``_add_constraints_staged``, or ``_add_constraints_on_off`` depending
         on configuration, then applies the minimum run length constraint via

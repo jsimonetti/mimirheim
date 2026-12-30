@@ -373,7 +373,8 @@ def main() -> None:
     2. Calls ``build_and_solve`` to produce a ``SolveResult``.
     3. If the result is feasible, publishes the full schedule.
     4. Publishes the last-solve status (success or error) unconditionally.
-    5. If debug dump is enabled and the logger is at DEBUG, writes dump files.
+    5. If ``debug.enabled`` is set, writes dump files to ``debug.dump_dir``.
+    6. If ``reporting.enabled`` is set, writes a reporting dump and announces it.
     """
     parser = argparse.ArgumentParser(
         description="Home Integrated Energy Optimiser — solve and publish energy schedules.",
