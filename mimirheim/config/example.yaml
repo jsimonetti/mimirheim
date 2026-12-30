@@ -318,6 +318,8 @@ hybrid_inverters:
     # topic_pv_forecast derived to mimir/input/hybrid/hybrid_main/pv_forecast by default.
     # Override: topic_pv_forecast: "homeassistant/sensor/hybrid_pv_forecast/state"
 
+    # Degradation cost per kWh that enters or leaves the battery, in EUR. Panel
+    # power that goes straight to the house or the grid does not count.
     wear_cost_eur_per_kwh: 0.02
 
     # MQTT topic from which mimirheim reads the live battery SOC.

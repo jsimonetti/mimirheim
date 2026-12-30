@@ -899,7 +899,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Design decisions > 5. `capabilities` and `outputs` config classes are new, minimal | in-code | `mimirheim/config/schema.py::class HybridInverterCapabilitiesConfig(BaseModel)` |
 | Design decisions > 6. `model_builder` adds `zero_exchange_active` to hybrid setpoints | in-code | `mimirheim/devices/hybrid_inverter.py::zero_exchange_active=False if self.config.capabilities.zero_exchange else None` |
 | Design decisions > 7. Publisher adds a hybrid inverter `exchange_mode` publishing block | in-code | `mimirheim/io/device_outputs.py::def _exchange_mode` |
-| Design decisions > 8. `objective_terms()` wear cost uses AC net power | adr | `mimirheim/docs/adr/0005-storage-model-choices.md` |
+| Design decisions > 8. `objective_terms()` wear cost uses AC net power | adr | Changed on 2026-12-30: only what enters and leaves the battery counts. `mimirheim/docs/adr/0005-storage-model-choices.md` |
 | Design decisions > 9. Config validators follow Battery's `_validate_derating` | in-code | `tests/unit/test_config_schema.py::class TestHybridInverterConfigStorageFields` |
 | TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |
 | TDD workflow > Step 1 — write failing tests | obsolete | Heading without text of its own; its subsections have their own rows. |

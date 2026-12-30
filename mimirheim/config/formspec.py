@@ -568,6 +568,7 @@ HYBRID_INVERTER_CONFIG_FORM_SPEC = FormSpec(
             label="Wear cost (€/kWh)",
             description=(
                 "Battery degradation cost per kWh of DC throughput (charge + discharge), in EUR. "
+                "Panel power that does not go through the battery does not count. "
                 "Recommended: at 0 the battery may be used at a constant price for almost no gain."
             ),
             tier=Tier.BASIC,

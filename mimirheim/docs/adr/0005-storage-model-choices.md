@@ -15,7 +15,7 @@ Date: 2026-12-30 (recorded; the decision was taken earlier, in plans 21-24, 38 (
 
 **A hybrid inverter is a device of its own**, not a battery plus a PV array. Panels and battery share a DC bus, so solar energy reaches the battery without conversion to AC, and the unit takes one command. Use it for units such as the Huawei SUN2000, Sungrow SH, Fronius Gen24 and GoodWe ET/BT. Use a separate battery and PV array when each has its own inverter on the AC side.
 
-**Wear of a hybrid inverter is counted on AC power**, so that the same wear cost means the same as for a battery. Its power limits and power reduction apply on the DC side, where the hardware has them.
+**Wear of a hybrid inverter counts only what enters and leaves its battery**, on the DC side (decided by the maintainer on 2026-12-30). It was first counted on AC power, to make the same wear cost mean the same as for a battery. That also charged wear on panel power that never passes through the battery, so the inverter threw solar energy away when the export price was below the wear cost. It also made storing solar energy as cheap as using it at once. The difference that remains with a battery is the loss of the inverter, because the wear of a battery is counted on its AC side. The power limits and power reduction of a hybrid inverter apply on the DC side as well, where the hardware has them.
 
 **Stored energy at the end of the horizon is read from the solved state of charge**, not by adding up AC power. For a hybrid inverter AC power mixes solar and battery energy, and losses make the sum wrong for any device.
 

@@ -4,11 +4,16 @@ All tests must fail before the implementation exists (TDD). Tests use a real
 CBCSolverBackend and ModelContext with T=4, dt=0.25 unless noted otherwise.
 """
 
+from typing import Any
+
+import pytest
+
 from mimirheim.config.schema import HybridInverterConfig
 from mimirheim.core.bundle import HybridInverterInputs
 from mimirheim.core.context import ModelContext
 from mimirheim.core.solver_backend import CBCSolverBackend
 from mimirheim.devices.hybrid_inverter import HybridInverterDevice
+from tests.validator_support import bundle, household, solve
 
 
 # ---------------------------------------------------------------------------
@@ -288,6 +293,98 @@ def test_hybrid_inverter_soc_tracks_charging() -> None:
         assert abs(actual_soc - expected_soc) < 1e-4, (
             f"Step {t}: expected soc={expected_soc:.4f}, got {actual_soc:.4f}"
         )
+
+
+def _solved_house(
+    *, soc_kwh: float, sun: list[float], load: list[float], **settings: Any
+) -> tuple[list[float], float]:
+    """Solve a house with a hybrid inverter.
+
+    Importing costs 0.10 EUR/kWh in the first half and 0.20 in the second.
+    Exporting pays 0.03, or ``export_price``.
+
+    Returns:
+        The AC power of the inverter per step in kW, and the objective in EUR.
+    """
+    export_price = settings.pop("export_price", 0.03)
+    device = {
+        "capacity_kwh": 5.0,
+        "max_charge_kw": 1.0,
+        "max_discharge_kw": 1.0,
+        "battery_charge_efficiency": 1.0,
+        "battery_discharge_efficiency": 1.0,
+        "inverter_efficiency": 1.0,
+        "max_pv_kw": 5.0,
+    }
+    half = len(sun) // 2
+    case = solve(
+        household(static_loads={"house": {}}, hybrid_inverters={"inv": device | settings}),
+        bundle(
+            len(sun),
+            prices=[0.10] * half + [0.20] * half,
+            export_prices=export_price,
+            load=load,
+            hybrid_inverter_inputs={"inv": {"soc_kwh": soc_kwh, "pv_forecast_kw": sun}},
+        ),
+    )
+    assert case.result.solve_status == "optimal"
+    power = [step.devices["inv"].kw for step in case.result.schedule]
+    return power, case.result.objective_value * 0.25
+
+
+def test_panel_power_past_a_full_battery_has_no_wear() -> None:
+    """4 kW of panels earns 0.03 EUR/kWh, less than the wear cost of 0.05.
+
+    The battery is full, so the power goes straight to the grid, 90 % of it
+    after the inverter. Counting it as wear would throw it away.
+    """
+    power, _ = _solved_house(
+        soc_kwh=5.0,
+        sun=[4.0] * 4,
+        load=[0.0] * 4,
+        inverter_efficiency=0.9,
+        wear_cost_eur_per_kwh=0.05,
+    )
+    assert power == pytest.approx([3.6] * 4, abs=1e-4)
+
+
+def test_wear_counts_what_enters_and_leaves_the_battery() -> None:
+    """Wear is counted between the battery and the inverter, before either loss.
+
+    In the first hour the panels give 2 kW. The house takes 1 kW of it, and
+    1 kWh goes to the battery, which stores 0.8 kWh. In the second hour the
+    battery gives 0.8 x 0.8 = 0.64 kWh. The wear is 1.64 kWh in total.
+    """
+    losses = {
+        "battery_charge_efficiency": 0.8,
+        "battery_discharge_efficiency": 0.8,
+        "inverter_efficiency": 0.9,
+    }
+    sun, load = [2.0] * 4 + [0.0] * 4, [0.9] * 8
+    _, without = _solved_house(soc_kwh=0.0, sun=sun, load=load, **losses)
+    _, with_wear = _solved_house(
+        soc_kwh=0.0, sun=sun, load=load, wear_cost_eur_per_kwh=0.001, **losses
+    )
+    assert with_wear - without == pytest.approx(0.00164, abs=1e-6)
+
+
+@pytest.mark.parametrize(("wear", "evening_kw"), [(0.045, 1.0), (0.055, 0.0)])
+def test_panel_power_is_stored_only_when_that_pays_for_the_wear(
+    wear: float, evening_kw: float
+) -> None:
+    """Keeping 1 kWh of panel power for the evening earns 0.20 instead of 0.10 EUR.
+
+    It goes into the battery and out again, so 0.05 EUR/kWh breaks even. Above
+    that the inverter exports the power at once.
+    """
+    power, _ = _solved_house(
+        soc_kwh=0.0,
+        sun=[1.0] * 4 + [0.0] * 4,
+        load=[0.0] * 4 + [1.0] * 4,
+        export_price=0.10,
+        wear_cost_eur_per_kwh=wear,
+    )
+    assert power == pytest.approx([1.0 - evening_kw] * 4 + [evening_kw] * 4, abs=1e-4)
 
 
 def test_hybrid_inverter_wear_cost_discourages_cycling() -> None:
