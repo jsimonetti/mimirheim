@@ -180,7 +180,7 @@ BATTERY_CONFIG_FORM_SPEC = FormSpec(
             label="Charge segments",
             description=(
                 "Stacked-segment efficiency model for charging. Mutually exclusive with "
-                "charge_efficiency_curve."
+                "charge_efficiency_curve. Use segments for discharging too."
             ),
             tier=Tier.BASIC,
             nested_form_spec=EFFICIENCY_SEGMENT_FORM_SPEC,
@@ -192,7 +192,7 @@ BATTERY_CONFIG_FORM_SPEC = FormSpec(
             label="Discharge segments",
             description=(
                 "Stacked-segment efficiency model for discharging. Mutually exclusive with "
-                "discharge_efficiency_curve."
+                "discharge_efficiency_curve. Use segments for charging too."
             ),
             tier=Tier.BASIC,
             nested_form_spec=EFFICIENCY_SEGMENT_FORM_SPEC,
@@ -202,7 +202,10 @@ BATTERY_CONFIG_FORM_SPEC = FormSpec(
         ),
         "charge_efficiency_curve": FieldSpec(
             label="Charge efficiency curve",
-            description="SOS2 piecewise-linear efficiency curve for charging. Mutually exclusive with charge_segments.",
+            description=(
+                "SOS2 piecewise-linear efficiency curve for charging. Mutually exclusive with "
+                "charge_segments. Use a curve for discharging too."
+            ),
             tier=Tier.BASIC,
             nested_form_spec=EFFICIENCY_BREAKPOINT_FORM_SPEC,
             visible_if=Comparison(
@@ -211,7 +214,10 @@ BATTERY_CONFIG_FORM_SPEC = FormSpec(
         ),
         "discharge_efficiency_curve": FieldSpec(
             label="Discharge efficiency curve",
-            description="SOS2 piecewise-linear efficiency curve for discharging. Mutually exclusive with discharge_segments.",
+            description=(
+                "SOS2 piecewise-linear efficiency curve for discharging. Mutually exclusive with "
+                "discharge_segments. Use a curve for charging too."
+            ),
             tier=Tier.BASIC,
             nested_form_spec=EFFICIENCY_BREAKPOINT_FORM_SPEC,
             visible_if=Comparison(

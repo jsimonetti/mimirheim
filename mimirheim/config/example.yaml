@@ -35,7 +35,7 @@ grid:
 #     The solver interpolates efficiency continuously between breakpoints.
 #     Use when you have manufacturer-measured efficiency at several power levels.
 #
-# The two models are mutually exclusive per direction. Mixing them raises an error.
+# A battery uses the same model for charging and discharging. Mixing them raises an error.
 
 batteries:
   # --- Example 1: stacked-segment model (original model) ---
