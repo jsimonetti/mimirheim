@@ -6,7 +6,8 @@ Usage::
     uv run python scripts/check.py        # full tier, before every commit
 
 Both tiers run lint, import boundaries, type checks and tests. The core tier
-leaves out the tests of ``mimirheim_helpers``. CI runs the full tier.
+leaves out the tests of ``mimirheim_helpers`` and the integration tests. CI runs
+the full tier.
 
 The output is one line per step, followed by a shortened report for each step
 that failed. The complete output of a failed step is in ``.check-logs/``.
@@ -52,6 +53,9 @@ REPORT_HEAD_LINES = 25
 REPORT_TAIL_LINES = 12
 REPORT_LINE_WIDTH = 200
 
+# These tests start their own MQTT broker.
+INTEGRATION_TESTS = "tests/integration"
+
 
 @dataclass(frozen=True)
 class Step:
@@ -83,9 +87,15 @@ def _test_files(directory: str) -> list[str]:
 
 
 def _test_steps(pytest: list[str], path: str) -> list[Step]:
-    """Return the steps that together run all tests in one test directory."""
+    """Return the steps that together run one test directory.
+
+    The integration tests have a step of their own.
+    """
     core = not path.startswith("mimirheim_helpers/")
-    files = _test_files(path)
+    # A part with only integration tests would fail, because none are selected.
+    files = [
+        file for file in _test_files(path) if not Path(file).is_relative_to(INTEGRATION_TESTS)
+    ]
     parts = min(TEST_PARTS.get(path, 1), len(files))
     if parts < 2:
         return [Step(f"tests:{path}", [*pytest, path], core)]
@@ -108,6 +118,9 @@ def build_steps() -> list[Step]:
         Step("lint", [str(BIN / "ruff"), "check", "--quiet", "--output-format=concise", "."]),
         Step("imports", [sys.executable, "scripts/import_boundaries.py"]),
         Step("types", [sys.executable, "scripts/type_check.py"]),
+        # First of the tests, because it takes longest and mostly waits. The
+        # empty -m undoes the deselection of integration tests in addopts.
+        Step("integration", [*pytest, "-m", "", INTEGRATION_TESTS], core=False),
         *(step for path in _testpaths() for step in _test_steps(pytest, path)),
     ]
 
@@ -178,7 +191,8 @@ def main() -> int:
             + "\n".join(unlisted)
         )
 
-    workers = min(MAX_PARALLEL, os.process_cpu_count() or 1)
+    # One more than the cores, because the integration step mostly waits.
+    workers = min(MAX_PARALLEL, (os.process_cpu_count() or 1) + 1)
     with ThreadPoolExecutor(workers) as pool:
         for future in as_completed([pool.submit(_run, step) for step in steps]):
             step, code, output, seconds = future.result()
