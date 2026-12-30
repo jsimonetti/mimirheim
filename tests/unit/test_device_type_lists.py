@@ -197,7 +197,9 @@ OWN_DIRECTION = "several hybrid inverters may move in opposite directions"
 ONE_WAY = "it does not both charge and discharge"
 NO_SINGLE_RUN = "it does not have one run with a start"
 NO_SUCH_POLICY = "its configuration has no such policy"
-NO_HEAT = "it does not turn electricity into heat"
+IDLE_STORAGE = "it is storage that can return its energy, which the baseline leaves idle"
+PRICED_APART = "the report adds its forecast to the baseline itself"
+OWN_RULE = "a car charges by a rule of its own, which test_household_against_solver.py checks"
 NOT_A_CHARGER = "it is not a charger for a car"
 NOT_DRAWN = "the energy flow chart does not draw it"
 HEAT_PUMPS = ("thermal_boiler", "space_heating_hp", "combi_heat_pump")
@@ -215,7 +217,15 @@ def _implementing(contract: type) -> set[str]:
     }
 
 
+def _reporter_baseline_kw(kind: str) -> float:
+    """Return what the reporter's baseline draws for a device that the plan runs at 1 kW."""
+    step = {"devices": {"x": {"type": kind, "kw": -1.0}}}
+    return sum(baseline.naive_flexible_kw({}, [step], 0.25, {}))
+
+
 # Per table: its device types, and the reason for each type that it leaves out.
+# Name those types one by one. With ``ALL_TYPES - {...}`` a new type would get
+# the reason by itself, and nobody would have to decide.
 PARTIAL_TABLES: dict[str, tuple[set[str], dict[str, str]]] = {
     "devices that can enforce zero exchange": (
         _implementing(Enforcer),
@@ -223,7 +233,17 @@ PARTIAL_TABLES: dict[str, tuple[set[str], dict[str, str]]] = {
     ),
     "devices that can balance the load": (
         _implementing(LoadBalancer),
-        dict.fromkeys(ALL_TYPES - {"ev_charger"}, NOT_A_CHARGER),
+        dict.fromkeys(
+            (
+                "battery",
+                "pv",
+                "deferrable_load",
+                "static_load",
+                "hybrid_inverter",
+                *HEAT_PUMPS,
+            ),
+            NOT_A_CHARGER,
+        ),
     ),
     "control topics": (
         {
@@ -237,9 +257,11 @@ PARTIAL_TABLES: dict[str, tuple[set[str], dict[str, str]]] = {
         LOADS,
         {"pv": PRODUCES} | dict.fromkeys(("battery", "hybrid_inverter"), STORAGE_NOT_LOAD),
     ),
-    "heating in the reporter's baseline": (
-        set(baseline._HEATING_SECTIONS),
-        dict.fromkeys(ALL_TYPES - set(HEAT_PUMPS), NO_HEAT),
+    "flexible loads in the reporter's baseline": (
+        {kind for kind in ALL_TYPES if _reporter_baseline_kw(kind) > 0},
+        {"ev_charger": OWN_RULE}
+        | dict.fromkeys(("pv", "static_load"), PRICED_APART)
+        | dict.fromkeys(("battery", "hybrid_inverter"), IDLE_STORAGE),
     ),
     "household page": (
         {
@@ -254,19 +276,43 @@ PARTIAL_TABLES: dict[str, tuple[set[str], dict[str, str]]] = {
     "devices that share a direction": (
         _implementing(SharesDirection),
         {"hybrid_inverter": OWN_DIRECTION}
-        | dict.fromkeys(ALL_TYPES - {"battery", "ev_charger", "hybrid_inverter"}, ONE_WAY),
+        | dict.fromkeys(("pv", "deferrable_load", "static_load", *HEAT_PUMPS), ONE_WAY),
     ),
     "devices with a planned start": (
         _implementing(ChoosesStart),
-        dict.fromkeys(ALL_TYPES - {"deferrable_load"}, NO_SINGLE_RUN),
+        dict.fromkeys(
+            ("battery", "pv", "ev_charger", "static_load", "hybrid_inverter", *HEAT_PUMPS),
+            NO_SINGLE_RUN,
+        ),
     ),
     "devices with a periodic full charge": (
         _implementing(ChargesFully),
-        dict.fromkeys(ALL_TYPES - {"battery"}, NO_SUCH_POLICY),
+        dict.fromkeys(
+            (
+                "pv",
+                "ev_charger",
+                "deferrable_load",
+                "static_load",
+                "hybrid_inverter",
+                *HEAT_PUMPS,
+            ),
+            NO_SUCH_POLICY,
+        ),
     ),
     "unpublished solver values": (
         {cls.setpoint_type for cls in DEVICE_CLASSES.values() if cls in _QUANTITIES},
-        dict.fromkeys(ALL_TYPES - {"hybrid_inverter", "combi_heat_pump"}, PUBLISHED),
+        dict.fromkeys(
+            (
+                "battery",
+                "pv",
+                "ev_charger",
+                "deferrable_load",
+                "static_load",
+                "thermal_boiler",
+                "space_heating_hp",
+            ),
+            PUBLISHED,
+        ),
     ),
 }
 
