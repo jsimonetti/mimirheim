@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+#
+# Reject a commit without a DCO sign-off that names the commit author.
+#
+# scripts/install_hooks.sh copies this file into the local git hooks directory.
+# It does not add the sign-off itself: the sign-off is a statement by the
+# author, so it is made with "git commit -s". GitHub checks the sign-off again
+# on every pull request.
+
+set -euo pipefail
+
+# Merge commits are not checked.
+if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+    exit 0
+fi
+
+ident="$(git var GIT_AUTHOR_IDENT)"
+name="${ident%% <*}"
+email="${ident#*<}"
+email="${email%%>*}"
+
+while IFS= read -r signer; do
+    if [[ "${signer}" == "${name} <"* || "${signer}" == *"<${email}>" ]]; then
+        exit 0
+    fi
+done < <(git interpret-trailers --parse "$1" | sed -n 's/^[Ss]igned-[Oo]ff-[Bb]y: *//p')
+
+echo "Commit rejected: no Signed-off-by line for ${name} <${email}>." >&2
+echo "Commit again with: git commit -s" >&2
+exit 1

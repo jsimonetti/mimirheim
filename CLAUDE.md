@@ -58,6 +58,10 @@ If any aspect of a request is unclear — scope, device type, configuration fiel
 
 Do not ask multiple questions at once. Identify the single most important ambiguity and ask about that first.
 
+### Sign off every commit
+
+Every commit needs a DCO sign-off. Always commit with `git commit -s`, and use `git rebase --signoff` to repair commits that lack one. Run `scripts/install_hooks.sh` once per clone: it installs a hook that rejects unsigned commits. Do not bypass it with `--no-verify`. GitHub checks the sign-off again on every pull request.
+
 ### No surprises in scope
 
 Do not add features, refactors, or "improvements" that were not requested. If you notice something worth improving while working on a task, mention it as a separate suggestion after completing the requested work. Do not bundle unsolicited changes into a pull request.
