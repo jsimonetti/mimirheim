@@ -149,7 +149,12 @@ class ConfigEditorMqttClient(MqttDaemon):
         self._client.loop_start()
 
     def stop(self) -> None:
-        """Clears this owner's retained state and disconnects cleanly."""
+        """Clears this owner's retained state and disconnects cleanly.
+
+        `loop_stop()` comes first because it waits until the broker has
+        acknowledged the clearing messages. After `disconnect()` it would
+        return without waiting. A caller must not block the broker meanwhile.
+        """
         self._config_owner.clear_descriptor(self._client)
         self._client.loop_stop()
         self._client.disconnect()
