@@ -1,0 +1,236 @@
+"""Unit tests for the solve loop in ``mimirheim.__main__.main``.
+
+Each test runs ``main()`` itself with real configuration, solving, publishing
+and dumping. Two things are replaced: the paho client, which records what is
+published, and ``MqttClient``, which hands the loop a fixed list of bundles and
+then requests a restart, so that the loop ends without waiting.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import sys
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+import yaml
+
+import mimirheim.__main__ as entry_point
+from mimirheim.core.bundle import SolveBundle
+
+STATUS_TOPIC = "mimir/status/last_solve"
+NOTIFY_TOPIC = "mimir/status/dump_available"
+SLOT = datetime(2026, 4, 2, 14, 0, tzinfo=UTC)
+
+
+class FakePaho:
+    """Records published messages. ``on_publish`` may raise to fail a publish."""
+
+    def __init__(self) -> None:
+        self.messages: list[tuple[str, Any]] = []
+        self.on_publish: Callable[[str], None] = lambda topic: None
+
+    def publish(self, topic: str, payload: Any = None, **_kwargs: Any) -> None:
+        self.on_publish(topic)
+        self.messages.append((topic, payload))
+
+    def statuses(self) -> list[str]:
+        """Return the ``status`` field of each last-solve message, in order."""
+        return [json.loads(p)["status"] for t, p in self.messages if t == STATUS_TOPIC]
+
+    def notifications(self) -> int:
+        """Return how many dump-available notifications were published."""
+        return sum(t == NOTIFY_TOPIC for t, _ in self.messages)
+
+
+def _bundle(minute: int, load_kw: float = 1.0) -> SolveBundle:
+    """Return a four-step bundle triggered ``minute`` minutes into the slot."""
+    return SolveBundle(
+        solve_time_utc=SLOT,
+        triggered_at_utc=SLOT + timedelta(minutes=minute),
+        horizon_prices=[0.25] * 4,
+        horizon_export_prices=[0.10] * 4,
+        horizon_confidence=[1.0] * 4,
+        pv_forecast=[0.0] * 4,
+        base_load_forecast=[load_kw] * 4,
+        static_load_forecasts={"base_load": [load_kw] * 4},
+    )
+
+
+@pytest.fixture
+def client() -> FakePaho:
+    return FakePaho()
+
+
+@pytest.fixture
+def run_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, client: FakePaho
+) -> Callable[..., None]:
+    """Return a function that runs ``main()`` over the given bundles."""
+
+    def _run(
+        *bundles: SolveBundle,
+        debug_dir: Path = tmp_path / "debug",
+        reporting_dir: Path = tmp_path / "reporting",
+    ) -> None:
+        config_path = tmp_path / "mimirheim.yaml"
+        config_path.write_text(
+            yaml.safe_dump(
+                {
+                    "mqtt": {"host": "localhost", "client_id": "mimir"},
+                    "grid": {"import_limit_kw": 5.0, "export_limit_kw": 5.0},
+                    "outputs": {"last_solve": STATUS_TOPIC},
+                    "static_loads": {"base_load": {}},
+                    "debug": {"enabled": True, "dump_dir": str(debug_dir)},
+                    "reporting": {
+                        "enabled": True,
+                        "dump_dir": str(reporting_dir),
+                        "notify_topic": NOTIFY_TOPIC,
+                    },
+                }
+            )
+        )
+        pending = list(bundles)
+
+        class FakeMqttClient:
+            def __init__(
+                self, *, solve_queue: Any, on_restart_requested: Any, **_kwargs: Any
+            ) -> None:
+                self._queue = solve_queue
+                self._stop_loop = on_restart_requested
+
+            def start(self) -> None:
+                def _get(timeout: float) -> SolveBundle:
+                    if not pending:
+                        self._stop_loop()
+                        raise entry_point.queue.Empty
+                    return pending.pop(0)
+
+                self._queue.get = _get
+
+            def stop(self) -> None:
+                pass
+
+        for name in ("MQTT_HOST", "MQTT_PORT", "MQTT_USERNAME", "MQTT_PASSWORD", "MQTT_PREFIX"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setattr(sys, "argv", ["mimirheim", "--config", str(config_path)])
+        with (
+            patch.object(entry_point, "MqttClient", FakeMqttClient),
+            patch.object(entry_point, "_build_paho_client", return_value=client),
+            patch.object(entry_point.signal, "signal"),
+        ):
+            entry_point.main()
+        assert pending == []
+
+    return _run
+
+
+@pytest.fixture
+def unusable_dir(tmp_path: Path) -> Path:
+    """A directory path that cannot be created, because its parent is a file."""
+    blocker = tmp_path / "blocker"
+    blocker.write_text("")
+    return blocker / "dumps"
+
+
+def _tracebacks(caplog: pytest.LogCaptureFixture) -> list[type[BaseException]]:
+    """Return the exception type of each ERROR record that has a traceback."""
+    return [
+        r.exc_info[0]
+        for r in caplog.records
+        if r.levelno == logging.ERROR and r.exc_info and r.exc_info[0]
+    ]
+
+
+def test_status_then_dump_then_reporting(
+    run_loop: Callable[..., None], client: FakePaho, tmp_path: Path
+) -> None:
+    """The status goes out before the dump, and the notification comes last."""
+    seen: list[tuple[str, int, int]] = []
+
+    def _record(topic: str) -> None:
+        if topic in (STATUS_TOPIC, NOTIFY_TOPIC):
+            counts = [len(list((tmp_path / d).glob("*"))) for d in ("debug", "reporting")]
+            seen.append((topic, *counts))
+
+    client.on_publish = _record
+
+    run_loop(_bundle(1))
+
+    # A dump is a pair of files.
+    assert seen == [(STATUS_TOPIC, 0, 0), (NOTIFY_TOPIC, 2, 2)]
+
+
+def test_failing_status_publish_does_not_stop_the_loop(
+    run_loop: Callable[..., None],
+    client: FakePaho,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The dump and the reporting step still run, and so does the next solve."""
+    failures = [RuntimeError("broker gone")]
+
+    def _fail_first_status(topic: str) -> None:
+        if topic == STATUS_TOPIC and failures:
+            raise failures.pop()
+
+    client.on_publish = _fail_first_status
+
+    run_loop(_bundle(1), _bundle(2))
+
+    assert _tracebacks(caplog) == [RuntimeError]
+    assert client.statuses() == ["ok"]
+    assert len(list((tmp_path / "debug").glob("*_input.json"))) == 2
+    assert client.notifications() == 2
+
+
+def test_failing_debug_dump_does_not_stop_the_loop(
+    run_loop: Callable[..., None],
+    client: FakePaho,
+    unusable_dir: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The status and the notification go out for both solves."""
+    run_loop(_bundle(1), _bundle(2), debug_dir=unusable_dir)
+
+    assert _tracebacks(caplog) == [NotADirectoryError] * 2
+    assert client.statuses() == ["ok", "ok"]
+    assert client.notifications() == 2
+
+
+def test_failing_reporting_step_does_not_stop_the_loop(
+    run_loop: Callable[..., None],
+    client: FakePaho,
+    tmp_path: Path,
+    unusable_dir: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The status and the debug dump are produced for both solves."""
+    run_loop(_bundle(1), _bundle(2), reporting_dir=unusable_dir)
+
+    assert _tracebacks(caplog) == [NotADirectoryError] * 2
+    assert client.statuses() == ["ok", "ok"]
+    assert len(list((tmp_path / "debug").glob("*_input.json"))) == 2
+    assert client.notifications() == 0
+
+
+def test_infeasible_solve_is_logged_with_the_bundle_timestamp(
+    run_loop: Callable[..., None], client: FakePaho, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A load above the import limit has no solution. The next solve still runs."""
+    run_loop(_bundle(7, load_kw=9.0), _bundle(8))
+
+    errors = [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "mimirheim" and r.levelno == logging.ERROR
+    ]
+    assert len(errors) == 1
+    assert "infeasible" in errors[0]
+    assert "2026-04-02T14:07:00+00:00" in errors[0]
+    assert client.statuses() == ["error", "ok"]
