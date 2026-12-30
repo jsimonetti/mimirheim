@@ -27,50 +27,80 @@ from mimirheim.core.context import ModelContext
 #   ΔT = kWh_thermal / (volume_L × _WATER_THERMAL_CAP_KWH_PER_LITRE_K)
 _WATER_THERMAL_CAP_KWH_PER_LITRE_K: float = 4186 / 3600 / 1000  # kWh/(L·K)
 
-# Slack in degrees on a temperature that decides whether a tank is full, so
-# that rounding in the solver does not change the answer. One step of heat is
-# thousands of times larger.
-_TEMP_SLACK_K: float = 1e-6
+# Slack in degrees on a temperature that a tank can reach, so that rounding in
+# the solver does not change what is allowed. One step of heat is thousands of
+# times larger.
+TEMP_SLACK_K: float = 1e-6
 
 # In a step in which nothing can take more heat, the first value is at least
 # the last one. In every other step it is at least the second one.
 type StopCondition = tuple[Any, float, float]
 
 
-def tank_full_condition(
+def reachable_tank_range(
     ctx: ModelContext,
     config: ThermalBoilerConfig | CombiHeatPumpConfig,
     cop: float,
     current_temp_c: float,
-    tank_temp: Mapping[int, Any],
-) -> Callable[[int], StopCondition]:
-    """Say when a tank is full: one more step of heat would pass ``setpoint_c``.
+) -> list[tuple[float, float]]:
+    """Return the lowest and highest allowed temperature the tank can have after each step.
 
     The heater is on or off for whole steps, so the tank can only reach a few
     temperatures: what cooling leaves of the current temperature, plus a whole
-    number of steps of heat. The tank is full before step t when, without heat
-    in step t, it still ends that step at the highest of those temperatures
-    that is not above the setpoint.
+    number of steps of heat. Those between ``min_temp_c`` and ``setpoint_c``
+    are allowed. When there is none, the lowest is above the highest.
 
     Args:
         ctx: The current solve context.
         config: The device that heats the tank.
         cop: Its coefficient of performance for heating water.
         current_temp_c: Measured temperature at the start of the horizon.
-        tank_temp: Solver variables for the temperature at the end of each step.
 
     Returns:
-        A function that gives the condition for a step after step 0.
+        For the end of each step the lowest and the highest temperature.
     """
     thermal_cap_kwh_per_k = config.volume_liters * _WATER_THERMAL_CAP_KWH_PER_LITRE_K
     rise = config.elec_power_kw * cop * ctx.dt / thermal_cap_kwh_per_k
     cool = config.cooling_rate_k_per_hour * ctx.dt
+    ranges = []
+    for t in ctx.T:
+        unheated = current_temp_c - cool * (t + 1)
+        fewest = max(0, math.ceil((config.min_temp_c - unheated - TEMP_SLACK_K) / rise))
+        most = math.floor((config.setpoint_c - unheated + TEMP_SLACK_K) / rise)
+        ranges.append((unheated + rise * fewest, unheated + rise * most))
+    return ranges
+
+
+def tank_full_condition(
+    ctx: ModelContext,
+    config: ThermalBoilerConfig | CombiHeatPumpConfig,
+    tank_temp: Mapping[int, Any],
+    reachable: Sequence[tuple[float, float]],
+) -> Callable[[int], StopCondition]:
+    """Say when a tank is full: one more step of heat would pass ``setpoint_c``.
+
+    The tank is full before step t when, without heat in step t, it still ends
+    that step at the highest temperature that it can reach and is allowed.
+
+    Args:
+        ctx: The current solve context.
+        config: The device that heats the tank.
+        tank_temp: Solver variables for the temperature at the end of each step.
+        reachable: The result of ``reachable_tank_range``.
+
+    Returns:
+        A function that gives the condition for a step after step 0.
+    """
+    cool = config.cooling_rate_k_per_hour * ctx.dt
 
     def condition(t: int) -> StopCondition:
-        unheated = current_temp_c - cool * (t + 1)
-        heated_steps = math.floor((config.setpoint_c - unheated + _TEMP_SLACK_K) / rise)
-        highest = unheated + rise * heated_steps
-        return tank_temp[t - 1], config.min_temp_c, highest + cool - _TEMP_SLACK_K
+        lowest_before, _ = reachable[t - 1]
+        _, highest = reachable[t]
+        return (
+            tank_temp[t - 1],
+            lowest_before - TEMP_SLACK_K,
+            highest + cool - TEMP_SLACK_K,
+        )
 
     return condition
 
@@ -219,6 +249,7 @@ class ThermalBoilerDevice:
         cool_per_step = cfg.cooling_rate_k_per_hour * ctx.dt
         heat_rise_per_step = cfg.elec_power_kw * cfg.cop * ctx.dt / thermal_cap_kwh_per_k
 
+        reachable = reachable_tank_range(ctx, cfg, cfg.cop, inputs.current_temp_c)
         for t in ctx.T:
             # prior_temp: inputs.current_temp_c at t=0, else the previous
             # step's solver variable.
@@ -228,14 +259,18 @@ class ThermalBoilerDevice:
                 == prior_temp - cool_per_step + heat_rise_per_step * self._heater_on[t]
             )
 
-            # Hard temperature bounds as explicit constraints, not variable
-            # bounds — the dynamics can otherwise push past a tightened bound.
-            ctx.solver.add_constraint(self._T_tank[t] >= cfg.min_temp_c)
-            ctx.solver.add_constraint(self._T_tank[t] <= cfg.setpoint_c)
+            # The tank stays between min_temp_c and setpoint_c. Both are rounded
+            # to a temperature that it can reach, which allows the same schedules
+            # but lets the solver find one much sooner. See
+            # IMPLEMENTATION_DETAILS.md §8, subsection "Which temperatures a
+            # tank can reach".
+            lowest, highest = reachable[t]
+            ctx.solver.add_constraint(self._T_tank[t] >= lowest - TEMP_SLACK_K)
+            ctx.solver.add_constraint(self._T_tank[t] <= highest + TEMP_SLACK_K)
 
         # Minimum run length (e.g. a compressor that must run in blocks). A full
         # tank and the end of the horizon may cut a run short.
-        full = tank_full_condition(ctx, cfg, cfg.cop, inputs.current_temp_c, self._T_tank)
+        full = tank_full_condition(ctx, cfg, self._T_tank, reachable)
         add_min_run_until_full(ctx, self._heater_on, cfg.min_run_steps, [full])
 
     def net_power(self, t: int) -> Any:

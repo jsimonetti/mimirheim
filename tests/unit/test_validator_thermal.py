@@ -14,6 +14,7 @@ The numbers are chosen so that temperatures can be followed by hand:
   16 kW of heat adds 2 C.
 """
 
+import random
 from typing import Any
 
 import pytest
@@ -530,14 +531,14 @@ _SMALL_TANK = {
 def test_a_combi_has_a_schedule_when_a_minimum_run_does_not_fit_in_the_tank(needed: float) -> None:
     config = _SMALL_TANK | {"cop_dhw": 2.5, "cop_sh": 4.0}
     state = {"current_temp_c": 50.0, "heat_needed_kwh": needed}
-    case = _solved("combi_heat_pump", config, state, _PRICES * 4)
+    case = _solved("combi_heat_pump", config, state, _PRICES * 2)
     assert max(case.internal("dev", "hot_water_kw")) > 1.0
     assert_valid(case)
 
 
 def test_a_boiler_has_a_schedule_when_a_minimum_run_does_not_fit_in_the_tank() -> None:
     config = _SMALL_TANK | {"cop": 2.5}
-    case = _solved("thermal_boiler", config, {"current_temp_c": 50.0}, _PRICES * 4)
+    case = _solved("thermal_boiler", config, {"current_temp_c": 50.0}, _PRICES * 2)
     assert _on(case)
     assert_valid(case)
 
@@ -549,10 +550,41 @@ def test_a_combi_has_a_schedule_when_neither_the_tank_nor_the_room_can_take_a_mi
         "current_temp_c": 50.0,
         "heat_needed_kwh": 0.0,
         "current_indoor_temp_c": 20.8,
-        "outdoor_temp_forecast_c": [21.0] * 48,
+        "outdoor_temp_forecast_c": [21.0] * 24,
     }
-    case = _solved("combi_heat_pump", config, state, _PRICES * 4)
+    case = _solved("combi_heat_pump", config, state, _PRICES * 2)
     assert max(case.internal("dev", "hot_water_kw")) > 1.0
+    assert_valid(case)
+
+
+@pytest.mark.parametrize(
+    ("kind", "config", "state"),
+    [
+        (
+            "thermal_boiler",
+            {"elec_power_kw": 3.0, "cooling_rate_k_per_hour": 1.5},
+            {"current_temp_c": 52.0},
+        ),
+        (
+            "combi_heat_pump",
+            {"elec_power_kw": 4.0, "cop_dhw": 2.8, "cop_sh": 3.5},
+            {"current_temp_c": 52.0, "heat_needed_kwh": 480.0},
+        ),
+    ],
+    ids=["boiler", "combi"],
+)
+def test_a_tank_has_a_schedule_for_72_hours(
+    kind: str, config: dict[str, Any], state: dict[str, Any]
+) -> None:
+    """Prices that differ in every step leave the solver many equally good moments to heat."""
+    draw = random.Random(1)
+    prices = [round(0.25 + draw.uniform(-0.12, 0.12), 4) for _ in range(288)]
+    household_config, inputs = _inputs(
+        kind, 288, _SMALL_TANK | {"min_run_steps": 2} | config, state, prices=prices
+    )
+    household_config.solver.time_limit_seconds = 10.0
+    case = solve(household_config, inputs)
+    assert case.result.solve_status == "optimal"
     assert_valid(case)
 
 

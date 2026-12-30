@@ -42,8 +42,10 @@ from mimirheim.core.bundle import CombiHeatPumpInputs
 from mimirheim.core.building_thermal import add_building_thermal_constraints
 from mimirheim.core.context import ModelContext
 from mimirheim.devices.thermal_boiler import (
+    TEMP_SLACK_K,
     StopCondition,
     add_min_run_until_full,
+    reachable_tank_range,
     tank_full_condition,
 )
 
@@ -174,6 +176,7 @@ class CombiHeatPumpDevice:
         # Temperature rise per step in DHW mode.
         dhw_heat_rise = cfg.elec_power_kw * cfg.cop_dhw * ctx.dt / thermal_cap_kwh_per_k
 
+        reachable = reachable_tank_range(ctx, cfg, cfg.cop_dhw, inputs.current_temp_c)
         for t in ctx.T:
             ctx.solver.add_constraint(
                 self._dhw_mode[t] + self._sh_mode[t] <= 1
@@ -188,8 +191,11 @@ class CombiHeatPumpDevice:
                 == prior_temp - cool_per_step + dhw_heat_rise * self._dhw_mode[t]
             )
 
-            ctx.solver.add_constraint(self._T_tank[t] >= cfg.min_temp_c)
-            ctx.solver.add_constraint(self._T_tank[t] <= cfg.setpoint_c)
+            # The hard DHW bounds, rounded to a temperature that the tank can
+            # reach, as in ThermalBoilerDevice.
+            lowest, highest = reachable[t]
+            ctx.solver.add_constraint(self._T_tank[t] >= lowest - TEMP_SLACK_K)
+            ctx.solver.add_constraint(self._T_tank[t] <= highest + TEMP_SLACK_K)
 
         # BTM path replaces the degree-days lower bound with indoor
         # temperature dynamics and comfort constraints; heat_needed_kwh is
@@ -209,7 +215,7 @@ class CombiHeatPumpDevice:
             for t in ctx.T:
                 ctx.solver.add_constraint(self._sh_mode[t] == 0)
 
-        self._add_min_run_constraints(ctx, inputs)
+        self._add_min_run_constraints(ctx, inputs, reachable)
 
     def _add_btm_sh_constraints(
         self, ctx: ModelContext, inputs: CombiHeatPumpInputs
@@ -263,7 +269,12 @@ class CombiHeatPumpDevice:
             heat_power_kw=heat_power_kw,
         )
 
-    def _add_min_run_constraints(self, ctx: ModelContext, inputs: CombiHeatPumpInputs) -> None:
+    def _add_min_run_constraints(
+        self,
+        ctx: ModelContext,
+        inputs: CombiHeatPumpInputs,
+        reachable: list[tuple[float, float]],
+    ) -> None:
         """Add minimum consecutive run length constraints based on hp_on[t].
 
         Prevents the compressor from being cycled on for fewer than
@@ -277,11 +288,12 @@ class CombiHeatPumpDevice:
         Args:
             ctx: The current solve context.
             inputs: Live state for this device.
+            reachable: Lowest and highest allowed tank temperature after each step.
         """
         cfg = self.config
         if cfg.min_run_steps <= 1:
             return
-        tank = tank_full_condition(ctx, cfg, cfg.cop_dhw, inputs.current_temp_c, self._T_tank)
+        tank = tank_full_condition(ctx, cfg, self._T_tank, reachable)
         conditions = [tank]
         if cfg.building_thermal is not None:
             conditions.append(self._room_warm_condition(ctx, inputs))

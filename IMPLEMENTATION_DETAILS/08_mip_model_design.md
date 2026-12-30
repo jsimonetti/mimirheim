@@ -264,7 +264,7 @@ This enforces that at every time step, total production equals total consumption
 min_temp_c <= T_tank[t] <= setpoint_c
 ```
 
-These are explicit hard constraints. The variable's own bounds are 5 degrees wider on both sides, as slack for numerical noise.
+These are explicit hard constraints, with both limits rounded to a temperature that the tank can reach (see "Which temperatures a tank can reach"). The variable's own bounds are 5 degrees wider on both sides, as slack for numerical noise.
 
 Let $V$ be the tank volume in litres (`volume_liters`), $c_p = 0.001163$ kWh/(litre·K) the specific heat of water, and $r$ the cooling rate in K/h (`cooling_rate_k_per_hour`):
 
@@ -290,6 +290,12 @@ on[t+τ]  >= start[t]   for τ in 1..min_run_steps-1, where t+τ < horizon
 
 **Known limitation: a run in progress is not protected.** mimirheim has no input that says a device is already running. Every solve treats step 0 as if the device was off before it. A solve can therefore stop a device that started in an earlier solve and has not reached its minimum, and a device that keeps running must again be planned for the full minimum from step 0. Protecting a run in progress would need a new input, which changes the MQTT contract. Until then, a compressor needs its own protection against short cycles.
 
+## Which temperatures a tank can reach
+
+The heater is on or off for whole steps, so at the end of step $t$ the tank is at `current_temp_c` minus the cooling so far, plus a whole number of steps of heat. Only a few temperatures between `min_temp_c` and `setpoint_c` are left. `reachable_tank_range` returns the lowest and the highest of them for every step, and the constraints use these instead of the configured limits. A temperature between the configured limit and the rounded one cannot occur, so exactly the same schedules are allowed.
+
+The solver needs this. It starts by letting the heater run at any fraction of its power. With the configured limits that relaxed plan keeps the tank just above `min_temp_c` with a little heat in every cheap step, and nothing tells the solver that a real plan needs a whole step of heat by a certain time. With many almost equal prices and 288 steps it then searched for a minute without finding any schedule. With the rounded limits even the relaxed plan must have delivered one, two, three whole steps of heat by the time a real plan must, and the solver finds the best schedule for a boiler of 200 litres in about a second.
+
 ## Minimum run of a device that heats a tank
 
 One minimum run can heat a tank by more than its whole range: an hour at 5 kW of heat warms 200 litres by about 21 C. The minimum run and `setpoint_c` cannot both hold then, and the minimum run gives way. `add_min_run_until_full` in `thermal_boiler.py` builds this rule for the boiler and the combi heat pump. A run shorter than `min_run_steps` may end at the start of step $t$ only when nothing can take the heat of step $t$:
@@ -301,7 +307,7 @@ A plan is therefore never forced into a minimum run that cannot be completed. Wh
 
 The combi heat pump continues by heating the house because the minimum protects the compressor, which does not care where the heat goes, and because the heat is needed anyway. Two simpler rules were rejected. If a full tank alone could end the run, a unit would make short cycles in winter, when it does not have to. If any heat demand at all kept the run going, a demand of 1 kWh would make the unit heat the house for the rest of every hot water run.
 
-**Which temperatures a tank can reach.** The heater is on or off for whole steps, so at the end of step $t$ the tank is at `current_temp_c` minus the cooling so far, plus a whole number of steps of heat. `tank_full_condition` takes the highest of those temperatures that is not above the setpoint. The tank is full before step $t$ when it reaches that temperature without heat in step $t$.
+The tank is full before step $t$ when, without heat in step $t$, it still reaches the highest allowed temperature of that step, as described below.
 
 **Constraints.** `short_stop[t]` lies between 0 and 1 and must be 1 when a short run ends at $t$. The device stops at $t$ when `on[t-1] - on[t]` is 1. The run was short when it was off `k` steps before $t$, for some `k` up to the minimum, or when the horizon began after that:
 
