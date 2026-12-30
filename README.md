@@ -410,6 +410,8 @@ in a fixed local timezone.
 
 Both `topic_window_earliest` and `topic_window_latest` must be present for the deferrable load to be included in the binary scheduling problem.
 
+A run starts at the beginning of a 15-minute step, never before `topic_window_earliest`, and ends no later than `topic_window_latest`. A window that opens within a step therefore allows a start from the next step on. A window that is exactly as long as the run and opens within a step has no room for it, and the load is not planned.
+
 ### Deferrable start time — from `deferrable_loads.*.topic_committed_start_time`
 
 Published retained by the HA automation that physically starts the device. Payload must be a plain ISO
