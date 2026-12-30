@@ -10,8 +10,10 @@ from unittest.mock import patch
 import mip
 import pytest
 
+from mimirheim.config.schema import MimirheimConfig
+from mimirheim.core.bundle import SolveBundle
 from mimirheim.core.solver_backend import CBCSolverBackend, SolverBackend
-from tests.validator import validate
+from tests.validator import assert_valid, validate
 from tests.validator_support import T0, bundle, household, solve
 
 
@@ -324,3 +326,69 @@ def test_a_proof_that_there_is_no_solution_needs_no_second_attempt() -> None:
         assert backend.solve() == "infeasible"
     assert optimize.call_count == 1
     assert backend.last_status_proved_infeasible is True
+
+
+# ---------------------------------------------------------------------------
+# A proof that there is no solution
+# ---------------------------------------------------------------------------
+# CBC tightens the bounds of the variables before it solves. When that converged
+# slowly it called the model infeasible, which is not a proof (ticket 58).
+
+_STRATEGIES = ("minimize_cost", "minimize_consumption", "balanced")
+_STORAGE: dict[str, Any] = {
+    "capacity_kwh": 3.3,
+    "charge_segments": [{"power_max_kw": 5.4, "efficiency": 0.86}],
+    "discharge_segments": [{"power_max_kw": 4.3, "efficiency": 0.93}],
+}
+
+
+def _empty_storage_without_import(
+    storage: str, strategy: str, load: float
+) -> tuple[MimirheimConfig, SolveBundle]:
+    """Return two steps of a house with empty storage and 0.6 kW from its panels."""
+    sections: dict[str, Any] = {
+        "grid": {"import_limit_kw": 0.0, "export_limit_kw": 5.0},
+        "static_loads": {"house": {}},
+        "pv_arrays": {"roof": {"max_power_kw": 5.0}},
+    }
+    inputs: dict[str, Any] = {"strategy": strategy, "load": load, "pv": 0.6}
+    if storage == "battery":
+        sections["batteries"] = {"bat": _STORAGE}
+        inputs["battery_inputs"] = {"bat": {"soc_kwh": 0.0}}
+    elif storage == "car":
+        sections["ev_chargers"] = {"car": _STORAGE}
+        inputs["ev_inputs"] = {"car": {"soc_kwh": 0.0, "available": True}}
+    else:
+        sections["hybrid_inverters"] = {
+            "inv": {
+                "capacity_kwh": 3.3,
+                "max_charge_kw": 5.4,
+                "max_discharge_kw": 4.3,
+                "battery_charge_efficiency": 0.86,
+                "battery_discharge_efficiency": 0.93,
+                "max_pv_kw": 5.0,
+            }
+        }
+        inputs["hybrid_inverter_inputs"] = {"inv": {"soc_kwh": 0.0, "pv_forecast_kw": [0.0, 0.0]}}
+    return household(**sections), bundle(2, **inputs)
+
+
+@pytest.mark.parametrize("strategy", _STRATEGIES)
+@pytest.mark.parametrize("storage", ["battery", "car", "hybrid-inverter"])
+def test_empty_storage_without_import_has_a_schedule(storage: str, strategy: str) -> None:
+    case = solve(*_empty_storage_without_import(storage, strategy, load=0.5))
+    assert case.result.solve_status == "optimal"
+    assert not case.result.strategy_degraded
+    assert_valid(case)
+
+
+@pytest.mark.parametrize("strategy", _STRATEGIES)
+@pytest.mark.parametrize("storage", ["battery", "car", "hybrid-inverter"])
+def test_a_load_that_nothing_can_supply_has_no_schedule(storage: str, strategy: str) -> None:
+    """The same house with 0.1 kW more load than its panels give."""
+    started = time.monotonic()
+    case = solve(*_empty_storage_without_import(storage, strategy, load=0.7))
+    assert case.result.solve_status == "infeasible"
+    assert case.result.schedule == []
+    # A proof ends the solve. Without one it would go on for much of the 59 seconds.
+    assert time.monotonic() - started < 15.0
