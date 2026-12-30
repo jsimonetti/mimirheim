@@ -90,6 +90,13 @@ RULES = (
         exceptions={"tests/validator/engine.py": ("importlib",)},
         only=("tests.validator", "mimirheim.config.schema", "mimirheim.core.bundle"),
     ),
+    # A generated household is valid because of a plan that no solver made.
+    Rule(
+        "generator-independent",
+        "tests/generated/households.py",
+        (),
+        only=("tests.validator", "mimirheim.config.schema", "mimirheim.core.bundle"),
+    ),
     # These two keep solver code out of what the validator may import.
     Rule("config-not-devices", "mimirheim/config", ("mimirheim.devices",)),
     Rule("bundle-standalone", "mimirheim/core/bundle.py", ("mimirheim",)),

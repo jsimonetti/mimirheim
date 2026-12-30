@@ -1,0 +1,203 @@
+"""Solves generated households and checks the schedules.
+
+``households.py`` explains what makes a household valid, ``known_faults.py``
+lists the faults that are not fixed yet, and the rules are in
+``tests/validator``. The relation checks compare two solves with each other.
+
+A failure names the seed. To repeat it, or to run many more households than the
+fixed set, for instance after a change to the solver model::
+
+    uv run pytest tests/generated --seeds 17
+    uv run pytest tests/generated --seeds 1000:3000
+
+The second takes several minutes, because now and then a household needs up to
+half a minute. Split the range over several terminals to use more cores. On a
+busy machine BAT-08 can fail because the solver ran out of time; the log then
+says "did not prove its limit within the budget".
+"""
+
+from __future__ import annotations
+
+import pytest
+from _pytest.mark import ParameterSet
+
+from mimirheim.core.bundle import SolveBundle, SolveResult
+from tests.generated.households import STRATEGIES, Household, generate
+from tests.generated.known_faults import (
+    GAP_SEEDS,
+    KNOWN_FAULTS,
+    KnownFault,
+    excused_rules,
+)
+from tests.generated.variants import (
+    Variant,
+    plain,
+    with_battery,
+    with_separate_and_with_hybrid,
+)
+from tests.validator import Violation, validate
+from tests.validator.rules.balance import DEVICE_SECTIONS
+from tests.validator_support import arbitrated, idle_version, solve
+
+# The full tier has little time left, so the fixed set is small and leaves out
+# the households that took the solver more than 0.2 s. Their schedules are valid
+# too; ``--seeds`` includes them.
+_SLOW = {3, 4, 5, 7, 12, 13, 31, 38, 43, 44, 48, 52, 58}
+SEEDS = [seed for seed in range(60) if seed not in _SLOW]
+RELATION_SEEDS = SEEDS[:8]
+
+# The solver stops within 0.5 percent of the best objective (``max_mip_gap``).
+_GAP = 0.005
+# For objectives near zero, in EUR/h and kW. The solver keeps to its constraints
+# to about 1e-6 each.
+_ROUNDING = 1e-3
+
+
+def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
+    """Run the fixed seeds, or those of ``--seeds``."""
+    for name, fixed in (("seed", SEEDS), ("relation_seed", RELATION_SEEDS)):
+        if name in metafunc.fixturenames:
+            chosen = metafunc.config.getoption("seeds")
+            seeds = list(fixed if chosen is None else chosen)
+            if metafunc.function is test_a_battery_with_panels_equals_a_hybrid_inverter:
+                seeds += [seed for seed in GAP_SEEDS[:1] if seed not in seeds]
+                seeds = [_expect_gap_fault(seed) if seed in GAP_SEEDS else seed for seed in seeds]
+            metafunc.parametrize(name, seeds, ids=lambda seed: f"seed-{seed}")
+
+
+def _expect_gap_fault(seed: int) -> ParameterSet:
+    """Return the seed, marked to fail until ticket 60 is fixed."""
+    return pytest.param(
+        seed, id=f"seed-{seed}", marks=pytest.mark.xfail(strict=True, reason="ticket 60")
+    )
+
+
+def _report(seed: int, problems: list[str]) -> str:
+    """Return a failure message that says how to reproduce it."""
+    return "\n".join(
+        [
+            f"household {seed}: {len(problems)} problems. "
+            f"Repeat with: uv run pytest tests/generated --seeds {seed}",
+            f"Show it with: uv run python -m tests.generated.households {seed}",
+            *problems[:10],
+        ]
+    )
+
+
+def _violations(household: Household) -> list[Violation]:
+    """Solve a household and return what its schedule and its idle schedule break."""
+    solved = solve(household.config, household.bundle)
+    if not solved.result.schedule:
+        # The rules that read unpublished values cannot run without a schedule.
+        return [Violation("BAL-02", None, None, "the solver finds no schedule")]
+    return validate(arbitrated(solved)) + validate(arbitrated(idle_version(solved)))
+
+
+def test_the_same_seed_gives_the_same_household() -> None:
+    for seed in SEEDS:
+        assert generate(seed) == generate(seed)
+    assert generate(1) != generate(2)
+
+
+def test_every_device_type_and_strategy_occurs() -> None:
+    households = [generate(seed) for seed in SEEDS]
+    sections = {s for s in DEVICE_SECTIONS for h in households if getattr(h.config, s)}
+    assert sections == set(DEVICE_SECTIONS)
+    assert {h.bundle.strategy for h in households} == set(STRATEGIES)
+
+
+def test_the_plan_proves_that_the_household_is_valid() -> None:
+    """The plan of the generator obeys the rules, without any solver.
+
+    It reports no costs, and does not carry out a periodic full charge.
+    """
+    for seed in range(300):
+        household = generate(seed)
+        excused = {"BAT-08"} | excused_rules(household)
+        problems = [v for v in validate(household.plan, skip=("ACC",)) if v.rule not in excused]
+        assert not problems, _report(seed, list(map(str, problems)))
+
+
+def test_a_valid_household_gets_a_valid_schedule(seed: int) -> None:
+    household = generate(seed)
+    excused = excused_rules(household)
+    problems = [v for v in _violations(household) if v.rule not in excused]
+    assert not problems, _report(seed, list(map(str, problems)))
+
+
+def test_a_failure_names_the_seed(monkeypatch: pytest.MonkeyPatch) -> None:
+    broken = Violation("BAL-01", 0, None, "supply is 1 kW and demand is 2 kW")
+    monkeypatch.setitem(globals(), "_violations", lambda household: [broken])
+    with pytest.raises(AssertionError, match="--seeds 17\n"):
+        test_a_valid_household_gets_a_valid_schedule(17)
+
+
+@pytest.mark.parametrize("fault", KNOWN_FAULTS, ids=lambda f: f"ticket-{f.ticket}-seed-{f.seed}")
+def test_known_fault_is_still_there(fault: KnownFault) -> None:
+    """Fails once a fault is gone, so that its entry does not stay behind."""
+    household = generate(fault.seed)
+    broken = {v.rule for v in _violations(household)}
+    assert fault.applies(household) and broken & fault.rules, (
+        f"Seed {fault.seed} no longer shows this fault: {fault.what}. If ticket {fault.ticket} "
+        "is done, remove the entry from KNOWN_FAULTS. Otherwise see tests/generated/known_faults.py."
+    )
+
+
+# --- Relations between two solves ---------------------------------------------
+
+
+def _solve(variant: Variant) -> SolveResult:
+    return solve(variant.config, variant.bundle).result
+
+
+def _score(result: SolveResult, bundle: SolveBundle) -> float:
+    """Return what the strategy minimises first. Lower is better."""
+    if bundle.strategy == "minimize_consumption":
+        return sum(step.grid_import_kw for step in result.schedule)
+    return result.objective_value
+
+
+def _proven(*results: SolveResult) -> bool:
+    """Return whether the solver proved every optimum, instead of running out of time."""
+    return all(r.solve_status == "optimal" and not r.strategy_degraded for r in results)
+
+
+def _allowed(*scores: float) -> float:
+    """Return how far two solves with the same optimum can lie apart."""
+    return _GAP * max(map(abs, scores)) + _ROUNDING
+
+
+def test_a_battery_that_may_stay_idle_never_makes_it_worse(relation_seed: int) -> None:
+    household = generate(relation_seed)
+    base, (more, charge_kwh) = plain(household), with_battery(household)
+    before, after = _solve(base), _solve(more)
+    if not before.schedule:
+        pytest.skip("no schedule to compare with")
+    assert after.schedule, _report(relation_seed, ["no schedule after a battery was added"])
+    if not _proven(before, after):
+        pytest.skip("the solver ran out of time")
+
+    unused = _score(before, base.bundle)
+    if base.bundle.strategy != "minimize_consumption":
+        # The objective is in EUR/h and counts the charge that is left at the
+        # average import price, also that of a battery that did nothing.
+        prices = base.bundle.horizon_prices
+        unused -= charge_kwh * sum(prices) / len(prices) * 4
+    used = _score(after, more.bundle)
+    assert used <= unused + _allowed(used, unused), _report(
+        relation_seed, [f"scores {used:.4f} with the battery and {unused:.4f} when it stays idle"]
+    )
+
+
+def test_a_battery_with_panels_equals_a_hybrid_inverter(relation_seed: int) -> None:
+    separate, hybrid = with_separate_and_with_hybrid(generate(relation_seed))
+    first, second = _solve(separate), _solve(hybrid)
+    assert bool(first.schedule) == bool(second.schedule), _report(
+        relation_seed, ["only one of the two has a schedule"]
+    )
+    if not _proven(first, second):
+        pytest.skip("no schedule, or the solver ran out of time")
+    a, b = _score(first, separate.bundle), _score(second, hybrid.bundle)
+    assert abs(a - b) <= _allowed(a, b), _report(
+        relation_seed, [f"scores {a:.4f} with a battery and panels, {b:.4f} with a hybrid inverter"]
+    )

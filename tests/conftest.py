@@ -5,6 +5,7 @@ shared in-process MQTT broker fixture used by integration tests.
 
 - ``--update-golden`` CLI flag: when set, each scenario test rewrites its
   ``golden.json`` if the outcome no longer matches it (see ``tests/golden.py``).
+- ``--seeds`` option: selects the households of ``tests/generated``.
 - ``scenario_dir`` fixture: parameterised over all directories found under
   ``tests/scenarios/``.
 - ``mqtt_broker`` fixture: starts an in-process amqtt broker on a free port and
@@ -32,8 +33,21 @@ from amqtt.broker import Broker
 _SCENARIOS_DIR = Path(__file__).parent / "scenarios"
 
 
+def _seeds(text: str) -> range:
+    """Return the seeds in ``17`` or ``1000:3000``. The last one is not included."""
+    first, _, end = text.partition(":")
+    return range(int(first), int(end) if end else int(first) + 1)
+
+
 def pytest_addoption(parser: pytest.Parser) -> None:
-    """Register the --update-golden flag."""
+    """Register the --update-golden and --seeds options."""
+    parser.addoption(
+        "--seeds",
+        type=_seeds,
+        default=None,
+        metavar="N or FIRST:END",
+        help="Generated households to test, instead of the fixed set in tests/generated.",
+    )
     parser.addoption(
         "--update-golden",
         action="store_true",
