@@ -196,6 +196,10 @@ Import boundaries and their known exceptions are listed in `scripts/import_bound
 
 `scripts/type_check.py` runs mypy over `mimirheim/` and `mimirheim_shared/`. Type errors that already existed are listed in `scripts/type_baseline.txt`; every other error fails, including a function without annotations. Fix a new error. Do not add it to the list or hide it with `# type: ignore` without asking the maintainer. An error counts as new when its source line, its function name or its file changes; fix it then, or, if the code only moved, edit its existing entry. After fixing a listed error, run `uv run python scripts/type_check.py --prune`. Solver expressions are typed `Any`, so this does not verify the solver model.
 
+### Specs
+
+A spec in `docs/specs/` lists the rules of a module. If you change a rule, change its spec and the test marked with its ID, and break the rule once to see that test fail.
+
 ### Contract snapshot
 
 `docs/contract/` records the public contract of mimirheim: config fields, MQTT topics and payloads. `scripts/contract_snapshot.py` generates it from the code, and the check command fails when it is out of date. If you did not intend a contract change, fix the code. If you did, run `uv run python scripts/contract_snapshot.py`, commit the result with the change, and say what changed and why at the top of the pull request. The snapshot does not cover the helpers.
@@ -339,6 +343,7 @@ mimirheim/
     config_service.py   # Serves and accepts config over MQTT
     awaiting_configuration.py  # Runs the config service when the config is invalid
   docs/adr/             # Decisions about the solver, devices, objective and topics
+  docs/specs/           # Rules of a module, each with an ID, a source and a test
   GLOSSARY.md
   __main__.py           # Entry point: config load, solve loop, signal handling
 mimirheim_shared/       # Config service protocol and helpers shared by all daemons
@@ -356,6 +361,7 @@ scripts/
   import_boundaries.py  # import rules and their known exceptions
   type_check.py         # mypy, compared with the recorded errors
   contract_snapshot.py  # config fields, topics and payloads, recorded in docs/contract/
+  spec_rules.py         # checks that each rule in docs/specs/ has a test
   review_summary.py     # list for the CI summary of what needs the maintainer's attention
   extract_config_docs.py  # generated reference pages of the wiki
   type_baseline.txt     # type errors that existed before type checking

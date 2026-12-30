@@ -1,6 +1,6 @@
 # Spec: space heating and the building model
 
-Status: not ratified. This is the pilot of rule IDs from ADR-0001. A rule becomes binding when the maintainer has merged it, and the rules under "Not decided" only after the maintainer has confirmed them.
+Status: binding once merged to `main` (ADR-0001), except the rules under "Not decided". This is the pilot of rule IDs.
 
 What a space heating heat pump (`space_heating_hps`) does in a plan: the SH rules. How a room with `building_thermal` behaves: the BTM rules, which also hold for a combined heat pump.
 
@@ -23,6 +23,8 @@ What a space heating heat pump (`space_heating_hps`) does in a plan: the SH rule
 | SH-09 | The naive cost has the electricity of the plan, used from the first step at `elec_power_kw` or at the top stage. | README, on `naive_cost_eur` |
 | SH-10 | The configuration has either `elec_power_kw` and `cop`, or `stages`. Anything else is rejected. | README, "Space heating heat pump" |
 | SH-11 | The first stage has a power of 0, and each next stage has more power than the one before. Anything else is rejected. | Description of `HeatingStage.elec_kw` |
+| SH-12 | The heat has no upper limit. With any demand above zero, the heat pump runs in every step in which that earns money. | Decision: confirmed as the code does it |
+| SH-14 | A saving below `min_dispatch_gain_eur` does not stop the heat pump, while it does stop a battery. | Decision: confirmed as the code does it |
 | BTM-01 | A room that starts from `comfort_min_c` to `comfort_max_c` is in that band at the end of every step. | README, "Building thermal model (BTM)" |
 | BTM-02 | A room that starts outside the band returns as fast as possible, whatever the prices: the heat pump runs at its best in a cold room and is off in a warm one. It is slower only where the rest of the house is in the way. Once back, the room stays in the band. | Decision: a state outside its range must recover. README, "Measured states outside their range" |
 | BTM-03 | In a step, the room gains the heat of the heat pump and loses `heat_loss_coeff_kw_per_k` times the difference with outside at the start of the step, both divided by `thermal_capacity_kwh_per_k`. | README, "Building thermal model (BTM)" |
@@ -30,17 +32,15 @@ What a space heating heat pump (`space_heating_hps`) does in a plan: the SH rule
 | BTM-05 | A room that starts outside the band and cannot return, or cannot stay there, does not cost the house its schedule. In frost the heat pump gives all it can, and in hot weather it stays off. | Decision: a state outside its range must recover. README, "Measured states outside their range" |
 | BTM-06 | Heat that is in the room at the end of the horizon has no value. | ADR 0007 of mimirheim |
 | BTM-07 | A building that would lose all its heat within one step (0.25 h x `heat_loss_coeff_kw_per_k` >= `thermal_capacity_kwh_per_k`) is rejected in the configuration. | README, "Building thermal model (BTM)" |
+| BTM-09 | When the tank and the room of a combined heat pump are both too cold, hot water comes first. The room gets every step that the tank can spare. | Decision: confirmed as the code does it |
+| BTM-10 | Without a measured indoor temperature, or with an outdoor forecast shorter than the horizon, the solve is refused with an error that names the heat pump. | Decision: confirmed as the code does it |
+| BTM-11 | A comfort band whose `comfort_min_c` is not below its `comfort_max_c` is rejected. | Decision: confirmed as the code does it |
 
 ## Not decided
 
-The code does this today. Nobody has confirmed that it should.
+The code does this today. The maintainer has decided that it changes, so these rules are not binding.
 
 | ID | Rule | Source |
 |---|---|---|
-| SH-12 | The heat has no upper limit. With any demand above zero, the heat pump runs in every step in which that earns money. | From the code |
 | SH-13 | A demand that the heat pump can meet but the grid connection cannot leaves the whole house without a schedule. | From the code. The maintainer has decided that this changes, in a later ticket |
-| SH-14 | A saving below `min_dispatch_gain_eur` does not stop the heat pump, while it does stop a battery. | From the code |
 | BTM-08 | A room that starts inside the band but cannot be kept there leaves the whole house without a schedule. | From the code. The maintainer has decided that this changes, in a later ticket |
-| BTM-09 | When the tank and the room of a combined heat pump are both too cold, hot water comes first. The room gets every step that the tank can spare. | From the code |
-| BTM-10 | Without a measured indoor temperature, or with an outdoor forecast shorter than the horizon, the solve is refused with an error that names the heat pump. | From the code |
-| BTM-11 | A comfort band whose `comfort_min_c` is not below its `comfort_max_c` is rejected. | From the code |
