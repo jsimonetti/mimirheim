@@ -14,6 +14,8 @@ Not repeated here, because another test derives the full set by itself:
 - the golden scenarios (``tests/scenarios/test_coverage.py``)
 - the contract snapshot (``_check_households`` in ``scripts/contract_snapshot.py``)
 - the generated households (``tests/generated/test_generated_households.py``)
+- the table of sections in the README (``test_readme_config_reference.py``)
+- the costs that the validator recomputes (``test_validator_costs.py``)
 
 ``model_builder`` has no list: it creates the devices from the registry.
 """
