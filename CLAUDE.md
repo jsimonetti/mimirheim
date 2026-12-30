@@ -286,7 +286,7 @@ mimirheim/
   core/
     bundle.py           # SolveBundle, SolveResult, per-device input models
     context.py          # ModelContext
-    solver_backend.py   # SolverBackend Protocol and HiGHS implementation
+    solver_backend.py   # SolverBackend Protocol and CBC implementation
     objective.py        # ObjectiveBuilder
     model_builder.py    # build_and_solve() and power balance assembly
     confidence.py       # Helpers that consume per-step confidence values
