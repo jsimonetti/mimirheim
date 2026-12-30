@@ -1,0 +1,35 @@
+# Protects: vehicle-to-home: a car charges when power is cheap and feeds the house when it is not.
+#
+# One step is 15 minutes, so 4 kW during one step is 1 kWh. Amounts are in EUR.
+# The car has room for 2 kWh. Charging that at 80 % takes 2.5 kWh. It gives the
+# 2 kWh back in the four expensive steps, which is all that the house uses then.
+# Cheap steps: house 4 x 0.5 kWh and car 2.5 kWh at 0.10 = 0.45
+# Expensive steps: nothing from the grid
+# Net:   0.45. The car ends as full as it started, so there is no credit.
+# Wear:  0.02 x (2.5 + 2.0) kWh = 0.09
+# Objective: 4 x (0.45 + 0.09) = 2.16, minus the 10 kWh in the car at the average
+#        price of 0.25, times 4 = 10.00. Together -7.84
+# Naive: house 2 kWh at 0.10 and 2 kWh at 0.40 = 1.00
+# Discharging has no losses here, so ticket 49 does not change this.
+
+mqtt:
+  host: localhost
+  client_id: mimir-test
+
+grid:
+  import_limit_kw: 17.0
+  export_limit_kw: 17.0
+
+static_loads:
+  house: {}
+
+ev_chargers:
+  car:
+    capacity_kwh: 12.0
+    charge_segments:
+      - power_max_kw: 4.0
+        efficiency: 0.8
+    discharge_segments:
+      - power_max_kw: 4.0
+        efficiency: 1.0
+    wear_cost_eur_per_kwh: 0.02

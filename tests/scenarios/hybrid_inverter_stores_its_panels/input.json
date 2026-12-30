@@ -1,0 +1,10 @@
+{
+  "strategy": "minimize_cost",
+  "solve_time_utc": "2026-03-30T00:00:00Z",
+  "horizon_prices": [0.05, 0.05, 0.05, 0.05, 0.4, 0.4, 0.4, 0.4],
+  "horizon_export_prices": [0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.04],
+  "horizon_confidence": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+  "pv_forecast": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+  "base_load_forecast": [0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9],
+  "hybrid_inverter_inputs": {"hybrid": {"soc_kwh": 0.0, "pv_forecast_kw": [2.0, 2.0, 2.0, 2.0, 0.0, 0.0, 0.0, 0.0]}}
+}

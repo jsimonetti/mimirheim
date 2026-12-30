@@ -689,9 +689,10 @@ control:
   # Default: 0.10 kW (100 W).
   headroom_margin_kw: 0.10
 
-  # A challenger device must exceed the current enforcer's efficiency score
-  # by at least this amount to trigger a switch. Prevents oscillation when
-  # two devices score similarly. Set to 0.0 to disable hysteresis.
+  # A challenger device must exceed the current enforcer's efficiency in the
+  # same step by more than this amount to trigger a switch. Prevents
+  # oscillation when two devices score similarly. Set to 0.0 to disable
+  # hysteresis.
   # Default: 0.05.
   switch_delta: 0.05
 

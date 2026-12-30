@@ -357,10 +357,12 @@ class ControlConfig(BaseModel):
             whose battery is near full or near empty is excluded outright.
             Without a known SoC only the absorb direction is checked.
             Default 0.10 kW (100 W).
-        switch_delta: A challenger device must exceed the current enforcer's
-            score by at least this amount before a switch is permitted.
-            Prevents rapid oscillation when two devices have nearly identical
-            scores. Default 0.05.
+        switch_delta: A challenger takes over only when its efficiency
+            exceeds that of the current enforcer by more than this amount,
+            both at the planned exchange of the same step. Prevents rapid
+            oscillation when two devices have nearly identical scores. It does
+            not apply when the current enforcer becomes ineligible.
+            Default 0.05.
         min_enforcer_dwell_steps: Once a device is selected as enforcer, it
             remains enforcer for at least this many consecutive steps, unless
             it becomes ineligible (e.g. EV unplugs, battery full, empty or
@@ -392,7 +394,8 @@ class ControlConfig(BaseModel):
         default=0.05,
         ge=0.0,
         description=(
-            "Challenger must exceed current enforcer score by this amount to trigger a switch. "
+            "A challenger takes over only when its efficiency exceeds that of the current "
+            "enforcer in the same step by more than this amount. "
             "Prevents oscillation when two devices score similarly."
         ),
     )

@@ -1,0 +1,38 @@
+# Protects: a battery with an efficiency curve loses more at low power, also between two points of the curve.
+#
+# One step is 15 minutes, so 4 kW during one step is 1 kWh. Amounts are in EUR.
+# Charging at 1 kW stores 0.5 kW and at 4 kW 3.5 kW. Halfway, 3 kW stores 2.5 kW.
+# One step of that fills the battery: 0.625 kWh. Discharging at 2 kW takes 2.5 kW from
+# the cells, so one step empties it and covers all that the house uses in step 2.
+# Net:   0.75 kWh at 0.10 = 0.075. Objective: 4 x 0.075 = 0.30
+# Naive: 0.5 kWh at 0.50 = 0.25
+# The battery starts and ends empty, so tickets 48 and 49 do not change this.
+
+mqtt:
+  host: localhost
+  client_id: mimir-test
+
+grid:
+  import_limit_kw: 17.0
+  export_limit_kw: 17.0
+
+static_loads:
+  house: {}
+
+batteries:
+  battery:
+    capacity_kwh: 0.625
+    charge_efficiency_curve:
+      - power_kw: 0.0
+        efficiency: 1.0
+      - power_kw: 1.0
+        efficiency: 0.5
+      - power_kw: 4.0
+        efficiency: 0.875
+    discharge_efficiency_curve:
+      - power_kw: 0.0
+        efficiency: 1.0
+      - power_kw: 1.0
+        efficiency: 0.5
+      - power_kw: 2.0
+        efficiency: 0.8

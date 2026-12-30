@@ -448,15 +448,13 @@ The departure target is a hard lower bound on the SOC at the last step before th
 
 Charging flat out does not always give the highest SOC. With `min_charge_kw`, a charging step stores at least `min_charge_kw` for one step, through the least efficient segments. A step that would pass `capacity_kwh` cannot be made, so the last bit before full can be unreachable. With a minimum close to the maximum power there are more gaps: at exactly 8 kW without losses, a vehicle at 15 kWh reaches 17 and 19 kWh, but not its capacity of 20 kWh.
 
-The function therefore follows every SOC that the vehicle can have after each step, as a list of ranges. Per step a range can stay, move up by a charging step, or move down by a V2H step. Three details matter:
+The function therefore counts charging steps. A number of steps can be made when they fit below capacity with each step at its least. Each step can then also be made larger, so the highest SOC after that number of steps is the one from charging flat out, up to capacity. Where the taper lies below `min_charge_kw`, the minimum is relaxed (see "EV charge derating floor relaxation") and a step of any size fits, so such a vehicle can always be filled if there is time.
 
-- A charging step maps an unbroken range to an unbroken range, because the most that a step can reach never falls with a higher starting SOC, up to capacity. Following the ends of each range is enough.
-- Where the taper lies below `min_charge_kw`, the minimum is relaxed (see "EV charge derating floor relaxation"), and a step may store any amount up to the taper. Such a vehicle can always be filled, if there is time.
-- A V2H vehicle can discharge first and then charge to the target. This is counted, because the target is a hard requirement and the solver finds that plan.
+The bound is `soc >= target`, so a gap below capacity does no harm when a higher SOC is still in reach.
 
-The bound is `soc >= target`, so a gap below capacity does no harm when a higher SOC is still in reach. When both powers are fixed the ranges stay points and can multiply. Only the 50 highest are then followed, which can make the result lower than necessary but never unreachable.
+**V2H discharge is not counted.** A V2H vehicle could discharge first to make room for a charging step. That needs a load or export to take the energy, and other V2H vehicles must allow the direction. When they do not, a target that depends on it leaves the whole house without a schedule. The maintainer decided on 2026-12-30 that such a vehicle may leave short instead, by at most one charging step at minimum power.
 
-Only the charger is considered. A discharge before charging also needs a load or export to take the energy, and other V2H cars must allow the direction. As with a grid connection that is too small, the solve is infeasible when they do not.
+Only the charger is considered. A grid connection that is too small for the target still makes the solve infeasible.
 
 ## EV availability gate
 

@@ -245,8 +245,8 @@ def test_ev_04_a_target_out_of_reach_is_approached_as_far_as_possible(
         ({"min_charge_kw": 4.0}, 19.1, [19.1, 19.1]),
         # Only at 8 kW, so 2 kWh per step.
         ({"min_charge_kw": 8.0}, 17.0, [17.0, 19.0]),
-        # The V2H car needs a step to make room, and has none left.
-        (_V2H | {"min_charge_kw": 4.0, "min_discharge_kw": 8.0}, 19.1, [19.1, 19.1]),
+        # A V2H car need not make room by discharging first.
+        (_V2H | {"min_charge_kw": 4.0}, 19.1, [19.1, 19.1]),
     ],
 )
 def test_ev_04_a_minimum_power_can_put_the_target_out_of_reach(
@@ -260,7 +260,7 @@ def test_ev_04_a_minimum_power_can_put_the_target_out_of_reach(
     [
         ({"min_charge_kw": 4.0}, 19.0),  # one step at the minimum just fits
         ({"min_charge_kw": 8.0}, 17.0),
-        (_V2H | {"min_charge_kw": 4.0}, 19.1),  # it can give 0.1 kWh first
+        (_V2H | {"min_charge_kw": 4.0}, 19.0),
     ],
 )
 def test_ev_04_a_minimum_power_does_not_excuse_a_reachable_target(
@@ -405,33 +405,54 @@ def test_solved_ev_schedules_are_valid(
     assert_valid(arbitrated(idle_version(case)))
 
 
-def _asked(soc: float, target: float, **fields: Any) -> tuple[Case, float]:
+def _asked(
+    soc: float,
+    target: float,
+    *,
+    others: dict[str, tuple[float, float]] | None = None,
+    load_kw: float = 0.5,
+    grid: dict[str, float] | None = None,
+    **fields: Any,
+) -> tuple[Case, float]:
     """Solve for a car that leaves in an hour, from the payload with the wish of the user.
+
+    ``others`` adds cars of the same kind that leave at the same time, each with
+    its charge and its target.
 
     Returns:
         The case and the target after the clamp. The case holds the target as it
         was asked, so the validator works out by itself what is reachable. A
         clamp that asks too little would leave the car short of that.
     """
-    cars = {"car": _car(**fields) | {"inputs": {"soc": {"unit": "kwh"}}}}
-    config = household(ev_chargers=cars, static_loads={"house": {}}, solver={"threads": 1})
+    wishes = {"car": (soc, target)} | (others or {})
+    cars = {name: _car(**fields) | {"inputs": {"soc": {"unit": "kwh"}}} for name in wishes}
+    config = household(
+        ev_chargers=cars,
+        static_loads={"house": {}},
+        solver={"threads": 1},
+        grid=grid or {"import_limit_kw": 30.0, "export_limit_kw": 30.0},
+    )
     state = ReadinessState(config)
     now = datetime.now(T0.tzinfo)
     hours = [now + timedelta(hours=h) for h in range(4)]
     prices = [PriceStep(ts=t, import_eur_per_kwh=0.25, export_eur_per_kwh=0.05) for t in hours]
     state.update("mimir/input/prices", prices)
     state.update(
-        "mimir/input/baseload/house/forecast", [PowerForecastStep(ts=t, kw=0.5) for t in hours]
+        "mimir/input/baseload/house/forecast", [PowerForecastStep(ts=t, kw=load_kw) for t in hours]
     )
     leaves = (now + timedelta(hours=1)).isoformat()
-    payload = f'{{"soc": {soc}, "target_soc_kwh": {target}, "window_latest": "{leaves}"}}'
-    state.update("mimir/input/ev/car/soc", parse_ev_inputs(payload.encode()))
-    state.update("mimir/input/ev/car/plugged_in", True)
+    for name, (has, wants) in wishes.items():
+        payload = f'{{"soc": {has}, "target_soc_kwh": {wants}, "window_latest": "{leaves}"}}'
+        state.update(f"mimir/input/ev/{name}/soc", parse_ev_inputs(payload.encode()))
+        state.update(f"mimir/input/ev/{name}/plugged_in", True)
     clamped = state.snapshot()
 
     car: EvInputs = clamped.ev_inputs["car"]
     assert car.target_soc_kwh is not None
-    asked = {"car": car.model_copy(update={"target_soc_kwh": target})}
+    asked = {
+        name: clamped.ev_inputs[name].model_copy(update={"target_soc_kwh": wants})
+        for name, (_, wants) in wishes.items()
+    }
     case = Case(
         config=config,
         bundle=clamped.model_copy(update={"ev_inputs": asked}),
@@ -462,6 +483,28 @@ def test_solved_target_just_above_the_charge_is_valid(
     """A car that is almost full must not cost the house its schedule."""
     case, got = _asked(soc, target, **_LOSSY, min_charge_kw=1.5)
     assert got == pytest.approx(clamped)
+    assert_valid(case)
+
+
+@pytest.mark.parametrize(
+    "house",
+    [
+        {},
+        # Nothing can take the energy of a discharging car.
+        {"load_kw": 0.0, "grid": {"import_limit_kw": 30.0, "export_limit_kw": 0.0}},
+        # Another V2H car needs every step to charge, and they share one direction.
+        {"others": {"other": (8.0, 20.0)}},
+    ],
+    ids=["ordinary", "no outlet", "beside a charging car"],
+)
+def test_solved_v2h_car_that_is_almost_full_is_valid(house: dict[str, Any]) -> None:
+    """It could make room by discharging first, but that is not asked of it."""
+    case, got = _asked(19.9, 20.0, **_BOTH_WAYS, min_charge_kw=1.5, **house)
+    assert got == pytest.approx(19.9)
+    assert_valid(case)
+    # One step at the minimum just fits, so this target is met in full.
+    case, got = _asked(19.6, 20.0, **_BOTH_WAYS, min_charge_kw=1.5, **house)
+    assert got == pytest.approx(20.0)
     assert_valid(case)
 
 
@@ -502,14 +545,9 @@ _FIXED = {"min_charge_kw": 8.0}
         # This taper ends at 1 kW, and the minimum of 0.8 kW gives 0.2 kWh.
         (_TAPER | {"min_charge_kw": 0.8}, 18.9, (0, 4), 18.9),
         (_TAPER | {"min_charge_kw": 0.8}, 18.7, (0, 4), 19.0),
-        # A V2H car can give some energy first, if there is time.
-        (_V2H | _AT_4, 19.5, (0, 1), 19.5),
-        (_V2H | _AT_4, 19.5, (0, 2), 20.0),
-        (_V2H | _AT_4, 19.5, (1, 2), 20.0),  # also before its charging window opens
-        (_V2H | _AT_4 | {"min_discharge_kw": 8.0}, 19.5, (0, 2), 19.5),
-        (_V2H | _AT_4 | {"min_discharge_kw": 8.0}, 19.5, (0, 3), 20.0),
-        # It may not give more than it holds above its minimum charge.
-        (_V2H | _FIXED | {"min_discharge_kw": 4.0, "capacity_kwh": 5.0}, 3.5, (0, 3), 4.5),
+        # A V2H car could give some energy first, but that does not count.
+        (_V2H | _AT_4, 19.5, (0, 4), 19.5),
+        (_V2H | _AT_4, 19.0, (0, 1), 20.0),
         # The charger never reaches this minimum, so it cannot charge.
         ({"min_charge_kw": 9.0}, 5.0, (0, 4), 5.0),
     ],
@@ -525,14 +563,7 @@ def test_the_highest_reachable_charge(
     config = household(ev_chargers={"car": _car(**fields)}).ev_chargers["car"]
     capacity = config.capacity_kwh
 
-    def highest(target: float) -> float:
-        return reachable_soc_kwh(config, start, target, first, steps - 1, 0.25)
-
-    assert highest(capacity) == pytest.approx(reachable)
-    # The search may stop early at a lower target, but never short of it.
-    assert highest(reachable - 0.01) >= reachable - 0.01
-    if reachable < capacity:
-        assert highest(reachable + 0.005) == pytest.approx(reachable)
+    assert reachable_soc_kwh(config, start, steps - first, 0.25) == pytest.approx(reachable)
 
     def solved(target: float) -> Case:
         leaves = _leaves(target, 15 * steps, window_earliest=_after(15 * first))
@@ -540,7 +571,8 @@ def test_the_highest_reachable_charge(
 
     assert_valid(solved(reachable))
     if reachable < capacity:
-        assert solved(reachable + 0.01).result.solve_status == "infeasible"
+        if not config.discharge_segments:
+            assert solved(reachable + 0.01).result.solve_status == "infeasible"
         # The validator still accepts a schedule for a target out of reach.
         met = solved(reachable)
         cars = {"car": met.bundle.ev_inputs["car"].model_copy(update={"target_soc_kwh": capacity})}

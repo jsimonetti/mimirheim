@@ -1,0 +1,39 @@
+# Protects: the periodic full charge fills the battery before its deadline and holds it full, although that costs money.
+#
+# One step is 15 minutes, so 4 kW during one step is 1 kWh. Amounts are in EUR.
+# The last full charge was 6 days and 23 hours ago and the interval is 7 days, so the
+# battery must be full at the end of step 3. It stays full for half an hour, until the
+# end of step 5.
+# Battery: 1 kWh at 0.20 in the first two steps = 0.20, and then it stays full
+# House: 0.5 kWh x 2.20 (sum of the prices) = 1.10
+# Net:   1.30, minus the credit of 1 kWh at 0.275. Together 1.025
+# Objective: 4 x (1.30 - 2 x 0.275) = 3.00
+# Naive: the house, 1.10
+# Without the deadline, the battery would cover the house in steps 2 to 5 and charge
+# again at 0.10. The net cost would be 0.425.
+# Discharging has no losses here, so ticket 49 does not change this.
+
+mqtt:
+  host: localhost
+  client_id: mimir-test
+
+grid:
+  import_limit_kw: 17.0
+  export_limit_kw: 17.0
+
+static_loads:
+  house: {}
+
+batteries:
+  battery:
+    capacity_kwh: 2.0
+    charge_segments:
+      - power_max_kw: 4.0
+        efficiency: 1.0
+    discharge_segments:
+      - power_max_kw: 4.0
+        efficiency: 1.0
+    soc_ratchet:
+      enabled: true
+      target_interval_days: 7
+      hold_hours: 0.5

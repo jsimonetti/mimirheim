@@ -62,10 +62,11 @@ _BOUND_TOLERANCE_FRACTION: float = 0.001
 # charge or discharge that would lend a full or empty battery headroom.
 _IDLE_KW: float = 0.05
 
-# Tolerance for solver rounding, in kW for power and in kWh for energy. A plan
-# often lies exactly on a limit; without a tolerance the last bit of the
-# solver's answer would decide the comparison. See IMPLEMENTATION_DETAILS.md
-# §9, subsection "Plans exactly on a limit".
+# Tolerance for solver rounding, in kW for power, in kWh for energy, and as a
+# fraction for efficiency. A plan often lies exactly on a limit, and two devices
+# are often equal; without a tolerance the last bit of the solver's answer would
+# decide the comparison. See IMPLEMENTATION_DETAILS.md §9, subsections "Plans
+# exactly on a limit" and "Equal devices".
 _ROUNDING_TOLERANCE: float = 1e-4
 
 
@@ -96,19 +97,49 @@ class _Candidate:
     type_priority: int
     name_key: str
 
-    def score_tuple(self) -> tuple:
-        """Return the comparison tuple used for enforcer selection.
+    def levels(self) -> tuple[tuple[float, float], ...]:
+        """Return the score and its tolerance per ranking level. Higher scores win.
 
-        All levels are in descending order: larger tuple value wins.
-        Levels are only consulted when higher levels produce a tie.
+        The first two levels follow from the plan and carry solver rounding. The
+        others come from the configuration and are compared exactly. The last
+        level, ``name_key``, is not a number; ``_best_candidate`` applies it.
         """
         return (
-            self.efficiency_score,   # level 1: efficiency at expected compensation
-            self.headroom_margin,    # level 2: headroom − expected_compensation
-            self.wear_penalty,       # level 3: −wear_cost (lower cost → higher value)
-            self.type_priority,      # level 4a: battery > ev > pv
-            self.name_key,           # level 4b: lexicographic tiebreak
+            (self.efficiency_score, _ROUNDING_TOLERANCE),  # 1: at expected compensation
+            (self.headroom_margin, _ROUNDING_TOLERANCE),   # 2: headroom - compensation
+            (self.wear_penalty, 0.0),                      # 3: lower wear cost wins
+            (self.type_priority, 0.0),                     # 4a: battery > ev > pv
         )
+
+
+def _best_candidate(candidates: list[_Candidate]) -> _Candidate:
+    """Return the candidate that wins the ranking.
+
+    Each level keeps the candidates that are equal to the best one, and the next
+    level decides between them. Going down from the best score, a candidate is
+    equal when it is within the tolerance of the one before it. Two
+    scores that differ only by rounding are therefore always kept or dropped
+    together, whatever the scores of the other devices are, and the order of
+    ``candidates`` has no influence. See IMPLEMENTATION_DETAILS.md §9,
+    subsection "Equal devices".
+
+    Args:
+        candidates: Eligible devices. Must not be empty.
+
+    Returns:
+        The winning candidate.
+    """
+    remaining = candidates
+    for level in range(len(candidates[0].levels())):
+        ranked = sorted((c.levels()[level] + (c,) for c in remaining), key=lambda r: r[0], reverse=True)
+        lowest_score, _, best = ranked[0]
+        remaining = [best]
+        for score, tolerance, candidate in ranked[1:]:
+            if lowest_score - score > tolerance:
+                break
+            remaining.append(candidate)
+            lowest_score = score
+    return max(remaining, key=lambda c: c.name_key)
 
 
 def _max_charge_kw(name: str, sp_type: str, config: MimirheimConfig) -> float:
@@ -721,7 +752,8 @@ def _build_candidates(
             headroom).
 
     Returns:
-        Sorted list of Candidate objects, best candidate first.
+        The eligible candidates, in no particular order. ``_best_candidate``
+        ranks them.
     """
     candidates: list[_Candidate] = []
 
@@ -767,7 +799,7 @@ def _build_candidates(
             )
         )
 
-    return sorted(candidates, key=lambda c: c.score_tuple(), reverse=True)
+    return candidates
 
 
 def _collect_zex_capable(config: MimirheimConfig) -> frozenset[str]:
@@ -860,7 +892,6 @@ def assign_control_authority(
     # dwell_remaining: how many more steps the current enforcer is locked in.
     current_enforcer: str | None = None
     dwell_remaining: int = 0
-    current_score: float = -1.0  # Score of the current enforcer at its selection step.
 
     # Start- and end-of-step SoC per zero-exchange battery and hybrid
     # inverter, and the lowest SoC the plan lets each reach (for a battery,
@@ -897,7 +928,6 @@ def assign_control_authority(
             # near-zero-exchange step.
             current_enforcer = None
             dwell_remaining = 0
-            current_score = -1.0
 
             for name, sp in step.devices.items():
                 # The two capabilities are independent, so both are evaluated
@@ -932,50 +962,47 @@ def assign_control_authority(
                 headroom_override=storage_absorb,
             )
 
-            # Determine whether the current enforcer remains eligible.
-            current_still_eligible = (
-                current_enforcer is not None
-                and any(c.name == current_enforcer for c in candidates)
-            )
+            # The current enforcer as a candidate of this step, scored at the
+            # exchange of this step like its challengers. None when there is no
+            # enforcer or when it is not eligible in this step.
+            current = next((c for c in candidates if c.name == current_enforcer), None)
 
-            if not current_still_eligible:
+            if current is None:
                 # Current enforcer is gone (unplugged, lost headroom, full,
                 # empty or held). Select fresh.
                 current_enforcer = None
                 dwell_remaining = 0
-                current_score = -1.0
 
             # Dwell takes priority over switch_delta hysteresis; see
             # IMPLEMENTATION_DETAILS.md §9 for why both exist.
-            if current_enforcer is not None and dwell_remaining > 0:
+            if current is not None and dwell_remaining > 0:
                 dwell_remaining -= 1
-                enforcer_name = current_enforcer
+                enforcer_name: str | None = current.name
             else:
                 # No dwell lock or dwell expired. Apply switch_delta hysteresis.
                 if candidates:
-                    best = candidates[0]
-                    best_score = best.score_tuple()[0]  # efficiency is level-1 score
+                    best = _best_candidate(candidates)
 
-                    if current_enforcer is None:
+                    if current is None:
                         # No current enforcer: select the best candidate.
                         enforcer_name = best.name
                         current_enforcer = best.name
-                        current_score = best_score
                         dwell_remaining = max(0, ctrl.min_enforcer_dwell_steps - 1)
                     else:
-                        # Hysteresis compares level 1 of the score tuple only,
+                        # Hysteresis compares level 1 of the ranking only,
                         # that is the efficiency at the expected compensation
                         # power. The later levels (headroom, wear, type, name)
                         # exist to break ties deterministically within a single
                         # step and are not on a common scale, so a delta across
-                        # the whole tuple would not mean anything. Efficiency is
+                        # all levels would not mean anything. Efficiency is
                         # the discriminator that actually justifies moving the
-                        # role between devices.
-                        best_eff = best.score_tuple()[0]
-                        if best.name != current_enforcer and (best_eff - current_score) > ctrl.switch_delta:
+                        # role between devices. A gain that equals switch_delta,
+                        # give or take rounding, is not enough.
+                        required_gain = ctrl.switch_delta + _ROUNDING_TOLERANCE
+                        gain = best.efficiency_score - current.efficiency_score
+                        if gain > required_gain:
                             # Challenger significantly outscores current enforcer: switch.
                             current_enforcer = best.name
-                            current_score = best_eff
                             dwell_remaining = max(0, ctrl.min_enforcer_dwell_steps - 1)
                         enforcer_name = current_enforcer
                 else:
@@ -991,7 +1018,6 @@ def assign_control_authority(
                     enforcer_name = None
                     current_enforcer = None
                     dwell_remaining = 0
-                    current_score = -1.0
 
                     if zex_capable:
                         logger.debug(

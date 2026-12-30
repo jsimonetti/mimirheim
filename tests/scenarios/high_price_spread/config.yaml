@@ -1,4 +1,4 @@
-# Cheap first half of the day, expensive second half.
+# Protects: a battery charges when power is cheap and feeds the house when it is expensive, with wear counted at its configured rate.
 #
 # The battery charges at the start of the day and covers the household load
 # through the expensive half. The cheap prices rise slightly per step so that
