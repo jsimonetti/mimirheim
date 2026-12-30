@@ -58,7 +58,11 @@ def with_separate_and_with_hybrid(household: Household) -> tuple[Variant, Varian
     """Return the household with a battery and panels, and with one hybrid inverter instead.
 
     The inverter converts without loss and the panels of both can be limited
-    to any power, so both can do exactly the same. The batteries that the
+    to any power, so both can do exactly the same. A wear cost then also means
+    the same for both. With conversion losses neither the schedules nor the
+    wear can be compared: the panels of a hybrid inverter charge its battery
+    without a conversion, and its wear is counted before the inverter, while
+    that of a battery is counted on the AC side. The batteries that the
     household already has are removed: they would share their direction with a
     battery, but not with a hybrid inverter.
     """
@@ -106,11 +110,7 @@ def with_separate_and_with_hybrid(household: Household) -> tuple[Variant, Varian
 
 
 def _battery(seed: int) -> tuple[dict[str, Any], float]:
-    """Return a battery in the words of a hybrid inverter, and its initial charge.
-
-    It has no wear cost, because a hybrid inverter also counts the power of its
-    panels as wear.
-    """
+    """Return a battery in the words of a hybrid inverter, and its initial charge."""
     rng = random.Random(f"battery {seed}")
     capacity = round(rng.uniform(2.0, 12.0), 1)
     minimum = rng.choice((0.0, 0.5))
@@ -131,7 +131,9 @@ def _battery(seed: int) -> tuple[dict[str, Any], float]:
             "reduce_discharge_below_soc_kwh": round(minimum + capacity * 0.2, 2),
             "reduce_discharge_min_kw": 0.5,
         }
-    return settings, round(rng.uniform(minimum, capacity), 2)
+    soc_kwh = round(rng.uniform(minimum, capacity), 2)
+    settings["wear_cost_eur_per_kwh"] = rng.choice((0.0, 0.02, 0.1))
+    return settings, soc_kwh
 
 
 def _as_battery(settings: dict[str, Any]) -> BatteryConfig:

@@ -2170,8 +2170,9 @@ class HybridInverterConfig(BaseModel):
             separately. Must be in (0, 1].
         max_pv_kw: Peak PV power at the MPPT input in kW. Used to clip
             unreasonably large forecast values that may indicate sensor errors.
-        wear_cost_eur_per_kwh: Battery degradation cost per kWh of DC
-            throughput (charge + discharge). In EUR.
+        wear_cost_eur_per_kwh: Battery degradation cost in EUR per kWh of DC
+            power that enters or leaves the battery. Panel power that does not
+            pass through the battery does not count.
         topic_pv_forecast: MQTT topic publishing the per-step PV DC power
             forecast in kW for this inverter's MPPT input.
         inputs: Optional MQTT input topic configuration for live battery
@@ -2221,7 +2222,9 @@ class HybridInverterConfig(BaseModel):
         default=0.0,
         description=(
             "Battery degradation cost per kWh of DC throughput (charge + discharge), "
-            "in EUR. Applied to the DC-side energy flow, before inverter conversion losses. "
+            "in EUR. Only power that enters or leaves the battery counts, measured between the "
+            "battery and the inverter. Panel power that goes straight to the house or the grid "
+            "has no wear cost. "
             "Set to 0.0 (default) to optimise purely on energy prices. "
             "Setting a value is recommended: without one, the solver may use the battery at a "
             "constant price for almost no gain. "

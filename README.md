@@ -144,7 +144,7 @@ $$\max \sum_{t=0}^{H-1} c[t] \cdot \left( p^{ex}[t] \cdot x^{ex}[t] - p^{im}[t] 
 Where:
 - $c[t]$ — per-step price confidence (1.0 for certain prices, <1.0 for forecasts)
 - $x^{ex}[t], x^{im}[t]$ — export/import prices in EUR/kWh
-- $\delta_d$ — battery/EV wear cost per kWh throughput
+- $\delta_d$ — battery/EV wear cost per kWh throughput. For a hybrid inverter only its battery counts, not the panel power that goes straight to the house or the grid
 
 Confidence is applied to revenue/cost terms only, never to constraints. Physical feasibility always holds regardless of forecast confidence.
 
