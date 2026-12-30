@@ -18,6 +18,7 @@ import pytest
 from mimirheim.core.bundle import EvInputs, PowerForecastStep, PriceStep
 from mimirheim.core.model_builder import build_and_solve
 from mimirheim.core.readiness import ReadinessState
+from mimirheim.devices.ev import reachable_soc_kwh
 from mimirheim.io.input_parser import parse_ev_inputs
 from tests.validator import Case, KnownFault, assert_valid
 from tests.validator_support import (
@@ -237,6 +238,38 @@ def test_ev_04_a_target_out_of_reach_is_approached_as_far_as_possible(
     assert_breaks(_case(5.0, short, power, state, **fields), "EV-04", step=1, device="car")
 
 
+@pytest.mark.parametrize(
+    ("fields", "start", "soc"),
+    [
+        # A step at 4 kW gives 1 kWh, which no longer fits.
+        ({"min_charge_kw": 4.0}, 19.1, [19.1, 19.1]),
+        # Only at 8 kW, so 2 kWh per step.
+        ({"min_charge_kw": 8.0}, 17.0, [17.0, 19.0]),
+        # The V2H car needs a step to make room, and has none left.
+        (_V2H | {"min_charge_kw": 4.0, "min_discharge_kw": 8.0}, 19.1, [19.1, 19.1]),
+    ],
+)
+def test_ev_04_a_minimum_power_can_put_the_target_out_of_reach(
+    fields: dict[str, Any], start: float, soc: list[float]
+) -> None:
+    assert check(_case(start, soc, state=_leaves(20.0, 30), **fields)) == []
+
+
+@pytest.mark.parametrize(
+    ("fields", "start"),
+    [
+        ({"min_charge_kw": 4.0}, 19.0),  # one step at the minimum just fits
+        ({"min_charge_kw": 8.0}, 17.0),
+        (_V2H | {"min_charge_kw": 4.0}, 19.1),  # it can give 0.1 kWh first
+    ],
+)
+def test_ev_04_a_minimum_power_does_not_excuse_a_reachable_target(
+    fields: dict[str, Any], start: float
+) -> None:
+    case = _case(start, [start, start], state=_leaves(20.0, 30), **fields)
+    assert_breaks(case, "EV-04", step=1, device="car")
+
+
 def test_ev_04_a_car_that_leaves_just_after_the_horizon_needs_its_target() -> None:
     # The last step of the horizon is also the last whole step before it leaves.
     assert check(_case(5.0, [5.0, 7.0], state=_leaves(7.0, 44))) == []
@@ -298,10 +331,12 @@ def test_ev_05_the_minimum_does_not_apply_where_the_limit_is_lower() -> None:
     assert_breaks(_case(15.5, [15.7], **fields), "EV-05", step=0, device="car")
 
 
-def _pair(right: list[float]) -> Case:
+def _pair(right: list[float], *, left_v2h: bool = True) -> Case:
+    """Two cars, of which the left one charges in both steps."""
     left = [-2.0, -2.0]
+    cars = {"left": _car(**(_V2H if left_v2h else {})), "right": _car(**_V2H)}
     return Case(
-        config=household(ev_chargers={n: _car(**_V2H) for n in ("left", "right")}),
+        config=household(ev_chargers=cars),
         bundle=bundle(
             2, ev_inputs={n: {"soc_kwh": 5.0, "available": True} for n in ("left", "right")}
         ),
@@ -318,6 +353,10 @@ def _pair(right: list[float]) -> Case:
 def test_ev_06_cars_in_opposite_directions() -> None:
     assert check(_pair([-2.0, 0.0])) == []
     assert_breaks(_pair([-2.0, 1.0]), "EV-06", step=1)
+
+
+def test_ev_06_a_car_without_v2h_may_be_charged_from_another() -> None:
+    assert check(_pair([-2.0, 1.0], left_v2h=False)) == []
 
 
 # --- Solved schedules -------------------------------------------------------
@@ -366,12 +405,13 @@ def test_solved_ev_schedules_are_valid(
     assert_valid(arbitrated(idle_version(case)))
 
 
-@pytest.mark.parametrize("fields", [_LOSSY, _LOSSY | _TAPER], ids=["plain", "derated"])
-def test_a_target_out_of_reach_is_met_as_far_as_possible(fields: dict[str, Any]) -> None:
-    """The whole route, from the payload with the wish of the user to the schedule.
+def _asked(soc: float, target: float, **fields: Any) -> tuple[Case, float]:
+    """Solve for a car that leaves in an hour, from the payload with the wish of the user.
 
-    The validator gets the target as it was asked, and works out by itself what
-    is reachable. A clamp that asks too little would leave the car short of that.
+    Returns:
+        The case and the target after the clamp. The case holds the target as it
+        was asked, so the validator works out by itself what is reachable. A
+        clamp that asks too little would leave the car short of that.
     """
     cars = {"car": _car(**fields) | {"inputs": {"soc": {"unit": "kwh"}}}}
     config = household(ev_chargers=cars, static_loads={"house": {}}, solver={"threads": 1})
@@ -384,45 +424,139 @@ def test_a_target_out_of_reach_is_met_as_far_as_possible(fields: dict[str, Any])
         "mimir/input/baseload/house/forecast", [PowerForecastStep(ts=t, kw=0.5) for t in hours]
     )
     leaves = (now + timedelta(hours=1)).isoformat()
-    payload = f'{{"soc": 10.0, "target_soc_kwh": 19.0, "window_latest": "{leaves}"}}'
+    payload = f'{{"soc": {soc}, "target_soc_kwh": {target}, "window_latest": "{leaves}"}}'
     state.update("mimir/input/ev/car/soc", parse_ev_inputs(payload.encode()))
     state.update("mimir/input/ev/car/plugged_in", True)
     clamped = state.snapshot()
 
     car: EvInputs = clamped.ev_inputs["car"]
-    assert car.target_soc_kwh is not None and car.target_soc_kwh < 18.0
-    asked = {"car": car.model_copy(update={"target_soc_kwh": 19.0})}
-    assert_valid(
-        Case(
-            config=config,
-            bundle=clamped.model_copy(update={"ev_inputs": asked}),
-            result=build_and_solve(clamped, config),
+    assert car.target_soc_kwh is not None
+    asked = {"car": car.model_copy(update={"target_soc_kwh": target})}
+    case = Case(
+        config=config,
+        bundle=clamped.model_copy(update={"ev_inputs": asked}),
+        result=build_and_solve(clamped, config),
+    )
+    return case, car.target_soc_kwh
+
+
+@pytest.mark.parametrize("fields", [_LOSSY, _LOSSY | _TAPER], ids=["plain", "derated"])
+def test_a_target_out_of_reach_is_met_as_far_as_possible(fields: dict[str, Any]) -> None:
+    case, clamped = _asked(10.0, 19.0, **fields)
+    assert clamped < 18.0
+    assert_valid(case)
+
+
+@pytest.mark.parametrize(
+    ("soc", "target", "clamped"),
+    [
+        (19.9, 20.0, 19.9),  # one step at the minimum gives 0.32 to 0.36 kWh
+        (19.9, 19.95, 19.9),
+        (19.5, 20.0, 20.0),
+        (19.5, 19.55, 19.55),  # may end above the target, so there is no problem
+    ],
+)
+def test_solved_target_just_above_the_charge_is_valid(
+    soc: float, target: float, clamped: float
+) -> None:
+    """A car that is almost full must not cost the house its schedule."""
+    case, got = _asked(soc, target, **_LOSSY, min_charge_kw=1.5)
+    assert got == pytest.approx(clamped)
+    assert_valid(case)
+
+
+# Lossless at 8 kW, so a step at full power gives 2 kWh and one at 4 kW gives 1 kWh.
+_AT_4 = {"min_charge_kw": 4.0}
+_FIXED = {"min_charge_kw": 8.0}
+
+
+@pytest.mark.parametrize(
+    ("fields", "start", "window", "reachable"),
+    [
+        (_AT_4, 19.0, (0, 1), 20.0),
+        (_AT_4, 19.01, (0, 4), 19.01),
+        (_AT_4, 5.0, (0, 2), 9.0),  # limited by time, not by the minimum
+        (_AT_4, 5.0, (1, 2), 7.0),
+        # Whole steps of 2 kWh, which pass 20 kWh from 19 kWh.
+        (_FIXED, 15.0, (0, 4), 19.0),
+        (_FIXED, 16.0, (0, 4), 20.0),
+        # 1.8 to 2 kWh per step: two steps give at most 19.5, three at least 20.9 kWh.
+        ({"min_charge_kw": 7.2}, 15.5, (0, 4), 19.5),
+        # Charging inefficiently stores the least: 0.5 kWh at 4 kW.
+        (
+            _AT_4 | {"charge_segments": [{"power_max_kw": 4.0, "efficiency": e} for e in (1.0, 0.5)]},
+            19.5,
+            (0, 1),
+            20.0,
+        ),
+        (
+            _AT_4 | {"charge_segments": [{"power_max_kw": 4.0, "efficiency": e} for e in (1.0, 0.5)]},
+            19.51,
+            (0, 4),
+            19.51,
+        ),
+        # The limit is 20 kW minus the charge. Above 16 kWh it lies below the
+        # minimum, which then does not apply.
+        (_TAPER | _AT_4, 18.9, (0, 1), 19.0),
+        (_TAPER | _AT_4, 15.5, (0, 2), 17.46875),
+        # This taper ends at 1 kW, and the minimum of 0.8 kW gives 0.2 kWh.
+        (_TAPER | {"min_charge_kw": 0.8}, 18.9, (0, 4), 18.9),
+        (_TAPER | {"min_charge_kw": 0.8}, 18.7, (0, 4), 19.0),
+        # A V2H car can give some energy first, if there is time.
+        (_V2H | _AT_4, 19.5, (0, 1), 19.5),
+        (_V2H | _AT_4, 19.5, (0, 2), 20.0),
+        (_V2H | _AT_4, 19.5, (1, 2), 20.0),  # also before its charging window opens
+        (_V2H | _AT_4 | {"min_discharge_kw": 8.0}, 19.5, (0, 2), 19.5),
+        (_V2H | _AT_4 | {"min_discharge_kw": 8.0}, 19.5, (0, 3), 20.0),
+        # It may not give more than it holds above its minimum charge.
+        (_V2H | _FIXED | {"min_discharge_kw": 4.0, "capacity_kwh": 5.0}, 3.5, (0, 3), 4.5),
+        # The charger never reaches this minimum, so it cannot charge.
+        ({"min_charge_kw": 9.0}, 5.0, (0, 4), 5.0),
+    ],
+)
+def test_the_highest_reachable_charge(
+    fields: dict[str, Any], start: float, window: tuple[int, int], reachable: float
+) -> None:
+    """What whole steps can reach by the departure, checked against the solver.
+
+    ``window`` is the first step that may charge and the number of steps.
+    """
+    first, steps = window
+    config = household(ev_chargers={"car": _car(**fields)}).ev_chargers["car"]
+    capacity = config.capacity_kwh
+
+    def highest(target: float) -> float:
+        return reachable_soc_kwh(config, start, target, first, steps - 1, 0.25)
+
+    assert highest(capacity) == pytest.approx(reachable)
+    # The search may stop early at a lower target, but never short of it.
+    assert highest(reachable - 0.01) >= reachable - 0.01
+    if reachable < capacity:
+        assert highest(reachable + 0.005) == pytest.approx(reachable)
+
+    def solved(target: float) -> Case:
+        leaves = _leaves(target, 15 * steps, window_earliest=_after(15 * first))
+        return _solved({"car": _car(**fields)}, {"car": {"soc_kwh": start} | leaves})
+
+    assert_valid(solved(reachable))
+    if reachable < capacity:
+        assert solved(reachable + 0.01).result.solve_status == "infeasible"
+        # The validator still accepts a schedule for a target out of reach.
+        met = solved(reachable)
+        cars = {"car": met.bundle.ev_inputs["car"].model_copy(update={"target_soc_kwh": capacity})}
+        assert_valid(
+            Case(
+                config=met.config,
+                bundle=met.bundle.model_copy(update={"ev_inputs": cars}),
+                result=met.result,
+            )
         )
-    )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownFault,
-    reason="No schedule when a car is closer to full than one step at minimum power (ticket 44)",
-)
-def test_solved_target_just_above_the_charge_is_valid() -> None:
-    """0.1 kWh is missing, and one step at the minimum of 1.5 kW gives 0.36 kWh."""
-    case = _solved(
-        {"car": _car(**_LOSSY, min_charge_kw=1.5)}, {"car": {"soc_kwh": 19.9} | _leaves(20.0, 60)}
-    )
-    assert_valid(case, known_faults={"BAL-02"})
-
-
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownFault,
-    reason="Two V2H cars, one with a single minimum power: it cannot rest (ticket 45)",
-)
 @pytest.mark.parametrize(
     ("other", "state"),
     [
-        ({}, _leaves(12.0, 30)),  # must charge, which makes the full car charge too
+        ({}, _leaves(11.5, 30)),  # must charge, which makes the full car charge too
         ({"min_discharge_kw": 1.0}, {"soc_kwh": 2.0}),  # empty, so neither can move
     ],
     ids=["charging", "empty"],
@@ -432,20 +566,43 @@ def test_solved_full_car_with_one_minimum_can_rest_beside_another(
 ) -> None:
     cars = {"full": _car(**_BOTH_WAYS, min_charge_kw=1.5), "other": _car(**_BOTH_WAYS, **other)}
     case = _solved(cars, {"full": {"soc_kwh": 20.0}, "other": state})
-    assert_valid(case, known_faults={"BAL-02"})
+    assert_valid(case)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownFault,
-    reason="A car without V2H does not take part in the shared direction (ticket 46)",
+@pytest.mark.parametrize(
+    ("minimum", "other", "prices", "direction"),
+    [
+        # The other car must charge while energy is dear.
+        ("min_charge_kw", _leaves(11.5, 30), [0.60, 0.60, 0.05, 0.05], -1.0),
+        # The other car sells while energy is dear. For the first one the wear
+        # costs more than that gives.
+        ("min_discharge_kw", {"soc_kwh": 15.0}, [0.60, 0.60, 0.05, 0.05], 1.0),
+    ],
+    ids=["charging", "discharging"],
 )
-def test_solved_car_without_v2h_shares_the_direction() -> None:
-    """The first car must charge while prices are high, and the other sells to it."""
+def test_solved_car_with_one_minimum_is_not_forced_to_run(
+    minimum: str, other: dict[str, Any], prices: list[float], direction: float
+) -> None:
+    """It has room to follow the direction of the other car, but nothing to gain."""
+    cars = {
+        "car": _car(**_BOTH_WAYS, wear_cost_eur_per_kwh=2.0) | {minimum: 1.5},
+        "other": _car(**_BOTH_WAYS),
+    }
+    case = _solved(cars, {"car": {}, "other": other}, prices=prices)
+    moves = [sp.kw * direction for _, sp in case.setpoints("other")]
+    assert max(moves) > 0.5
+    assert all(abs(sp.kw) < 1e-6 for _, sp in case.setpoints("car"))
+    assert_valid(case)
+
+
+def test_solved_car_without_v2h_is_charged_from_another() -> None:
+    """The first car must charge while prices are high, and the other supplies it."""
     cars = {"car": _car(**_LOSSY), "other": _car(**_BOTH_WAYS)}
     states = {"car": _leaves(11.0, 30), "other": {"soc_kwh": 15.0}}
     case = _solved(cars, states, prices=[0.6, 0.6, 0.05, 0.05], export_prices=0.0)
-    assert_valid(case, known_faults={"EV-06"})
+    first = {name: next(case.setpoints(name))[1].kw for name in cars}
+    assert first["car"] < -0.5 and first["other"] > 0.5
+    assert_valid(case)
 
 
 @pytest.mark.xfail(

@@ -122,6 +122,22 @@ def test_a_cancelled_window_leaves_no_naive_run() -> None:
     assert _current_naive([_entry(scheduled)], inp, out) == [0.0] * 24
 
 
+@pytest.mark.parametrize(
+    ("opens", "first"), [("07:59", 4), ("08:00", 4), ("08:01", 5), ("06:30", 0)]
+)
+def test_the_naive_run_starts_when_its_window_has_opened(opens: str, first: int) -> None:
+    """A window that opens within a quarter allows a start from the next one."""
+    inp, out = _dw_plan(
+        "2026-11-02T07:00:00Z", [0.0] * 7 + [2.0],
+        window=(f"2026-11-02T{opens}:00Z", "2026-11-02T10:00:00Z"),
+        recommended="2026-11-02T08:45:00Z",
+    )
+
+    expected = [0.0] * 8
+    expected[first] = 2.0
+    assert _current_naive([], inp, out) == expected
+
+
 def test_a_moved_window_counts_one_naive_run() -> None:
     """Scheduled for a window from noon, then moved to one from 14:00 before
     it ran: one run in the plan, one in the baseline, at the new window."""
