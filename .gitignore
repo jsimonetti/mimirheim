@@ -13,3 +13,7 @@ wiki/
 
 # graft's local graph cache — regenerable, not committed (run `graft build`).
 /graft/
+
+# Dev container: per-checkout venv and Claude Code session worktrees.
+.venv-container/
+.claude/worktrees/
