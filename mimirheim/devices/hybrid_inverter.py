@@ -429,12 +429,10 @@ class HybridInverterDevice:
 
         Two optional penalty terms may be included:
 
-        **Wear cost**: penalises AC-side energy throughput (ac_to_dc + dc_to_ac)
-        multiplied by the configured cost per kWh. Using AC power means the
-        wear cost scales with the energy actually exchanged with the grid and
-        home, capturing both battery degradation and inverter losses. The
-        same configured cost therefore means the same as for the Battery
-        device, see mimirheim/docs/adr/0005-storage-model-choices.md.
+        **Wear cost**: the configured cost per kWh that enters or leaves the
+        battery, measured on the DC bus. Panel power that goes straight to the
+        house or the grid does not wear the battery and costs nothing. See
+        IMPLEMENTATION_DETAILS.md §8, subsection "Wear cost in objective terms".
 
         **Soft SOC lower bound**: when ``soc_low_penalty_eur_per_kwh_h`` > 0,
         accrues a penalty proportional to the SOC deficit below
@@ -450,14 +448,13 @@ class HybridInverterDevice:
         """
         terms: list[Any] = []
 
-        # Wear cost: penalises AC-side energy throughput.
-        # ac_to_dc[t] is the AC power drawn from the grid/home for charging, in kW.
-        # dc_to_ac[t] is the AC power delivered to the grid/home from discharge or PV, in kW.
-        # Multiplying by _dt converts power (kW) to energy (kWh) for the step.
+        # Wear cost in EUR: what enters and leaves the battery on the DC bus, in
+        # kW, times dt (hours). dc_to_ac[t] would also count panel power that
+        # never passes through the battery.
         if self.config.wear_cost_eur_per_kwh > 0.0:
             terms.append(
                 self.config.wear_cost_eur_per_kwh
-                * (self.ac_to_dc[t] + self.dc_to_ac[t])
+                * (self.bat_charge_dc[t] + self.bat_discharge_dc[t])
                 * self._dt
             )
 

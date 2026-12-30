@@ -201,6 +201,14 @@ objective_terms(t)  =  +wear_cost_eur_per_kwh × (total_charge[t] + total_discha
 
 `wear_cost_eur_per_kwh` is a config field on `BatteryConfig` and `EvConfig`. The term is added to the minimisation objective, so a positive value discourages cycling. Setting it to zero disables wear modelling. A typical value for a lithium battery is 0.02–0.05 €/kWh throughput. The correct value depends on the battery's cycle life warranty and replacement cost, so it is left to the user to configure.
 
+`HybridInverterConfig` has the same field, and its term counts the battery on the DC bus:
+
+```
+objective_terms(t)  =  +wear_cost_eur_per_kwh × (bat_charge_dc[t] + bat_discharge_dc[t]) × dt
+```
+
+It must not count the AC power of the inverter. `dc_to_ac[t]` includes panel power that goes straight to the house or the grid, so a wear cost above the export price would make the solver curtail the panels, and storing solar energy would cost no more wear than exporting it at once. Everything that comes in from the AC side goes into the battery, so moving energy through the battery always costs wear, twice per round trip. ADR 0005 records the decision.
+
 ## Units of the objective
 
 The objective is in EUR/h. Energy cost enters it as price times power (EUR/kWh × kW) for each step, without the step length `dt`. Every other term must be on the same scale, or it weighs too much or too little against energy prices:
