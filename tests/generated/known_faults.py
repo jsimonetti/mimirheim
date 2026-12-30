@@ -5,11 +5,14 @@ households can have it, and which rules they may then break. Every other
 violation in the same household is still reported.
 
 Each entry names a seed that shows its fault. When that household breaks none
-of the rules any more, ``test_known_fault_is_still_there`` fails. Then:
+of the rules any more, ``test_known_fault_is_still_there`` fails. If the fault
+is fixed, remove the entry; nothing else refers to it. If the generator changed,
+the seed gives another household. To find a new one, empty the list and run
+many seeds.
 
-- If the fault is fixed, remove the entry. Nothing else refers to it.
-- If the generator changed, the seed gives another household. Take a seed that
-  shows the fault from ``uv run pytest tests/generated -k show --seeds 0:3000``.
+Ticket 54 (one minimum run heats a tank by more than its range) needs no entry.
+It leaves a house without a schedule when no schedule exists, and such a house
+is never generated: the tank range is drawn around the temperatures of the plan.
 """
 
 from __future__ import annotations
@@ -27,7 +30,8 @@ class KnownFault:
     Attributes:
         ticket: Number of the ticket that will fix it.
         what: What goes wrong.
-        rules: The rules that a household with this fault may break.
+        rules: The rules that a household with this fault may break. BAL-02
+            stands for a household without a schedule.
         applies: Whether a household can have the fault. Taken as narrowly as
             the inputs allow, so that a new fault does not hide behind it.
         seed: A household that shows the fault.
@@ -45,82 +49,26 @@ def excused_rules(household: Household) -> set[str]:
     return {rule for fault in KNOWN_FAULTS if fault.applies(household) for rule in fault.rules}
 
 
-# --- Which households can have which fault ------------------------------------
-
-
-def _staged_with_building(household: Household) -> bool:
+def _empty_storage_without_import(household: Household) -> bool:
+    """Return whether nothing may be imported while a battery or car is at its minimum."""
+    config, bundle = household.config, household.bundle
+    if 0.0 not in (config.grid.import_limit_kw, config.constraints.max_import_kw):
+        return False
     return any(
-        hp.stages is not None and hp.building_thermal is not None
-        for hp in household.config.space_heating_hps.values()
+        bundle.battery_inputs[name].soc_kwh == battery.min_soc_kwh
+        for name, battery in config.batteries.items()
+    ) or any(
+        bundle.ev_inputs[name].available and bundle.ev_inputs[name].soc_kwh == car.min_soc_kwh
+        for name, car in config.ev_chargers.items()
     )
-
-
-def _heat_pump_without_demand(household: Household) -> bool:
-    return any(
-        hp.building_thermal is None
-        and household.bundle.space_heating_inputs[name].heat_needed_kwh == 0
-        for name, hp in household.config.space_heating_hps.items()
-    )
-
-
-def _combi_without_demand(household: Household) -> bool:
-    return any(
-        combi.building_thermal is None
-        and household.bundle.combi_hp_inputs[name].heat_needed_kwh == 0
-        for name, combi in household.config.combi_heat_pumps.items()
-    )
-
-
-def _boiler_with_minimum_run(household: Household) -> bool:
-    return any(b.min_run_steps > 1 for b in household.config.thermal_boilers.values())
-
-
-def _heat_pump_that_starts_late(household: Household) -> bool:
-    """Return whether the plan starts a heat pump too late for a complete run."""
-    steps = len(household.plan.result.schedule)
-    heat_pumps = household.config.space_heating_hps | household.config.combi_heat_pumps
-    for name, config in heat_pumps.items():
-        on = [setpoint.kw < 0 for _, setpoint in household.plan.setpoints(name)]
-        for t in range(max(0, steps - config.min_run_steps + 1), steps):
-            if on[t] and not on[t - 1]:
-                return True
-    return False
 
 
 KNOWN_FAULTS = (
     KnownFault(
-        ticket=9,
-        what="a staged heat pump with a building model ignores its stages and minimum run",
-        rules=frozenset({"SH-02", "SH-03", "BTM-01"}),
-        applies=_staged_with_building,
-        seed=43,
-    ),
-    KnownFault(
-        ticket=9,
-        what="a heat pump without heat demand runs, and then ignores its limits",
-        rules=frozenset({"SH-01", "SH-02", "SH-03"}),
-        applies=_heat_pump_without_demand,
-        seed=33,
-    ),
-    KnownFault(
-        ticket=10,
-        what="a boiler that starts in the first step ignores its minimum run",
-        rules=frozenset({"TB-03"}),
-        applies=_boiler_with_minimum_run,
-        seed=6,
-    ),
-    KnownFault(
-        ticket=10,
-        what="a heat pump may not start in the last steps, which can leave no schedule",
+        ticket=58,
+        what="CBC wrongly proves that there is no schedule for an empty battery or car without import",
         rules=frozenset({"BAL-02"}),
-        applies=_heat_pump_that_starts_late,
-        seed=2439,
-    ),
-    KnownFault(
-        ticket=43,
-        what="a combined heat pump heats the house without heat demand",
-        rules=frozenset({"CHP-02"}),
-        applies=_combi_without_demand,
-        seed=101,
+        applies=_empty_storage_without_import,
+        seed=4262,
     ),
 )

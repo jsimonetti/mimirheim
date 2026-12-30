@@ -35,9 +35,12 @@ from tests.validator import Violation, validate
 from tests.validator.rules.balance import DEVICE_SECTIONS
 from tests.validator_support import arbitrated, idle_version, solve
 
-# The full tier has little time left, so the fixed set is small.
-SEEDS = range(50)
-RELATION_SEEDS = range(12)
+# The full tier has little time left, so the fixed set is small and leaves out
+# the households that took the solver more than 0.2 s. Their schedules are valid
+# too; ``--seeds`` includes them.
+_SLOW = {3, 4, 5, 7, 12, 13, 31, 38, 43, 44, 48, 52, 58}
+SEEDS = [seed for seed in range(60) if seed not in _SLOW]
+RELATION_SEEDS = SEEDS[:8]
 
 # The solver stops within 0.5 percent of the best objective (``max_mip_gap``).
 _GAP = 0.005
@@ -140,6 +143,11 @@ def _score(result: SolveResult, bundle: SolveBundle) -> float:
     return result.objective_value
 
 
+def _proven(*results: SolveResult) -> bool:
+    """Return whether the solver proved every optimum, instead of running out of time."""
+    return all(r.solve_status == "optimal" and not r.strategy_degraded for r in results)
+
+
 def _allowed(*scores: float) -> float:
     """Return how far two solves with the same optimum can lie apart."""
     return _GAP * max(map(abs, scores)) + _ROUNDING
@@ -152,6 +160,8 @@ def test_a_battery_that_may_stay_idle_never_makes_it_worse(relation_seed: int) -
     if not before.schedule:
         pytest.skip("no schedule to compare with")
     assert after.schedule, _report(relation_seed, ["no schedule after a battery was added"])
+    if not _proven(before, after):
+        pytest.skip("the solver ran out of time")
 
     unused = _score(before, base.bundle)
     if base.bundle.strategy != "minimize_consumption":
@@ -171,8 +181,8 @@ def test_a_battery_with_panels_equals_a_hybrid_inverter(relation_seed: int) -> N
     assert bool(first.schedule) == bool(second.schedule), _report(
         relation_seed, ["only one of the two has a schedule"]
     )
-    if not first.schedule:
-        pytest.skip("no schedule to compare")
+    if not _proven(first, second):
+        pytest.skip("no schedule, or the solver ran out of time")
     a, b = _score(first, separate.bundle), _score(second, hybrid.bundle)
     assert abs(a - b) <= _allowed(a, b), _report(
         relation_seed, [f"scores {a:.4f} with a battery and panels, {b:.4f} with a hybrid inverter"]
