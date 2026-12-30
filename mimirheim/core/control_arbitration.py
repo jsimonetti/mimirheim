@@ -62,6 +62,12 @@ _BOUND_TOLERANCE_FRACTION: float = 0.001
 # charge or discharge that would lend a full or empty battery headroom.
 _IDLE_KW: float = 0.05
 
+# Tolerance for solver rounding, in kW for power and in kWh for energy. A plan
+# often lies exactly on a limit; without a tolerance the last bit of the
+# solver's answer would decide the comparison. See IMPLEMENTATION_DETAILS.md
+# §9, subsection "Plans exactly on a limit".
+_ROUNDING_TOLERANCE: float = 1e-4
+
 
 @dataclass
 class _Candidate:
@@ -371,9 +377,9 @@ def _bound_tolerance_kwh(capacity_kwh: float, headroom_margin_kw: float) -> floa
 
     The energy to sustain ``headroom_margin_kw`` for one step, and at least
     0.1 % of capacity, so solver rounding does not make a full or empty
-    battery eligible when the margin is 0. This is the only SoC tolerance in
-    this module. See IMPLEMENTATION_DETAILS.md §9, subsection "Battery
-    eligibility".
+    battery eligible when the margin is 0. ``_near_bounds`` adds
+    ``_ROUNDING_TOLERANCE``, for a SoC exactly at this distance. See
+    IMPLEMENTATION_DETAILS.md §9, subsection "Battery eligibility".
 
     Args:
         capacity_kwh: Usable capacity in kWh.
@@ -395,8 +401,9 @@ def _near_bounds(
     """Return whether the step is near full and whether it is near empty.
 
     The start- or end-of-step SoC within ``tolerance_kwh`` of ``capacity_kwh``
-    (or of ``floor_kwh``) counts. Checking the end catches a planned charge or
-    discharge that already uses the remaining room during the step.
+    (or of ``floor_kwh``) counts, give or take solver rounding. Checking the
+    end catches a planned charge or discharge that already uses the remaining
+    room during the step.
 
     Args:
         start_kwh: Start-of-step SoC in kWh.
@@ -409,8 +416,9 @@ def _near_bounds(
         ``(near_full, near_empty)``.
     """
     socs = [s for s in (start_kwh, end_kwh) if s is not None]
-    near_full = any(s >= capacity_kwh - tolerance_kwh for s in socs)
-    near_empty = any(s <= floor_kwh + tolerance_kwh for s in socs)
+    reach_kwh = tolerance_kwh + _ROUNDING_TOLERANCE
+    near_full = any(s >= capacity_kwh - reach_kwh for s in socs)
+    near_empty = any(s <= floor_kwh + reach_kwh for s in socs)
     return near_full, near_empty
 
 
@@ -437,8 +445,8 @@ def _battery_headroom(
 
     Args:
         kw: Planned battery power in kW (positive is discharge). Power within
-            ``_IDLE_KW`` of zero is solver noise and counts as zero, so it
-            cannot lend a full or empty battery headroom.
+            ``_IDLE_KW`` of zero, give or take rounding, is solver noise and
+            counts as zero, so it cannot lend a full or empty battery headroom.
         start_kwh: Start-of-step SoC in kWh.
         end_kwh: End-of-step SoC in kWh, or None if unknown.
         floor_kwh: Effective lower SoC bound, from ``_effective_floor_kwh``.
@@ -448,7 +456,7 @@ def _battery_headroom(
     Returns:
         ``(absorb_kw, supply_kw)``. Either may be zero.
     """
-    if abs(kw) <= _IDLE_KW:
+    if abs(kw) <= _IDLE_KW + _ROUNDING_TOLERANCE:
         kw = 0.0
     charge_kw = -kw if kw < 0.0 else 0.0
     discharge_kw = kw if kw > 0.0 else 0.0
@@ -471,7 +479,8 @@ def _storage_step_state(
 
     A battery is excluded when the step is inside its battery-care hold, or
     when its absorb or supply headroom is below ``headroom_margin_kw`` (or
-    zero, so that a margin of 0 still excludes a full or empty battery).
+    zero, so that a margin of 0 still excludes a full or empty battery), both
+    give or take solver rounding.
 
     A hybrid inverter is excluded when its battery is near full or near empty.
     Its net AC power includes its own PV, so its supply headroom cannot be read
@@ -527,7 +536,7 @@ def _storage_step_state(
             absorb, supply = _battery_headroom(sp.kw, reference_kwh, end_kwh, floors[name], bat_cfg, margin)
             absorb_by_name[name] = absorb
             weakest = min(absorb, supply)
-            if weakest < margin or weakest <= 0.0:
+            if weakest < margin - _ROUNDING_TOLERANCE or weakest <= _ROUNDING_TOLERANCE:
                 excluded.add(name)
         if _in_care_hold(step.t, battery_care.get(name)):
             excluded.add(name)
@@ -655,12 +664,13 @@ def _efficiency_at_power(name: str, sp_type: str, power_kw: float, config: Mimir
 def _is_near_zero_exchange(
     step: ScheduleStep, epsilon: float
 ) -> bool:
-    """Return True if both grid import and export are below the exchange epsilon.
+    """Return True if neither grid import nor export exceeds the exchange epsilon.
 
     The two quantities are mutually exclusive in the solver's power balance
     (exactly one is nonzero per step, or both are zero at the deadband
     boundary). Using both guards against floating-point representation where
-    one is slightly above zero due to solver tolerance.
+    one is slightly above zero due to solver tolerance. An exchange that equals
+    the epsilon, give or take solver rounding, counts as near zero.
 
     Args:
         step: The schedule step to test.
@@ -669,7 +679,8 @@ def _is_near_zero_exchange(
     Returns:
         True if the step is near-zero-exchange.
     """
-    return step.grid_import_kw <= epsilon and step.grid_export_kw <= epsilon
+    limit = epsilon + _ROUNDING_TOLERANCE
+    return step.grid_import_kw <= limit and step.grid_export_kw <= limit
 
 
 def _build_candidates(
@@ -690,7 +701,8 @@ def _build_candidates(
     2. Its ``zero_exchange_active`` field is not None in the schedule (capability
        is present in the schema — this is always True for devices in zex_capable).
     3. For EV devices: ``ev_available[name]`` is True (vehicle is plugged in).
-    4. Its absorption headroom is >= ``headroom_margin``.
+    4. Its absorption headroom is >= ``headroom_margin``, give or take solver
+       rounding.
     5. It is not in ``excluded`` (batteries that are full, empty or held, and
        hybrid inverters near full or empty, on this step; see
        ``_storage_step_state``).
@@ -725,7 +737,7 @@ def _build_candidates(
             headroom = headroom_override[name]
         else:
             headroom = _absorption_headroom(name, sp, config)
-        if headroom < headroom_margin:
+        if headroom < headroom_margin - _ROUNDING_TOLERANCE:
             continue
 
         margin = headroom - expected_compensation_kw

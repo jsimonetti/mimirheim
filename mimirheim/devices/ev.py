@@ -721,10 +721,10 @@ class EvDevice:
         """Replace per-step mode variables with externally-supplied shared ones.
 
         Called by ``build_and_solve`` when two or more EV chargers are present,
-        to prevent an anti-roundtrip loss by forcing all EVs to share one
-        charge/discharge direction binary. See IMPLEMENTATION_DETAILS.md §8,
-        subsection "Anti-roundtrip direction binary" — including why this is
-        also called, harmlessly, for charge-only EVs.
+        to prevent an anti-roundtrip loss by forcing all EVs with V2H to share
+        one charge/discharge direction binary. A charge-only EV ignores it and
+        may charge while another EV discharges. See IMPLEMENTATION_DETAILS.md
+        §8, subsection "Anti-roundtrip direction binary".
 
         Must be called before ``add_variables``, which skips creating a
         per-device binary for any step already present in ``self.mode``.

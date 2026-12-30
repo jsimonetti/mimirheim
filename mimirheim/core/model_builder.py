@@ -363,8 +363,8 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     ]
 
     # bat_system_mode[t] / ev_shared_mode[t]: shared charge/discharge direction
-    # binary, one per step, forcing every battery (or every EV charger) to move
-    # the same way. Prevents an anti-roundtrip loss (one device charging while
+    # binary, one per step, forcing every battery (or every EV charger with V2H)
+    # to move the same way. A charger without V2H ignores it. Prevents an anti-roundtrip loss (one device charging while
     # another discharges in the same step). Runs before add_variables so a
     # device handed a shared binary never also creates its own. See
     # IMPLEMENTATION_DETAILS.md §8, subsection "Anti-roundtrip direction binary".

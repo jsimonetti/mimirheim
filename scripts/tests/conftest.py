@@ -1,12 +1,16 @@
-"""Shared fixture for the tests of the check command.
+"""Shared setup for the tests of the scripts.
 
-The tree is written here instead of copied from the repository. With a copy, a
+The source tree is written here instead of copied from the repository. With a copy, a
 mistake in the real sources would also fail these tests and be reported twice.
 """
 
+import sys
 from pathlib import Path
 
 import pytest
+
+# The scripts import each other by name, as they do when one of them is run.
+sys.path.insert(0, str(Path(__file__).parents[1]))
 
 # Each accepted import that scripts/import_boundaries.py records as an exception.
 _ACCEPTED = {

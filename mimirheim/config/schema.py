@@ -45,7 +45,13 @@ class MqttConfig(BaseModel):
 
     host: str = Field(description="MQTT broker hostname or IP address.")
     port: int = Field(default=1883, description="MQTT broker port.")
-    client_id: str | None = Field(default=None, description="MQTT client identifier. Defaults to 'mimir' when not set.")
+    client_id: str | None = Field(
+        default=None,
+        description=(
+            "MQTT client identifier. Defaults to 'mimir' when not set. Must be unique on the "
+            "broker."
+        ),
+    )
     topic_prefix: str = Field(default="mimir", description="Topic prefix for all mimirheim topics.")
     username: str | None = Field(default=None, description="Broker username. Omit for anonymous access.")
     password: str | None = Field(default=None, description="Broker password.")
@@ -74,8 +80,18 @@ class GridConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    import_limit_kw: float = Field(ge=0, description="Maximum grid import power in kW.")
-    export_limit_kw: float = Field(ge=0, description="Maximum grid export power in kW.")
+    import_limit_kw: float = Field(
+        ge=0,
+        description=(
+            "Maximum grid import power in kW. This is the physical connection limit."
+        ),
+    )
+    export_limit_kw: float = Field(
+        ge=0,
+        description=(
+            "Maximum grid export power in kW. This is the physical connection limit."
+        ),
+    )
 
 # ---------------------------------------------------------------------------
 # Strategy, objective, and solver configuration
@@ -141,20 +157,30 @@ class ObjectivesConfig(BaseModel):
         default=0.0,
         ge=0.0,
         description=(
-            "Minimum benefit in EUR over the naive baseline required for mimirheim to dispatch "
-            "storage. Below this threshold an idle schedule is published instead. "
-            "0.0 (default) disables the check. Applies to minimize_cost and balanced only."
+            "Minimum benefit in EUR over the naive baseline required for mimirheim to "
+            "dispatch storage. Below this threshold an idle schedule is published instead: "
+            "batteries, EV chargers and deferrable loads at 0 kW, and a hybrid inverter at what "
+            "its panels deliver, with its battery at rest. 0.0 (default) disables the check. Applies to minimize_cost and balanced only. "
+            "The benefit is measured against the naive baseline (naive_cost_eur): storage "
+            "idle, a plugged-in charge-only EV charged at full power (capped by any charge "
+            "derating) from the first step with the energy the plan gives it, and a scheduled "
+            "deferrable load started at the start of its window. Not applied while an EV "
+            "charge deadline is active or a deferrable load has a window, is running, or has "
+            "a committed start. Not applied either when the idle schedule would exceed "
+            "grid.import_limit_kw, grid.export_limit_kw, constraints.max_import_kw or "
+            "constraints.max_export_kw in any step: the solved schedule is then published and "
+            "the log says which limit."
         ),
     )
     exchange_shaping_weight: float = Field(
         default=0.0,
         ge=0.0,
         description=(
-            "Weight for the optional secondary exchange-minimisation term "
-            "lambda * sum_t(import_t + export_t). 0.0 (default) disables the term. "
-            "Use a value orders of magnitude smaller than typical energy prices "
-            "(e.g. 1e-4) to break solver indifference without distorting the "
-            "primary economic objective."
+            "Weight for the optional secondary exchange-minimisation term lambda * "
+            "sum_t(import_t + export_t). 0.0 (default) disables the term. Use a value orders "
+            "of magnitude smaller than typical energy prices (e.g. 1e-4) to break solver "
+            "indifference without distorting the primary economic objective. On flat or near-"
+            "symmetric tariffs it favours lower total exchange."
         ),
     )
 
@@ -173,8 +199,19 @@ class ConstraintsConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    max_import_kw: float | None = Field(default=None, description="Hard cap on grid import in kW.")
-    max_export_kw: float | None = Field(default=None, description="Hard cap on grid export in kW.")
+    max_import_kw: float | None = Field(
+        default=None,
+        description=(
+            "Hard cap on grid import in kW, across the whole horizon. Null = no cap."
+        ),
+    )
+    max_export_kw: float | None = Field(
+        default=None,
+        description=(
+            "Hard cap on grid export in kW, across the whole horizon. 0.0 enforces zero "
+            "export. Null = no cap."
+        ),
+    )
 
 class SolverConfig(BaseModel):
     """Solver tuning parameters for the CBC MILP backend.
@@ -271,7 +308,10 @@ class ReadinessConfig(BaseModel):
     min_horizon_hours: float = Field(
         ge=0,
         default=1.0,
-        description="Minimum forecast coverage in hours to attempt a solve.",
+        description=(
+            "Minimum forecast coverage in hours to attempt a solve. A trigger that arrives "
+            "with less coverage does not start a solve."
+        ),
     )
     warn_below_hours: float = Field(
         ge=0,
@@ -282,9 +322,9 @@ class ReadinessConfig(BaseModel):
         ge=0,
         default=2.0,
         description=(
-            "Log a warning when any gap between consecutive forecast points "
-            "exceeds this value in hours. The solve proceeds regardless: "
-            "resampling holds the last known value across the gap."
+            "Log a warning when any gap between consecutive forecast points within the active "
+            "horizon exceeds this value in hours. The solve proceeds regardless: resampling "
+            "holds the last known value across the gap."
         ),
     )
 
@@ -447,29 +487,29 @@ class OutputsConfig(BaseModel):
     schedule: str | None = Field(
         default=None,
         description=(
-            "Topic for the full horizon schedule. "
-            "Defaults to '{mqtt.topic_prefix}/strategy/schedule'."
+            "Topic for the full horizon schedule. Defaults to "
+            "'{mqtt.topic_prefix}/strategy/schedule'. Published retained."
         ),
     )
     current: str | None = Field(
         default=None,
         description=(
-            "Topic for the current-step strategy summary. "
-            "Defaults to '{mqtt.topic_prefix}/strategy/current'."
+            "Topic for the current-step strategy summary. Defaults to "
+            "'{mqtt.topic_prefix}/strategy/current'. Published retained."
         ),
     )
     last_solve: str | None = Field(
         default=None,
         description=(
-            "Topic for the retained solve-status message. "
-            "Defaults to '{mqtt.topic_prefix}/status/last_solve'."
+            "Topic for the retained solve-status message. Defaults to "
+            "'{mqtt.topic_prefix}/status/last_solve'. Published retained."
         ),
     )
     availability: str | None = Field(
         default=None,
         description=(
-            "Topic for birth ('online') and last-will ('offline') messages. "
-            "Defaults to '{mqtt.topic_prefix}/status/availability'."
+            "Topic for birth ('online') and last-will ('offline') messages. Defaults to "
+            "'{mqtt.topic_prefix}/status/availability'. Published retained."
         ),
     )
 
@@ -529,12 +569,22 @@ class DebugConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool = Field(default=False, description="Enable DEBUG logging and solve dumps.")
+    enabled: bool = Field(
+        default=False,
+        description=(
+            "Log at DEBUG level, and write solve dumps when dump_dir is set."
+        ),
+    )
     dump_dir: Path | None = Field(
         default=None,
         description="Directory for solve dumps. Null = disabled.",
     )
-    max_dumps: int = Field(ge=0, default=50, description="Maximum retained dump pairs.")
+    max_dumps: int = Field(
+        ge=0, default=50,
+        description=(
+            "Maximum retained dump pairs. 0 = unlimited."
+        ),
+    )
 
 class ReportingConfig(BaseModel):
     """Configuration for the standalone mimirheim-reporter daemon.
@@ -565,11 +615,17 @@ class ReportingConfig(BaseModel):
 
     enabled: bool = Field(
         default=False,
-        description="Enable production dump writing and MQTT notification.",
+        description=(
+            "Write a dump after every solve that returns a result, and publish an MQTT "
+            "notification."
+        ),
     )
     dump_dir: Path | None = Field(
         default=None,
-        description="Directory for solve dumps shared with mimirheim-reporter. Null = disabled.",
+        description=(
+            "Directory for solve dumps shared with mimirheim-reporter. Required when enabled "
+            "is true."
+        ),
     )
     max_dumps: int = Field(
         default=200,
@@ -579,8 +635,9 @@ class ReportingConfig(BaseModel):
     notify_topic: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for dump-available notifications. "
-            "Defaults to '{mqtt.topic_prefix}/status/dump_available' when not set."
+            "MQTT topic for dump-available notifications. Defaults to "
+            "'{mqtt.topic_prefix}/status/dump_available' when not set. The notification is "
+            "not retained."
         ),
     )
 
@@ -661,8 +718,20 @@ class EfficiencySegment(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    power_max_kw: float = Field(gt=0, description="Maximum power through this segment in kW.")
-    efficiency: float = Field(gt=0, le=1.0, description="One-way efficiency fraction for this direction (0, 1].")
+    power_max_kw: float = Field(
+        gt=0,
+        description=(
+            "Maximum power through this segment in kW. The sum over all segments is the "
+            "maximum power for that direction."
+        ),
+    )
+    efficiency: float = Field(
+        gt=0, le=1.0,
+        description=(
+            "One-way efficiency fraction for this direction (0, 1]. Not a round-trip figure: "
+            "0.95 in both directions gives a round-trip efficiency of about 0.90."
+        ),
+    )
 
 class EfficiencyBreakpoint(BaseModel):
     """A single point on a piecewise-linear battery efficiency curve.
@@ -682,7 +751,12 @@ class EfficiencyBreakpoint(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    power_kw: float = Field(ge=0.0, description="AC power in kW at this breakpoint.")
+    power_kw: float = Field(
+        ge=0.0,
+        description=(
+            "AC power in kW at this breakpoint. Must increase from one entry to the next."
+        ),
+    )
     efficiency: float = Field(gt=0.0, le=1.0, description="One-way efficiency fraction for this direction (0, 1].")
 
 class BatteryInputsConfig(BaseModel):
@@ -724,16 +798,17 @@ class BatteryCapabilitiesConfig(BaseModel):
     staged_power: bool = Field(
         default=False,
         description=(
-            "Hardware accepts only discrete power stages, not continuous values. "
-            "Currently has no effect."
+            "Hardware accepts only discrete power stages, not continuous values. Currently "
+            "has no effect. Setpoints are published as planned, without rounding."
         ),
     )
     zero_exchange: bool = Field(
         default=False,
         description=(
-            "Battery inverter supports a closed-loop zero-exchange firmware mode."
-            " When True, the inverter autonomously holds grid exchange near zero"
-            " using local CT measurements."
+            "Battery inverter supports a closed-loop zero-exchange firmware mode. When True, "
+            "the inverter autonomously holds grid exchange near zero using local CT "
+            "measurements. mimirheim publishes true or false on outputs.exchange_mode once "
+            "per solve cycle, and the hardware enforces it in real time."
         ),
     )
 
@@ -762,9 +837,9 @@ class BatteryOutputsConfig(BaseModel):
     exchange_mode: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for the closed-loop zero-exchange mode boolean flag. "
-            "Defaults to '{mqtt.topic_prefix}/output/battery/{name}/exchange_mode' "
-            "when not set."
+            "MQTT topic for the closed-loop zero-exchange mode boolean flag. Defaults to "
+            "'{mqtt.topic_prefix}/output/battery/{name}/exchange_mode' when not set. Only "
+            "published when capabilities.zero_exchange is true."
         ),
     )
     soc_ratchet: str | None = Field(
@@ -893,43 +968,70 @@ class SocRatchetConfig(BaseModel):
 
     enabled: bool = Field(
         default=False,
-        description="Enable the periodic full-charge policy. Off by default.",
+        description=(
+            "Enable the periodic full-charge policy. Off by default. When false, nothing "
+            "about the solve changes."
+        ),
     )
     target_interval_days: float = Field(
         default=7.0,
         gt=0.0,
         le=365.0,
-        description="Days the battery may go without a full charge before the floor climbs.",
+        description=(
+            "Days the battery may go without a measured full charge before the floor climbs. "
+            "The default is a convention; use the interval of the pack manufacturer where one "
+            "is specified."
+        ),
     )
     full_threshold_pct: float = Field(
         default=97.0,
         gt=0.0,
         le=100.0,
-        description="Observed SOC, in percent of capacity, that counts as a full charge.",
+        description=(
+            "Measured SOC, in percent of capacity, that counts as a full charge and resets "
+            "the policy."
+        ),
     )
     step_pct: float = Field(
         default=5.0,
         gt=0.0,
         le=100.0,
-        description="Percentage points of capacity added to the floor per missed interval.",
+        description=(
+            "Percentage points of capacity added to the minimum SOC per missed interval. The "
+            "default is a convention."
+        ),
     )
     cap_pct: float = Field(
         default=80.0,
         gt=0.0,
         le=100.0,
-        description="Ceiling on the dynamic floor, in percent of capacity.",
+        description=(
+            "Ceiling on the dynamic floor, in percent of capacity. Must be at least step_pct "
+            "and strictly below full_threshold_pct: a floor that reaches the full-charge "
+            "threshold would leave the battery pinned at the top with almost nothing to "
+            "discharge. Configurable rather than fixed, because a site knows better than a "
+            "device how much reserve it needs."
+        ),
     )
     target_pct: float = Field(
         default=100.0,
         gt=0.0,
         le=100.0,
-        description="SOC, in percent of capacity, the plan is asked to reach and hold.",
+        description=(
+            "SOC, in percent of capacity, that the plan is asked to reach and hold. Must be "
+            "at least full_threshold_pct. Separate from the threshold on purpose: this is "
+            "what to plan for, and the threshold is what a BMS reading has to show for the "
+            "plan to have worked."
+        ),
     )
     hold_hours: float = Field(
         default=2.0,
         ge=0.0,
         le=24.0,
-        description="Hours the SOC must stay at or above the target once reached. 0 = a single touch.",
+        description=(
+            "Hours the SOC must stay at or above target_pct once reached, rounded up to whole "
+            "steps. Also the measured hold that the reset requires. 0 = a single touch."
+        ),
     )
 
     @model_validator(mode="after")
@@ -1033,7 +1135,12 @@ class BatteryConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     capacity_kwh: float = Field(gt=0, description="Usable capacity in kWh.")
-    min_soc_kwh: float = Field(ge=0, default=0.0, description="Minimum SOC in kWh.")
+    min_soc_kwh: float = Field(
+        ge=0, default=0.0,
+        description=(
+            "Minimum SOC in kWh that the solver will discharge to."
+        ),
+    )
     charge_segments: list[EfficiencySegment] | None = Field(
         default=None,
         min_length=1,
@@ -1054,16 +1161,18 @@ class BatteryConfig(BaseModel):
         default=None,
         min_length=2,
         description=(
-            "SOS2 piecewise-linear efficiency curve for charging. First breakpoint "
-            "must be at power_kw=0.0. Mutually exclusive with charge_segments."
+            "SOS2 piecewise-linear efficiency curve for charging. First breakpoint must be at "
+            "power_kw=0.0. Mutually exclusive with charge_segments. The solver interpolates "
+            "between breakpoints."
         ),
     )
     discharge_efficiency_curve: list[EfficiencyBreakpoint] | None = Field(
         default=None,
         min_length=2,
         description=(
-            "SOS2 piecewise-linear efficiency curve for discharging. First breakpoint "
-            "must be at power_kw=0.0. Mutually exclusive with discharge_segments."
+            "SOS2 piecewise-linear efficiency curve for discharging. First breakpoint must be "
+            "at power_kw=0.0. Mutually exclusive with discharge_segments. The solver "
+            "interpolates between breakpoints."
         ),
     )
     wear_cost_eur_per_kwh: float = Field(
@@ -1343,8 +1452,9 @@ class EvInputsConfig(BaseModel):
     plugged_in_topic: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for the EV plug state. "
-            "Defaults to '{mqtt.topic_prefix}/input/ev/{name}/plugged_in' when not set."
+            "MQTT topic for the EV plug state. Defaults to "
+            "'{mqtt.topic_prefix}/input/ev/{name}/plugged_in' when not set. The payload is "
+            "boolean-like, such as true, on or 1."
         ),
     )
 
@@ -1376,30 +1486,34 @@ class EvCapabilitiesConfig(BaseModel):
     staged_power: bool = Field(
         default=False,
         description=(
-            "Hardware accepts only discrete power stages, not continuous values. "
-            "Currently has no effect."
+            "Hardware accepts only discrete power stages, not continuous values. Currently "
+            "has no effect. Setpoints are published as planned, without rounding."
         ),
     )
     zero_exchange: bool = Field(
         default=False,
         description=(
-            "EVSE supports a closed-loop zero-exchange firmware mode. Requires v2h=True."
-            " The charger autonomously holds grid exchange near zero using local CT"
-            " measurements."
+            "EVSE supports a closed-loop zero-exchange firmware mode. Requires v2h=True. The "
+            "charger autonomously holds grid exchange near zero using local CT measurements. "
+            "mimirheim publishes true or false on outputs.exchange_mode once per solve cycle, "
+            "and the hardware enforces it in real time."
         ),
     )
     v2h: bool = Field(
         default=False,
         description=(
-            "Hardware supports vehicle-to-home discharge (bidirectional power flow)."
-            " Required when zero_exchange=True."
+            "Hardware supports vehicle-to-home discharge (bidirectional power flow). Required "
+            "when zero_exchange=True. Discharging is planned only when discharge_segments is "
+            "also set."
         ),
     )
     loadbalance: bool = Field(
         default=False,
         description=(
-            "EVSE firmware supports autonomous charge-only excess-PV following mode."
-            " When asserted, the EVSE self-regulates to available PV surplus."
+            "EVSE firmware supports autonomous charge-only excess-PV following mode. When "
+            "asserted, the EVSE self-regulates to available PV surplus. mimirheim publishes "
+            "true or false on outputs.loadbalance_cmd once per solve cycle, and keeps "
+            "publishing the planned power setpoint while the mode is on."
         ),
     )
 
@@ -1445,17 +1559,17 @@ class EvOutputsConfig(BaseModel):
     exchange_mode: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for the closed-loop zero-exchange mode boolean flag. "
-            "Defaults to '{mqtt.topic_prefix}/output/ev/{name}/exchange_mode' "
-            "when not set."
+            "MQTT topic for the closed-loop zero-exchange mode boolean flag. Defaults to "
+            "'{mqtt.topic_prefix}/output/ev/{name}/exchange_mode' when not set. Only "
+            "published when capabilities.zero_exchange is true."
         ),
     )
     loadbalance_cmd: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for the load-balance mode enable boolean flag. "
-            "Defaults to '{mqtt.topic_prefix}/output/ev/{name}/loadbalance' "
-            "when not set."
+            "MQTT topic for the load-balance mode enable boolean flag. Defaults to "
+            "'{mqtt.topic_prefix}/output/ev/{name}/loadbalance' when not set. Only published "
+            "when capabilities.loadbalance is true."
         ),
     )
 
@@ -1661,13 +1775,18 @@ class PvCapabilitiesConfig(BaseModel):
 
     power_limit: bool = Field(
         default=False,
-        description="Inverter accepts a continuous production limit setpoint in kW.",
+        description=(
+            "Inverter accepts a continuous production limit setpoint in kW. When true, the "
+            "solver may plan any output below the forecast in each step."
+        ),
     )
     zero_export: bool = Field(
         default=False,
         description=(
-            "Inverter has a boolean zero-export mode register. When True, the inverter"
-            " autonomously prevents grid export using local CT measurements."
+            "Inverter has a boolean zero-export mode register. When True, the inverter "
+            "autonomously prevents grid export using local CT measurements. mimirheim "
+            "publishes a boolean command on outputs.zero_export_mode. Can be combined with "
+            "any control mode."
         ),
     )
     on_off: bool = Field(
@@ -1737,17 +1856,17 @@ class PvOutputsConfig(BaseModel):
     power_limit_kw: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for the production limit setpoint in kW. "
-            "Defaults to '{mqtt.topic_prefix}/output/pv/{name}/power_limit_kw' "
-            "when not set."
+            "MQTT topic for the production limit setpoint in kW. Defaults to "
+            "'{mqtt.topic_prefix}/output/pv/{name}/power_limit_kw' when not set. Only "
+            "published when capabilities.power_limit is true or production_stages is set."
         ),
     )
     zero_export_mode: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for the zero-export mode boolean command. "
-            "Defaults to '{mqtt.topic_prefix}/output/pv/{name}/zero_export_mode' "
-            "when not set."
+            "MQTT topic for the zero-export mode boolean command. Defaults to "
+            "'{mqtt.topic_prefix}/output/pv/{name}/zero_export_mode' when not set. Only "
+            "published when capabilities.zero_export is true."
         ),
     )
     on_off_mode: str | None = Field(
@@ -1812,12 +1931,18 @@ class PvConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    max_power_kw: float = Field(gt=0, description="Array peak output in kW.")
+    max_power_kw: float = Field(
+        gt=0,
+        description=(
+            "Array peak output in kW. Used to clip implausible forecast values."
+        ),
+    )
     topic_forecast: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for the per-step PV power forecast in kW. "
-            "Defaults to '{mqtt.topic_prefix}/input/pv/{name}/forecast' when not set."
+            "MQTT topic for the per-step PV power forecast in kW. Defaults to "
+            "'{mqtt.topic_prefix}/input/pv/{name}/forecast' when not set. The payload is a "
+            "JSON array of {ts, kw, confidence}."
         ),
     )
     production_stages: list[float] | None = Field(
@@ -1829,9 +1954,10 @@ class PvConfig(BaseModel):
         # guarantee when it reads the last stage.
         min_length=1,
         description=(
-            "Discrete power levels the inverter accepts, in ascending order, starting "
-            "with 0.0. When set, the solver selects exactly one stage per step. "
-            "Mutually exclusive with capabilities.power_limit and capabilities.on_off."
+            "Discrete power levels in kW that the inverter accepts, in ascending order, "
+            "starting with 0.0. When set, the solver selects exactly one stage per step, and "
+            "the level is published on outputs.power_limit_kw. Mutually exclusive with "
+            "capabilities.power_limit and capabilities.on_off."
         ),
     )
     capabilities: PvCapabilitiesConfig = Field(
@@ -1972,8 +2098,10 @@ class HybridInverterOutputsConfig(BaseModel):
     exchange_mode: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for the closed-loop zero-exchange mode boolean flag. "
-            "Not derived: nothing is published when not set."
+            "MQTT topic for the closed-loop zero-exchange mode boolean flag. Not derived: "
+            "nothing is published when not set. Set it explicitly when "
+            "capabilities.zero_exchange is true; otherwise the inverter can be selected to "
+            "hold grid exchange near zero while no command is published."
         ),
     )
 
@@ -2022,7 +2150,12 @@ class HybridInverterConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     capacity_kwh: float = Field(gt=0, description="Usable battery capacity in kWh.")
-    min_soc_kwh: float = Field(ge=0, default=0.0, description="Minimum SOC in kWh.")
+    min_soc_kwh: float = Field(
+        ge=0, default=0.0,
+        description=(
+            "Minimum SOC in kWh that the solver will discharge to."
+        ),
+    )
     max_charge_kw: float = Field(gt=0, description="Maximum DC charge power to battery cells in kW.")
     max_discharge_kw: float = Field(
         gt=0, description="Maximum DC discharge power from battery cells in kW.",
@@ -2043,7 +2176,10 @@ class HybridInverterConfig(BaseModel):
         gt=0,
         le=1.0,
         default=0.97,
-        description="AC-to-DC and DC-to-AC inverter conversion efficiency.",
+        description=(
+            "One-way efficiency of the inverter stage, applied in each direction (AC to DC "
+            "and DC to AC)."
+        ),
     )
     max_pv_kw: float = Field(
         gt=0, description="Peak PV power at MPPT input in kW. Used to clip forecasts.",
@@ -2064,8 +2200,9 @@ class HybridInverterConfig(BaseModel):
     topic_pv_forecast: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for per-step PV DC power forecast in kW. "
-            "Defaults to '{mqtt.topic_prefix}/input/hybrid/{name}/pv_forecast' when not set."
+            "MQTT topic for per-step PV DC power forecast in kW. Defaults to "
+            "'{mqtt.topic_prefix}/input/hybrid/{name}/pv_forecast' when not set. The payload "
+            "is a JSON array of {ts, kw, confidence}."
         ),
     )
     inputs: BatteryInputsConfig | None = Field(
@@ -2273,22 +2410,23 @@ class DeferrableLoadConfig(BaseModel):
     power_profile: list[float] = Field(
         min_length=1,
         description=(
-            "Per-step power draw in kW, one entry per step of the run cycle. "
-            "All values must be positive. The array length defines the run duration."
+            "Per-step power draw in kW, one entry per 15-minute step of the run cycle. All "
+            "values must be positive. The array length defines the run duration. Example: "
+            "[2.0, 0.8, 0.8, 2.5] is a cycle of four steps."
         ),
     )
     topic_window_earliest: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for earliest start datetime. "
-            "Defaults to '{mqtt.topic_prefix}/input/deferrable/{name}/window_earliest' when not set."
+            "MQTT topic for the earliest permitted start (ISO 8601, UTC). Defaults to "
+            "'{mqtt.topic_prefix}/input/deferrable/{name}/window_earliest' when not set."
         ),
     )
     topic_window_latest: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for latest end datetime. "
-            "Defaults to '{mqtt.topic_prefix}/input/deferrable/{name}/window_latest' when not set."
+            "MQTT topic for the latest permitted end (ISO 8601, UTC). Defaults to "
+            "'{mqtt.topic_prefix}/input/deferrable/{name}/window_latest' when not set."
         ),
     )
     topic_committed_start_time: str | None = Field(
@@ -2296,7 +2434,8 @@ class DeferrableLoadConfig(BaseModel):
         description=(
             "Optional MQTT topic for the actual start datetime published by the automation "
             "when the load physically begins. Retained. When present and current, mimirheim "
-            "treats the load as a fixed draw for the remaining profile steps."
+            "treats the load as a fixed draw for the remaining profile steps. The payload is "
+            "ISO 8601, UTC."
         ),
     )
     topic_recommended_start_time: str | None = Field(
@@ -2337,8 +2476,9 @@ class StaticLoadConfig(BaseModel):
     topic_forecast: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for the per-step base load forecast in kW. "
-            "Defaults to '{mqtt.topic_prefix}/input/baseload/{name}/forecast' when not set."
+            "MQTT topic for the per-step base load forecast in kW. Defaults to "
+            "'{mqtt.topic_prefix}/input/baseload/{name}/forecast' when not set. The payload "
+            "is a JSON array of {ts, kw, confidence}."
         ),
     )
 
@@ -2370,16 +2510,17 @@ class BuildingThermalInputsConfig(BaseModel):
     topic_current_indoor_temp_c: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for current indoor temperature in °C, retained. "
-            "Defaults to a path derived from mqtt.topic_prefix and device name."
+            "MQTT topic for current indoor temperature in °C, retained. Defaults to a path "
+            "derived from mqtt.topic_prefix and device name. The payload is a plain number, "
+            'or a JSON object such as {"temp_c": 20.5}.'
         ),
     )
     topic_outdoor_temp_forecast_c: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for per-step outdoor temperature forecast, "
-            "JSON array of floats, retained. "
-            "Defaults to a path derived from mqtt.topic_prefix and device name."
+            "MQTT topic for per-step outdoor temperature forecast, JSON array of floats, "
+            "retained. Defaults to a path derived from mqtt.topic_prefix and device name. One "
+            "value in °C per 15-minute step."
         ),
     )
 
@@ -2538,8 +2679,9 @@ class ThermalBoilerInputsConfig(BaseModel):
     topic_current_temp: str | None = Field(
         default=None,
         description=(
-            "MQTT topic publishing the current water temperature in °C, retained. "
-            "Defaults to '{mqtt.topic_prefix}/input/thermal_boiler/{name}/temp_c' when not set."
+            "MQTT topic publishing the current water temperature in °C, retained. Defaults to "
+            "'{mqtt.topic_prefix}/input/thermal_boiler/{name}/temp_c' when not set. The "
+            "payload is a plain number."
         ),
     )
 
@@ -2586,25 +2728,40 @@ class ThermalBoilerConfig(BaseModel):
 
     volume_liters: float = Field(gt=0, description="Water volume of the tank in litres.")
     elec_power_kw: float = Field(
-        gt=0, description="Rated electrical power of the heating element in kW.",
+        gt=0, description=(
+            "Rated electrical power of the heating element or heat pump in kW."
+        ),
     )
     cop: float = Field(
         gt=0,
         default=1.0,
         description="Coefficient of performance. 1.0 = resistive; 2+ = heat pump.",
     )
-    setpoint_c: float = Field(description="Target hot water temperature in °C.")
+    setpoint_c: float = Field(
+        description=(
+            "Highest tank temperature in °C. The solver never plans above it."
+        ),
+    )
     min_temp_c: float = Field(
-        default=40.0, description="Minimum allowable water temperature in °C.",
+        default=40.0, description=(
+            "Lowest tank temperature in °C. This is a hard constraint."
+        ),
     )
     cooling_rate_k_per_hour: float = Field(
         ge=0,
-        description="Tank temperature decay rate in K/hour when the heater is off.",
+        description=(
+            "Temperature drop of the tank in K/hour when the heater is off, including typical "
+            "hot water use."
+        ),
     )
     min_run_steps: int = Field(
         ge=0,
         default=0,
-        description="Minimum consecutive active steps once started. 0 = free cycling.",
+        description=(
+            "Minimum consecutive active steps once started. 0 = free cycling. Avoids short "
+            "cycling. Only the end of the horizon may cut a run short. A run that an earlier "
+            "solve started is not protected."
+        ),
     )
     wear_cost_eur_per_kwh: float = Field(
         ge=0,
@@ -2653,8 +2810,19 @@ class HeatingStage(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    elec_kw: float = Field(ge=0.0, description="Electrical power at this stage in kW.")
-    cop: float = Field(ge=0.0, description="COP at this stage.")
+    elec_kw: float = Field(
+        ge=0.0,
+        description=(
+            "Electrical power at this stage in kW. The first stage must be 0.0 (off), and "
+            "values must increase."
+        ),
+    )
+    cop: float = Field(
+        ge=0.0,
+        description=(
+            "COP at this stage. Use 0.0 for the off stage."
+        ),
+    )
 
 class SpaceHeatingInputsConfig(BaseModel):
     """MQTT input topic configuration for a space heating heat pump.
@@ -2679,13 +2847,17 @@ class SpaceHeatingInputsConfig(BaseModel):
         default=None,
         description=(
             "MQTT topic publishing remaining heat needed this horizon in kWh, retained. "
-            "Defaults to a path derived from mqtt.topic_prefix and device name."
+            "Defaults to a path derived from mqtt.topic_prefix and device name. The payload "
+            "is a plain number. A value must have been received before mimirheim solves, but "
+            "it is ignored when building_thermal is configured."
         ),
     )
     topic_heat_produced_today_kwh: str | None = Field(
         default=None,
         description=(
-            "Optional informational topic for accumulated heat produced today in kWh."
+            "Optional informational topic for accumulated heat produced today in kWh. The "
+            "payload is a plain number. The solver does not read this topic. Defaults to a "
+            "path derived from mqtt.topic_prefix and device name."
         ),
     )
 
@@ -2725,18 +2897,28 @@ class SpaceHeatingConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     elec_power_kw: float | None = Field(
-        default=None, gt=0, description="Rated electrical power for on/off mode in kW.",
+        default=None, gt=0, description=(
+            "Rated electrical power for on/off mode in kW. Set together with cop."
+        ),
     )
     cop: float | None = Field(
-        default=None, gt=0, description="COP for on/off mode.",
+        default=None, gt=0, description=(
+            "COP for on/off mode. Set together with elec_power_kw."
+        ),
     )
     stages: list[HeatingStage] | None = Field(
         default=None,
         min_length=2,
-        description="Operating points for SOS2 power-stage mode.",
+        description=(
+            "Operating points for SOS2 power-stage mode. Set either this or elec_power_kw "
+            "with cop."
+        ),
     )
     min_run_steps: int = Field(
-        ge=0, default=4, description="Minimum consecutive active steps once started.",
+        ge=0, default=4, description=(
+            "Minimum consecutive active steps once started. Only the end of the horizon may "
+            "cut a run short. A run that an earlier solve started is not protected."
+        ),
     )
     wear_cost_eur_per_kwh: float = Field(
         ge=0,
@@ -2804,15 +2986,17 @@ class CombiHeatPumpInputsConfig(BaseModel):
     topic_current_temp: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for DHW water temperature in °C, retained. "
-            "Defaults to a path derived from mqtt.topic_prefix and device name."
+            "MQTT topic for DHW water temperature in °C, retained. Defaults to a path derived "
+            "from mqtt.topic_prefix and device name. The payload is a plain number."
         ),
     )
     topic_heat_needed_kwh: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for space heating demand in kWh this horizon, retained. "
-            "Defaults to a path derived from mqtt.topic_prefix and device name."
+            "MQTT topic for space heating demand in kWh this horizon, retained. Defaults to a "
+            "path derived from mqtt.topic_prefix and device name. The payload is a plain "
+            "number. A value must have been received before mimirheim solves, but it is "
+            "ignored when building_thermal is configured."
         ),
     )
 
@@ -2864,10 +3048,32 @@ class CombiHeatPumpConfig(BaseModel):
     cop_dhw: float = Field(gt=0, description="COP in DHW mode.")
     cop_sh: float = Field(gt=0, description="COP in space heating mode.")
     volume_liters: float = Field(gt=0, description="DHW tank volume in litres.")
-    setpoint_c: float = Field(description="DHW target temperature in °C.")
-    min_temp_c: float = Field(default=40.0, description="DHW minimum temperature in °C.")
-    cooling_rate_k_per_hour: float = Field(ge=0, description="Tank cooling rate in K/h.")
-    min_run_steps: int = Field(ge=0, default=4, description="Minimum consecutive active steps.")
+    setpoint_c: float = Field(
+        description=(
+            "Highest DHW tank temperature in °C. The solver never plans above it."
+        ),
+    )
+    min_temp_c: float = Field(
+        default=40.0,
+        description=(
+            "Lowest DHW tank temperature in °C. This is a hard constraint."
+        ),
+    )
+    cooling_rate_k_per_hour: float = Field(
+        ge=0,
+        description=(
+            "Temperature drop of the tank in K/hour when it is not heated, including typical "
+            "hot water use."
+        ),
+    )
+    min_run_steps: int = Field(
+        ge=0, default=4,
+        description=(
+            "Minimum consecutive active steps. A switch between DHW and space heating counts "
+            "as one continuous run. Only the end of the horizon may cut a run short. A run "
+            "that an earlier solve started is not protected."
+        ),
+    )
     wear_cost_eur_per_kwh: float = Field(
         ge=0,
         default=0.0,
