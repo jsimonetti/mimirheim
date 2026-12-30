@@ -11,7 +11,9 @@ fixed set, for instance after a change to the solver model::
     uv run pytest tests/generated --seeds 1000:3000
 
 The second takes several minutes, because now and then a household needs up to
-half a minute. Split the range over several terminals to use more cores.
+half a minute. Split the range over several terminals to use more cores. On a
+busy machine BAT-08 can fail because the solver ran out of time; the log then
+says "did not prove its limit within the budget".
 """
 
 from __future__ import annotations
