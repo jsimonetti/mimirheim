@@ -5,9 +5,10 @@ function ``build_and_solve`` takes a ``SolveBundle`` (runtime inputs) and a
 ``MimirheimConfig`` (static configuration), constructs the full MILP model, solves
 it, and returns a ``SolveResult``.
 
-``build_and_solve`` is a **pure function**: it has no side effects, no I/O,
-and no shared mutable state. It does not log, write files, or publish to MQTT.
-Callers are responsible for all of those actions.
+The result of ``build_and_solve`` depends only on its arguments. It does not
+write files, publish to MQTT, change its inputs, or keep state between calls;
+callers are responsible for those actions. It may log, but logging must never
+affect the result. It reads the clock only for the solver's time budget.
 
 The ``debug_dump`` helper is also defined here but is called by the solve loop
 in ``__main__``, not inside ``build_and_solve``.
@@ -272,9 +273,10 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     configuration, constructs a linear programme, solves it, and returns the
     optimal schedule.
 
-    The function is a pure function with no I/O side effects. It does not read
-    from MQTT, write files, or log. Callers are responsible for obtaining the
-    inputs and acting on the result.
+    The function does not read from MQTT, write files, or change its inputs.
+    Callers are responsible for obtaining the inputs and acting on the result.
+    Logging is allowed here, but must never affect the result. The clock may
+    only be read for the solver's time budget.
 
     Steps:
         1. Derive ``horizon`` and ``dt`` from the length of

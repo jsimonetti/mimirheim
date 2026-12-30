@@ -84,7 +84,7 @@ batteries:
     # Hardware capability flags.
     capabilities:
       # True if the hardware only accepts discrete power stages (e.g. 0 / 25 / 50 / 100 %).
-      # When true, mimirheim rounds setpoints to the nearest supported stage before publishing.
+      # Currently has no effect: setpoints are published without rounding.
       staged_power: false
       # True if the battery inverter supports a closed-loop zero-exchange firmware mode.
       # When true, the inverter autonomously holds grid exchange near zero using local
@@ -96,7 +96,7 @@ batteries:
     #
     # There is no separate shutdown or idle topic. When the solver decides the
     # battery should do nothing, it publishes kw: 0.0 to the generic setpoint
-    # topic (mimirheim/device/<name>/setpoint). Your downstream automation (HA,
+    # topic (mimir/device/<name>/setpoint). Your downstream automation (HA,
     # Node-RED) should map kw: 0.0 to whatever the inverter's idle command is —
     # for most inverters this is simply writing 0 to the charge/discharge power
     # register.
@@ -152,9 +152,10 @@ batteries:
 # ---------------------------------------------------------------------------
 # Named map. You may configure zero or more PV arrays.
 #
-# PV output is not a decision variable — the solver uses the forecast as a
-# fixed parameter. The capabilities and outputs sections control what control
-# commands mimirheim sends to the inverter after each solve.
+# Without power_limit, on_off or production_stages, the solver uses the forecast
+# as a fixed parameter. With one of them, it can also plan to produce less than
+# the forecast, and mimirheim sends the matching command to the inverter after
+# each solve. power_limit, on_off and production_stages are mutually exclusive.
 
 pv_arrays:
   pv_roof:
@@ -278,6 +279,9 @@ deferrable_loads:
 # ---------------------------------------------------------------------------
 # Named map. Static loads are inflexible — lighting, fridge, TV, etc.
 # The solver cannot shift or reduce these; they are fixed parameters.
+#
+# Optional, but recommended in most setups. Without a static load, mimirheim
+# plans as if the household uses no electricity besides the configured devices.
 
 static_loads:
   base_load: {}    # topic_forecast derived to mimir/input/baseload/base_load/forecast
@@ -301,8 +305,8 @@ hybrid_inverters:
     min_soc_kwh: 0.5         # minimum battery SOC
     max_charge_kw: 5.0       # maximum DC charge power
     max_discharge_kw: 5.0    # maximum DC discharge power
-    battery_charge_efficiency: 0.95    # DC-side round-trip charge efficiency
-    battery_discharge_efficiency: 0.95 # DC-side round-trip discharge efficiency
+    battery_charge_efficiency: 0.95    # one-way: DC bus to battery
+    battery_discharge_efficiency: 0.95 # one-way: battery to DC bus
 
     # Inverter (AC–DC conversion)
     inverter_efficiency: 0.97  # AC→DC (import) and DC→AC (export/home supply) efficiency
@@ -451,7 +455,6 @@ combi_heat_pumps:
     #   topic_current_temp     -> mimir/input/combi_hp/combi_hp/temp_c
     #   topic_heat_needed_kwh  -> mimir/input/combi_hp/combi_hp/sh_heat_needed_kwh
     # Override: inputs:
-    # Override: inputs:
     #   topic_current_temp: "homeassistant/sensor/combi_boiler_temp/state"
 
     # Optional: building thermal model for the SH mode (plan 28).
@@ -486,7 +489,8 @@ objectives:
   # publishes an idle schedule and sets dispatch_suppressed=true on the status
   # topic. 0.0 (default) disables the check.
   # Useful on flat-price days to avoid marginal battery cycling for tiny gains.
-  # Has no effect when an EV with a charge deadline is connected.
+  # Has no effect when an EV with a charge deadline is connected, or when the
+  # idle schedule would exceed a grid limit or a cap under 'constraints'.
   min_dispatch_gain_eur: 0.0
 
   # Optional exchange-shaping secondary term. When set to a small positive
@@ -613,15 +617,13 @@ mqtt:
 # ---------------------------------------------------------------------------
 # Debug
 # ---------------------------------------------------------------------------
-# Write solve dumps to disk at DEBUG log level.
+# Dumps are written when enabled is true and dump_dir is set. enabled (default
+# false) also sets the log level to DEBUG.
 # Each solve pair is: <timestamp>_input.json and <timestamp>_output.json.
-# Format is identical to golden test files — drop a pair into tests/scenarios/
-# to create a regression test.
-#
-# dump_dir: null disables file writing even when log level is DEBUG.
+# dump_dir: null disables file writing even when enabled is true.
 
 debug:
-  dump_dir: /tmp/mimirheim_dumps   # set to e.g. "/tmp/mimirheim_dumps" to enable
+  dump_dir: /tmp/mimirheim_dumps   # written only when enabled is true
   max_dumps: 50    # rotate oldest files when limit is reached; 0 = unlimited
 
 # ---------------------------------------------------------------------------

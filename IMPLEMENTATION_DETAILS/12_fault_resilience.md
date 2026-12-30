@@ -2,9 +2,9 @@
 
 ## Infeasible solve
 
-If `build_and_solve()` returns `solve_status: "infeasible"`, mimirheim must **not** publish a new schedule. The previous retained topics remain on the broker unchanged, so downstream consumers continue operating on the last good schedule. Log at ERROR level with the bundle timestamp so the operator can correlate with debug dumps.
+If `build_and_solve()` returns `solve_status: "infeasible"`, mimirheim must **not** publish a new schedule. The previous retained topics remain on the broker unchanged, so downstream consumers continue operating on the last good schedule. The failure is reported on the `last_solve` status topic and logged at ERROR with the time the bundle was triggered. Debug dump files are named after the same time, so the operator can find the matching dump.
 
-Infeasibility in practice almost always means a config error (import limit too low to cover static load, EV energy requirement exceeds available window) rather than a transient condition. It should not be silently retried.
+Infeasibility usually means a config error (such as an import limit too low to cover the static load) or a demand that cannot be met (such as more heat than the heat pump can deliver, or a comfort band it cannot hold) rather than a transient condition. It should not be silently retried.
 
 ## Solver exception
 
@@ -18,16 +18,21 @@ Retain is required on all sensor topics. This ensures mimirheim receives the las
 
 ## MQTT disconnection
 
-paho's `loop_start()` reconnects automatically with exponential backoff. Retained topics on the broker are preserved across disconnections — downstream consumers see no interruption. mimirheim will republish the latest schedule on reconnect via paho's `on_connect` callback, which should call `publisher.republish_last_result()` if a prior result exists. This ensures the retained topics are current even if the broker restarted and lost its retained state.
+paho's `loop_start()` reconnects automatically with exponential backoff. Retained topics on the broker are preserved across disconnections — downstream consumers see no interruption. On reconnect, paho's `on_connect` callback calls `publisher.republish_last_result()`, which republishes the latest schedule if there is one. This ensures the retained topics are current even if the broker restarted and lost its retained state.
 
 ## Config load failure
 
-A config validation error at startup (Pydantic raises on `load_config()`) must exit the process immediately with a non-zero code and a clear error message. There is no fallback config and no partial startup. This is intentional — a misconfigured mimirheim that silently starts is worse than one that refuses to start.
+Startup validates the `mqtt` section first, then the rest of the config:
+
+- **Invalid `mqtt` section:** the process exits with code 1 and a clear error message. Without broker settings mimirheim cannot be reached, so there is nothing to recover to.
+- **Anything else** (the rest of the config is invalid, or the file is missing or cannot be parsed): mimirheim enters the awaiting-configuration state. It connects to the broker, publishes the validation errors, and serves only the config service, so that the config editor can repair the file. It does not solve and publishes no schedule. It leaves this state only by a restart.
+
+Awaiting configuration is intended behaviour. It is not a partial startup: a misconfigured mimirheim never plans with a fallback config. See ADR-0009 and ADR-0011 in `mimirheim_shared/docs/adr/`.
 
 ## `mimir/status/last_solve` topic
 
-After every solve attempt — successful or not — the main thread publishes a **retained** status message to `mimir/status/last_solve` (configurable). This is published even when the schedule is not updated (infeasible, exception, stale inputs).
+After every solve attempt, successful or not, the main thread publishes a **retained** status message to `mimir/status/last_solve` (configurable). This is published even when the schedule is not updated (infeasible, exception). The MQTT client also publishes an error status when a trigger arrives while required inputs are missing.
 
-Publishing this message is the last action in the solve loop iteration, after `debug_dump()` and after any schedule publish. If publishing the status itself fails (broker disconnect), the error is logged but does not affect the solve loop.
+The status is published after any schedule publish and before the debug dump and the reporting step. Each of these three steps (status, debug dump, reporting) catches and logs its own failure, so that a broker problem or a full disk affects neither the other steps nor the next solve.
 
 The `detail` field on error payloads must be informative enough for an operator to act without reading logs, but must not include raw exception tracebacks (those go to the log only). A one-sentence diagnosis is sufficient.

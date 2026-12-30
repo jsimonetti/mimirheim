@@ -8,7 +8,7 @@ import pytest
 
 from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.bundle import SolveResult
-from tests.validator import Case, KnownFault, assert_valid
+from tests.validator import Case, assert_valid
 from tests.validator.rules.balance import DEVICE_SECTIONS
 from tests.validator_support import assert_breaks, bundle, check, household, idle_version, schedule, solve
 
@@ -164,11 +164,11 @@ def test_post_01_the_solved_surplus_household_is_valid() -> None:
     assert_valid(solve(*_surplus_household()))
 
 
-@pytest.mark.xfail(
-    strict=True, raises=KnownFault, reason="F5: the idle schedule ignores grid limits (ticket 11)"
-)
 def test_post_01_the_idle_surplus_household_is_valid() -> None:
-    assert_valid(idle_version(solve(*_surplus_household())), known_faults={"POST-01"})
+    """Idling the battery would export 2.8 kW, so the solved schedule is published."""
+    published = idle_version(solve(*_surplus_household()))
+    assert not published.result.dispatch_suppressed
+    assert_valid(published)
 
 
 def test_an_infeasible_result_is_not_valid() -> None:

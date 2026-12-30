@@ -151,6 +151,23 @@ def test_deadline_lands_on_the_step_that_ends_at_or_before_it() -> None:
     assert plan.full_target_kwh == pytest.approx(9.7)  # 97% of 10 kWh
 
 
+@pytest.mark.parametrize(
+    ("due_in", "step"),
+    [
+        (timedelta(seconds=1), 0),
+        (timedelta(minutes=14, seconds=59), 0),
+        (timedelta(minutes=15), 0),
+        (timedelta(minutes=15, seconds=1), 0),
+        (timedelta(minutes=30), 1),
+    ],
+)
+def test_a_deadline_around_the_end_of_the_first_step_is_planned(due_in: timedelta, step: int) -> None:
+    """No step ends before a deadline inside the first one, so that step has to do."""
+    plan = _plan(last_full_utc=_NOW - timedelta(days=7) + due_in, horizon=96)
+    assert plan.deadline_step == step
+    assert plan.full_target_kwh == pytest.approx(9.7)
+
+
 def test_an_overdue_deadline_anchors_at_the_first_step() -> None:
     """An overdue charge must not be pushed along a rolling horizon.
 
