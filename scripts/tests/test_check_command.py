@@ -1,0 +1,89 @@
+"""Tests for scripts/check.py, run through its command line in a small repository.
+
+The repository holds copies of the real scripts, stub sources and a few trivial
+tests, so a run takes about a second and the real suite does not run itself.
+"""
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+_SCRIPTS = Path(__file__).parents[1]
+
+_PYPROJECT = """
+[tool.ruff.lint]
+select = ["F"]
+[tool.pytest.ini_options]
+addopts = "--import-mode=importlib"
+testpaths = ["tests", "mimirheim_helpers/reporter/tests"]
+"""
+
+
+@pytest.fixture
+def repo(tree: Path) -> Path:
+    """Return a small repository in which every check passes."""
+    shutil.copytree(_SCRIPTS, tree / "scripts", ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    (tree / "pyproject.toml").write_text(_PYPROJECT)
+    for tests in ("tests", "mimirheim_helpers/reporter/tests"):
+        (tree / tests).mkdir(exist_ok=True)
+        (tree / tests / "test_ok.py").write_text("def test_ok():\n    assert True\n")
+    return tree
+
+
+def _check(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(repo / "scripts" / "check.py"), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_a_clean_repository_prints_one_line_per_step(repo: Path) -> None:
+    result = _check(repo)
+    assert result.returncode == 0, result.stdout + result.stderr
+    lines = result.stdout.splitlines()
+    assert sorted(line.split()[1] for line in lines[:-1]) == [
+        "imports",
+        "lint",
+        "tests:mimirheim_helpers/reporter/tests",
+        "tests:tests",
+    ]
+    assert all(line.startswith("ok ") for line in lines[:-1])
+    assert lines[-1].startswith("full check passed")
+
+
+def test_every_failure_is_shown_and_passing_output_is_not(repo: Path) -> None:
+    (repo / "mimirheim" / "devices" / "bad.py").write_text(
+        "import os\nfrom mimirheim.io import mqtt_client\nprint(mqtt_client)\n"
+    )
+    failing = "".join(f"def test_bad_{i}():\n    assert {i} == -1\n" for i in range(60))
+    (repo / "tests" / "test_bad.py").write_text(failing)
+    # Broken as well, but outside the core tier.
+    (repo / "mimirheim_helpers/reporter/tests/test_bad.py").write_text(failing)
+
+    result = _check(repo, "core")
+
+    assert result.returncode == 1
+    assert "mimirheim/devices/bad.py:1:8: F401" in result.stdout
+    assert "mimirheim/devices/bad.py:2: devices-not-io" in result.stdout
+    assert "assert 0 == -1" in result.stdout
+    assert "60 failed" in result.stdout
+    assert "reporter" not in result.stdout
+    assert len(result.stdout.splitlines()) < 70
+    assert "FAILED tests/test_bad.py::test_bad_30" in (
+        repo / ".check-logs" / "tests_tests.log"
+    ).read_text()
+
+
+def test_a_test_file_outside_testpaths_fails(repo: Path) -> None:
+    stray = repo / "mimirheim_helpers" / "scheduler" / "tests"
+    stray.mkdir(parents=True)
+    (stray / "test_stray.py").write_text("def test_stray():\n    assert True\n")
+    result = _check(repo, "core")
+    assert result.returncode == 1
+    assert "mimirheim_helpers/scheduler/tests/test_stray.py" in result.stdout
+    assert "testpaths" in result.stdout

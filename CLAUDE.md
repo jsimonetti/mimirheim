@@ -184,16 +184,17 @@ on its own and downloads it if the machine does not have it. To be explicit:
 ```bash
 uv sync --python 3.14 --all-extras   # first-time setup: installs core + all helper dependencies
 uv sync --all-extras                  # subsequent syncs reuse the pinned interpreter
-uv run pytest                         # run tests
-uv run ruff check .                   # run the linter
+uv run python scripts/check.py core   # core tier: run after every edit
+uv run python scripts/check.py        # full tier: run before every commit
+uv run pytest path/to/tests           # run one part of the tests
 uv run python -m mimirheim --config config.yaml   # run the application
 ```
 
-`ruff check .` must be clean before a change is complete. CI runs it as a
-separate job alongside the test suite, so a lint failure fails the build even
-when every test passes.
+`scripts/check.py` decides whether a change is acceptable. It runs lint, import boundaries and tests, and prints one line per step plus a short report for each failure. The full output of a failed step is in `.check-logs/`. CI and the release build run the full tier. The core tier leaves out the tests of `mimirheim_helpers/`, so after editing a helper also run `uv run pytest` on its `tests` directory. Integration tests and benchmarks are not part of either tier.
 
-The enabled rule set is deliberately narrow (`F`, `E9`, `B`; see
+Import boundaries and their known exceptions are listed in `scripts/import_boundaries.py`. Do not add an exception without asking the maintainer.
+
+The enabled ruff rule set is deliberately narrow (`F`, `E9`, `B`; see
 `[tool.ruff.lint]` in `pyproject.toml`). It targets defects, not formatting:
 undefined names, unused imports, dead locals, mutable default arguments,
 `zip()` without `strict`, and `except` clauses that discard the original error.
@@ -224,7 +225,7 @@ pip install "mimirheim[helpers]"   # all helpers at once
 
 Write the test before writing the implementation. For unit-testable components — Pydantic models, device constraint logic, MQTT publisher behaviour, readiness state — this is strictly enforced: the test must exist and fail before any implementation code is written. A failing test is an unambiguous specification; the agent's work is complete when the test passes and nothing more.
 
-`uv run pytest` produces a binary signal. Use it after every implementation step, not just at the end.
+`uv run python scripts/check.py core` produces a binary signal. Use it after every implementation step, not just at the end.
 
 **Golden file scenarios are an exception.** The solver output cannot be known before the solver exists. For these, use a fixture-first variant of TDD:
 
@@ -237,10 +238,10 @@ Write the test before writing the implementation. For unit-testable components �
 
 ### Run tests before writing substantial code
 
-Before starting any substantial implementation or modification, run the full test suite and confirm the baseline. "Substantial" means any change that affects solver constraints, objective terms, MQTT topic handling, Pydantic model fields, or the solve loop.
+Before starting any substantial implementation or modification, run the full check and confirm the baseline. "Substantial" means any change that affects solver constraints, objective terms, MQTT topic handling, Pydantic model fields, or the solve loop.
 
 ```bash
-uv run pytest
+uv run python scripts/check.py
 ```
 
 If tests are already failing before your change, stop and report this to the user before proceeding.
@@ -309,6 +310,10 @@ tests/
   benchmarks/      # pytest-benchmark performance scenarios
   integration/     # require a live MQTT broker; run with -m integration
   conftest.py
+scripts/
+  check.py              # the check command
+  import_boundaries.py  # import rules and their known exceptions
+  tests/                # tests of the two scripts above
 pyproject.toml
 README.md
 IMPLEMENTATION_DETAILS.md

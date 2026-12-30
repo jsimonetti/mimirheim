@@ -1245,7 +1245,8 @@ For PV and load forecasts, publish a flat JSON array (one value per 15-minute st
 ### Running the tests
 
 ```bash
-uv run pytest          # unit + scenario tests (fast, no broker required)
+uv run python scripts/check.py  # lint, import boundaries, unit + scenario tests (what CI runs)
+uv run pytest          # unit + scenario tests only (fast, no broker required)
 uv run pytest -m integration   # integration tests (require in-process broker, ~20 s)
 uv run pytest --update-golden  # regenerate golden files after solver changes
 ```
