@@ -1,0 +1,154 @@
+"""List the changes in a pull request that need the maintainer's attention.
+
+ADR-0001, "Maintainer approval", names four kinds: behaviour specs, golden
+scenarios, the rules that validate schedules, and the public contract. CI runs
+this script for every pull request and adds its output to the job summary::
+
+    uv run python scripts/review_summary.py BASE HEAD
+
+BASE is a commit on the target branch and HEAD the last commit of the pull
+request. Changes are counted from their merge base, so commits that reached the
+target branch in the meantime are not listed.
+
+The list informs and does not block: the exit code is 0 whatever it contains.
+
+What this script does not do:
+- It does not decide whether a change is acceptable. ``scripts/check.py`` and
+  the maintainer do.
+- It does not trust the pull request. File names and contents are escaped before
+  they go into the summary, and are never part of a shell command.
+"""
+
+from __future__ import annotations
+
+import argparse
+import html
+import os
+import re
+import subprocess
+import sys
+import traceback
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# A pattern matches from the start of the path, relative to the repository root.
+CONTRACT = "Public contract"
+KINDS = {
+    "Behaviour specs": r"(.*/)?specs/|(.*/)?spec\.md$",
+    "Golden scenarios": r"tests/scenarios/",
+    "Validator rules": r"tests/validator/",
+    CONTRACT: r"docs/contract/",
+}
+
+_STATUS = {"A": "added", "D": "deleted", "M": "changed", "T": "changed"}
+
+# GitHub refuses a summary of more than 1 MiB.
+MAX_DIFF_LINES = 400
+MAX_LINE_LENGTH = 500
+
+
+def _git(*arguments: str) -> str:
+    """Run git in the repository and return its output."""
+    return subprocess.run(
+        ["git", *arguments],
+        cwd=ROOT,
+        check=True,
+        stdout=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    ).stdout
+
+
+def _code(text: str) -> str:
+    """Return untrusted text as inline code that cannot contain markup."""
+    printable = "".join(char if char.isprintable() else "?" for char in text)
+    # Outside a <pre> block, Markdown would still act on characters such as * and [.
+    return f"<code>{re.sub(r'([^\w\s./-])', lambda m: f'&#{ord(m[1])};', printable)}</code>"
+
+
+def _diff_block(diff: str) -> str:
+    """Return an untrusted diff as a preformatted block of limited size."""
+    lines = [line[:MAX_LINE_LENGTH] for line in diff.splitlines()]
+    if len(lines) > MAX_DIFF_LINES:
+        lines = [*lines[:MAX_DIFF_LINES], f"... {len(lines) - MAX_DIFF_LINES} more lines"]
+    # A blank line would end the HTML block, and Markdown would read the rest.
+    escaped = [html.escape(line) if line.strip() else "&nbsp;" for line in lines]
+    return "<pre>" + "\n".join(escaped) + "</pre>"
+
+
+def _changed_files(base: str, head: str) -> list[tuple[str, str]]:
+    """Return the status and path of every file that differs between two commits."""
+    # Without --no-renames, a file moved out of a directory would be listed
+    # under its new name only.
+    fields = _git("diff", "--name-status", "--no-renames", "-z", base, head).split("\0")
+    return [(_STATUS.get(fields[i][:1], "changed"), fields[i + 1]) for i in range(0, len(fields) - 1, 2)]
+
+
+def _stale_contract() -> str:
+    """Return a section on a contract change that the snapshot does not show."""
+    try:
+        # Imported here, because the pull request may have broken the program.
+        import contract_snapshot
+
+        difference = contract_snapshot.compare(contract_snapshot.read_contract().files)
+    except Exception:
+        return (
+            "**The contract could not be read from the code**, so it is unknown whether the"
+            " snapshot is up to date.\n\n" + _diff_block(traceback.format_exc())
+        )
+    if not difference:
+        return ""
+    return (
+        "**The contract changed, but its snapshot in `docs/contract/` was not updated.**"
+        f" Run `{contract_snapshot.COMMAND}` and commit the result. Not yet recorded:\n\n"
+        + _diff_block(difference)
+    )
+
+
+def build_summary(base: str, head: str) -> str:
+    """Return the Markdown summary of the changes from the merge base to ``head``."""
+    # Resolved first, so that git cannot read either value as an option or a path.
+    commits = [_git("rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}").strip() for ref in (base, head)]
+    merge_base = _git("merge-base", *commits).strip()
+    files = _changed_files(merge_base, commits[1])
+
+    parts = ["## Changes that need the maintainer's attention"]
+    for kind, pattern in KINDS.items():
+        matching = [(status, path) for status, path in files if re.match(pattern, path)]
+        stale = _stale_contract() if kind == CONTRACT else ""
+        if not matching and not stale:
+            continue
+        parts.append(f"### {kind}")
+        if matching:
+            parts.append("\n".join(f"- {_code(path)} {status}" for status, path in matching))
+        if matching and kind == CONTRACT:
+            parts.append(
+                _diff_block(_git("diff", "--unified=0", merge_base, commits[1], "--", "docs/contract/"))
+            )
+        if stale:
+            parts.append(stale)
+    if len(parts) == 1:
+        parts.append("None: no spec, golden scenario, validator rule or contract change.")
+    else:
+        parts.append("This list informs and does not block. See ADR-0001, Maintainer approval.")
+    return "\n\n".join(parts) + "\n"
+
+
+def main() -> int:
+    """Write the summary and return the process exit code."""
+    parser = argparse.ArgumentParser(description="List changes that need the maintainer.")
+    parser.add_argument("base", help="commit on the target branch")
+    parser.add_argument("head", help="last commit of the pull request")
+    options = parser.parse_args()
+    summary = build_summary(options.base, options.head)
+    print(summary)
+    if target := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(target, "a", encoding="utf-8") as file:
+            file.write(summary)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
