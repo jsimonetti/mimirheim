@@ -1,0 +1,10 @@
+{
+  "strategy": "minimize_cost",
+  "solve_time_utc": "2026-03-30T00:00:00Z",
+  "horizon_prices": [0.4, 0.2, 0.2, 0.6],
+  "horizon_export_prices": [0.05, 0.05, 0.05, 0.05],
+  "horizon_confidence": [1.0, 1.0, 1.0, 0.5],
+  "pv_forecast": [0.0, 0.0, 0.0, 0.0],
+  "base_load_forecast": [4.0, 4.0, 4.0, 4.0],
+  "battery_inputs": {"battery": {"soc_kwh": 1.0}}
+}

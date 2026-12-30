@@ -1,0 +1,36 @@
+# Protects: a combined heat pump heats water or the house, never both at once, and one run may do both.
+#
+# One step is 15 minutes, so 4 kW during one step is 1 kWh. Amounts are in EUR.
+# The house needs 4 kWh of heat, which is two steps (0.5 kWh of power gives 2 kWh).
+# 172 litres take 0.2 kWh per degree, so one step of hot water (1.25 kWh) adds 6.25 C.
+# The tank loses 1 C per step: from 47 C it is below its minimum of 45 C after step 2.
+# One step of hot water is enough: 47 - 8 + 6.25 = 45.25 C.
+# That is three steps, and only two steps are cheap. The minimum run is also three.
+# Heat pump: 0.5 kWh x (0.10 + 0.10 + 0.30) = 0.25
+# House: 0.1 kWh x 2.00 (sum of the prices) = 0.20
+# Net:   0.45
+# The last 0.25 C in the tank is worth 0.05 / 2.5 = 0.02 kWh at 0.25.
+# Objective: 4 x (0.45 - 0.005) = 1.78
+# Naive: the house only, 0.20. Ticket 48 will add the heat pump to it.
+
+mqtt:
+  host: localhost
+  client_id: mimir-test
+
+grid:
+  import_limit_kw: 17.0
+  export_limit_kw: 17.0
+
+static_loads:
+  house: {}
+
+combi_heat_pumps:
+  combi:
+    elec_power_kw: 2.0
+    cop_dhw: 2.5
+    cop_sh: 4.0
+    volume_liters: 172.0
+    setpoint_c: 65.0
+    min_temp_c: 45.0
+    cooling_rate_k_per_hour: 4.0
+    min_run_steps: 3

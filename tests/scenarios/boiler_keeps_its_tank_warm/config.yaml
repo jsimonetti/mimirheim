@@ -1,0 +1,35 @@
+# Protects: a boiler heats when power is cheap, runs for its minimum time, and keeps heat for later.
+#
+# One step is 15 minutes, so 4 kW during one step is 1 kWh. Amounts are in EUR.
+# 172 litres take 0.2 kWh per degree. The boiler adds 0.5 kWh per step, so 2.5 C,
+# and the tank loses 1 C per step. Without heating it would go from 45 to 37 C, and
+# the minimum is 40 C. A run takes 3 steps, and only 2 steps are cheap.
+# Boiler: 0.5 kWh x (0.10 + 0.10 + 0.30) = 0.25
+# House: 0.1 kWh x 2.00 (sum of the prices) = 0.20
+# Net:   0.45
+# The tank ends at 45 - 8 + 7.5 = 44.5 C, so 4.5 C above its minimum: 0.9 kWh, worth
+# the average price of 0.25.
+# Objective: 4 x (0.45 - 0.9 x 0.25) = 0.90
+# Naive: the house only, 0.20. Ticket 48 will add the boiler to it: 0.5 kWh x
+#        (0.30 + 0.30 + 0.10) = 0.35, so 0.55
+
+mqtt:
+  host: localhost
+  client_id: mimir-test
+
+grid:
+  import_limit_kw: 17.0
+  export_limit_kw: 17.0
+
+static_loads:
+  house: {}
+
+thermal_boilers:
+  boiler:
+    volume_liters: 172.0
+    elec_power_kw: 2.0
+    cop: 1.0
+    setpoint_c: 60.0
+    min_temp_c: 40.0
+    cooling_rate_k_per_hour: 4.0
+    min_run_steps: 3

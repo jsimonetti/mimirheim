@@ -1,0 +1,10 @@
+{
+  "strategy": "minimize_cost",
+  "solve_time_utc": "2026-03-30T00:00:00Z",
+  "horizon_prices": [0.4, 0.4, 0.1, 0.1, 0.2, 0.2, 0.05, 0.05],
+  "horizon_export_prices": [0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02],
+  "horizon_confidence": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+  "pv_forecast": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+  "base_load_forecast": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+  "ev_inputs": {"car": {"soc_kwh": 10.0, "available": true, "target_soc_kwh": 12.0, "window_latest": "2026-03-30T01:30:00Z"}}
+}

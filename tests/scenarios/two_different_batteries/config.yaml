@@ -1,0 +1,42 @@
+# Protects: two batteries each keep their own charge, size, power and efficiency.
+#
+# One step is 15 minutes, so 4 kW during one step is 1 kWh. Amounts are in EUR.
+# The house uses 1 kWh per step. The first two steps cost 0.10, the last two 0.40.
+# Small battery: takes the 0.5 kWh that still fits, without loss.
+# Large battery: takes 1 kWh per step at 80 %, so 1.6 kWh reaches the cells.
+# Expensive steps: the small one gives 0.5 kWh per step (its limit is 2 kW), the large
+# one the other 0.5 kWh.
+# Net:   (2 + 0.5 + 2) kWh at 0.10 = 0.45, minus the credit. The small one ends 0.5 kWh
+#        lower and the large one 0.6 kWh higher: 0.1 kWh at 0.25 = 0.025. Together 0.425
+# Objective: 4 x (0.45 - 0.6 x 0.25) = 1.20
+# Naive: 2 kWh at 0.10 and 2 kWh at 0.40 = 1.00
+# Discharging has no losses here, so ticket 49 does not change this.
+
+mqtt:
+  host: localhost
+  client_id: mimir-test
+
+grid:
+  import_limit_kw: 17.0
+  export_limit_kw: 17.0
+
+static_loads:
+  house: {}
+
+batteries:
+  small:
+    capacity_kwh: 1.0
+    charge_segments:
+      - power_max_kw: 2.0
+        efficiency: 1.0
+    discharge_segments:
+      - power_max_kw: 2.0
+        efficiency: 1.0
+  large:
+    capacity_kwh: 5.0
+    charge_segments:
+      - power_max_kw: 4.0
+        efficiency: 0.8
+    discharge_segments:
+      - power_max_kw: 4.0
+        efficiency: 1.0
