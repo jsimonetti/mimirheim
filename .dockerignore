@@ -31,6 +31,7 @@ wiki/
 mimirheim_dumps/
 .coverage
 .ruff_cache/
+.mypy_cache/
 .benchmarks/
 
 # The container/ directory (Dockerfile + s6 service definitions) is included.
