@@ -43,7 +43,7 @@ from mimirheim.core.recovery import reachable_demand
 from mimirheim.devices.baseline import from_first_step
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.inputs import require_inputs
-from mimirheim.devices.minimum_run import add_min_run, declare_starts
+from mimirheim.devices.minimum_run import add_min_run
 
 
 class SpaceHeatingDevice:
@@ -57,8 +57,6 @@ class SpaceHeatingDevice:
     **On/off mode variables** (when ``config.elec_power_kw`` is set):
 
         _hp_on[t]   — Binary; 1 = HP running during step t, 0 = off.
-        _start[t]   — Binary sentinel (only when min_run_steps > 1); 1 if
-                      the HP turns on at step t (off at t-1, on at t).
 
     **Power-stage (SOS2) mode variables** (when ``config.stages`` is set):
 
@@ -67,8 +65,6 @@ class SpaceHeatingDevice:
                       Stage 0 is the zero-power off sentinel.
         _hp_on[t]   — Binary; 1 = HP running at any non-zero stage during step t.
                       Equals Σ_s w[t][s] for s >= 1 (sum of non-sentinel stage weights).
-        _start[t]   — Binary sentinel (only when min_run_steps > 1); same semantics
-                      as on/off mode.
 
     Attributes:
         name: Device name matching the key in ``config.space_heating_hps``.
@@ -91,9 +87,6 @@ class SpaceHeatingDevice:
 
         # Solver variables populated by add_variables.
         self._hp_on: dict[int, Any] = {}
-        # _start[t] = 1 when the HP transitions from off to on at step t.
-        # Only populated when min_run_steps > 1.
-        self._start: dict[int, Any] = {}
         # _w[t] = list of SOS2 weight variables indexed by stage.
         # Only populated in power-stage (SOS2) mode.
         self._w: dict[int, list[Any]] = {}
@@ -112,9 +105,6 @@ class SpaceHeatingDevice:
         - ``_hp_on[t]``: Binary variable. 1 = HP running at full rated power,
           0 = off.
 
-        If ``config.min_run_steps > 1``, for each t from 1 to T-1:
-        - ``_start[t]``: Binary sentinel detecting on-transitions.
-
         **Power-stage (SOS2) mode** (``config.stages`` is not None):
 
         For each time step t in ctx.T:
@@ -125,9 +115,6 @@ class SpaceHeatingDevice:
         - ``_hp_on[t]``: Binary variable. 1 = HP is running at any non-zero power
           stage. This equals the sum of all non-sentinel stage weights (s >= 1).
           Used by the minimum run constraint.
-
-        If ``config.min_run_steps > 1``, for each t from 1 to T-1:
-        - ``_start[t]``: Binary sentinel, same semantics as on/off mode.
 
         Args:
             ctx: The current solve context. Variables are registered on
@@ -155,8 +142,6 @@ class SpaceHeatingDevice:
             # On/off mode: single binary per step.
             for t in ctx.T:
                 self._hp_on[t] = ctx.solver.add_var(lb=0.0, ub=1.0, integer=True)
-
-        self._start = declare_starts(ctx, cfg.min_run_steps)
 
         if cfg.building_thermal is not None:
             # Building thermal model: declare a continuous indoor temperature
@@ -213,7 +198,7 @@ class SpaceHeatingDevice:
         else:
             self._add_constraints_on_off(ctx, inputs)
 
-        add_min_run(ctx, self._hp_on, self._start, cfg.min_run_steps)
+        add_min_run(ctx, self._hp_on, cfg.min_run_steps)
 
     def _add_operating_point_constraints(
         self, ctx: ModelContext, stages: list[HeatingStage]

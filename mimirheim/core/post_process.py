@@ -31,6 +31,7 @@ import logging
 from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.bundle import DeviceSetpoint, ScheduleStep, SolveBundle, SolveResult
 from mimirheim.core.model_builder import create_devices
+from mimirheim.core.steps import STEP_HOURS
 
 logger = logging.getLogger("mimirheim.post_process")
 
@@ -49,7 +50,6 @@ _LIMIT_TOLERANCE_KW: float = 1e-4
 # share of the objective. Without this a plan that saves nothing would be
 # carried out whenever its gain comes out just below zero.
 _SOLVER_GAP: float = 5e-3
-_STEP_HOURS: float = 0.25
 
 
 def apply_gain_threshold(
@@ -136,7 +136,7 @@ def apply_gain_threshold(
     # costs money on purpose, not that idling is cheaper. See the docstring.
     # Gain equal to or above the threshold means dispatch is worthwhile.
     # The objective is in EUR/h, so the step length converts it to EUR.
-    solver_gap_eur = _SOLVER_GAP * abs(result.objective_value) * _STEP_HOURS + 1e-6
+    solver_gap_eur = _SOLVER_GAP * abs(result.objective_value) * STEP_HOURS + 1e-6
     if gain < -solver_gap_eur or gain >= threshold:
         return result
 

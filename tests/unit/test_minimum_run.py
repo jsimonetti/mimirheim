@@ -1,8 +1,7 @@
 """The minimum run rule of mimirheim/devices/minimum_run.py, for every on/off pattern.
 
-The rule has two forms. ``add_min_run`` never lets a run end early, and
-``add_min_run_until_full`` does so when nothing can take more heat. This checks
-that both ask the same as long as something can.
+A device without stop conditions never ends a run early. One with conditions
+does so only when all of them hold, that is, when nothing can take more heat.
 """
 
 from collections.abc import Sequence
@@ -13,23 +12,28 @@ import pytest
 
 from mimirheim.core.context import ModelContext
 from mimirheim.core.solver_backend import CBCSolverBackend
-from mimirheim.devices.minimum_run import add_min_run, add_min_run_until_full, declare_starts
+from mimirheim.devices.minimum_run import add_min_run
 
 STEPS = 5
 
 
-def _strict(ctx: ModelContext, on: dict[int, Any], minimum: int) -> None:
-    add_min_run(ctx, on, declare_starts(ctx, minimum), minimum)
+def _no_conditions(ctx: ModelContext, on: dict[int, Any], minimum: int) -> None:
+    add_min_run(ctx, on, minimum)
 
 
 def _never_full(ctx: ModelContext, on: dict[int, Any], minimum: int) -> None:
     amount = ctx.solver.add_var(lb=0.0, ub=0.0)
-    add_min_run_until_full(ctx, on, minimum, [lambda t: (amount, 0.0, 1.0)])
+    add_min_run(ctx, on, minimum, [lambda t: (amount, 0.0, 1.0)])
+
+
+def _one_of_two_full(ctx: ModelContext, on: dict[int, Any], minimum: int) -> None:
+    empty, full = ctx.solver.add_var(lb=0.0, ub=0.0), ctx.solver.add_var(lb=1.0, ub=1.0)
+    add_min_run(ctx, on, minimum, [lambda t: (full, 0.0, 1.0), lambda t: (empty, 0.0, 1.0)])
 
 
 def _full(ctx: ModelContext, on: dict[int, Any], minimum: int) -> None:
     amount = ctx.solver.add_var(lb=1.0, ub=1.0)
-    add_min_run_until_full(ctx, on, minimum, [lambda t: (amount, 0.0, 1.0)])
+    add_min_run(ctx, on, minimum, [lambda t: (amount, 0.0, 1.0)])
 
 
 def _allowed(form: Any, minimum: int) -> set[Sequence[int]]:
@@ -56,7 +60,7 @@ def _keeps_the_minimum(pattern: Sequence[int], minimum: int) -> bool:
     return True
 
 
-@pytest.mark.parametrize("form", [_strict, _never_full])
+@pytest.mark.parametrize("form", [_no_conditions, _never_full, _one_of_two_full])
 @pytest.mark.parametrize("minimum", [0, 1, 2, 3, 6])
 def test_a_run_lasts_for_the_minimum_or_until_the_end_of_the_horizon(
     form: Any, minimum: int

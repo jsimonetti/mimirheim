@@ -1707,7 +1707,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Power balance constraint | open | |
 | Thermal boiler and DHW tank dynamics | open | |
 | Which temperatures a tank can reach | open | |
-| Minimum run of a device that heats a tank | open | |
+| Minimum run | open | |
 | Space heating heat pump model | open | |
 | Combi heat pump model | open | |
 | Building thermal model (BTM) | open | |
@@ -1758,6 +1758,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | 12. Fault resilience | open | |
 | Infeasible solve | open | |
 | Solver exception | open | |
+| Solve that hangs | open | |
 | Stale inputs | open | |
 | MQTT disconnection | open | |
 | Config load failure | open | |

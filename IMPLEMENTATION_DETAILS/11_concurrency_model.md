@@ -12,6 +12,7 @@ Three activities need to coexist:
 ```
 Main thread:       solve loop — blocks on queue.get(), calls build_and_solve(), publishes result
 Background thread: paho loop_start() — handles network I/O, fires on_message callbacks
+Watchdog thread:   exists only during a solve; ends the process if the solve hangs, see section 12
 ```
 
 paho's `loop_start()` spawns exactly one background thread. All `on_message` callbacks fire on that thread.
