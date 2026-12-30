@@ -237,10 +237,9 @@ Write the test before writing the implementation. For unit-testable components â
 
 **Golden file scenarios are an exception.** The solver output cannot be known before the solver exists. For these, use a fixture-first variant of TDD:
 
-1. Write `input.json` and `config.yaml` for the scenario, defining the inputs and their structure.
-2. Write the test that loads them and asserts against `golden.json` â€” this will fail because `golden.json` does not yet exist.
-3. Once the solver implementation passes all unit tests, run `pytest --update-golden` to generate `golden.json` from the first passing solve.
-4. Review the generated values for correctness, then commit. From that point forward the golden file is locked.
+1. Write `input.json` and `config.yaml` in a new directory under `tests/scenarios/`. The tests find it by themselves and fail, because `golden.json` does not exist yet.
+2. Once the unit tests pass, run `uv run pytest tests/scenarios/ --update-golden`.
+3. Work out from the inputs what the costs and flags should be, compare them with `golden.json`, and commit.
 
 **Integration tests are written last.** They require enough of the stack to be in place to be meaningful. Write integration tests after the unit-tested components are complete.
 
@@ -269,13 +268,15 @@ Every substantial change must be accompanied by new unit tests that cover the ch
 
 ### Golden file discipline
 
-Golden files (`tests/scenarios/*/golden.json`) are committed to the repository and represent the expected solver output for a specific input. They must only be updated deliberately:
+A golden file (`tests/scenarios/*/golden.json`) records what the schedule of a scenario achieves: the objective, the costs, the status and which values each flag takes. It does not record the schedule, so equally good schedules pass. IMPLEMENTATION_DETAILS section 4 explains the tolerances and what a golden cannot detect.
+
+Update goldens only after an intended change in behaviour:
 
 ```bash
-pytest --update-golden
+uv run pytest tests/scenarios/ --update-golden
 ```
 
-Never run `--update-golden` to fix a failing test without first confirming that the output change is correct and intentional. A golden file diff in a pull request is a material change to solver behaviour and must be reviewed as such. Always include a comment in the pull request explaining what changed in the output and why it is correct.
+This rewrites only the goldens that no longer hold, and refuses a schedule that breaks a validator rule. Never use it to make a failing test pass without knowing why the outcome changed. A solver upgrade or a reordered schedule should not need it. If it does, find out why first. State at the top of the pull request which goldens changed, and why the new values are correct.
 
 ### Test the sad paths
 

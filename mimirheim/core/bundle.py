@@ -8,7 +8,7 @@ Timestamped forecast step models (carried on MQTT, consumed by ReadinessState):
 Input models (assembled each solve cycle from live MQTT values):
     BatteryInputs, EvInputs, DeferrableWindow, SolveBundle
 
-Output models (produced by build_and_solve and published to MQTT / golden files):
+Output models (produced by build_and_solve and published to MQTT):
     DeviceSetpoint, ScheduleStep, SolveResult
 
 All models use ``extra="forbid"`` so that typos in field names and unexpected
@@ -702,9 +702,9 @@ class SolveResult(BaseModel):
     Returned by ``build_and_solve()`` and consumed by both the MQTT publisher
     and the golden file test infrastructure.
 
-    ``model_dump()`` of this object is written as ``golden.json`` in scenario
-    test directories and is also the payload of the ``mimir/strategy/schedule``
-    MQTT topic (see IMPLEMENTATION_DETAILS §4).
+    ``model_dump()`` of this object is the payload of the
+    ``mimir/strategy/schedule`` MQTT topic. The golden files of the scenario
+    tests record its outcome (see IMPLEMENTATION_DETAILS §4).
 
     Attributes:
         strategy: The strategy that was active during this solve.

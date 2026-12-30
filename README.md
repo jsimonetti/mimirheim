@@ -664,7 +664,7 @@ mimirheim logs to stdout. It connects to the configured MQTT broker and subscrib
 
 ### Debug dumps
 
-When `debug.enabled` is true and `debug.dump_dir` is set, mimirheim writes a pair of JSON files (`<timestamp>_input.json` and `<timestamp>_output.json`) after each solve that returns a result. The input file has the fields of a golden scenario's `input.json` plus a `config` section, without the `mqtt` settings. The output file is rounded and uses datetimes instead of step numbers, so it cannot serve as a `golden.json`. Up to `debug.max_dumps` pairs are kept; the oldest are removed automatically.
+When `debug.enabled` is true and `debug.dump_dir` is set, mimirheim writes a pair of JSON files (`<timestamp>_input.json` and `<timestamp>_output.json`) after each solve that returns a result. The input file has the fields of a golden scenario's `input.json` plus a `config` section, without the `mqtt` settings. The output file is meant for reading and is not a `golden.json`, which has another format. Up to `debug.max_dumps` pairs are kept; the oldest are removed automatically.
 
 ---
 
@@ -1043,14 +1043,14 @@ For PV and load forecasts, publish the timestamped JSON array described in [Sect
 uv run python scripts/check.py  # lint, import boundaries and all tests except benchmarks (what CI runs)
 uv run pytest          # unit + scenario tests only (fast, no broker required)
 uv run pytest -m integration   # integration tests (in-process broker, slower)
-uv run pytest --update-golden  # regenerate golden files after solver changes
+uv run pytest tests/scenarios/ --update-golden  # update golden files after an intended change in behaviour
 ```
 
 ### Test layers
 
 **Unit tests** (`tests/unit/`) — device constraint logic, objective builder, config schema validation, input parser, MQTT publisher, HA discovery, and readiness state. They run without a broker. Tests of device constraints solve small models with the bundled solver. Coverage includes happy paths and validation rejection (sad paths) for every Pydantic model.
 
-**Scenario tests** (`tests/scenarios/`) — golden file regression. `build_and_solve()` is a pure function; each scenario is a directory with `input.json`, `config.yaml`, and `golden.json`. The test calls the solver and compares the result field-by-field. Golden files are committed and updated only deliberately with `--update-golden`.
+**Scenario tests** (`tests/scenarios/`) — golden file regression. Each scenario is a directory with `input.json`, `config.yaml`, and `golden.json`. The test runs the steps of the solve loop and compares the objective, the costs, the status and the control flags. The schedule itself is not compared, because different schedules can be equally good; it is checked against physical rules instead. Golden files are committed and updated only deliberately with `--update-golden`.
 
 | Scenario | Assertion |
 |---|---|

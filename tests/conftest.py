@@ -3,8 +3,8 @@
 This module wires up the golden file scenario testing infrastructure and the
 shared in-process MQTT broker fixture used by integration tests.
 
-- ``--update-golden`` CLI flag: when set, each scenario test writes its
-  ``SolveResult`` to ``golden.json`` instead of comparing against a stored one.
+- ``--update-golden`` CLI flag: when set, each scenario test rewrites its
+  ``golden.json`` if the outcome no longer matches it (see ``tests/golden.py``).
 - ``scenario_dir`` fixture: parameterised over all directories found under
   ``tests/scenarios/``.
 - ``mqtt_broker`` fixture: starts an in-process amqtt broker on a free port and
@@ -14,7 +14,7 @@ shared in-process MQTT broker fixture used by integration tests.
 Usage:
 
     uv run pytest tests/scenarios/                  # assert against golden files
-    uv run pytest tests/scenarios/ --update-golden  # regenerate golden files
+    uv run pytest tests/scenarios/ --update-golden  # update golden files
 
 Input format:
     Each scenario directory must contain ``input.json`` (a serialised
@@ -38,7 +38,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--update-golden",
         action="store_true",
         default=False,
-        help="Regenerate golden.json files from the current solver output.",
+        help="Rewrite the golden.json files that no longer match the outcome of their scenario.",
     )
 
 

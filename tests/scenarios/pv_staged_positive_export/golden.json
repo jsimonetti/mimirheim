@@ -1,163 +1,17 @@
 {
   "strategy": "minimize_cost",
   "strategy_degraded": false,
-  "solve_time_utc": "2026-04-07T13:00:00Z",
-  "objective_value": -7.239473684210527,
   "solve_status": "optimal",
   "dispatch_suppressed": false,
+  "objective_value": -7.239474,
   "naive_cost_eur": -0.5925,
-  "optimised_cost_eur": -0.560921052631579,
-  "soc_credit_eur": 0.04750000000000004,
-  "schedule": [
-    {
-      "t": 0,
-      "grid_import_kw": 0.0,
-      "grid_export_kw": 3.95,
-      "devices": {
-        "bat": {
-          "kw": 0.0,
-          "type": "battery",
-          "power_limit_kw": null,
-          "zero_exchange_active": null,
-          "on_off_active": null,
-          "loadbalance_active": null,
-          "pv_is_curtailed": null,
-          "soc_kwh": 4.8
-        },
-        "solar_roof": {
-          "kw": 4.0,
-          "type": "pv",
-          "power_limit_kw": 4.5,
-          "zero_exchange_active": null,
-          "on_off_active": null,
-          "loadbalance_active": null,
-          "pv_is_curtailed": false,
-          "soc_kwh": null
-        },
-        "house": {
-          "kw": -0.05,
-          "type": "static_load",
-          "power_limit_kw": null,
-          "zero_exchange_active": null,
-          "on_off_active": null,
-          "loadbalance_active": null,
-          "pv_is_curtailed": null,
-          "soc_kwh": null
-        }
-      }
-    },
-    {
-      "t": 1,
-      "grid_import_kw": 0.0,
-      "grid_export_kw": 3.95,
-      "devices": {
-        "bat": {
-          "kw": 0.0,
-          "type": "battery",
-          "power_limit_kw": null,
-          "zero_exchange_active": null,
-          "on_off_active": null,
-          "loadbalance_active": null,
-          "pv_is_curtailed": null,
-          "soc_kwh": 4.8
-        },
-        "solar_roof": {
-          "kw": 4.0,
-          "type": "pv",
-          "power_limit_kw": 4.5,
-          "zero_exchange_active": null,
-          "on_off_active": null,
-          "loadbalance_active": null,
-          "pv_is_curtailed": false,
-          "soc_kwh": null
-        },
-        "house": {
-          "kw": -0.05,
-          "type": "static_load",
-          "power_limit_kw": null,
-          "zero_exchange_active": null,
-          "on_off_active": null,
-          "loadbalance_active": null,
-          "pv_is_curtailed": null,
-          "soc_kwh": null
-        }
-      }
-    },
-    {
-      "t": 2,
-      "grid_import_kw": 0.0,
-      "grid_export_kw": 3.95,
-      "devices": {
-        "bat": {
-          "kw": 0.0,
-          "type": "battery",
-          "power_limit_kw": null,
-          "zero_exchange_active": null,
-          "on_off_active": null,
-          "loadbalance_active": null,
-          "pv_is_curtailed": null,
-          "soc_kwh": 4.8
-        },
-        "solar_roof": {
-          "kw": 4.0,
-          "type": "pv",
-          "power_limit_kw": 4.5,
-          "zero_exchange_active": null,
-          "on_off_active": null,
-          "loadbalance_active": null,
-          "pv_is_curtailed": false,
-          "soc_kwh": null
-        },
-        "house": {
-          "kw": -0.05,
-          "type": "static_load",
-          "power_limit_kw": null,
-          "zero_exchange_active": null,
-          "on_off_active": null,
-          "loadbalance_active": null,
-          "pv_is_curtailed": null,
-          "soc_kwh": null
-        }
-      }
-    },
-    {
-      "t": 3,
-      "grid_import_kw": 0.0,
-      "grid_export_kw": 3.107894736842106,
-      "devices": {
-        "bat": {
-          "kw": -0.8421052631578939,
-          "type": "battery",
-          "power_limit_kw": null,
-          "zero_exchange_active": null,
-          "on_off_active": null,
-          "loadbalance_active": null,
-          "pv_is_curtailed": null,
-          "soc_kwh": 5.0
-        },
-        "solar_roof": {
-          "kw": 4.0,
-          "type": "pv",
-          "power_limit_kw": 4.5,
-          "zero_exchange_active": null,
-          "on_off_active": null,
-          "loadbalance_active": null,
-          "pv_is_curtailed": false,
-          "soc_kwh": null
-        },
-        "house": {
-          "kw": -0.05,
-          "type": "static_load",
-          "power_limit_kw": null,
-          "zero_exchange_active": null,
-          "on_off_active": null,
-          "loadbalance_active": null,
-          "pv_is_curtailed": null,
-          "soc_kwh": null
-        }
-      }
-    }
-  ],
-  "deferrable_recommended_starts": {},
-  "battery_care": {}
+  "net_cost_eur": -0.608421,
+  "flags": {
+    "bat.zero_exchange_active": [
+      false
+    ],
+    "solar_roof.pv_is_curtailed": [
+      false
+    ]
+  }
 }
