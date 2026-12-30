@@ -121,7 +121,7 @@ The top-level solver entry point signature is therefore:
 def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult: ...
 ```
 
-`SolveResult` is the output counterpart to `SolveBundle` — a Pydantic model that carries the complete schedule and is serialised to both MQTT and golden files:
+`SolveResult` is the output counterpart to `SolveBundle` — a Pydantic model that carries the complete schedule and is serialised to MQTT:
 
 ```python
 # mimirheim/core/bundle.py
@@ -156,7 +156,7 @@ class SolveResult(BaseModel):
     battery_care: dict[str, BatteryCareStatus]
 ```
 
-`SolveResult.model_dump_json(indent=2)` is the golden file `golden.json`. The MQTT publisher reads the same object to publish `mimir/strategy/schedule`, `mimir/strategy/current`, and the per-device retained topics.
+Golden files record the outcome of a `SolveResult`, not the object itself (section 4). The MQTT publisher reads the object to publish `mimir/strategy/schedule`, `mimir/strategy/current`, and the per-device retained topics.
 
 By the time the solver is called, both halves are already validated.
 
