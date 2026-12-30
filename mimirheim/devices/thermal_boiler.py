@@ -12,11 +12,14 @@ as a ``ThermalBoilerInputs`` argument to ``add_constraints``. All solver interac
 go through ``ModelContext.solver``.
 """
 
-from typing import Any
+import math
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any, ClassVar
 
-from mimirheim.config.schema import ThermalBoilerConfig
-from mimirheim.core.bundle import ThermalBoilerInputs
+from mimirheim.config.schema import CombiHeatPumpConfig, ThermalBoilerConfig
+from mimirheim.core.bundle import DeviceType, ThermalBoilerInputs
 from mimirheim.core.context import ModelContext
+from mimirheim.devices.contract import StoredEnergy
 
 # Specific heat capacity of water: 4186 J/(kg·K) = 4186/3600 Wh/(kg·K).
 # One litre of water weighs approximately 1 kg.
@@ -24,6 +27,126 @@ from mimirheim.core.context import ModelContext
 # Used to convert electrical energy input (kWh) to temperature rise (K):
 #   ΔT = kWh_thermal / (volume_L × _WATER_THERMAL_CAP_KWH_PER_LITRE_K)
 _WATER_THERMAL_CAP_KWH_PER_LITRE_K: float = 4186 / 3600 / 1000  # kWh/(L·K)
+
+# Slack in degrees on a temperature that a tank can reach, so that rounding in
+# the solver does not change what is allowed. One step of heat is thousands of
+# times larger.
+TEMP_SLACK_K: float = 1e-6
+
+# In a step in which nothing can take more heat, the first value is at least
+# the last one. In every other step it is at least the second one.
+type StopCondition = tuple[Any, float, float]
+
+
+def reachable_tank_range(
+    ctx: ModelContext,
+    config: ThermalBoilerConfig | CombiHeatPumpConfig,
+    cop: float,
+    current_temp_c: float,
+) -> list[tuple[float, float]]:
+    """Return the lowest and highest allowed temperature the tank can have after each step.
+
+    The heater is on or off for whole steps, so the tank can only reach a few
+    temperatures: what cooling leaves of the current temperature, plus a whole
+    number of steps of heat. Those between ``min_temp_c`` and ``setpoint_c``
+    are allowed. When there is none, the lowest is above the highest.
+
+    Args:
+        ctx: The current solve context.
+        config: The device that heats the tank.
+        cop: Its coefficient of performance for heating water.
+        current_temp_c: Measured temperature at the start of the horizon.
+
+    Returns:
+        For the end of each step the lowest and the highest temperature.
+    """
+    thermal_cap_kwh_per_k = config.volume_liters * _WATER_THERMAL_CAP_KWH_PER_LITRE_K
+    rise = config.elec_power_kw * cop * ctx.dt / thermal_cap_kwh_per_k
+    cool = config.cooling_rate_k_per_hour * ctx.dt
+    ranges = []
+    for t in ctx.T:
+        unheated = current_temp_c - cool * (t + 1)
+        fewest = max(0, math.ceil((config.min_temp_c - unheated - TEMP_SLACK_K) / rise))
+        most = math.floor((config.setpoint_c - unheated + TEMP_SLACK_K) / rise)
+        ranges.append((unheated + rise * fewest, unheated + rise * most))
+    return ranges
+
+
+def tank_full_condition(
+    ctx: ModelContext,
+    config: ThermalBoilerConfig | CombiHeatPumpConfig,
+    tank_temp: Mapping[int, Any],
+    reachable: Sequence[tuple[float, float]],
+) -> Callable[[int], StopCondition]:
+    """Say when a tank is full: one more step of heat would pass ``setpoint_c``.
+
+    The tank is full before step t when, without heat in step t, it still ends
+    that step at the highest temperature that it can reach and is allowed.
+
+    Args:
+        ctx: The current solve context.
+        config: The device that heats the tank.
+        tank_temp: Solver variables for the temperature at the end of each step.
+        reachable: The result of ``reachable_tank_range``.
+
+    Returns:
+        A function that gives the condition for a step after step 0.
+    """
+    cool = config.cooling_rate_k_per_hour * ctx.dt
+
+    def condition(t: int) -> StopCondition:
+        lowest_before, _ = reachable[t - 1]
+        _, highest = reachable[t]
+        return (
+            tank_temp[t - 1],
+            lowest_before - TEMP_SLACK_K,
+            highest + cool - TEMP_SLACK_K,
+        )
+
+    return condition
+
+
+def add_min_run_until_full(
+    ctx: ModelContext,
+    on: Mapping[int, Any],
+    min_run_steps: int,
+    conditions: Sequence[Callable[[int], StopCondition]],
+) -> None:
+    """Keep a device that heats a tank on for its minimum run, or until it has to stop.
+
+    A run shorter than ``min_run_steps`` may end only when every condition
+    holds, or at the end of the horizon. See IMPLEMENTATION_DETAILS.md §8,
+    subsection "Minimum run of a device that heats a tank".
+
+    Args:
+        ctx: The current solve context.
+        on: Binary on/off variable of the device for each step.
+        min_run_steps: The minimum run length. 0 and 1 mean that there is none.
+        conditions: What must hold in the step in which a short run ends.
+    """
+    if min_run_steps <= 1:
+        return
+    for t in range(1, len(ctx.T)):
+        # short_stop[t]: 1 if a run shorter than the minimum ends at the start
+        # of step t. It may be continuous, because the rows below already push
+        # it to 1 in that case, and leaving it at 0 is always allowed otherwise.
+        short_stop = ctx.solver.add_var(lb=0.0, ub=1.0)
+
+        # The device stops at t and was off k steps ago, or that was before the
+        # horizon. Then the run was shorter than the minimum. Without these
+        # rows any run could end early.
+        stops = on[t - 1] - on[t]
+        for k in range(2, min(min_run_steps, t) + 1):
+            ctx.solver.add_constraint(stops - on[t - k] <= short_stop)
+        if t < min_run_steps:
+            ctx.solver.add_constraint(stops <= short_stop)
+
+        # A short stop needs a full tank. With short_stop at 0 the row asks
+        # only for the least value that is possible anyway.
+        for condition in conditions:
+            value, least, when_full = condition(t)
+            if when_full > least:
+                ctx.solver.add_constraint(value >= least + (when_full - least) * short_stop)
 
 
 class ThermalBoilerDevice:
@@ -38,13 +161,13 @@ class ThermalBoilerDevice:
 
         _T_tank[t]    — Water temperature at the end of step t, in °C.
         _heater_on[t] — Binary; 1 = heater active during step t, 0 = off.
-        _start[t]     — Binary sentinel (only when min_run_steps > 1); 1 if
-                        the heater turns on at step t.
 
     Attributes:
         name: Device name matching the key in ``config.thermal_boilers``.
         config: Static thermal boiler configuration.
     """
+
+    setpoint_type: ClassVar[DeviceType] = "thermal_boiler"
 
     def __init__(self, name: str, config: ThermalBoilerConfig) -> None:
         """Initialise the ThermalBoilerDevice.
@@ -59,9 +182,6 @@ class ThermalBoilerDevice:
         # Solver variables populated by add_variables.
         self._T_tank: dict[int, Any] = {}
         self._heater_on: dict[int, Any] = {}
-        # _start[t] = 1 when the heater transitions from off (t-1) to on (t).
-        # Only populated when min_run_steps > 1.
-        self._start: dict[int, Any] = {}
 
         self._dt: float = 0.25  # set from ctx in add_variables
 
@@ -81,16 +201,6 @@ class ThermalBoilerDevice:
         - ``_heater_on[t]``: Binary variable. 1 = the heating element or heat
           pump compressor is active during step t. 0 = off. The on/off state
           determines the thermal power added to the tank at this step.
-
-        If ``config.min_run_steps > 1``, for each t from 1 to T−1:
-
-        - ``_start[t]``: Binary sentinel. Set to 1 by the solver when the
-          heater transitions from off to on (heater_on[t]=1, heater_on[t-1]=0).
-          Used by the minimum run constraint to enforce that once started, the
-          heater stays on for at least ``min_run_steps`` consecutive steps.
-          Not created for t=0 (no previous step to compare; add_constraints
-          covers a run from step 0 directly) or when the minimum run length is
-          0 or 1 (no minimum run to enforce).
 
         Args:
             ctx: The current solve context. Variables are registered on
@@ -112,12 +222,6 @@ class ThermalBoilerDevice:
             # heater_on[t]: binary on/off for the heating element.
             self._heater_on[t] = ctx.solver.add_var(lb=0.0, ub=1.0, integer=True)
 
-        if cfg.min_run_steps > 1:
-            # start[t] sentinels: needed to detect on-transitions and enforce
-            # the minimum consecutive run length.
-            for t in range(1, len(ctx.T)):
-                self._start[t] = ctx.solver.add_var(lb=0.0, ub=1.0, integer=True)
-
     def add_constraints(self, ctx: ModelContext, inputs: ThermalBoilerInputs) -> None:
         """Add all MILP constraints for this thermal boiler.
 
@@ -128,8 +232,8 @@ class ThermalBoilerDevice:
         explicit constraints because the dynamics can otherwise push past
         tightened variable bounds), and, when ``min_run_steps > 1``, the
         minimum run-time constraint. See IMPLEMENTATION_DETAILS.md §8,
-        subsection "Thermal boiler and DHW tank dynamics", for the tank model
-        derivation and the start-sentinel run-length mechanism.
+        subsections "Thermal boiler and DHW tank dynamics" and "Minimum run of a
+        device that heats a tank".
 
         Args:
             ctx: The current solve context.
@@ -148,6 +252,7 @@ class ThermalBoilerDevice:
         cool_per_step = cfg.cooling_rate_k_per_hour * ctx.dt
         heat_rise_per_step = cfg.elec_power_kw * cfg.cop * ctx.dt / thermal_cap_kwh_per_k
 
+        reachable = reachable_tank_range(ctx, cfg, cfg.cop, inputs.current_temp_c)
         for t in ctx.T:
             # prior_temp: inputs.current_temp_c at t=0, else the previous
             # step's solver variable.
@@ -157,33 +262,19 @@ class ThermalBoilerDevice:
                 == prior_temp - cool_per_step + heat_rise_per_step * self._heater_on[t]
             )
 
-            # Hard temperature bounds as explicit constraints, not variable
-            # bounds — the dynamics can otherwise push past a tightened bound.
-            ctx.solver.add_constraint(self._T_tank[t] >= cfg.min_temp_c)
-            ctx.solver.add_constraint(self._T_tank[t] <= cfg.setpoint_c)
+            # The tank stays between min_temp_c and setpoint_c. Both are rounded
+            # to a temperature that it can reach, which allows the same schedules
+            # but lets the solver find one much sooner. See
+            # IMPLEMENTATION_DETAILS.md §8, subsection "Which temperatures a
+            # tank can reach".
+            lowest, highest = reachable[t]
+            ctx.solver.add_constraint(self._T_tank[t] >= lowest - TEMP_SLACK_K)
+            ctx.solver.add_constraint(self._T_tank[t] <= highest + TEMP_SLACK_K)
 
-        # Minimum run length (e.g. a compressor that must run in blocks). The
-        # end of the horizon may cut a run short. See IMPLEMENTATION_DETAILS.md
-        # §8, subsection "Thermal boiler and DHW tank dynamics", for the
-        # start-sentinel mechanism.
-        if cfg.min_run_steps > 1:
-            # A run that starts at step 0 has no start[t] variable, because
-            # there is no earlier step to compare with. Its minimum is set
-            # directly.
-            for tau in range(1, min(cfg.min_run_steps, len(ctx.T))):
-                ctx.solver.add_constraint(self._heater_on[tau] >= self._heater_on[0])
-
-            for t in range(1, len(ctx.T)):
-                ctx.solver.add_constraint(
-                    self._start[t] >= self._heater_on[t] - self._heater_on[t - 1]
-                )
-                ctx.solver.add_constraint(self._start[t] <= self._heater_on[t])
-
-                for tau in range(1, cfg.min_run_steps):
-                    if t + tau < len(ctx.T):
-                        ctx.solver.add_constraint(
-                            self._heater_on[t + tau] >= self._start[t]
-                        )
+        # Minimum run length (e.g. a compressor that must run in blocks). A full
+        # tank and the end of the horizon may cut a run short.
+        full = tank_full_condition(ctx, cfg, self._T_tank, reachable)
+        add_min_run_until_full(ctx, self._heater_on, cfg.min_run_steps, [full])
 
     def net_power(self, t: int) -> Any:
         """Net AC power drawn from the home bus at step t, in kW.
@@ -270,3 +361,17 @@ class ThermalBoilerDevice:
         # converts to the equivalent kWh_electric needed to produce that heat.
         factor = thermal_cap / self.config.cop
         return (self._T_tank[ctx.T[-1]] - self.config.min_temp_c) * factor
+
+    def stored_energy(self, ctx: ModelContext) -> StoredEnergy | None:
+        """Return the heat in the tank, as the electricity it takes to replace it.
+
+        It has no ``initial_kwh``, so ``soc_credit_eur`` leaves it out.
+        """
+        final_kwh = self.terminal_soc_var(ctx)
+        if final_kwh is None:
+            return None
+        return StoredEnergy(final_kwh, initial_kwh=None, output_efficiency=1.0)
+
+    def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
+        """Return zero power: the baseline leaves the electricity for heat out."""
+        return [0.0] * len(ctx.T)

@@ -24,21 +24,31 @@ at every step.
 
 **Minimum run length**: Applied to the shared ``hp_on[t]`` binary, which equals the
 sum of the two mode binaries. Once the compressor starts (in any mode), it must run
-for at least ``min_run_steps`` consecutive steps, or until the end of the horizon.
-Mode switches within a running block are allowed; only the overall on/off transition
-is constrained.
+for at least ``min_run_steps`` consecutive steps, until the end of the horizon, or
+until the tank is full and the house has no use for heat either. Mode switches within
+a running block are allowed; only the overall on/off transition is constrained.
 
 The module does not import from ``mimirheim.io``. All runtime inputs are passed as a
 ``CombiHeatPumpInputs`` argument to ``add_constraints``. Solver interactions go
 through ``ModelContext.solver``.
 """
 
-from typing import Any
+import math
+from collections.abc import Callable
+from typing import Any, ClassVar
 
 from mimirheim.config.schema import CombiHeatPumpConfig
-from mimirheim.core.bundle import CombiHeatPumpInputs
+from mimirheim.core.bundle import CombiHeatPumpInputs, DeviceType
 from mimirheim.core.building_thermal import add_building_thermal_constraints
 from mimirheim.core.context import ModelContext
+from mimirheim.devices.contract import StoredEnergy
+from mimirheim.devices.thermal_boiler import (
+    TEMP_SLACK_K,
+    StopCondition,
+    add_min_run_until_full,
+    reachable_tank_range,
+    tank_full_condition,
+)
 
 # Specific heat capacity of water: 4186 J/(kg·K) = 4186/3600/1000 kWh/(L·K).
 # Identical constant to ThermalBoilerDevice — shared physics.
@@ -60,13 +70,13 @@ class CombiHeatPumpDevice:
         _sh_mode[t]   — Binary; 1 = HP delivering space heating at step t.
         _hp_on[t]     — Binary; 1 = HP running in any mode at step t.
                         Equals dhw_mode[t] + sh_mode[t] by constraint.
-        _start[t]     — Binary sentinel (only when min_run_steps > 1); 1 if
-                        the HP turns on at step t.
 
     Attributes:
         name: Device name matching the key in ``config.combi_heat_pumps``.
         config: Static combined heat pump configuration.
     """
+
+    setpoint_type: ClassVar[DeviceType] = "combi_heat_pump"
 
     def __init__(self, name: str, config: CombiHeatPumpConfig) -> None:
         """Initialise the CombiHeatPumpDevice.
@@ -83,9 +93,6 @@ class CombiHeatPumpDevice:
         self._dhw_mode: dict[int, Any] = {}
         self._sh_mode: dict[int, Any] = {}
         self._hp_on: dict[int, Any] = {}
-        # _start[t] = 1 when the HP transitions from off to on at step t.
-        # Only populated when min_run_steps > 1.
-        self._start: dict[int, Any] = {}
         # _T_indoor[t] = indoor temperature variable at the end of step t, in °C.
         # Only populated when config.building_thermal is set.
         self._T_indoor: dict[int, Any] = {}
@@ -112,11 +119,6 @@ class CombiHeatPumpDevice:
           Kept as a separate variable (rather than a derived expression) so the
           minimum run constraint can reference it directly.
 
-        If ``config.min_run_steps > 1``, for each t from 1 to T−1:
-
-        - ``_start[t]``: Binary sentinel. 1 when the HP turns on at step t
-          (was off at t−1, on at t). Used by the minimum run constraint.
-
         Args:
             ctx: The current solve context. Variables are registered on
                 ``ctx.solver``.
@@ -133,10 +135,6 @@ class CombiHeatPumpDevice:
             self._dhw_mode[t] = ctx.solver.add_var(lb=0.0, ub=1.0, integer=True)
             self._sh_mode[t] = ctx.solver.add_var(lb=0.0, ub=1.0, integer=True)
             self._hp_on[t] = ctx.solver.add_var(lb=0.0, ub=1.0, integer=True)
-
-        if cfg.min_run_steps > 1:
-            for t in range(1, len(ctx.T)):
-                self._start[t] = ctx.solver.add_var(lb=0.0, ub=1.0, integer=True)
 
         if cfg.building_thermal is not None:
             # Building thermal model: declare a continuous indoor temperature
@@ -181,6 +179,7 @@ class CombiHeatPumpDevice:
         # Temperature rise per step in DHW mode.
         dhw_heat_rise = cfg.elec_power_kw * cfg.cop_dhw * ctx.dt / thermal_cap_kwh_per_k
 
+        reachable = reachable_tank_range(ctx, cfg, cfg.cop_dhw, inputs.current_temp_c)
         for t in ctx.T:
             ctx.solver.add_constraint(
                 self._dhw_mode[t] + self._sh_mode[t] <= 1
@@ -195,8 +194,11 @@ class CombiHeatPumpDevice:
                 == prior_temp - cool_per_step + dhw_heat_rise * self._dhw_mode[t]
             )
 
-            ctx.solver.add_constraint(self._T_tank[t] >= cfg.min_temp_c)
-            ctx.solver.add_constraint(self._T_tank[t] <= cfg.setpoint_c)
+            # The hard DHW bounds, rounded to a temperature that the tank can
+            # reach, as in ThermalBoilerDevice.
+            lowest, highest = reachable[t]
+            ctx.solver.add_constraint(self._T_tank[t] >= lowest - TEMP_SLACK_K)
+            ctx.solver.add_constraint(self._T_tank[t] <= highest + TEMP_SLACK_K)
 
         # BTM path replaces the degree-days lower bound with indoor
         # temperature dynamics and comfort constraints; heat_needed_kwh is
@@ -216,7 +218,7 @@ class CombiHeatPumpDevice:
             for t in ctx.T:
                 ctx.solver.add_constraint(self._sh_mode[t] == 0)
 
-        self._add_min_run_constraints(ctx)
+        self._add_min_run_constraints(ctx, inputs, reachable)
 
     def _add_btm_sh_constraints(
         self, ctx: ModelContext, inputs: CombiHeatPumpInputs
@@ -270,43 +272,93 @@ class CombiHeatPumpDevice:
             heat_power_kw=heat_power_kw,
         )
 
-    def _add_min_run_constraints(self, ctx: ModelContext) -> None:
+    def _add_min_run_constraints(
+        self,
+        ctx: ModelContext,
+        inputs: CombiHeatPumpInputs,
+        reachable: list[tuple[float, float]],
+    ) -> None:
         """Add minimum consecutive run length constraints based on hp_on[t].
 
         Prevents the compressor from being cycled on for fewer than
         ``min_run_steps`` consecutive steps. A mode switch (DHW→SH or SH→DHW)
-        within a running block counts as continuous operation. The end of the
-        horizon may cut a run short, because that part of the plan is never
-        executed. See IMPLEMENTATION_DETAILS.md §8, subsection "Thermal boiler
-        and DHW tank dynamics", for the start-sentinel mechanism. Identical to
-        ``SpaceHeatingDevice._add_min_run_constraints``.
+        within a running block counts as continuous operation. A run may end
+        early when nothing can take more heat: the tank is full, and the house
+        has no use for heat either. The end of the horizon may cut a run short
+        too. See IMPLEMENTATION_DETAILS.md §8, subsection "Minimum run of a
+        device that heats a tank".
 
         Args:
             ctx: The current solve context.
+            inputs: Live state for this device.
+            reachable: Lowest and highest allowed tank temperature after each step.
         """
         cfg = self.config
         if cfg.min_run_steps <= 1:
             return
+        tank = tank_full_condition(ctx, cfg, self._T_tank, reachable)
+        conditions = [tank]
+        if cfg.building_thermal is not None:
+            conditions.append(self._room_warm_condition(ctx, inputs))
+        elif inputs.heat_needed_kwh > 0.0:
+            conditions.append(self._demand_met_condition(ctx, inputs.heat_needed_kwh))
+        add_min_run_until_full(ctx, self._hp_on, cfg.min_run_steps, conditions)
 
-        n = len(ctx.T)
+    def _room_warm_condition(
+        self, ctx: ModelContext, inputs: CombiHeatPumpInputs
+    ) -> Callable[[int], StopCondition]:
+        """Say when the room is warm: one more step of heat would pass ``comfort_max_c``.
 
-        # A run that starts at step 0 has no start[t] variable, because there is
-        # no earlier step to compare with. Its minimum is set directly.
-        for tau in range(1, cfg.min_run_steps):
-            if tau < n:
-                ctx.solver.add_constraint(self._hp_on[tau] >= self._hp_on[0])
+        Args:
+            ctx: The current solve context.
+            inputs: Live state, with an outdoor temperature for every step.
 
-        for t in range(1, n):
-            ctx.solver.add_constraint(
-                self._start[t] >= self._hp_on[t] - self._hp_on[t - 1]
-            )
-            ctx.solver.add_constraint(self._start[t] <= self._hp_on[t])
+        Returns:
+            A function that gives the condition for a step after step 0.
+        """
+        cfg = self.config
+        btm = cfg.building_thermal
+        outdoor = inputs.outdoor_temp_forecast_c
+        # _add_btm_sh_constraints has already raised if the forecast is missing.
+        assert btm is not None and outdoor is not None
+        # The building dynamics of core.building_thermal for one step: kept is
+        # the share of the indoor temperature that remains, the outdoor
+        # temperature supplies the rest, and gain is the rise in K by the HP.
+        lost = ctx.dt * btm.heat_loss_coeff_kw_per_k / btm.thermal_capacity_kwh_per_k
+        kept = 1.0 - lost
+        gain = ctx.dt * cfg.elec_power_kw * cfg.cop_sh / btm.thermal_capacity_kwh_per_k
 
-            for tau in range(1, cfg.min_run_steps):
-                if t + tau < n:
-                    ctx.solver.add_constraint(
-                        self._hp_on[t + tau] >= self._start[t]
-                    )
+        def condition(t: int) -> StopCondition:
+            when_warm = btm.comfort_max_c - gain - lost * outdoor[t]
+            return kept * self._T_indoor[t - 1], kept * btm.comfort_min_c, when_warm
+
+        return condition
+
+    def _demand_met_condition(
+        self, ctx: ModelContext, heat_needed_kwh: float
+    ) -> Callable[[int], StopCondition]:
+        """Say when the house has had all of ``heat_needed_kwh`` in earlier steps.
+
+        Args:
+            ctx: The current solve context.
+            heat_needed_kwh: Heat that the house needs within the horizon.
+
+        Returns:
+            A function that gives the condition for a step after step 0.
+        """
+        cfg = self.config
+        needed_steps = math.ceil(
+            heat_needed_kwh / (cfg.elec_power_kw * cfg.cop_sh * ctx.dt) - 1e-9
+        )
+        # sh_steps[t]: number of steps up to and including t in which the HP
+        # heated the house. A running count keeps each row short.
+        sh_steps: list[Any] = []
+        for t in ctx.T:
+            count = ctx.solver.add_var(lb=0.0, ub=float(t + 1))
+            earlier: Any = sh_steps[-1] if sh_steps else 0.0
+            ctx.solver.add_constraint(count == earlier + self._sh_mode[t])
+            sh_steps.append(count)
+        return lambda t: (sh_steps[t - 1], 0.0, float(needed_steps))
 
     def net_power(self, t: int) -> Any:
         """Net AC power drawn from the home bus at step t, in kW.
@@ -373,3 +425,17 @@ class CombiHeatPumpDevice:
         # Pre-compute the reciprocal and multiply instead.
         inv_cop_dhw = 1.0 / cfg.cop_dhw
         return (self._T_tank[last_t] - cfg.min_temp_c) * thermal_cap * inv_cop_dhw
+
+    def stored_energy(self, ctx: ModelContext) -> StoredEnergy | None:
+        """Return the heat in the tank, as the electricity it takes to replace it.
+
+        It has no ``initial_kwh``, so ``soc_credit_eur`` leaves it out.
+        """
+        final_kwh = self.terminal_soc_var(ctx)
+        if final_kwh is None:
+            return None
+        return StoredEnergy(final_kwh, initial_kwh=None, output_efficiency=1.0)
+
+    def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
+        """Return zero power: the baseline leaves the electricity for heat out."""
+        return [0.0] * len(ctx.T)

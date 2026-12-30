@@ -20,6 +20,7 @@ vocabulary between the IO layer (which populates the models) and the solver core
 """
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -502,6 +503,21 @@ class SolveBundle(BaseModel):
         return self
 
 
+# Every device type, by the name that its setpoints carry in published payloads.
+# ``mimirheim/devices/registry.py`` has the class for each.
+DeviceType = Literal[
+    "battery",
+    "pv",
+    "ev_charger",
+    "deferrable_load",
+    "static_load",
+    "hybrid_inverter",
+    "thermal_boiler",
+    "space_heating_hp",
+    "combi_heat_pump",
+]
+
+
 class DeviceSetpoint(BaseModel):
     """A single device's power setpoint for one time step.
 
@@ -509,10 +525,8 @@ class DeviceSetpoint(BaseModel):
         kw: Net power in kW. Positive means the device is producing power
             (e.g. V2H discharge, PV generation). Negative means the device is
             consuming power (e.g. battery charging, EV charging).
-        type: Device type string derived from the config section the device
-            belongs to (e.g. ``"battery"``, ``"ev_charger"``, ``"pv"``). Used
-            by the MQTT publisher to route the setpoint to the correct output
-            topic.
+        type: The type of the device. Used by the MQTT publisher to route the
+            setpoint to the correct output topic.
         power_limit_kw: For PV devices only. The production limit setpoint in
             kW that mimirheim instructs the inverter to apply. None for all
             non-PV devices and for PV devices whose inverter does not support
@@ -560,7 +574,7 @@ class DeviceSetpoint(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kw: float
-    type: str
+    type: DeviceType
     power_limit_kw: float | None = None
     zero_exchange_active: bool | None = None
     on_off_active: bool | None = None
@@ -626,7 +640,10 @@ class BatteryCareStatus(BaseModel):
             trajectory reaching the full target was found — usually because the
             load, the import limit or the charge power is outrunning the
             policy, though it can also be a trajectory the probe simply did not
-            find (see ``model_builder._probe_care_targets``). None means
+            find (see ``model_builder._probe_care_targets``). 0 means that the
+            probe finished and found no charge at all for this battery, for
+            example when it is empty and nothing can charge it; it requires
+            nothing of the solve. None means
             nothing was imposed at all: either no target was due, in which case
             ``full_target_kwh`` is None too, or one was due and the probe could
             not settle it within its budget, in which case ``full_target_kwh``
@@ -678,7 +695,10 @@ class BatteryCareStatus(BaseModel):
     enforced_target_kwh: float | None = Field(
         default=None,
         ge=0.0,
-        description="SOC in kWh the solve was actually required to reach.",
+        description=(
+            "SOC in kWh the solve was actually required to reach. 0 when the solver "
+            "finished and found no way to charge the battery."
+        ),
     )
     enforced_step: int | None = Field(
         default=None,

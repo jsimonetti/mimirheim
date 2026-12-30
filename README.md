@@ -206,7 +206,9 @@ If `building_thermal` is configured, indoor temperature tracking follows the sam
 
 ### Minimum run length
 
-Thermal boilers, space heating heat pumps and combi heat pumps have `min_run_steps`. Once such a device starts, the plan keeps it on for at least that many steps. Only the end of the horizon may cut a run short, because that part of the plan is never executed.
+Thermal boilers, space heating heat pumps and combi heat pumps have `min_run_steps`. Once such a device starts, the plan keeps it on for at least that many steps. The end of the horizon may cut a run short, because that part of the plan is never executed.
+
+A device that heats a tank may also end a run early when the tank is full, that is, when one more step of heating would take the water above `setpoint_c`. Otherwise a tank that cannot hold the heat of a complete minimum run would leave the whole house without a schedule. A combi heat pump then first heats the house, for as long as the house can use the heat: until the published heat demand has been delivered or, with `building_thermal`, until one more step would take the room above `comfort_max_c`. It ends the run early only when both are full. A space heating heat pump always completes its minimum run.
 
 Known limitation: mimirheim does not know whether a device is already running, so each solve plans as if the device was off before the first step. A new solve can stop a run that an earlier solve started, before it reaches the minimum. If a compressor must not make short cycles, make sure that the device or your automation prevents them too.
 
@@ -818,6 +820,8 @@ outcomes are visible on the status topic - `enforced_target_kwh` below
 `full_target_kwh` means a reduced floor was imposed, and `enforced_target_kwh`
 absent while `full_target_kwh` is set means the probe could not settle it at
 all.
+
+An `enforced_target_kwh` of 0 is the lowest such floor. The probe finished, but found no charge for the battery: it is empty, and for example nothing may be imported and there is no sun. A target of 0 requires nothing, so `min_dispatch_gain_eur` and the choice of the closed-loop enforcer ignore it.
 
 Pinning to the first reachable step at or after the deadline is what handles
 an overdue battery, or one whose charge falls due before the first step ends:
