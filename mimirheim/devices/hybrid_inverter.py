@@ -16,13 +16,26 @@ from collections.abc import Collection
 from typing import Any, ClassVar
 
 from mimirheim.config.schema import HybridInverterConfig
-from mimirheim.core.bundle import DeviceSetpoint, DeviceType, HybridInverterInputs, SolveBundle
+from mimirheim.core.bundle import (
+    DeviceSetpoint,
+    DeviceType,
+    HybridInverterInputs,
+    SolveBundle,
+    SolveResult,
+)
 from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import allow_recovery
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
-from mimirheim.devices.derating import charge_ceiling_line, discharge_ceiling_line
+from mimirheim.devices.derating import ceiling_kw, charge_ceiling_line, discharge_ceiling_line
 from mimirheim.devices.inputs import require_inputs
 from mimirheim.devices.pv import clip_forecast
+from mimirheim.devices.storage import (
+    bound_tolerance_kwh,
+    headroom_kw,
+    is_outside_range,
+    near_bounds,
+    soc_trajectory,
+)
 
 
 class HybridInverterDevice:
@@ -55,6 +68,9 @@ class HybridInverterDevice:
 
     setpoint_type: ClassVar[DeviceType] = "hybrid_inverter"
     baseline_total: ClassVar[HouseholdTotal | None] = "pv_forecast"
+    is_load: ClassVar[bool] = False
+    enforcer_priority: ClassVar[int] = 2
+    stops_load_balancing: ClassVar[bool] = False
 
     def __init__(self, name: str, config: HybridInverterConfig) -> None:
         """Initialise the HybridInverterDevice.
@@ -488,6 +504,78 @@ class HybridInverterDevice:
     def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
         """Return what the panels deliver through the inverter while the battery is idle."""
         return self._panel_ac_kw[: len(ctx.T)]
+
+    def idle_power_kw(self, bundle: SolveBundle) -> list[float] | None:
+        """Return what the panels deliver through the inverter, as in the baseline.
+
+        The panels sit behind the same AC connection as the battery. At 0 kW the
+        house would lose their power, and idling could cost far more than the
+        baseline that it was chosen for.
+        """
+        return bundle.hybrid_inverter_inputs[self.name].panel_ac_power_kw(
+            self.config.max_pv_kw, self.config.inverter_efficiency
+        )
+
+    def must_act(self, bundle: SolveBundle) -> bool:
+        """Return whether the battery is outside its range and must return to it."""
+        soc_kwh = bundle.hybrid_inverter_inputs[self.name].soc_kwh
+        return is_outside_range(soc_kwh, self.config.min_soc_kwh, self.config.capacity_kwh)
+
+    @property
+    def can_enforce(self) -> bool:
+        """Whether the inverter has a zero-exchange mode."""
+        return self.config.capabilities.zero_exchange
+
+    @property
+    def enforcer_wear_eur_per_kwh(self) -> float:
+        """The wear cost of the battery."""
+        return self.config.wear_cost_eur_per_kwh
+
+    def enforcer_headroom_kw(
+        self, result: SolveResult, bundle: SolveBundle, margin_kw: float
+    ) -> list[float | None]:
+        """Return how much more AC power the inverter can take, unless its battery is near a bound.
+
+        The setpoint is net AC power, which includes the panels, so how much more
+        the battery can supply cannot be read from the schedule. A battery near
+        full or near empty is therefore ruled out altogether. See
+        IMPLEMENTATION_DETAILS.md §9, subsection "Hybrid inverter eligibility".
+        """
+        cfg = self.config
+        inputs = bundle.hybrid_inverter_inputs.get(self.name)
+        trajectory = soc_trajectory(
+            self.name,
+            inputs.soc_kwh if inputs is not None else None,
+            cfg.capacity_kwh,
+            result.schedule,
+            fill_from_power=False,
+        )
+        tolerance_kwh = bound_tolerance_kwh(cfg.capacity_kwh, margin_kw)
+        line = charge_ceiling_line(
+            cfg.max_charge_kw, cfg.capacity_kwh, cfg.reduce_charge_above_soc_kwh, cfg.reduce_charge_min_kw
+        )
+        headroom: list[float | None] = []
+        for step, (start_kwh, end_kwh) in zip(result.schedule, trajectory, strict=True):
+            sp = step.devices.get(self.name)
+            if sp is None:
+                headroom.append(None)
+                continue
+            # Without a measured charge, the published charge at the end of the
+            # step is the best reference. With neither, only the power counts.
+            soc_kwh = start_kwh if start_kwh is not None else end_kwh
+            limit_dc_kw = cfg.max_charge_kw
+            if soc_kwh is not None:
+                if any(near_bounds(soc_kwh, end_kwh, cfg.min_soc_kwh, cfg.capacity_kwh, tolerance_kwh)):
+                    headroom.append(None)
+                    continue
+                limit_dc_kw = ceiling_kw(line, cfg.max_charge_kw, 0.0, soc_kwh)
+            # The limit holds on the DC side, and the AC side draws the loss as well.
+            headroom.append(headroom_kw(limit_dc_kw / cfg.inverter_efficiency, sp.kw))
+        return headroom
+
+    def enforcer_efficiency(self, power_kw: float) -> float:
+        """Return the inverter efficiency, which is the same at any power."""
+        return self.config.inverter_efficiency
 
     @classmethod
     def check_inputs(cls, bundle: SolveBundle, names: Collection[str]) -> None:

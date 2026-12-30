@@ -32,7 +32,6 @@ from reporter import _render_helpers, household, metrics
 
 from mimirheim.__main__ import solve_steps
 from mimirheim.config.schema import MimirheimConfig
-from mimirheim.core import control_arbitration, post_process
 from mimirheim.core.bundle import (
     DeviceSetpoint,
     DeviceType,
@@ -42,6 +41,8 @@ from mimirheim.core.bundle import (
     SolveResult,
 )
 from mimirheim.core.control_arbitration import assign_control_authority
+from mimirheim.core.enforcement import Enforcer, LoadBalancer
+from mimirheim.core.model_builder import create_devices
 from mimirheim.core.readiness import ReadinessState
 from mimirheim.devices.contract import ChargesFully, ChoosesStart, SharesDirection
 from mimirheim.devices.registry import DEVICE_CLASSES
@@ -182,9 +183,11 @@ OWN_DIRECTION = "several hybrid inverters may move in opposite directions"
 ONE_WAY = "it does not both charge and discharge"
 NO_SINGLE_RUN = "it does not have one run with a start"
 NO_SUCH_POLICY = "its configuration has no such policy"
+NOT_A_CHARGER = "it is not a charger for a car"
 NOT_DRAWN = "the energy flow chart does not draw it"
 HEAT_PUMPS = ("thermal_boiler", "space_heating_hp", "combi_heat_pump")
 
+LOADS = {cls.setpoint_type for cls in DEVICE_CLASSES.values() if cls.is_load}
 
 
 def _implementing(contract: type) -> set[str]:
@@ -199,24 +202,20 @@ def _implementing(contract: type) -> set[str]:
 
 # Per table: its device types, and the reason for each type that it leaves out.
 PARTIAL_TABLES: dict[str, tuple[set[str], dict[str, str]]] = {
-    "devices that idling changes": (
-        set(post_process._CONTROLLABLE_TYPES),
-        {"pv": FORECAST, "static_load": FORECAST} | dict.fromkeys(HEAT_PUMPS, MANDATORY),
-    ),
-    "enforcer priority": (
-        set(control_arbitration._TYPE_PRIORITY),
+    "devices that can enforce zero exchange": (
+        _implementing(Enforcer),
         dict.fromkeys(("static_load", "deferrable_load", *HEAT_PUMPS), NO_REGISTER),
+    ),
+    "devices that can balance the load": (
+        _implementing(LoadBalancer),
+        dict.fromkeys(ALL_TYPES - {"ev_charger"}, NOT_A_CHARGER),
     ),
     "control topics": (
         set(mqtt_publisher.MqttPublisher._CONTROL_PUBLISHERS),
         dict.fromkeys(("static_load", "deferrable_load", *HEAT_PUMPS), NO_REGISTER),
     ),
-    "load in the last_solve topic": (
-        set(mqtt_publisher._LOAD_TYPES),
-        {"pv": PRODUCES} | dict.fromkeys(("battery", "hybrid_inverter"), STORAGE_NOT_LOAD),
-    ),
-    "load in the report": (
-        set(metrics._LOAD_TYPES),
+    "house load": (
+        LOADS,
         {"pv": PRODUCES} | dict.fromkeys(("battery", "hybrid_inverter"), STORAGE_NOT_LOAD),
     ),
     "household page": (
@@ -254,6 +253,32 @@ def test_table_has_every_type_or_a_reason(table: str) -> None:
     listed, left_out = PARTIAL_TABLES[table]
     assert not listed & left_out.keys()
     assert listed | left_out.keys() == ALL_TYPES
+
+
+# The reporter must not import mimirheim, so it cannot take these from the registry.
+@pytest.mark.parametrize(
+    "listed",
+    [
+        pytest.param(metrics._LOAD_TYPES, id="report"),
+        # This page also shows what a car gives back, so it has a list for cars.
+        pytest.param(household._LOAD_TYPES | household._EV_TYPES, id="household page"),
+    ],
+)
+def test_everyone_counts_the_same_house_load(listed: frozenset[str]) -> None:
+    assert listed == LOADS
+
+
+def test_idling_changes_a_type_or_there_is_a_reason(
+    bundle: SolveBundle, config: MimirheimConfig
+) -> None:
+    left_out = {"pv": FORECAST, "static_load": FORECAST} | dict.fromkeys(HEAT_PUMPS, MANDATORY)
+    changed = {
+        device.setpoint_type
+        for device in create_devices(config)
+        if device.idle_power_kw(bundle) is not None
+    }
+    assert not changed & left_out.keys()
+    assert changed | left_out.keys() == ALL_TYPES
 
 
 # ---------------------------------------------------------------------------
@@ -352,8 +377,8 @@ def test_home_assistant_gets_a_setpoint_sensor(
 CLOSED_LOOP = [s for s in DEVICE_CLASSES if "capabilities" in HOUSEHOLD[s]]
 
 
-def test_each_type_with_a_zero_exchange_register_has_a_priority() -> None:
-    assert {TYPES[section] for section in CLOSED_LOOP} == set(control_arbitration._TYPE_PRIORITY)
+def test_each_type_with_a_zero_exchange_register_can_enforce() -> None:
+    assert {TYPES[section] for section in CLOSED_LOOP} == _implementing(Enforcer)
 
 
 @pytest.mark.parametrize("section", CLOSED_LOOP)
@@ -371,11 +396,6 @@ def test_a_device_can_be_the_enforcer(bundle: SolveBundle, section: str) -> None
     )
     assigned = assign_control_authority(solved, bundle, config)
     assert assigned.schedule[0].devices[section].zero_exchange_active is True
-
-    # PV has neither: it can only produce less.
-    max_charge_kw = control_arbitration._max_charge_kw(section, kind, config)
-    efficiency = control_arbitration._efficiency_at_power(section, kind, 1.0, config)
-    assert (max_charge_kw > 0, efficiency > 0) == ((False, False) if kind == "pv" else (True, True))
 
 
 @pytest.mark.parametrize("section", [s for s in CLOSED_LOOP if s in ("batteries", "hybrid_inverters")])

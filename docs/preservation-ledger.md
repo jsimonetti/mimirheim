@@ -737,7 +737,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Mode taxonomy > 2. Capability flags per device class > Battery | in-code | `mimirheim/config/schema.py::class BatteryCapabilitiesConfig(BaseModel)` |
 | Mode taxonomy > 2. Capability flags per device class > EV charger | in-code | `mimirheim/config/schema.py::def _validate_zero_exchange_requires_v2h` |
 | Mode taxonomy > 2. Capability flags per device class > PV | in-code | `mimirheim/config/schema.py::class PvCapabilitiesConfig(BaseModel)` |
-| Activation trigger per device class | in-code | `mimirheim/core/control_arbitration.py::def _build_candidates` |
+| Activation trigger per device class | in-code | `mimirheim/core/enforcement.py::def can_enforce`, answered by each device class |
 | Activation trigger per device class > Battery and EV `zero_exchange` activation | adr | `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
 | Activation trigger per device class > EV `loadbalance` activation | adr | `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
 | Field replacement (breaking change, no compat layer) | obsolete | Heading without text of its own; its subsections have their own rows. |
@@ -924,30 +924,30 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Relevant source locations | obsolete | File list for finished work. |
 | IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
 | Design decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
-| Design decisions > D1. Hybrid inverter type priority sits between EV and PV in arbitration | in-code | `mimirheim/core/control_arbitration.py::"hybrid_inverter": 2` |
+| Design decisions > D1. Hybrid inverter type priority sits between EV and PV in arbitration | in-code | `mimirheim/devices/hybrid_inverter.py::enforcer_priority: ClassVar[int] = 2` |
 | Design decisions > D2. `_max_charge_kw` for hybrid inverters uses `max_charge_kw` from config | in-code | `tests/unit/test_control_arbitration.py::def test_hybrid_inverter_max_charge_kw_uses_ac_side` |
 | Design decisions > D3. `_efficiency_at_power` for hybrid inverters uses `inverter_efficiency` | in-code | `tests/unit/test_control_arbitration.py::def test_hybrid_inverter_efficiency_uses_inverter_efficiency` |
 | Design decisions > D4. Wear cost lookup in `_build_candidates` adds a hybrid inverter branch | in-code | `tests/unit/test_control_arbitration.py::def test_hybrid_inverter_wear_cost_penalises_selection` |
-| Design decisions > D5. `_build_idle_result` must zero hybrid inverter kW | in-code | `mimirheim/core/post_process.py::"hybrid_inverter"` |
+| Design decisions > D5. `_build_idle_result` must zero hybrid inverter kW | in-code | `mimirheim/devices/hybrid_inverter.py::def idle_power_kw` |
 | Design decisions > D6. `_compute_soc_credit` uses `hybrid_inverter_inputs` SOC delta | adr | Read the solved state of charge, do not add up AC power: `mimirheim/docs/adr/0005-storage-model-choices.md`. The value is now `soc_kwh` on each device setpoint instead of a separate field. |
 | Design decisions > D7. F4 and F5 are mechanical changes, no design risk | in-code | `mimirheim/io/mqtt_client.py::_DEBOUNCE_SECONDS: float` |
 | TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |
 | TDD workflow > Step 1 — Run the baseline | obsolete | Commands and checks for finished work, all covered by the test suite. |
 | TDD workflow > Step 2 — Write failing tests | obsolete | Heading without text of its own; its subsections have their own rows. |
-| TDD workflow > Step 2 — Write failing tests > `tests/unit/test_control_arbitration.py` | in-code | `tests/unit/test_control_arbitration.py::def test_hybrid_inverter_type_priority_equals_ev` |
+| TDD workflow > Step 2 — Write failing tests > `tests/unit/test_control_arbitration.py` | in-code | `tests/unit/test_control_arbitration.py::def test_type_priority` |
 | TDD workflow > Step 2 — Write failing tests > `tests/unit/test_post_process.py` | in-code | `tests/unit/test_post_process.py::def test_idle_schedule_grid_balance_correct_with_hybrid_inverter` |
 | TDD workflow > Step 2 — Write failing tests > `tests/unit/test_model_builder.py` | in-code | `tests/unit/test_model_builder.py::def test_soc_credit_of_a_hybrid_inverter_follows_the_cell_not_the_ac_side` |
 | TDD workflow > Step 3 — Implement F4 and F5 (mqtt_client.py) | in-code | `mimirheim/io/mqtt_client.py::_connect_flags` |
-| TDD workflow > Step 4 — Implement F2 (`post_process.py`) | in-code | `mimirheim/core/post_process.py::_CONTROLLABLE_TYPES` |
+| TDD workflow > Step 4 — Implement F2 (`post_process.py`) | in-code | `mimirheim/devices/contract.py::def idle_power_kw` |
 | TDD workflow > Step 5 — Implement F3 (`model_builder.py` + `bundle.py`) | obsolete | Heading without text of its own; its subsections have their own rows. |
 | TDD workflow > Step 5 — Implement F3 (`model_builder.py` + `bundle.py`) > 5a. Extend `ScheduleStep` in `bundle.py` | in-code | Built as a field on the device setpoint: `mimirheim/core/bundle.py::soc_kwh: float \| None` |
 | TDD workflow > Step 5 — Implement F3 (`model_builder.py` + `bundle.py`) > 5b. Populate `device_soc_kwh` in `build_and_solve` | in-code | `mimirheim/devices/battery.py::soc_kwh=ctx.solver.var_value(self.soc[t])` |
 | TDD workflow > Step 5 — Implement F3 (`model_builder.py` + `bundle.py`) > 5c. Rewrite `_compute_soc_credit` to use `device_soc_kwh` | in-code | `mimirheim/core/model_builder.py::def _compute_soc_credit` |
 | TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) | obsolete | Heading without text of its own; its subsections have their own rows. |
-| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6a. `_TYPE_PRIORITY` | in-code | `mimirheim/core/control_arbitration.py::_TYPE_PRIORITY` |
-| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6b. `_max_charge_kw` — add hybrid inverter branch | in-code | `mimirheim/core/control_arbitration.py::def _max_charge_kw` |
-| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6c. `_efficiency_at_power` — add hybrid inverter branch | in-code | `mimirheim/core/control_arbitration.py::def _efficiency_at_power` |
-| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6d. Wear cost in `_build_candidates` — add hybrid inverter branch | in-code | `mimirheim/core/control_arbitration.py::elif sp.type == "hybrid_inverter"` |
+| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6a. `_TYPE_PRIORITY` | in-code | `mimirheim/core/enforcement.py::enforcer_priority` |
+| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6b. `_max_charge_kw` — add hybrid inverter branch | in-code | `mimirheim/devices/hybrid_inverter.py::def enforcer_headroom_kw` |
+| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6c. `_efficiency_at_power` — add hybrid inverter branch | in-code | `mimirheim/devices/hybrid_inverter.py::def enforcer_efficiency` |
+| TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6d. Wear cost in `_build_candidates` — add hybrid inverter branch | in-code | `mimirheim/devices/hybrid_inverter.py::def enforcer_wear_eur_per_kwh` |
 | TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6e. `_collect_zex_capable` — add hybrid inverter iteration | adr | That a hybrid enforcer does not switch off load balancing is a known limitation: `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
 | TDD workflow > Step 7 — Full test suite | obsolete | Commands and checks for finished work, all covered by the test suite. |
 | Files to create or edit | obsolete | File list for finished work. |

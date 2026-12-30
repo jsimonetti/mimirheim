@@ -44,7 +44,7 @@ indices here, not in the IO layer.
 
 import math
 from collections.abc import Collection
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, ClassVar
 
 from mimirheim.config.schema import DeferrableLoadConfig
@@ -124,6 +124,7 @@ class DeferrableLoad:
 
     setpoint_type: ClassVar[DeviceType] = "deferrable_load"
     baseline_total: ClassVar[HouseholdTotal | None] = None
+    is_load: ClassVar[bool] = True
 
     def __init__(self, name: str, config: DeferrableLoadConfig) -> None:
         """Initialise the deferrable load device.
@@ -329,6 +330,23 @@ class DeferrableLoad:
         for offset, kw in enumerate(self.config.power_profile):
             power[first + offset] = -kw
         return power
+
+    def idle_power_kw(self, bundle: SolveBundle) -> list[float] | None:
+        """Return zero power: ``must_act`` rules idling out when a run is due."""
+        return [0.0] * len(bundle.horizon_prices)
+
+    def must_act(self, bundle: SolveBundle) -> bool:
+        """Return whether a run must start in this horizon, or has not ended yet.
+
+        A retained start time from a run that has ended does not count.
+        """
+        if self.name in bundle.deferrable_windows:
+            return True
+        start = bundle.deferrable_start_times.get(self.name)
+        if start is None:
+            return False
+        duration = timedelta(minutes=15) * len(self.config.power_profile)
+        return start + duration > bundle.solve_time_utc
 
     @classmethod
     def check_inputs(cls, bundle: SolveBundle, names: Collection[str]) -> None:

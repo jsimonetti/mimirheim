@@ -25,7 +25,9 @@ class ModelContext:
 
 The order of the registry is the order of the variables and constraints in the model. Keep it: another order can make CBC return another of several equally good schedules, or take longer.
 
-What only some types do is in three small Protocols beside `Device`: `SharesDirection`, `ChoosesStart` and `ChargesFully`. A class takes part by having their members, and central code asks with `isinstance`. `tests/unit/test_device_type_lists.py` records which types take part and why the others do not.
+What only some types do is in three small Protocols beside `Device`: `SharesDirection`, `ChoosesStart` and `ChargesFully`. Two more, `Enforcer` and `LoadBalancer`, are what control arbitration needs. They are in `mimirheim/core/enforcement.py`, because core code must not import device modules. A class takes part by having their members, and central code asks with `isinstance`. `tests/unit/test_device_type_lists.py` records which types take part and why the others do not.
+
+**After the solve.** `apply_gain_threshold` and `assign_control_authority` work on a finished `SolveResult`, which can also be an idle schedule that no solver made. They create new devices with `create_devices` in `model_builder.py` and call only members that need no solver variables: `idle_power_kw`, `must_act` and the two arbitration Protocols. A device answers these from its configuration, the bundle and the published schedule. Passing on the devices of the solve would tie both steps to a solver that is still in memory.
 
 **Household totals.** The bundle has a total for the base load and for PV beside the forecasts per device. `Device.baseline_total` says which total the baselines of a type replace. The naive cost counts a total only when no configured device replaces it. The power balance never does: without a device, a total is not in the plan. A hybrid inverter replaces the PV total too, because its panels have their own forecast.
 

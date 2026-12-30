@@ -37,6 +37,7 @@ import sys
 import threading
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import paho.mqtt.client as paho
 import yaml
@@ -60,8 +61,8 @@ def _clip_bundle(bundle: SolveBundle, max_steps: int) -> SolveBundle:
     """Trim all per-step arrays in bundle to at most max_steps entries.
 
     If the bundle's horizon is already within the limit, the original object
-    is returned unchanged. Otherwise every list field that tracks the solve
-    horizon is sliced to max_steps and a new validated SolveBundle is returned.
+    is returned unchanged. Otherwise every list in the bundle, at any depth,
+    is sliced to max_steps and a new validated SolveBundle is returned.
 
     Clipping is applied in the solve loop when
     ``config.solver.max_horizon_steps`` is set. It keeps model construction
@@ -79,29 +80,20 @@ def _clip_bundle(bundle: SolveBundle, max_steps: int) -> SolveBundle:
     if len(bundle.horizon_prices) <= max_steps:
         return bundle
 
-    d = bundle.model_dump()
-    for key in ("horizon_prices", "horizon_export_prices", "horizon_confidence",
-                "pv_forecast", "base_load_forecast"):
-        d[key] = d[key][:max_steps]
+    return type(bundle).model_validate(_first_steps(bundle.model_dump(), max_steps))
 
-    for name in d["pv_forecasts"]:
-        d["pv_forecasts"][name] = d["pv_forecasts"][name][:max_steps]
 
-    for name in d["static_load_forecasts"]:
-        d["static_load_forecasts"][name] = d["static_load_forecasts"][name][:max_steps]
+def _first_steps(value: Any, steps: int) -> Any:
+    """Return a dumped model with every list in it cut to its first ``steps`` values.
 
-    for inv in d["hybrid_inverter_inputs"].values():
-        inv["pv_forecast_kw"] = inv["pv_forecast_kw"][:max_steps]
-
-    for sh in d["space_heating_inputs"].values():
-        if sh.get("outdoor_temp_forecast_c") is not None:
-            sh["outdoor_temp_forecast_c"] = sh["outdoor_temp_forecast_c"][:max_steps]
-
-    for chp in d["combi_hp_inputs"].values():
-        if chp.get("outdoor_temp_forecast_c") is not None:
-            chp["outdoor_temp_forecast_c"] = chp["outdoor_temp_forecast_c"][:max_steps]
-
-    return SolveBundle.model_validate(d)
+    Every list in a ``SolveBundle`` has one value per step, at any depth, so this
+    needs no names of fields.
+    """
+    if isinstance(value, list):
+        return value[:steps]
+    if isinstance(value, dict):
+        return {key: _first_steps(child, steps) for key, child in value.items()}
+    return value
 
 
 def solve_steps(

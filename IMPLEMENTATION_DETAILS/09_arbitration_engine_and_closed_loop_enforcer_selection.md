@@ -10,6 +10,8 @@ result = assign_control_authority(result, bundle, config)
 
 This pure function sets `DeviceSetpoint.zero_exchange_active` (and `loadbalance_active` for EVs) on every step in the schedule. It is the sole code path that sets these fields.
 
+The engine names no device type. It asks each device through the Protocols in `mimirheim/core/enforcement.py` whether it can enforce, how much headroom it has per step (nothing where it must not enforce), its efficiency, its wear cost and its priority. It ranks the answers and applies hysteresis and dwell. The eligibility rules below are in the device classes; what storage devices share is in `mimirheim/devices/storage.py`.
+
 ## Why the solver does not zero out closed-loop device variables
 
 When a battery or EV will operate in closed-loop zero-exchange mode for a step, the solver variable for that device is **not** suppressed or fixed to zero. This is intentional.
@@ -91,7 +93,7 @@ floor_kwh  = max(min_soc_kwh, min(battery_care.floor_kwh, measured SoC))
 
 `soc` is the start-of-step state of charge: the previous step's `soc_kwh` (which is an end-of-step value), or `bundle.battery_inputs[name].soc_kwh` for the first step. `charge_limit` and `discharge_limit` apply the linear derating of `reduce_charge_above_soc_kwh` / `reduce_discharge_below_soc_kwh`, the same lines the battery device imposes on the solver, computed by the shared `mimirheim/devices/derating.py` (§8, "Power derating near SOC extremes"). `margin_kwh` is the energy needed to sustain the margin for one step, with a floor of 0.1 % of capacity, so that solver or measurement rounding does not make a full or empty battery eligible when `headroom_margin_kw` is 0. The end-of-step SoC is checked too: a planned discharge that reaches the floor by the end of the step has already used the room a further deficit would need, and likewise for a charge that reaches the top.
 
-`charge_kw` and `discharge_kw` are the planned power, with power at or below 0.05 kW counted as zero: solver noise must not lend a full or empty battery headroom (`kw = +0.003` at 100 % is idle, not a discharge). The threshold is a constant in `control_arbitration.py`, not a configuration field. The only other SoC tolerance is the one for solver rounding, see "Plans exactly on a limit".
+`charge_kw` and `discharge_kw` are the planned power, with power at or below 0.05 kW counted as zero: solver noise must not lend a full or empty battery headroom (`kw = +0.003` at 100 % is idle, not a discharge). The threshold is a constant in `mimirheim/devices/battery.py`, not a configuration field. The only other SoC tolerance is the one for solver rounding, see "Plans exactly on a limit".
 
 `floor_kwh` is the lowest SoC the plan lets the battery reach. The battery-care ratchet raises it above `min_soc_kwh`; the solver applies it as `soc >= min(floor_kwh, measured SoC)`, so a battery that starts below the ratchet floor is held where it is. A closed-loop controller covering house load would discharge below that level and undo the ratchet.
 
@@ -116,7 +118,7 @@ excluded when start or end SoC >= capacity_kwh - margin_kwh
 absorb   = charge_limit_dc(soc) / inverter_efficiency - charge_kw + discharge_kw
 ```
 
-`margin_kwh` is the same tolerance as for batteries. `charge_limit_dc` is the derated DC charge ceiling from the shared helper; `charge_kw` and `discharge_kw` are taken from the net AC setpoint, as `_absorption_headroom` already does without a SoC. Hybrid inverters have no battery care, so the floor is `min_soc_kwh`.
+`margin_kwh` is the same tolerance as for batteries. `charge_limit_dc` is the derated DC charge ceiling from the shared helper; `charge_kw` and `discharge_kw` are taken from the net AC setpoint, as without a SoC. Hybrid inverters have no battery care, so the floor is `min_soc_kwh`.
 
 The gate errs towards exclusion: a full hybrid that could absorb a surplus by curtailing PV, or an empty one exporting PV, is skipped and the next candidate takes the role. At mid SoC the supply direction is not checked, so a hybrid already discharging at its limit can still be selected.
 

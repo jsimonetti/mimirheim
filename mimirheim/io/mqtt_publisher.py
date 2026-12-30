@@ -15,8 +15,8 @@ Per-device retained topics follow the pattern:
 They carry the current-step setpoint for each device, retained so that
 automations using the topic can read the latest value at any time.
 
-This module imports from ``mimirheim.core.bundle`` and ``mimirheim.config.schema`` but
-never from ``mimirheim.io.input_parser`` or ``mimirheim.core.readiness``.
+This module imports from ``mimirheim.core.bundle``, ``mimirheim.config.schema`` and
+``mimirheim.devices.registry`` but never from ``mimirheim.io.input_parser`` or ``mimirheim.core.readiness``.
 """
 
 import json
@@ -33,6 +33,7 @@ from mimirheim.core.bundle import (
     ScheduleStep,
     SolveResult,
 )
+from mimirheim.devices.registry import DEVICE_CLASSES
 
 logger = logging.getLogger("mimirheim.publisher")
 
@@ -41,20 +42,10 @@ _STEP_HOURS: float = 15 / 60.0
 # Delivered EV charge power above this counts as an active charge.
 _EV_ACTIVE_TOLERANCE_KW: float = 1e-3
 
-# Device types whose negative ``kw`` is energy the house consumes. Kept in step
-# with ``_LOAD_TYPES`` in the reporter's ``metrics.py`` so the published
-# self-sufficiency and the reports agree. Batteries and hybrid inverters are
-# storage, not load.
-_LOAD_TYPES = frozenset(
-    {
-        "static_load",
-        "deferrable_load",
-        "ev_charger",
-        "thermal_boiler",
-        "space_heating_hp",
-        "combi_heat_pump",
-    }
-)
+# Device types whose negative ``kw`` is energy the house consumes. The reporter
+# must not import this package, so it has its own list in ``metrics.py``.
+# ``tests/unit/test_device_type_lists.py`` compares the two.
+_LOAD_TYPES = frozenset(cls.setpoint_type for cls in DEVICE_CLASSES.values() if cls.is_load)
 
 
 def _schedule_summary(schedule: list[ScheduleStep]) -> dict[str, float]:

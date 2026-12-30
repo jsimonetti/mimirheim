@@ -60,6 +60,7 @@ class StaticLoad:
 
     setpoint_type: ClassVar[DeviceType] = "static_load"
     baseline_total: ClassVar[HouseholdTotal | None] = "base_load_forecast"
+    is_load: ClassVar[bool] = True
 
     def __init__(self, name: str, config: StaticLoadConfig) -> None:
         """Initialise the static load device.
@@ -124,6 +125,14 @@ class StaticLoad:
     def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
         """Return the forecast load, which nothing can move."""
         return [self.net_power(t) for t in ctx.T]
+
+    def idle_power_kw(self, bundle: SolveBundle) -> list[float] | None:
+        """Return None: it follows its forecast."""
+        return None
+
+    def must_act(self, bundle: SolveBundle) -> bool:
+        """Return False: idling does not change this device."""
+        return False
 
     @classmethod
     def check_inputs(cls, bundle: SolveBundle, names: Collection[str]) -> None:
