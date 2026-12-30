@@ -20,6 +20,7 @@ from mimirheim.config.schema import CombiHeatPumpConfig, ThermalBoilerConfig
 from mimirheim.core.bundle import DeviceSetpoint, DeviceType, SolveBundle, ThermalBoilerInputs
 from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import allow_recovery
+from mimirheim.devices.baseline import from_first_step
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.inputs import require_inputs
 
@@ -466,8 +467,8 @@ class ThermalBoilerDevice:
         return StoredEnergy(final_kwh, initial_kwh=None, output_efficiency=1.0)
 
     def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
-        """Return zero power: the baseline leaves the electricity for heat out."""
-        return [0.0] * len(ctx.T)
+        """Return the electricity of the plan, used at full power from the first step."""
+        return from_first_step(ctx, self.net_power, self.config.elec_power_kw)
 
     @classmethod
     def check_inputs(cls, bundle: SolveBundle, names: Collection[str]) -> None:

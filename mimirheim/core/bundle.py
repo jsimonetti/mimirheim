@@ -756,13 +756,18 @@ class SolveResult(BaseModel):
         naive_cost_eur: Estimated cost in EUR of the naive baseline over the
             horizon: the same service as the plan, without any optimisation.
             No storage dispatch; a plugged-in charge-only EV takes the cell
-            energy the plan gives it at full power from the first step,
-            capped by any charge derating at each step's start-of-step SOC; a
-            deferrable load the solver scheduled runs from the start of its
-            window, and a running or committed one as planned. The grid
+            energy the plan gives it at full power from the first step, or
+            from ``window_earliest`` if that is later, capped by any charge
+            derating at each step's start-of-step SOC; a deferrable load the
+            solver scheduled runs from the start of its window, and a running
+            or committed one as planned. Heat pumps and boilers use the
+            electricity the plan gives them at full power from the first
+            step, with power stages at the top stage. The grid
             covers base load plus those loads minus PV (the arrays and any
             hybrid inverter's own panels) at the import price, and a surplus
             is exported at the export price. Zero for infeasible solves.
+            When ``dispatch_suppressed`` is True, all three costs are still
+            those of the plan that was not carried out.
         optimised_cost_eur: Raw grid cash flow in EUR of the solved schedule:
             import cost minus export revenue, with no adjustment for stored
             energy. Computed as
@@ -772,6 +777,8 @@ class SolveResult(BaseModel):
             stored energy across all batteries, hybrid inverters and plugged-in
             V2H-capable EVs over the horizon. A charge-only EV (no discharge
             segments) is consumption, not storage, and contributes nothing.
+            Nor does heat in a tank: the baseline buys the same electricity
+            for it.
             Positive when the horizon ends with more energy stored than it
             started with. Computed as
             ``avg_import_price × soc_delta_cell_kwh × avg_discharge_eff``
@@ -814,16 +821,20 @@ class SolveResult(BaseModel):
         description=(
             "True when the gain over the naive baseline was below "
             "config.objectives.min_dispatch_gain_eur and mimirheim published an idle "
-            "schedule instead of the optimised one."
+            "schedule instead of the optimised one. The costs are still those of the "
+            "optimised one."
         ),
     )
     naive_cost_eur: float = Field(
         default=0.0,
         description=(
             "Estimated cost in EUR of the naive baseline: no storage dispatch, a "
-            "charge-only EV charged at full (derated) power from the first step, a scheduled "
-            "deferrable load started at the start of its window. Base load plus those "
-            "loads minus PV, imported or exported at each step's price."
+            "charge-only EV charged at full (derated) power from the first step or from its "
+            "window_earliest, a scheduled deferrable load started at the start of its window, "
+            "and heat pumps and boilers using the electricity of the plan at full power from "
+            "the first step. Base load plus those loads minus PV, imported or exported at each "
+            "step's price. An idle schedule (dispatch_suppressed) keeps the costs of the plan "
+            "that it replaced."
         ),
     )
     optimised_cost_eur: float = Field(

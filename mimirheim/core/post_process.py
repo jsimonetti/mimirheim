@@ -8,8 +8,8 @@ do not require re-solving the MILP.
 Current transformations, applied in order by the solve loop in ``__main__``:
 
 1. ``apply_gain_threshold`` — if the benefit of the optimised schedule over the
-   naive baseline is below ``config.objectives.min_dispatch_gain_eur``, replace
-   the schedule with an idle one (all storage idle, grid covers what is left),
+   naive baseline, stored energy included, is below
+   ``config.objectives.min_dispatch_gain_eur``, replace the schedule with an idle one (all storage idle, grid covers what is left),
    unless that idle schedule would break a grid limit.
 
 Closed-loop enforcer assignment (setting ``DeviceSetpoint.zero_exchange_active``)
@@ -60,19 +60,20 @@ def apply_gain_threshold(
 ) -> SolveResult:
     """Replace the schedule with an idle one if the gain is below the configured threshold.
 
-    The gain is defined as ``naive_cost_eur - optimised_cost_eur``: how much
-    cheaper the optimised schedule is than the naive baseline (no storage
-    dispatch, flexible loads run without optimisation; see
-    ``SolveResult.naive_cost_eur``).
+    The gain is ``naive_cost_eur - optimised_cost_eur + soc_credit_eur``: how
+    much cheaper the optimised schedule is than the naive baseline (no storage
+    dispatch, flexible loads and heating run without optimisation; see
+    ``SolveResult.naive_cost_eur``), counting the energy it leaves in storage.
+    Without the credit, a plan that stores energy for later would seem to save
+    too little, and one that empties the battery too much.
 
     When the gain is below ``config.objectives.min_dispatch_gain_eur``, cycling
     storage would cause wear for a benefit too small to justify it. In that
     case this function returns a new ``SolveResult`` whose schedule is idle
     (all controllable device setpoints zero, except that a hybrid inverter
     delivers what its panels give) and whose ``dispatch_suppressed`` flag is
-    ``True``. The ``naive_cost_eur`` and ``optimised_cost_eur`` fields
-    are preserved from the original solve so the status topic still reports the
-    quantitative reason for suppression.
+    ``True``. The three costs are preserved from the original solve so the
+    status topic still reports the quantitative reason for suppression.
 
     Suppression is bypassed unconditionally when:
 
@@ -92,9 +93,11 @@ def apply_gain_threshold(
       requires nothing.
     - A battery, a hybrid inverter or a connected EV starts outside its range of
       charge and can return to it. Idle storage would stay outside.
-    - The gain is negative (the optimised schedule is already worse than naive,
-      which indicates mandatory work such as EV charging is driving up costs;
-      idling would make things worse, not better).
+    - The gain is negative. The baseline knows no limits, so it can be out of
+      reach: it heats a tank before there is room for the heat, or passes a grid
+      limit. The idle schedule has to do that work too, and can cost more than
+      the plan. A plan can also cost money on purpose, for self-sufficiency or
+      a low-SOC penalty.
     - The idle schedule would exceed a connection limit (``config.grid``) or a
       configured cap (``config.constraints``) in any step. Dispatch is then
       what keeps the household within its limits. The first breach is logged.
@@ -132,13 +135,11 @@ def apply_gain_threshold(
     ):
         return result
 
-    gain = result.naive_cost_eur - result.optimised_cost_eur
+    gain = result.naive_cost_eur - result.optimised_cost_eur + result.soc_credit_eur
 
-    # Only suppress when gain is a small positive number. Negative gain means
-    # the solver had a good reason to spend more than the naive baseline (e.g.
-    # mandatory work — this should not have reached here due to the deadline
-    # guard above, but be defensive). Gain equal to or above the threshold
-    # means dispatch is worthwhile.
+    # A negative gain says that the baseline is out of reach or that the plan
+    # costs money on purpose, not that idling is cheaper. See the docstring.
+    # Gain equal to or above the threshold means dispatch is worthwhile.
     if gain < 0.0 or gain >= threshold:
         return result
 
@@ -314,9 +315,9 @@ def _build_idle_result(
     Grid import and export are recomputed from the power balance to reflect
     the reduced dispatch.
 
-    The ``naive_cost_eur`` and ``optimised_cost_eur`` fields from the original
-    result are preserved. They represent what the solver found, not what the
-    idle schedule costs. This gives operators visibility into the quantitative
+    ``naive_cost_eur``, ``optimised_cost_eur`` and ``soc_credit_eur`` from the
+    original result are preserved. They represent what the solver found, not
+    what the idle schedule costs. This gives operators visibility into the quantitative
     reason for suppression on the status topic.
 
     Args:

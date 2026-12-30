@@ -515,8 +515,9 @@ def _compute_naive_cost(
     ``Device.baseline_power_kw`` gives the power of each device. Flexible loads
     deliver the same service as in the plan, but timed the naive way. Without
     them, every kWh the plan moves to a cheaper hour would count against the
-    plan as if the baseline never consumed it. Panels count for what they can
-    deliver, so that baseline and plan have the same physical limits.
+    plan as if the baseline never consumed it. Heat pumps and boilers count for
+    the same reason. Panels count for what they can deliver, so that baseline
+    and plan have the same physical limits.
 
     The totals ``base_load_forecast`` and ``pv_forecast`` in the bundle count
     only when no device replaces them, see ``Device.baseline_total``. The solver

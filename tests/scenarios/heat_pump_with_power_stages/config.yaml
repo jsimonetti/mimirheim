@@ -8,7 +8,8 @@
 # Heat pump: 1.5 kWh at 0.10 and 0.25 kWh at 0.30 = 0.225
 # House: 0.1 kWh x 1.40 (sum of the prices) = 0.14
 # Net:   0.365. Objective: 4 x 0.365 = 1.46
-# Naive: the house only, 0.14. Ticket 48 will add the heat pump to it.
+# Naive: the same 1.75 kWh from step 0, at the 3 kW of stage 2: 0.75 kWh at 0.30, then
+#        0.75 and 0.25 kWh at 0.10 = 0.325. With the house 0.465
 
 mqtt:
   host: localhost

@@ -40,6 +40,7 @@ from mimirheim.core.building_thermal import add_building_thermal_constraints, al
 from mimirheim.core.bundle import DeviceSetpoint, DeviceType, SolveBundle, SpaceHeatingInputs
 from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import reachable_demand
+from mimirheim.devices.baseline import from_first_step
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.inputs import require_inputs
 
@@ -474,8 +475,19 @@ class SpaceHeatingDevice:
         return None
 
     def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
-        """Return zero power: the baseline leaves the electricity for heat out."""
-        return [0.0] * len(ctx.T)
+        """Return the electricity of the plan, used at full power from the first step.
+
+        With power stages, full power is the top stage. Its efficiency can be
+        lower than that of the stages in the plan. The baseline uses the same
+        electricity, not the same heat.
+        """
+        cfg = self.config
+        if cfg.stages is not None:
+            most_kw = max(stage.elec_kw for stage in cfg.stages)
+        else:
+            assert cfg.elec_power_kw is not None
+            most_kw = cfg.elec_power_kw
+        return from_first_step(ctx, self.net_power, most_kw)
 
     @classmethod
     def check_inputs(cls, bundle: SolveBundle, names: Collection[str]) -> None:

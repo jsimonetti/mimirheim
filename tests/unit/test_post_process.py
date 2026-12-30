@@ -35,6 +35,9 @@ from mimirheim.core.bundle import (
     SolveResult,
 )
 from mimirheim.core.post_process import apply_gain_threshold
+from tests.validator import Case
+from tests.validator.rules.costs import grid_cost_eur
+from tests.validator_support import bundle, household, solve
 
 
 # ---------------------------------------------------------------------------
@@ -183,20 +186,92 @@ def test_no_suppression_for_minimize_consumption_strategy() -> None:
     assert not out.dispatch_suppressed
 
 
-def test_no_suppression_when_gain_is_negative() -> None:
-    """When the optimised cost exceeds the naive cost, suppression must not trigger.
+# ---------------------------------------------------------------------------
+# The gain counts stored energy: solved examples of an hour
+# ---------------------------------------------------------------------------
 
-    A negative gain indicates the solver had mandatory work to do (e.g. must
-    charge an EV) that is more expensive than the naive baseline. Idling would
-    make things worse.
+
+def _solved(
+    prices: list[float],
+    charge_kw: float,
+    discharge_kw: float,
+    devices: dict | None = None,
+    **inputs: object,
+) -> Case:
+    """A 4 kW house with a lossless battery at 5 of 10 kWh, and a threshold of 0.10 EUR."""
+    battery = {
+        "capacity_kwh": 10.0,
+        "charge_segments": [{"power_max_kw": charge_kw, "efficiency": 1.0}],
+        "discharge_segments": [{"power_max_kw": discharge_kw, "efficiency": 1.0}],
+    }
+    config = household(
+        static_loads={"house": {}},
+        batteries={"bat": battery},
+        objectives={"min_dispatch_gain_eur": 0.10},
+        **(devices or {}),
+    )
+    return solve(
+        config,
+        bundle(4, prices=prices, load=4.0, battery_inputs={"bat": {"soc_kwh": 5.0}}, **inputs),
+    )
+
+
+def test_energy_that_the_plan_stores_counts_as_gain() -> None:
+    """The plan ends with 2 kWh more in the battery, worth 0.395 EUR.
+
+    The cash alone saves only 0.01 EUR.
     """
-    config = _make_config(threshold=0.10)
-    res = _result(naive_cost=0.50, optimised_cost=0.60)  # gain = -0.10
+    case = _solved([0.40, 0.13, 0.13, 0.13], charge_kw=4.0, discharge_kw=4.0)
+    assert case.result.naive_cost_eur - case.result.optimised_cost_eur == pytest.approx(0.01)
+    assert case.result.soc_credit_eur == pytest.approx(0.395)
 
-    out = apply_gain_threshold(res, _bundle(), config)
+    assert apply_gain_threshold(case.result, case.bundle, case.config) is case.result
 
-    assert out is res
-    assert not out.dispatch_suppressed
+
+def test_energy_that_the_plan_uses_up_is_not_gain() -> None:
+    """The cash saves 0.46 EUR, but the battery loses 1.5 kWh, worth 0.435 EUR."""
+    case = _solved([0.30, 0.30, 0.28, 0.28], charge_kw=1.0, discharge_kw=4.0)
+
+    out = apply_gain_threshold(case.result, case.bundle, case.config)
+
+    assert out.dispatch_suppressed
+    # It reports the costs of the plan that it replaces, and costs more itself.
+    assert (out.naive_cost_eur, out.optimised_cost_eur, out.soc_credit_eur) == pytest.approx(
+        (1.16, 0.70, -0.435)
+    )
+    assert grid_cost_eur(case.bundle, out.schedule) == pytest.approx(1.16)
+
+
+def test_a_negative_gain_is_not_idled() -> None:
+    """The baseline can be out of reach, and then idling costs money.
+
+    The tank of 0.2 kWh per degree starts at its setpoint of 55 C and loses 2 C
+    per step. One step of heat adds 5 C, so heat fits from step 2 on, and
+    without it the tank is below 48 C after step 3. The baseline heats 1 kWh in
+    step 0 at 0.10 EUR/kWh, the plan has to do it at 0.60: 0.50 EUR more. The
+    battery saves 0.25 EUR by moving 0.5 kWh from 0.10 to 0.60. The gain is
+    -0.25 EUR, but without the battery the same heat costs 0.25 EUR more.
+    """
+    boiler = {
+        "volume_liters": 172.0,
+        "elec_power_kw": 4.0,
+        "setpoint_c": 55.0,
+        "min_temp_c": 48.0,
+        "cooling_rate_k_per_hour": 8.0,
+        "min_run_steps": 1,
+    }
+    case = _solved(
+        [0.10, 0.10, 0.60, 0.60],
+        charge_kw=1.0,
+        discharge_kw=1.0,
+        devices={"thermal_boilers": {"boiler": boiler}},
+        thermal_boiler_inputs={"boiler": {"current_temp_c": 55.0}},
+    )
+    result = case.result
+    gain = result.naive_cost_eur - result.optimised_cost_eur + result.soc_credit_eur
+    assert gain == pytest.approx(-0.25, abs=1e-6)
+
+    assert apply_gain_threshold(result, case.bundle, case.config) is result
 
 
 def test_no_suppression_when_ev_has_active_deadline() -> None:
@@ -341,14 +416,16 @@ def test_only_a_full_charge_target_above_zero_prevents_suppression(
 
 
 def test_suppressed_result_preserves_cost_figures() -> None:
-    """The suppressed result must preserve original naive_cost_eur and optimised_cost_eur."""
+    """The three costs stay those of the plan that was not carried out."""
     config = _make_config(threshold=0.10)
     res = _result(naive_cost=1.00, optimised_cost=0.97)
+    res = res.model_copy(update={"soc_credit_eur": 0.02})
 
     out = apply_gain_threshold(res, _bundle(), config)
 
     assert out.naive_cost_eur == pytest.approx(1.00)
     assert out.optimised_cost_eur == pytest.approx(0.97)
+    assert out.soc_credit_eur == pytest.approx(0.02)
 
 
 def test_suppressed_result_preserves_strategy_and_status() -> None:

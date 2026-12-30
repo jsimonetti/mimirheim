@@ -4,7 +4,7 @@
   "solve_status": "optimal",
   "dispatch_suppressed": false,
   "objective_value": 2.2,
-  "naive_cost_eur": 0.2,
+  "naive_cost_eur": 0.4,
   "net_cost_eur": 0.55,
   "flags": {}
 }

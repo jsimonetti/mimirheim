@@ -29,7 +29,9 @@ What only some types do is in three small Protocols beside `Device`: `SharesDire
 
 **Household totals.** The bundle has a total for the base load and for PV beside the forecasts per device. `Device.baseline_total` says which total the baselines of a type replace. The naive cost counts a total only when no configured device replaces it. The power balance never does: without a device, a total is not in the plan. A hybrid inverter replaces the PV total too, because its panels have their own forecast.
 
-**Heat in a tank.** `stored_energy` of a boiler or combi heat pump returns the heat, so the objective gives it a value at the end of the horizon. It has no `initial_kwh`, so `soc_credit_eur` does not count it.
+**Heat in a tank.** `stored_energy` of a boiler or combi heat pump returns the heat, so the objective gives it a value at the end of the horizon. It has no `initial_kwh`, so `soc_credit_eur` does not count it. The naive cost has the electricity that the plan uses for heat, so both sides buy the same amount.
+
+**The baseline of heat.** `from_first_step` in `mimirheim/devices/baseline.py` spreads the electricity of the plan from the first step on, at the rated power or the top stage. It ignores the range of the tank or room, so the baseline can be cheaper than any possible plan: when the tank is full at the cheap hours, for instance. The saving is then negative although dispatch is useful, which is why `apply_gain_threshold` never idles a negative saving.
 
 `Grid` is not a `Device`: it has no name and there is always one. It does have the four methods below, which every device class has.
 

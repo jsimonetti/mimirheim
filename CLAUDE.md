@@ -321,6 +321,7 @@ mimirheim/
     space_heating.py
     combi_heat_pump.py
     derating.py         # Power derating line shared by devices and arbitration
+    baseline.py         # Baseline shared by the boiler and the heat pumps
     efficiency.py       # Average discharge efficiency shared by devices and the cost calculation
   io/
     mqtt_client.py      # paho wrapper, loop_start, on_message dispatch

@@ -35,6 +35,9 @@ def _segments(efficiency: float, power_kw: float = 4.0) -> list[dict[str, float]
     return [{"power_max_kw": power_kw, "efficiency": efficiency}]
 
 
+_CURVE = [{"power_kw": p, "efficiency": e} for p, e in ((0.0, 0.80), (1.0, 0.90), (5.0, 0.95))]
+
+
 def _steps(count: float) -> timedelta:
     return timedelta(minutes=15) * count
 
@@ -139,13 +142,13 @@ _SHARES: dict[str, Costs] = {
     "hybrid": Costs(naive=-0.54, optimised=-0.45, credit=0.108),
     # 0.5 kWh, in the baseline at the start of the window.
     "washer": Costs(naive=0.20, optimised=0.10, credit=0.0),
-    # Heat is in the plan only: no baseline and no credit today (ticket 16).
-    "boiler": Costs(naive=0.0, optimised=0.10, credit=0.0),
-    "heating": Costs(naive=0.0, optimised=0.10, credit=0.0),
-    "combi": Costs(naive=0.0, optimised=0.10, credit=0.0),
+    # The baseline uses the same 0.5 kWh in step 0. Heat gets no credit.
+    "boiler": Costs(naive=0.20, optimised=0.10, credit=0.0),
+    "heating": Costs(naive=0.20, optimised=0.10, credit=0.0),
+    "combi": Costs(naive=0.20, optimised=0.10, credit=0.0),
 }
 
-_TOTAL = Costs(naive=1.86, optimised=2.35, credit=0.618)
+_TOTAL = Costs(naive=2.46, optimised=2.35, credit=0.618)
 
 _FIELDS = {
     "naive": "naive_cost_eur",
@@ -195,10 +198,6 @@ def test_a_device_that_is_left_out_is_reported(device: str, value: str) -> None:
 @pytest.mark.parametrize(
     ("device", "value", "eur"),
     [
-        # What the baseline would cost with the heat of the plan, run at once.
-        ("boiler", "naive", 0.20),
-        ("heating", "naive", 0.20),
-        ("combi", "naive", 0.20),
         # 1.5 kWh of heat, bought back at COP 3 for 0.30 EUR/kWh.
         ("boiler", "credit", 0.15),
         ("heating", "credit", 0.15),
@@ -212,7 +211,7 @@ def test_a_device_that_is_left_out_is_reported(device: str, value: str) -> None:
 def test_a_device_that_does_not_belong_in_a_value_is_reported(
     device: str, value: str, eur: float
 ) -> None:
-    """These record current behaviour: the device has no share in this value."""
+    """The device has no share in this value."""
     assert getattr(_SHARES[device], value) == 0.0
     case = _case(**{value: getattr(_TOTAL, value) + eur})
     assert_costs_break(case, "ACC-01", step=None, field=_FIELDS[value])
@@ -220,7 +219,7 @@ def test_a_device_that_does_not_belong_in_a_value_is_reported(
 
 def test_the_costs_can_be_recomputed_on_their_own() -> None:
     costs = recomputed_costs(_case(naive=0.0, optimised=0.0, credit=0.0))
-    assert (costs.naive, costs.optimised, costs.credit) == pytest.approx((1.86, 2.35, 0.618))
+    assert (costs.naive, costs.optimised, costs.credit) == pytest.approx((2.46, 2.35, 0.618))
 
 
 # --- Idle schedules ----------------------------------------------------------
@@ -247,11 +246,90 @@ def _idle_case() -> Case:
 
 
 def test_an_idle_schedule_reports_the_costs_of_the_solve() -> None:
-    """Current behaviour, and a question for the maintainer in ticket 07."""
+    """They say why the solve was not carried out."""
     case = _idle_case()
     assert cost_violations(case) == []
     # Carrying out the idle schedule costs what the baseline does.
     assert grid_cost_eur(case.bundle, case.result.schedule) == pytest.approx(0.60)
+
+
+def _alone(section: str, settings: dict[str, Any], **inputs: Any) -> tuple[Any, Any]:
+    """A 1 kW house with one other device, and its inputs for an hour."""
+    config = household(static_loads={"house": {}}, **{section: {"device": settings}})
+    return config, bundle(4, load=1.0, **inputs)
+
+
+def _baseline_eur(config: Any, inputs: Any, kind: str, power: list[float]) -> float:
+    """What the validator gives as baseline for a plan with this power."""
+    grid = [1.0 - kw for kw in power]
+    devices = {
+        "house": ("static_load", [-1.0] * 4, None),
+        "device": (kind, power, [5.0, 5.0, 5.5, 6.0]),
+    }
+    return recomputed_costs(Case(config, inputs, schedule(grid, devices))).naive
+
+
+@pytest.mark.parametrize(
+    ("section", "kind", "settings", "power", "expected"),
+    [
+        # 1 kWh takes two steps at 2 kW: 0.5 x 0.40 + 0.5 x 0.30.
+        ("thermal_boilers", "thermal_boiler", _CONFIG["thermal_boilers"]["boiler"], 2.0, 0.35),
+        # The top stage draws 3 kW, so 0.75 kWh and then the other 0.25 kWh.
+        (
+            "space_heating_hps",
+            "space_heating_hp",
+            {
+                "stages": [
+                    {"elec_kw": 0.0, "cop": 0.0},
+                    {"elec_kw": 1.0, "cop": 4.0},
+                    {"elec_kw": 3.0, "cop": 3.0},
+                ]
+            },
+            2.0,
+            0.375,
+        ),
+    ],
+)
+def test_the_baseline_heats_at_the_most_that_the_device_can_draw(
+    section: str, kind: str, settings: dict[str, Any], power: float, expected: float
+) -> None:
+    inputs = {
+        "thermal_boiler_inputs": {"device": {"current_temp_c": 50.0}},
+        "space_heating_inputs": {"device": {"heat_needed_kwh": 1.0}},
+    }
+    config, prices = _alone(section, settings, prices=[0.40, 0.30, 0.20, 0.10], **inputs)
+    house = 0.25
+    cost = _baseline_eur(config, prices, kind, [0.0, 0.0, -power, -power])
+    assert cost == pytest.approx(house + expected)
+
+
+def test_the_baseline_charges_a_car_from_the_start_of_its_window() -> None:
+    """The example of ticket 07: 1 kWh may be charged from the third step only."""
+    car = {"soc_kwh": 5.0, "available": True, "window_earliest": T0 + _steps(2)}
+    config, inputs = _alone(
+        "ev_chargers",
+        _CONFIG["ev_chargers"]["car"],
+        prices=[0.10, 0.10, 0.30, 0.30],
+        ev_inputs={"device": car},
+    )
+    assert _baseline_eur(config, inputs, "ev_charger", [0.0, 0.0, -2.0, -2.0]) == pytest.approx(0.50)
+
+
+def test_an_efficiency_curve_is_weighted_by_power() -> None:
+    """1 kWh more in the cells gives 0.94 kWh, as with segments of 1 kW and 4 kW."""
+    config, inputs = _alone(
+        "batteries",
+        {
+            "capacity_kwh": 10.0,
+            "charge_efficiency_curve": _CURVE,
+            "discharge_efficiency_curve": _CURVE,
+        },
+        prices=0.30,
+        battery_inputs={"device": {"soc_kwh": 5.0}},
+    )
+    devices = {"device": ("battery", [0.0] * 4, [6.0] * 4)}
+    costs = recomputed_costs(Case(config, inputs, schedule([1.0] * 4, devices)))
+    assert costs.credit == pytest.approx(0.30 * 0.94)
 
 
 def test_an_idle_schedule_that_reports_its_own_cost_is_reported() -> None:
@@ -275,7 +353,6 @@ def test_storage_without_a_final_charge_is_reported() -> None:
 
 # --- Solved households -------------------------------------------------------
 
-_CURVE = [{"power_kw": p, "efficiency": e} for p, e in ((0.0, 0.80), (1.0, 0.90), (5.0, 0.95))]
 _TWO_SEGMENTS = [{"power_max_kw": 2.0, "efficiency": 0.8}, {"power_max_kw": 4.0, "efficiency": 1.0}]
 
 # Config and inputs that replace a part of the household with every device type.
@@ -363,6 +440,37 @@ _VARIANTS: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {
             }
         },
         {"ev_inputs": {name: {"soc_kwh": 5.0, "available": False} for name in ("car", "van")}},
+    ),
+    # It may charge from step 2 on, because step 1 begins before the window.
+    "car with a window that opens during step 1": (
+        {},
+        {
+            "ev_inputs": _INPUTS["ev_inputs"]
+            | {
+                "car": {
+                    "soc_kwh": 5.0,
+                    "available": True,
+                    "target_soc_kwh": 6.5,
+                    "window_earliest": T0 + _steps(1.5),
+                    "window_latest": T0 + _steps(4),
+                }
+            }
+        },
+    ),
+    "heat pump with power stages": (
+        {
+            "space_heating_hps": {
+                "heating": {
+                    "stages": [
+                        {"elec_kw": 0.0, "cop": 0.0},
+                        {"elec_kw": 1.0, "cop": 4.0},
+                        {"elec_kw": 3.0, "cop": 3.0},
+                    ],
+                    "min_run_steps": 1,
+                }
+            }
+        },
+        {"space_heating_inputs": {"heating": {"heat_needed_kwh": 5.0}}},
     ),
     "washer already running": (
         {"deferrable_loads": {"washer": {"power_profile": [2.0, 1.0, 3.0]}}},

@@ -29,6 +29,7 @@ from mimirheim.core.context import ModelContext
 from mimirheim.core.solver_backend import CBCSolverBackend
 from mimirheim.devices.contract import Device
 from mimirheim.devices.registry import DEVICE_CLASSES
+from tests.validator_support import bundle, household
 
 
 class _PlannedCharge(CBCSolverBackend):
@@ -716,6 +717,204 @@ def test_naive_ev_is_idle_when_unplugged_or_not_charged() -> None:
 
     assert unplugged == [0.0, 0.0]
     assert idle == [0.0, 0.0]
+
+
+@pytest.mark.parametrize(("opens_minutes", "first"), [(-30, 0), (0, 0), (20, 2), (30, 2)])
+def test_naive_ev_waits_for_the_start_of_its_window(opens_minutes: int, first: int) -> None:
+    """The plan may not charge before window_earliest, so neither does the baseline.
+
+    A window that opens within a step allows charging from the next step on.
+    """
+    bundle = _ev_bundle(6)
+    opens = bundle.solve_time_utc + timedelta(minutes=opens_minutes)
+    car = bundle.ev_inputs["car"].model_copy(update={"window_earliest": opens})
+    bundle = bundle.model_copy(update={"ev_inputs": {"car": car}})
+
+    load = _naive_load_kw(bundle, _charge_only_ev_config(), "car", final_soc_kwh=25.5)
+
+    assert load == pytest.approx([0.0] * first + [11.0, 11.0] + [0.0] * (4 - first))
+
+
+def test_a_car_with_a_later_window_shows_no_loss() -> None:
+    """1 kWh for the car, prices 0.10, 0.10, 0.30, 0.30, charging from the third step.
+
+    No plan can charge earlier, so the baseline costs 0.50 as well. It was
+    0.30, a loss of 0.20 that no plan could avoid.
+    """
+    config = MimirheimConfig.model_validate(
+        {
+            "mqtt": {"host": "localhost", "client_id": "test"},
+            "grid": {"import_limit_kw": 17.0, "export_limit_kw": 17.0},
+            "static_loads": {"base": {}},
+            "ev_chargers": {
+                "car": {
+                    "capacity_kwh": 50.0,
+                    "charge_segments": [{"power_max_kw": 4.0, "efficiency": 1.0}],
+                }
+            },
+        }
+    )
+    t0 = datetime(2026, 11, 1, 18, tzinfo=timezone.utc)
+    bundle = _bundle(
+        import_prices=[0.10, 0.10, 0.30, 0.30],
+        export_prices=[0.0] * 4,
+        pv_forecast=[0.0] * 4,
+        base_load_forecast=[1.0] * 4,
+    ).model_copy(
+        update={
+            "solve_time_utc": t0,
+            "ev_inputs": {
+                "car": EvInputs(
+                    soc_kwh=5.0,
+                    available=True,
+                    target_soc_kwh=6.0,
+                    window_earliest=t0 + timedelta(minutes=30),
+                    window_latest=t0 + timedelta(hours=1),
+                )
+            },
+        }
+    )
+
+    result = build_and_solve(bundle, config)
+
+    assert result.optimised_cost_eur == pytest.approx(0.50, abs=1e-6)
+    assert result.naive_cost_eur == pytest.approx(0.50, abs=1e-6)
+
+
+# --- Heat in the baseline ------------------------------------------------------
+
+_STAGES = [
+    {"elec_kw": 0.0, "cop": 0.0},
+    {"elec_kw": 1.0, "cop": 4.0},
+    {"elec_kw": 3.0, "cop": 3.0},
+]
+
+
+@pytest.mark.parametrize(
+    ("section", "field", "settings", "inputs", "naive_kw"),
+    [
+        # The tank must be heated once to stay above 42 C. A second step at 0.20
+        # is worth it too, because heat that is left counts at the average of 0.25.
+        pytest.param(
+            "thermal_boilers",
+            "thermal_boiler_inputs",
+            {
+                "volume_liters": 172.0,
+                "elec_power_kw": 2.0,
+                "setpoint_c": 60.0,
+                "min_temp_c": 42.0,
+                "cooling_rate_k_per_hour": 4.0,
+                "min_run_steps": 1,
+            },
+            {"current_temp_c": 45.0},
+            [2.0, 2.0, 0.0, 0.0],
+            id="boiler",
+        ),
+        # 3 kWh of heat is two steps of 1.5 kWh.
+        pytest.param(
+            "space_heating_hps",
+            "space_heating_inputs",
+            {"elec_power_kw": 2.0, "cop": 3.0, "min_run_steps": 1},
+            {"heat_needed_kwh": 3.0},
+            [2.0, 2.0, 0.0, 0.0],
+            id="heat pump",
+        ),
+        # The plan runs stage 1 at 0.20 and stage 2 at 0.10, which gives 1 and
+        # 2.25 kWh of heat. The baseline starts at the top stage of 3 kW. Adding
+        # up the stages would give 4 kW, which the heat pump cannot draw.
+        pytest.param(
+            "space_heating_hps",
+            "space_heating_inputs",
+            {"stages": _STAGES, "min_run_steps": 1},
+            {"heat_needed_kwh": 3.25},
+            [3.0, 1.0, 0.0, 0.0],
+            id="heat pump with stages",
+        ),
+        # Water and house share one compressor: a step for each, not both at once.
+        pytest.param(
+            "combi_heat_pumps",
+            "combi_hp_inputs",
+            {
+                "elec_power_kw": 2.0,
+                "cop_dhw": 2.5,
+                "cop_sh": 4.0,
+                "volume_liters": 172.0,
+                "setpoint_c": 65.0,
+                "min_temp_c": 42.0,
+                "cooling_rate_k_per_hour": 4.0,
+                "min_run_steps": 1,
+            },
+            {"current_temp_c": 45.0, "heat_needed_kwh": 2.0},
+            [2.0, 2.0, 0.0, 0.0],
+            id="combined heat pump",
+        ),
+    ],
+)
+def test_the_baseline_heats_with_the_electricity_of_the_plan_from_the_first_step(
+    section: str, field: str, settings: dict, inputs: dict, naive_kw: list[float]
+) -> None:
+    """Every step is cheaper than the one before, so the plan heats late.
+
+    The steps cost 0.40, 0.30, 0.20 and 0.10 EUR/kWh.
+    """
+    config = MimirheimConfig.model_validate(
+        {
+            "mqtt": {"host": "localhost", "client_id": "test"},
+            "grid": {"import_limit_kw": 17.0, "export_limit_kw": 17.0},
+            "static_loads": {"base": {}},
+            section: {"device": settings},
+        }
+    )
+    prices = [0.40, 0.30, 0.20, 0.10]
+    bundle = SolveBundle.model_validate(
+        {
+            "solve_time_utc": datetime(2026, 11, 1, 18, tzinfo=timezone.utc),
+            "horizon_prices": prices,
+            "horizon_export_prices": [0.0] * 4,
+            "horizon_confidence": [1.0] * 4,
+            "pv_forecast": [0.0] * 4,
+            "base_load_forecast": [1.0] * 4,
+            field: {"device": inputs},
+        }
+    )
+
+    result = build_and_solve(bundle, config)
+
+    planned = [-step.devices["device"].kw for step in result.schedule]
+    assert sum(planned) == pytest.approx(sum(naive_kw), abs=1e-6)
+    expected = sum((1.0 + kw) * price * 0.25 for kw, price in zip(naive_kw, prices, strict=True))
+    assert result.naive_cost_eur == pytest.approx(expected, abs=1e-6)
+
+
+@pytest.mark.parametrize("heat_pump", [False, True])
+def test_a_heat_pump_does_not_hide_what_a_battery_saves(heat_pump: bool) -> None:
+    """A 1 kW battery at 0.95 saves 0.025 EUR in cash, and still does beside a heat pump.
+
+    The heat pump needs 1 kWh, which both sides buy at 0.20. When only the
+    plan paid for it, the saving was -0.175.
+    """
+    segments = [{"power_max_kw": 1.0, "efficiency": 0.95}]
+    sections: dict[str, Any] = {
+        "batteries": {
+            "bat": {
+                "capacity_kwh": 10.0,
+                "charge_segments": segments,
+                "discharge_segments": segments,
+            }
+        }
+    }
+    inputs: dict[str, Any] = {"battery_inputs": {"bat": {"soc_kwh": 5.0}}}
+    if heat_pump:
+        sections["space_heating_hps"] = {
+            "hp": {"elec_power_kw": 4.0, "cop": 3.0, "min_run_steps": 1}
+        }
+        inputs["space_heating_inputs"] = {"hp": {"heat_needed_kwh": 3.0}}
+    result = build_and_solve(
+        bundle(4, prices=[0.20, 0.20, 0.25, 0.25], load=4.0, **inputs),
+        household(static_loads={"house": {}}, **sections),
+    )
+    saving = result.naive_cost_eur - result.optimised_cost_eur
+    assert saving == pytest.approx(0.025, abs=1e-6)
 
 
 def test_naive_baseline_leaves_a_v2h_ev_to_the_soc_credit() -> None:

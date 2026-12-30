@@ -11,7 +11,8 @@
 # Net:   0.45
 # The last 0.25 C in the tank is worth 0.05 / 2.5 = 0.02 kWh at 0.25.
 # Objective: 4 x (0.45 - 0.005) = 1.78
-# Naive: the house only, 0.20. Ticket 48 will add the heat pump to it.
+# Naive: the same three steps from step 0, which are the steps of the plan: 0.25.
+#        With the house 0.45
 
 mqtt:
   host: localhost
