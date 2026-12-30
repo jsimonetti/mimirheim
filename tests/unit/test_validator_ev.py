@@ -20,7 +20,7 @@ from mimirheim.core.model_builder import build_and_solve
 from mimirheim.core.readiness import ReadinessState
 from mimirheim.devices.ev import reachable_soc_kwh
 from mimirheim.io.input_parser import parse_ev_inputs
-from tests.validator import Case, KnownFault, assert_valid
+from tests.validator import Case, assert_valid
 from tests.validator_support import (
     T0,
     arbitrated,
