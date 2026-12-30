@@ -18,7 +18,7 @@ What a space heating heat pump (`space_heating_hps`) does in a plan: the SH rule
 | SH-04 | Without a building model, a demand of zero keeps the heat pump off, also at negative prices. | README, "Space heating heat pump" |
 | SH-05 | A demand that the heat pump cannot meet within the horizon still gives a schedule, with as much heat as possible. That is its best in every step, or less where the rest of the house needs the grid connection. | Decision: a demand out of reach must not cost the house its schedule. README, "Space heating heat pump (degree-days model)" |
 | SH-06 | Such a demand logs one warning with the name of the heat pump, the heat asked for and the heat within reach. A demand within reach logs none. | Decision: log a warning |
-| SH-07 | Between two stages the heat is on the straight line between the heat of those stages. The COP is not averaged. | IMPLEMENTATION_DETAILS section 8, "Space heating heat pump model" |
+| SH-07 | Between two stages the heat is on the straight line between the heat of those stages. The COP is not averaged. | ADR 0007 of mimirheim, "Decision and reasons" |
 | SH-08 | Each kWh of electricity costs `wear_cost_eur_per_kwh` on top of its price. | Description of that field in `SpaceHeatingConfig` |
 | SH-09 | The naive cost has the electricity of the plan, used from the first step at `elec_power_kw` or at the top stage. | README, on `naive_cost_eur` |
 | SH-10 | The configuration has either `elec_power_kw` and `cop`, or `stages`. Anything else is rejected. | README, "Space heating heat pump" |

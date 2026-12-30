@@ -1,7 +1,30 @@
 """Golden tests: each scenario still achieves the outcome in its ``golden.json``.
 
-IMPLEMENTATION_DETAILS.md section 4 describes how to add a scenario and how to
-update a golden. ``test_validator.py`` checks that the schedules are allowed.
+The tests find new directories by themselves. ``test_validator.py`` checks that
+the schedules are allowed. ``tests/golden.py`` explains the tolerances.
+
+**Adding a scenario:**
+
+1. Write ``config.yaml`` and ``input.json``. A debug dump can serve as input: move
+   its ``config`` key to ``config.yaml`` and add an ``mqtt`` section. Start
+   ``config.yaml`` with a line ``# Protects: `` that says in one sentence what the
+   scenario protects. Keep new inputs small and round, and write the expected
+   costs below that line, so that a reviewer can follow them by hand. The feature
+   must change the outcome by clearly more than the tolerance: break it in the
+   code once to see the golden fail.
+2. Run ``uv run pytest tests/scenarios/ --update-golden``. It writes
+   ``golden.json``, but not for a schedule that breaks a validator rule.
+3. Work out from the inputs what the costs and flags should be, and compare. The
+   file only records what the code does. This step is what makes it a test.
+4. Run ``uv run pytest tests/scenarios/``. If only
+   ``test_other_solver_settings_give_the_same_outcome`` fails, the scenario is on
+   an edge. Move its inputs or configuration away from the edge.
+
+**Updating a golden** after an intended change in behaviour uses the same command.
+It leaves every golden that is still within tolerance as it is, so the diff shows
+only real changes and small deviations do not add up. A reordered schedule needs
+no update. A failure after a change that should not affect behaviour is a fault,
+not a reason to update.
 """
 
 from pathlib import Path

@@ -88,7 +88,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | References | obsolete | Reading list for finished work, without content of its own. |
 | Files to create | obsolete | File list for finished work. |
 | Tests first | in-code | `tests/unit/test_model_context.py::def test_model_context_no_bundle_attribute` |
-| Implementation | in-code | `mimirheim/core/context.py::holds exactly three attributes`. The step length no longer depends on the horizon length: `mimirheim/core/steps.py::STEP_HOURS` |
+| Implementation | in-code | `mimirheim/core/context.py::class ModelContext`. The step length no longer depends on the horizon length: `mimirheim/core/steps.py::STEP_HOURS` |
 | Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
 | Done | obsolete | Instruction to move the plan file. |
 
@@ -196,7 +196,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | References | obsolete | Reading list for finished work, without content of its own. |
 | Files to create | obsolete | File list for finished work. |
 | Tests first | obsolete | Heading without text of its own; its subsections have their own rows. |
-| Tests first > tests/unit/test_horizon.py | in-code | `tests/unit/test_horizon.py::def test_quarter_hourly_horizon_dt`. The hourly horizon was dropped: every step is 15 minutes. |
+| Tests first > tests/unit/test_horizon.py | in-code | `tests/unit/test_horizon.py::def test_horizon_length_matches_prices`. The hourly horizon was dropped: every step is 15 minutes, see `mimirheim/core/steps.py::STEP: timedelta`. |
 | Tests first > Scenario tests | in-code | `tests/scenarios/test_scenarios.py` |
 | Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
 | Implementation > mimirheim/core/model_builder.py | in-code | `mimirheim/core/model_builder.py::def build_and_solve` |
@@ -765,7 +765,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Design > 2. Solve loop integration | in-code | `mimirheim/__main__.py::assign_control_authority(result, bundle, config)` |
 | Design > 3. Delete `apply_zero_export_flags` | obsolete | The old function is gone from `mimirheim/core/post_process.py`. |
 | Design > 4. Step classification | in-code | `mimirheim/config/schema.py::exchange_epsilon_kw: float` |
-| Design > 5. Candidate eligibility | in-code | `mimirheim/core/control_arbitration.py::def _build_candidates`. Battery and hybrid rules became stricter later: `IMPLEMENTATION_DETAILS/09_arbitration_engine_and_closed_loop_enforcer_selection.md` |
+| Design > 5. Candidate eligibility | in-code | `mimirheim/core/control_arbitration.py::def _build_candidates`. Battery and hybrid rules became stricter later: `mimirheim/docs/specs/closed-loop-enforcer.md` |
 | Design > 6. Scoring eligible candidates | adr | `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
 | Design > 7. Hysteresis and dwell | adr | `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
 | Design > 8. `loadbalance` mode for EV | ticket | Built, except that the charger still gets a power setpoint during load balancing. Ticket 32: Decide the setpoint of a load-balancing charger. The other rules are in `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md`. |
@@ -838,7 +838,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Implementation > `mimirheim/config/schema.py` > `MimirheimConfig.__doc__` and field docstrings | obsolete | Docstring instruction. Finished work. |
 | Implementation > `mimirheim/io/mqtt_client.py` | in-code | `mimirheim/io/mqtt_client.py::config.inputs.prices` |
 | Implementation > `mimirheim/config/example.yaml` | in-code | `mimirheim/config/example.yaml` |
-| Implementation > `IMPLEMENTATION_DETAILS.md` — new §12 | in-code | `IMPLEMENTATION_DETAILS/14_mqtt_topic_naming_convention_and_auto_derivation.md`. The numbering in the plan is outdated. |
+| Implementation > `IMPLEMENTATION_DETAILS.md` — new §12 | in-code | `README.md::### Topic naming convention` |
 | Implementation > `README.md` | in-code | `README.md` |
 | Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
 
@@ -878,7 +878,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Implementation > `mimirheim/config/schema.py` — remove per-device validators | obsolete | The four validators are gone. |
 | Implementation > `mimirheim/config/schema.py` — new `_derive_device_topics` validator | in-code | `mimirheim/config/schema.py::def _derive_device_topics` |
 | Implementation > `mimirheim/config/example.yaml` — rewrite device sections | in-code | `mimirheim/config/example.yaml` |
-| Implementation > `IMPLEMENTATION_DETAILS.md` — extend §12 | in-code | `IMPLEMENTATION_DETAILS/14_mqtt_topic_naming_convention_and_auto_derivation.md::Minimal configuration pattern` |
+| Implementation > `IMPLEMENTATION_DETAILS.md` — extend §12 | in-code | `README.md::### Minimal example` |
 | Implementation > `README.md` | in-code | `README.md` |
 | Golden files and scenario configs | obsolete | One-time check that the scenarios did not change. |
 | Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
@@ -893,7 +893,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | IMPLEMENTATION_DETAILS sections | obsolete | Reading list for finished work, without content of its own. |
 | Design decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
 | Design decisions > 1. `terminal_soc_var()` is a one-liner | in-code | `mimirheim/devices/hybrid_inverter.py::def stored_energy` |
-| Design decisions > 2. `optimal_lower_soc_kwh` and `_soc_low` variables follow Battery exactly | in-code | `mimirheim/devices/hybrid_inverter.py::self._soc_low[t] >= cfg.optimal_lower_soc_kwh - self.soc[t]` |
+| Design decisions > 2. `optimal_lower_soc_kwh` and `_soc_low` variables follow Battery exactly | in-code | `mimirheim/devices/hybrid_inverter.py::self._soc_low[t] >= cfg.optimal_lower_soc_kwh - within_range[t]` |
 | Design decisions > 3. SOC derating constraints are DC-bus side, not AC side | adr | Limits apply on the DC side: `mimirheim/docs/adr/0005-storage-model-choices.md` |
 | Design decisions > 4. Min power floors follow Battery exactly | in-code | `mimirheim/devices/hybrid_inverter.py::self.bat_charge_dc[t] >= cfg.min_charge_kw * self.mode[t]` |
 | Design decisions > 5. `capabilities` and `outputs` config classes are new, minimal | in-code | `mimirheim/config/schema.py::class HybridInverterCapabilitiesConfig(BaseModel)` |
@@ -935,7 +935,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | TDD workflow > Step 1 — Run the baseline | obsolete | Commands and checks for finished work, all covered by the test suite. |
 | TDD workflow > Step 2 — Write failing tests | obsolete | Heading without text of its own; its subsections have their own rows. |
 | TDD workflow > Step 2 — Write failing tests > `tests/unit/test_control_arbitration.py` | in-code | `tests/unit/test_control_arbitration.py::def test_type_priority` |
-| TDD workflow > Step 2 — Write failing tests > `tests/unit/test_post_process.py` | in-code | `tests/unit/test_post_process.py::def test_idle_schedule_grid_balance_correct_with_hybrid_inverter` |
+| TDD workflow > Step 2 — Write failing tests > `tests/unit/test_post_process.py` | in-code | `tests/unit/test_post_process.py::def test_the_panels_of_a_hybrid_inverter_count_for_the_export_limit` |
 | TDD workflow > Step 2 — Write failing tests > `tests/unit/test_model_builder.py` | in-code | `tests/unit/test_model_builder.py::def test_soc_credit_of_a_hybrid_inverter_follows_the_cell_not_the_ac_side` |
 | TDD workflow > Step 3 — Implement F4 and F5 (mqtt_client.py) | in-code | `mimirheim/io/mqtt_client.py::_connect_flags` |
 | TDD workflow > Step 4 — Implement F2 (`post_process.py`) | in-code | `mimirheim/devices/contract.py::def idle_power_kw` |
@@ -951,7 +951,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | TDD workflow > Step 6 — Implement F1 (`control_arbitration.py`) > 6e. `_collect_zex_capable` — add hybrid inverter iteration | adr | That a hybrid enforcer does not switch off load balancing is a known limitation: `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md` |
 | TDD workflow > Step 7 — Full test suite | obsolete | Commands and checks for finished work, all covered by the test suite. |
 | Files to create or edit | obsolete | File list for finished work. |
-| Acceptance criteria | in-code | All 8 unticked boxes were checked and are built. The field for the state of charge is on the device setpoint instead of the step: `mimirheim/core/bundle.py::soc_kwh: float \| None`, `tests/unit/test_control_arbitration.py::def test_hybrid_inverter_selected_as_enforcer_when_only_candidate`, `tests/unit/test_post_process.py::def test_hybrid_inverter_zeroed_in_idle_schedule`, `tests/unit/test_model_builder.py::def test_soc_credit_counts_a_hybrid_inverter_charging_from_its_own_panels` |
+| Acceptance criteria | in-code | All 8 unticked boxes were checked and are built. The field for the state of charge is on the device setpoint instead of the step: `mimirheim/core/bundle.py::soc_kwh: float \| None`, `tests/unit/test_control_arbitration.py::def test_hybrid_inverter_selected_as_enforcer_when_only_candidate`, `tests/unit/test_post_process.py::def test_idle_hybrid_inverter_delivers_what_its_panels_give`, `tests/unit/test_model_builder.py::def test_soc_credit_counts_a_hybrid_inverter_charging_from_its_own_panels` |
 
 ### plans/done/61_setpoint_forecast_attributes.md
 
@@ -1618,172 +1618,267 @@ Locations are written as a path, optionally followed by `::` and text that occur
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| 1. Configuration parsing & validation | open | |
-| Rationale | open | |
-| Known limitations | open | |
-| Usage pattern | open | |
-| Unknown fields are forbidden | open | |
+| 1. Configuration parsing & validation | adr | `mimirheim/docs/adr/0014-validated-models-at-the-edges.md::Pydantic models hold both` |
+| Rationale | adr | `mimirheim/docs/adr/0014-validated-models-at-the-edges.md::Pydantic models hold both`. The speed argument and the JSON Schema for a form library are not kept. |
+| Known limitations | obsolete | About JSON Schema and form libraries. Forms are now rendered on the server from FormSpec: `mimirheim_shared/docs/adr/0003-server-rendered-forms.md`. |
+| Usage pattern | in-code | `mimirheim/config/schema.py::def device_names_unique` |
+| Unknown fields are forbidden | adr | `mimirheim/docs/adr/0014-validated-models-at-the-edges.md::Unknown fields are an error` |
 
 ### IMPLEMENTATION_DETAILS/02_solver_backend.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| 2. Solver backend | open | |
-| Rationale | open | |
-| Configurable time limit | open | |
-| SolverBackend interface | open | |
-| python-mip API mapping | open | |
-| SOS2 implementation | open | |
-| CBC tuning parameters | open | |
+| 2. Solver backend | adr | `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md::mimirheim solves with CBC` |
+| Rationale | adr | `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md::HiGHS command line` |
+| Configurable time limit | adr | `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md::covers the whole solve cycle`. The split of the budget: `mimirheim/core/objective.py::solver budget` |
+| SolverBackend interface | in-code | `mimirheim/core/solver_backend.py::class SolverBackend(Protocol)` |
+| python-mip API mapping | in-code | `mimirheim/core/solver_backend.py::class CBCSolverBackend` |
+| SOS2 implementation | adr | `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md::In a list of N weights` |
+| CBC tuning parameters | adr | `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md::## Details of the settings` |
 
 ### IMPLEMENTATION_DETAILS/03_config_schema_design.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| 3. Config schema design | open | |
-| Rationale | open | |
-| Consequence | open | |
+| 3. Config schema design | adr | `mimirheim/docs/adr/0014-validated-models-at-the-edges.md::Each type of device has its own section` |
+| Rationale | adr | `mimirheim/docs/adr/0014-validated-models-at-the-edges.md::Each type of device has its own section` |
+| Consequence | in-code | `mimirheim/config/schema.py::def device_names_unique`; reasons in `mimirheim/docs/adr/0014-validated-models-at-the-edges.md` |
 
 ### IMPLEMENTATION_DETAILS/04_testing_architecture.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| 4. Testing architecture | open | |
-| Core requirement: `build_and_solve()` is a pure function | open | |
-| Test layers | open | |
-| Test layers > Layer 1 — Unit tests (no I/O, no broker) | open | |
-| Test layers > Layer 2 — Solver regression tests with golden files | open | |
-| Test layers > Layer 3 — MQTT integration tests (in-process broker) | open | |
-| Golden file format | open | |
-| Test directory layout | open | |
-| CI matrix | open | |
+| 4. Testing architecture | obsolete | Title without text of its own. |
+| Core requirement: `build_and_solve()` is a pure function | adr | `mimirheim/docs/adr/0014-validated-models-at-the-edges.md::The result of a solve depends only on the bundle` |
+| Test layers | adr | `docs/adr/0004-test-layers.md` |
+| Test layers > Layer 1 — Unit tests (no I/O, no broker) | adr | `docs/adr/0004-test-layers.md::Unit tests need no broker` |
+| Test layers > Layer 2 — Solver regression tests with golden files | in-code | `tests/scenarios/test_scenarios.py::Adding a scenario`; generated households: `tests/generated/households.py::What valid means` |
+| Test layers > Layer 3 — MQTT integration tests (in-process broker) | adr | `docs/adr/0004-test-layers.md::amqtt` |
+| Golden file format | in-code | `tests/golden.py::What a golden cannot detect` |
+| Test directory layout | obsolete | Directory listing. It is repeated in the project structure of `CLAUDE.md`, and the docstrings of the test files say what each does. |
+| CI matrix | adr | `docs/adr/0004-test-layers.md::All layers run on every pull request` |
 
 ### IMPLEMENTATION_DETAILS/05_debug_solve_dump.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| 5. Debug solve dump | open | |
-| Decision: structured JSON dump when debug.enabled is True | open | |
-| Output file format | open | |
-| Rationale | open | |
-| Configuration | open | |
-| Security note | open | |
+| 5. Debug solve dump | obsolete | Title without text of its own. |
+| Decision: structured JSON dump when debug.enabled is True | in-code | `mimirheim/core/model_builder.py::def debug_dump` |
+| Output file format | in-code | `mimirheim/core/model_builder.py::Costs and the objective keep 6 decimals`. Turning a dump into a scenario: `tests/scenarios/test_scenarios.py::A debug dump can serve as input` |
+| Rationale | adr | `mimirheim/docs/adr/0014-validated-models-at-the-edges.md::Debug dumps are off by default` |
+| Configuration | in-code | `mimirheim/config/schema.py::class DebugConfig` |
+| Security note | adr | `mimirheim/docs/adr/0014-validated-models-at-the-edges.md::A dump contains prices` |
 
 ### IMPLEMENTATION_DETAILS/06_pydantic_config_models_as_device_constructor_arguments.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| 6. Pydantic config models as device constructor arguments | open | |
-| Rationale | open | |
-| Boundary rule | open | |
-| Confidence is external, not internal | open | |
+| 6. Pydantic config models as device constructor arguments | adr | `mimirheim/docs/adr/0014-validated-models-at-the-edges.md::A device takes its configuration model as it is` |
+| Rationale | adr | `mimirheim/docs/adr/0014-validated-models-at-the-edges.md::A device takes its configuration model as it is` |
+| Boundary rule | in-code | `scripts/import_boundaries.py::devices-not-io`; reason in `mimirheim/docs/adr/0014-validated-models-at-the-edges.md::Devices get their inputs handed to them` |
+| Confidence is external, not internal | adr | `mimirheim/docs/adr/0014-validated-models-at-the-edges.md::Confidence comes from the publisher` |
 
 ### IMPLEMENTATION_DETAILS/07_solvebundle_and_per_device_input_models.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| 7. SolveBundle and per-device input models | open | |
-| Why Pydantic for input models too | open | |
-| Forecast resampling (`mimirheim/core/forecast.py`) | open | |
-| Forecast resampling (`mimirheim/core/forecast.py`) > Multi-source price merge | open | |
-| Boundary rule for inputs | open | |
+| 7. SolveBundle and per-device input models | in-code | `mimirheim/core/bundle.py::class SolveBundle`. The models and their rules, such as the totals per household (0.005 kW), are in the same file. |
+| Why Pydantic for input models too | adr | `mimirheim/docs/adr/0014-validated-models-at-the-edges.md::Inputs are checked when they arrive` |
+| Forecast resampling (`mimirheim/core/forecast.py`) | in-code | `mimirheim/core/forecast.py::def resample_power`; reason in `mimirheim/docs/adr/0014-validated-models-at-the-edges.md::Power forecasts are not interpolated` |
+| Forecast resampling (`mimirheim/core/forecast.py`) > Multi-source price merge | adr | `mimirheim/docs/adr/0012-merge-price-sources.md`; details in `mimirheim/core/forecast.py::Leading-edge fallback` |
+| Boundary rule for inputs | adr | `mimirheim/docs/adr/0014-validated-models-at-the-edges.md::Devices get their inputs handed to them` |
 
 ### IMPLEMENTATION_DETAILS/08_mip_model_design.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| 8. MIP model design: device contract, split variables, piecewise efficiency, and objective builder | open | |
-| ModelContext | open | |
-| Device method contract | open | |
-| Grid device | open | |
-| Split charge/discharge variables | open | |
-| Anti-roundtrip direction binary | open | |
-| Idle-state binary (`active[t]`) | open | |
-| Piecewise efficiency (battery and EV) | open | |
-| Wear cost in objective terms | open | |
-| Units of the objective | open | |
-| Vendor capability flags | open | |
-| ObjectiveBuilder | open | |
-| Power balance constraint | open | |
-| Thermal boiler and DHW tank dynamics | open | |
-| Which temperatures a tank can reach | open | |
-| Minimum run | open | |
-| Space heating heat pump model | open | |
-| Combi heat pump model | open | |
-| Building thermal model (BTM) | open | |
-| Recovery from outside a range | open | |
-| Full-charge target probe (two-phase witness solve) | open | |
-| SOC ratchet floor clamp | open | |
-| Power derating near SOC extremes | open | |
-| EV charge derating | open | |
-| EV charge derating > EV charge derating floor relaxation | open | |
-| EV charge derating > Departure target and minimum charge power | open | |
-| EV availability gate | open | |
-| Hybrid inverter DC bus power balance | open | |
+| 8. MIP model design: device contract, split variables, piecewise efficiency, and objective builder | obsolete | Title without text of its own. |
+| ModelContext | in-code | `mimirheim/core/context.py::class ModelContext` and `mimirheim/core/steps.py::STEP: timedelta` |
+| Device method contract | in-code | `mimirheim/devices/contract.py::The order of the calls in a solve is fixed`, `mimirheim/devices/registry.py::The order is that of the solver model`, `mimirheim/core/device_inputs.py::not part of the device contract` and `mimirheim/devices/baseline.py::def from_first_step`. Why a saving can be negative: `mimirheim/core/post_process.py::so it can be out of reach` |
+| Grid device | adr | `mimirheim/docs/adr/0004-one-direction-per-step.md::no third constraint is needed`; `mimirheim/devices/grid.py::architecturally different` |
+| Split charge/discharge variables | adr | `mimirheim/docs/adr/0004-one-direction-per-step.md::Each direction has its own power` |
+| Anti-roundtrip direction binary | adr | `mimirheim/docs/adr/0004-one-direction-per-step.md::A shared direction` |
+| Idle-state binary (`active[t]`) | adr | `mimirheim/docs/adr/0004-one-direction-per-step.md::The idle state` |
+| Piecewise efficiency (battery and EV) | adr | `mimirheim/docs/adr/0005-storage-model-choices.md::## Efficiency segments`. Corrected: the order in which segments fill. |
+| Wear cost in objective terms | in-code | `mimirheim/config/schema.py::twice the expected number of full cycles`; for a hybrid inverter `mimirheim/docs/adr/0005-storage-model-choices.md::Wear of a hybrid inverter` |
+| Units of the objective | adr | `mimirheim/docs/adr/0003-objective-strategies.md::## Units of the objective` |
+| Vendor capability flags | in-code | `mimirheim/config/schema.py::class EvCapabilitiesConfig` |
+| ObjectiveBuilder | adr | `mimirheim/docs/adr/0003-objective-strategies.md::## The solves of one cycle` |
+| Power balance constraint | in-code | `mimirheim/core/model_builder.py::# --- Power balance ---` and `README.md::### Power balance (core constraint)` |
+| Thermal boiler and DHW tank dynamics | adr | `mimirheim/docs/adr/0007-thermal-device-models.md::## The tank` |
+| Which temperatures a tank can reach | adr | `mimirheim/docs/adr/0007-thermal-device-models.md::## Which temperatures a tank can reach` |
+| Minimum run | adr | `mimirheim/docs/adr/0007-thermal-device-models.md::## The minimum run` |
+| Space heating heat pump model | in-code | `mimirheim/devices/space_heating.py::Power-stage (SOS2) mode`. The rules: `mimirheim/docs/specs/space-heating.md`. The line between stages: `mimirheim/docs/adr/0007-thermal-device-models.md::Between two stages` |
+| Combi heat pump model | in-code | `mimirheim/devices/combi_heat_pump.py::Mutual exclusion` |
+| Building thermal model (BTM) | adr | `mimirheim/docs/adr/0007-thermal-device-models.md::## The building` |
+| Recovery from outside a range | adr | `mimirheim/docs/adr/0013-recovery-from-outside-a-range.md` |
+| Full-charge target probe (two-phase witness solve) | adr | `mimirheim/docs/adr/0011-periodic-full-charge.md::## Details of the extra solve` |
+| SOC ratchet floor clamp | adr | `mimirheim/docs/adr/0011-periodic-full-charge.md::## The raised minimum` |
+| Power derating near SOC extremes | adr | `mimirheim/docs/adr/0005-storage-model-choices.md::## Reduced power near full and near empty` |
+| EV charge derating | adr | `mimirheim/docs/adr/0005-storage-model-choices.md::## Reduced power near full and near empty` |
+| EV charge derating > EV charge derating floor relaxation | adr | `mimirheim/docs/adr/0005-storage-model-choices.md::## Minimum power of an EV charger near full` |
+| EV charge derating > Departure target and minimum charge power | adr | `mimirheim/docs/adr/0005-storage-model-choices.md::## The departure target of a car` |
+| EV availability gate | adr | `mimirheim/docs/adr/0005-storage-model-choices.md::## A car that is not plugged in` |
+| Hybrid inverter DC bus power balance | adr | `mimirheim/docs/adr/0005-storage-model-choices.md::## The DC bus of a hybrid inverter` |
 
 ### IMPLEMENTATION_DETAILS/09_arbitration_engine_and_closed_loop_enforcer_selection.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| 9. Arbitration engine and closed-loop enforcer selection | open | |
-| Why the solver does not zero out closed-loop device variables | open | |
-| Enforcer selection | open | |
-| Enforcer selection > Equal devices | open | |
-| Enforcer selection > Plans exactly on a limit | open | |
-| Enforcer selection > Battery eligibility | open | |
-| Enforcer selection > Hybrid inverter eligibility | open | |
-| Enforcer selection > Protected holds | open | |
-| Loadbalance suppression | open | |
+| 9. Arbitration engine and closed-loop enforcer selection | in-code | `mimirheim/core/control_arbitration.py::def assign_control_authority` |
+| Why the solver does not zero out closed-loop device variables | adr | `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md::The solver still plans the power` |
+| Enforcer selection | spec | `mimirheim/docs/specs/closed-loop-enforcer.md` |
+| Enforcer selection > Equal devices | spec | `mimirheim/docs/specs/closed-loop-enforcer.md::ARB-05`; reasons in `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md::How equal devices are compared` |
+| Enforcer selection > Plans exactly on a limit | spec | `mimirheim/docs/specs/closed-loop-enforcer.md::ARB-05`; reasons in `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md::Rounding does not decide` |
+| Enforcer selection > Battery eligibility | spec | `mimirheim/docs/specs/closed-loop-enforcer.md::ARB-08`; reasons in `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md::A battery must be able to move both ways` |
+| Enforcer selection > Hybrid inverter eligibility | spec | `mimirheim/docs/specs/closed-loop-enforcer.md::ARB-13`; reasons and limitations in `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md::## Known limitations of the choice` |
+| Enforcer selection > Protected holds | spec | `mimirheim/docs/specs/closed-loop-enforcer.md::ARB-12`; reasons in `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md::A hold for a full charge is protected` |
+| Loadbalance suppression | spec | `mimirheim/docs/specs/closed-loop-enforcer.md::ARB-02` |
 
 ### IMPLEMENTATION_DETAILS/10_exchange_shaping_secondary_term.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| 10. Exchange-shaping secondary term | open | |
+| 10. Exchange-shaping secondary term | adr | `mimirheim/docs/adr/0003-objective-strategies.md::far below what makes a battery worth using`. Corrected: 0.024 EUR, not 0.096. |
 
 ### IMPLEMENTATION_DETAILS/11_concurrency_model.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| 11. Concurrency model | open | |
-| Thread structure | open | |
-| Readiness state | open | |
-| No concurrent solves | open | |
-| `build_and_solve()` is thread-safe | open | |
+| 11. Concurrency model | adr | `mimirheim/docs/adr/0015-one-solve-at-a-time-and-keep-the-last-schedule.md` |
+| Thread structure | adr | `mimirheim/docs/adr/0015-one-solve-at-a-time-and-keep-the-last-schedule.md::The solver runs on the main thread` |
+| Readiness state | in-code | `mimirheim/core/readiness.py::Thread safety` |
+| No concurrent solves | adr | `mimirheim/docs/adr/0015-one-solve-at-a-time-and-keep-the-last-schedule.md::One solve at a time`. Corrected: one bundle can wait during a solve. |
+| `build_and_solve()` is thread-safe | adr | `mimirheim/docs/adr/0014-validated-models-at-the-edges.md::The result of a solve depends only on the bundle` |
 
 ### IMPLEMENTATION_DETAILS/12_fault_resilience.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| 12. Fault resilience | open | |
-| Infeasible solve | open | |
-| Solver exception | open | |
-| Solve that hangs | open | |
-| Stale inputs | open | |
-| MQTT disconnection | open | |
-| Config load failure | open | |
-| `mimir/status/last_solve` topic | open | |
+| 12. Fault resilience | obsolete | Title without text of its own. |
+| Infeasible solve | adr | `mimirheim/docs/adr/0015-one-solve-at-a-time-and-keep-the-last-schedule.md::A failed solve does not touch the published schedule` |
+| Solver exception | adr | `mimirheim/docs/adr/0015-one-solve-at-a-time-and-keep-the-last-schedule.md::An error during a solve does not end the process` |
+| Solve that hangs | adr | `mimirheim/docs/adr/0015-one-solve-at-a-time-and-keep-the-last-schedule.md::## A solve that hangs` |
+| Stale inputs | adr | `mimirheim/docs/adr/0002-readiness-by-presence-and-coverage.md::Sensor values need to be present`; retained inputs: `README.md::### Retained messages` |
+| MQTT disconnection | adr | `mimirheim/docs/adr/0015-one-solve-at-a-time-and-keep-the-last-schedule.md::After a reconnect` |
+| Config load failure | in-code | `README.md::awaiting-configuration state`; reasons in `mimirheim_shared/docs/adr/0011-awaiting-configuration-runs-nothing.md` |
+| `mimir/status/last_solve` topic | adr | `mimirheim/docs/adr/0015-one-solve-at-a-time-and-keep-the-last-schedule.md::are separate steps`; the payload: `README.md::Published retained after every solve attempt` |
 
 ### IMPLEMENTATION_DETAILS/13_development_environment_and_dependency_management.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| 13. Development environment and dependency management | open | |
-| Rationale | open | |
-| Common commands | open | |
-| Dependency groups | open | |
-| `.venv` management | open | |
+| 13. Development environment and dependency management | adr | `docs/adr/0005-uv-with-a-lockfile.md` |
+| Rationale | adr | `docs/adr/0005-uv-with-a-lockfile.md::## Rejected options` |
+| Common commands | obsolete | List of uv commands. The ones in use are in `CLAUDE.md` and README section 8; the rest is in the manual of uv. |
+| Dependency groups | in-code | `pyproject.toml::[dependency-groups]`; the choices in `docs/adr/0005-uv-with-a-lockfile.md::Each helper has its own extra` |
+| `.venv` management | obsolete | General behaviour of uv. `.gitignore` lists `.venv/`, and the lockfile is covered by `docs/adr/0005-uv-with-a-lockfile.md`. |
 
 ### IMPLEMENTATION_DETAILS/14_mqtt_topic_naming_convention_and_auto_derivation.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
-| 14. MQTT topic naming convention and auto-derivation | open | |
-| Motivation | open | |
-| Derivation mechanics | open | |
-| Global topic naming convention | open | |
-| Device-level topic naming convention | open | |
-| Device-level topic naming convention > Input topics | open | |
-| Device-level topic naming convention > Output topics | open | |
-| Overriding a derived topic | open | |
-| Minimal configuration pattern | open | |
+| 14. MQTT topic naming convention and auto-derivation | obsolete | Title without text of its own. |
+| Motivation | adr | `mimirheim/docs/adr/0009-topics-derived-in-the-config-model.md::## Context` |
+| Derivation mechanics | in-code | `mimirheim/config/schema.py::def _derive_device_topics`; the exception for a hybrid inverter: `mimirheim/docs/adr/0008-single-closed-loop-enforcer.md::has no derived topic` |
+| Global topic naming convention | generated | `docs/contract/topics.txt` has every topic with its config field. |
+| Device-level topic naming convention | generated | `docs/contract/topics.txt` has every topic with its config field. |
+| Device-level topic naming convention > Input topics | generated | `docs/contract/topics.txt` has every topic with its config field. All input topics of the table were compared. |
+| Device-level topic naming convention > Output topics | generated | `docs/contract/topics.txt` has every topic with its config field. All output topics of the table were compared. |
+| Overriding a derived topic | adr | `mimirheim/docs/adr/0009-topics-derived-in-the-config-model.md::An explicit topic always wins`; use in `README.md::To override the derived topic` |
+| Minimal configuration pattern | in-code | `README.md::### Minimal example` |
+
+## References to IMPLEMENTATION_DETAILS
+
+Every place outside `CLAUDE.md` that refers to IMPLEMENTATION_DETAILS, with what the reference becomes when the files are removed (ticket 27). Line numbers are those of the commit that added this table. "ADR" is one of `mimirheim/docs/adr/` unless a path is given, and "Spec" is in `mimirheim/docs/specs/`. The check script does not read this table. ADRs and specs that only say where their text came from are left out, and can stay as they are.
+
+| Place | Refers to section | New target |
+|---|---|---|
+| `.dockerignore`:19 | - | Remove the line. |
+| `README.md`:931 | 14 | `docs/contract/topics.txt` and ADR 0009 |
+| `container/README.md`:67 | - | `mimirheim_shared/docs/adr/0011-awaiting-configuration-runs-nothing.md` |
+| `docs/adr/0001-agent-first-reset.md`:81 | - | History. Leave it, or write "the former IMPLEMENTATION_DETAILS". |
+| `docs/adr/0003-rule-ids-and-specs.md`:30 | - | History. Leave it, or write "the former IMPLEMENTATION_DETAILS". |
+| `mimirheim/__main__.py`:147 | 12, Solve that hangs | ADR 0015, "A solve that hangs" |
+| `mimirheim/config/example.yaml`:7 | 14 | README, "Topic naming convention" |
+| `mimirheim/config/schema.py`:3270 | 14 | ADR 0009, and `docs/contract/topics.txt` for the topics |
+| `mimirheim/config/schema.py`:3296 | 14 | ADR 0009, and `docs/contract/topics.txt` for the topics |
+| `mimirheim/core/building_thermal.py`:96 | 8, Building thermal model (BTM) | ADR 0007, "The building" |
+| `mimirheim/core/bundle.py`:310 | 4 | `debug_dump` in `mimirheim/core/model_builder.py`, and `tests/golden.py` |
+| `mimirheim/core/bundle.py`:732 | 4 | `tests/golden.py` |
+| `mimirheim/core/control_arbitration.py`:88 | 9, Equal devices | Spec `closed-loop-enforcer.md`, ARB-05; ADR 0008, "Why the rules are as they are" |
+| `mimirheim/core/control_arbitration.py`:184 | 9, Enforcer selection | Spec `closed-loop-enforcer.md`, ARB-01 to ARB-17; Spec `closed-loop-enforcer.md`, ARB-02; ADR 0008, "Why the rules are as they are" |
+| `mimirheim/core/control_arbitration.py`:276 | 9 | Spec `closed-loop-enforcer.md`, ARB-15 and ARB-16 |
+| `mimirheim/core/control_arbitration.py`:342 | 9, Loadbalance suppression | Spec `closed-loop-enforcer.md`, ARB-02; ADR 0008, "Why the rules are as they are" |
+| `mimirheim/core/enforcement.py`:28 | 9, Plans exactly on a limit | Spec `closed-loop-enforcer.md`, ARB-05; ADR 0008, "Why the rules are as they are" |
+| `mimirheim/core/forecast.py`:269 | 7, Multi-source price merge | ADR 0012 |
+| `mimirheim/core/model_builder.py`:67 | 8, Full-charge target probe (two-phase witness solve) | ADR 0011, "Details of the extra solve" |
+| `mimirheim/core/model_builder.py`:326 | 8, Anti-roundtrip direction binary | ADR 0004, "A shared direction" |
+| `mimirheim/core/model_builder.py`:461 | 9, Why the solver does not zero out closed-loop device variables | ADR 0008, "The solver still plans the power of the controlled device" |
+| `mimirheim/core/objective.py`:224 | 8, Units of the objective | ADR 0003, "Units of the objective" |
+| `mimirheim/core/objective.py`:533 | 10 | ADR 0003, "The size of `exchange_shaping_weight`" |
+| `mimirheim/core/readiness.py`:39 | 11 | ADR 0015, "The solver runs on the main thread" |
+| `mimirheim/core/recovery.py`:12 | 8, Recovery from outside a range | ADR 0013 |
+| `mimirheim/core/solver_backend.py`:181 | 2, SOS2 implementation | ADR 0001, "SOS2" |
+| `mimirheim/core/solver_backend.py`:257 | 2, CBC tuning parameters | ADR 0001, "Details of the settings" |
+| `mimirheim/core/solver_backend.py`:353 | 2, CBC tuning parameters | ADR 0001, "Details of the settings" |
+| `mimirheim/core/solver_backend.py`:448 | 2, CBC tuning parameters | ADR 0001, "Details of the settings" |
+| `mimirheim/core/solver_backend.py`:536 | 2, SOS2 implementation | ADR 0001, "SOS2" |
+| `mimirheim/devices/battery.py`:98 | 8, Idle-state binary (active[t]) | ADR 0004, "The idle state" |
+| `mimirheim/devices/battery.py`:297 | 8, Idle-state binary (active[t]) | ADR 0004, "The idle state" |
+| `mimirheim/devices/battery.py`:469 | 8, Idle-state binary (active[t]) | ADR 0004, "The idle state" |
+| `mimirheim/devices/battery.py`:532 | 8, Power derating near SOC extremes | ADR 0005, "Reduced power near full and near empty" |
+| `mimirheim/devices/battery.py`:596 | 8, SOC ratchet floor clamp | ADR 0011, "The raised minimum" |
+| `mimirheim/devices/battery.py`:655 | 8, Full-charge target probe (two-phase witness solve) | ADR 0011, "Details of the extra solve" |
+| `mimirheim/devices/battery.py`:686 | 8, Anti-roundtrip direction binary | ADR 0004, "A shared direction" |
+| `mimirheim/devices/battery.py`:860 | 9, Battery eligibility | Spec `closed-loop-enforcer.md`, ARB-08 to ARB-11; Spec `closed-loop-enforcer.md`, ARB-12; ADR 0008, "Why the rules are as they are" |
+| `mimirheim/devices/combi_heat_pump.py`:164 | 8, Thermal boiler and DHW tank dynamics | ADR 0007, "The tank" |
+| `mimirheim/devices/combi_heat_pump.py`:343 | 8, Minimum run | ADR 0007, "The minimum run" |
+| `mimirheim/devices/derating.py`:8 | 8, Power derating near SOC extremes | ADR 0005, "Reduced power near full and near empty" |
+| `mimirheim/devices/ev.py`:79 | 8, Departure target and minimum charge power | ADR 0005, "The departure target of a car" |
+| `mimirheim/devices/ev.py`:253 | 8, Idle-state binary (active[t]) | ADR 0004, "The idle state" |
+| `mimirheim/devices/ev.py`:262 | 8, EV charge derating floor relaxation | ADR 0005, "Minimum power of an EV charger near full" |
+| `mimirheim/devices/ev.py`:379 | 8, EV availability gate | ADR 0005, "A car that is not plugged in" |
+| `mimirheim/devices/ev.py`:491 | 8, Idle-state binary (active[t]) | ADR 0004, "The idle state" |
+| `mimirheim/devices/ev.py`:548 | 8, Power derating near SOC extremes | ADR 0005, "Reduced power near full and near empty" |
+| `mimirheim/devices/ev.py`:568 | 8, EV charge derating floor relaxation | ADR 0005, "Minimum power of an EV charger near full" |
+| `mimirheim/devices/ev.py`:606 | 8, Anti-roundtrip direction binary | ADR 0004, "A shared direction" |
+| `mimirheim/devices/grid.py`:12 | 8, Grid device | ADR 0004, "One device or the grid" |
+| `mimirheim/devices/grid.py`:96 | 8, Grid device | ADR 0004, "One device or the grid" |
+| `mimirheim/devices/hybrid_inverter.py`:100 | 8, Idle-state binary (active[t]) | ADR 0004, "The idle state" |
+| `mimirheim/devices/hybrid_inverter.py`:200 | 8, Idle-state binary (active[t]) | ADR 0004, "The idle state" |
+| `mimirheim/devices/hybrid_inverter.py`:217 | 8, Hybrid inverter DC bus power balance | ADR 0005, "The DC bus of a hybrid inverter" |
+| `mimirheim/devices/hybrid_inverter.py`:283 | 8, Hybrid inverter DC bus power balance | ADR 0005, "The DC bus of a hybrid inverter" |
+| `mimirheim/devices/hybrid_inverter.py`:295 | 8, Piecewise efficiency (battery and EV) | ADR 0005, "Efficiency segments" |
+| `mimirheim/devices/hybrid_inverter.py`:327 | 8, Hybrid inverter DC bus power balance | ADR 0005, "The DC bus of a hybrid inverter" |
+| `mimirheim/devices/hybrid_inverter.py`:347 | 8, Idle-state binary (active[t]) | ADR 0004, "The idle state" |
+| `mimirheim/devices/hybrid_inverter.py`:376 | 8, Power derating near SOC extremes | ADR 0005, "Reduced power near full and near empty" |
+| `mimirheim/devices/hybrid_inverter.py`:435 | 8, Wear cost in objective terms | ADR 0005, "Wear of a hybrid inverter counts only" |
+| `mimirheim/devices/hybrid_inverter.py`:523 | 9, Hybrid inverter eligibility | Spec `closed-loop-enforcer.md`, ARB-13; ADR 0008, "Why the rules are as they are" |
+| `mimirheim/devices/minimum_run.py`:37 | 8, Minimum run | ADR 0007, "The minimum run" |
+| `mimirheim/devices/storage.py`:135 | 9, Battery eligibility | Spec `closed-loop-enforcer.md`, ARB-08 to ARB-11; ADR 0008, "Why the rules are as they are" |
+| `mimirheim/devices/thermal_boiler.py`:106 | 8, Which temperatures a tank can reach | ADR 0007, "Which temperatures a tank can reach" |
+| `mimirheim/devices/thermal_boiler.py`:291 | 8, Thermal boiler and DHW tank dynamics | ADR 0007, "The tank"; ADR 0007, "The minimum run" |
+| `mimirheim_helpers/baseload/homeassistant/AGENTS.md`:56 | - | ADR 0014 and ADR 0015 |
+| `mimirheim_helpers/baseload/homeassistant_db/AGENTS.md`:58 | - | ADR 0014 and ADR 0015 |
+| `mimirheim_helpers/baseload/static/AGENTS.md`:18 | - | ADR 0014 and ADR 0015 |
+| `mimirheim_helpers/common/AGENTS.md`:18 | - | ADR 0014 and ADR 0015 |
+| `mimirheim_helpers/prices/epexpredictor/AGENTS.md`:56 | - | ADR 0014 and ADR 0015 |
+| `mimirheim_helpers/prices/nordpool/AGENTS.md`:56 | - | ADR 0014 and ADR 0015 |
+| `mimirheim_helpers/prices/zonneplan/AGENTS.md`:21 | - | ADR 0014 and ADR 0015 |
+| `mimirheim_helpers/pv/forecast.solar/AGENTS.md`:56 | - | ADR 0014 and ADR 0015 |
+| `mimirheim_helpers/pv/open-meteo/AGENTS.md`:60 | - | ADR 0014 and ADR 0015 |
+| `mimirheim_helpers/reporter/AGENTS.md`:18 | - | ADR 0014 and ADR 0015 |
+| `mimirheim_helpers/scheduler/AGENTS.md`:17 | - | ADR 0014 and ADR 0015 |
+| `scripts/check_preservation_ledger.py`:4 | - | The script goes with the ledger check, or its glob keeps only the retired documents. Ticket 27 decides. |
+| `scripts/check_preservation_ledger.py`:37 | - | The script goes with the ledger check, or its glob keeps only the retired documents. Ticket 27 decides. |
+| `tests/unit/test_preservation_ledger.py`:6 | - | Same as the script it tests. |
+| `tests/unit/test_preservation_ledger.py`:51 | - | Same as the script it tests. |
+| `tests/unit/test_preservation_ledger.py`:62 | - | Same as the script it tests. |
+| `tests/unit/test_preservation_ledger.py`:152 | - | Same as the script it tests. |
+| `tests/validator/rules/arbitration.py`:4 | 9 | Spec `closed-loop-enforcer.md` |
+| `tests/validator/rules/battery.py`:225 | 8, SOC ratchet floor clamp | ADR 0011, "The raised minimum" |
+| `tests/validator/rules/battery.py`:246 | 8, Known under-enforcement cases | ADR 0011, "Two cases in which a reachable target is missed" |
+| `tests/validator/rules/hybrid_inverter.py`:7 | 8, Hybrid inverter DC bus power balance | ADR 0005, "The DC bus of a hybrid inverter" |
+| `tests/validator/storage.py`:3 | 8, Piecewise efficiency | ADR 0005, "Efficiency segments"; ADR 0005, "Reduced power near full and near empty" |
+| `tests/validator/thermal.py`:3 | 8, Thermal boiler and DHW tank dynamics | ADR 0007, "The tank"; ADR 0007, "The building" |

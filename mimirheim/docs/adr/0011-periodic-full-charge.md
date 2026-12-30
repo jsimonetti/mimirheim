@@ -2,6 +2,7 @@
 
 Status: accepted
 Date: 2026-12-30 (recorded; the decision was taken earlier, in plans 66 and 67)
+Extended: 2026-12-30, with the model details that were in IMPLEMENTATION_DETAILS
 
 ## Context
 
@@ -41,3 +42,21 @@ A rising minimum alone therefore never guarantees a full charge.
 - A battery that never reports `full_threshold_pct` never resets, and the target returns in every solve. An alarm for a difference between planned and measured charge would be the solution.
 - One measurement below the threshold restarts the hold.
 - A restart during a hold costs one extra hold, because only the completion time is stored.
+
+## Details of the extra solve
+
+**Why the solver is asked.** Whether a battery can reach a charge by a certain step depends on the reduced power near full, the minimum power, the efficiency curve, the load, the import limit and every other device on the connection, all at once.
+
+**Why the gaps are added per battery.** A kWh counts only while that battery is below its own target, so filling another one past its target gains nothing.
+
+**Two cases in which a reachable target is missed.** A battery that stays just below the target for many steps can score better than one that touches it once and must then go down. And with two batteries, refilling one that was already full can reduce the total more than lifting the other to its target. The target is then lowered to what the extra solve reached. That is safe but too low, and the next solve tries again. Asking "is there any step in which it reaches the target" would avoid this, but needs a yes/no variable per battery and step.
+
+**A target of 0** means that the extra solve was proven and no charge is possible. An empty target means that it did not settle the question. A target of 0 adds no constraint, and arbitration and the minimum gain ignore it. A battery with `min_soc_kwh` above 0 gets at least that value.
+
+**Comparing with the target** allows a small tolerance. The solver returns values that differ from the best in the last digits, and a target that equals the capacity would otherwise count as missed in every solve.
+
+## The raised minimum
+
+The rule is `soc >= min(raised minimum, measured charge)`. The minimum rises exactly when a battery has been low for a long time, so it is often above the current charge. Without the `min` there would be no schedule. An inverter does the same: it stops discharging, and does not lift the battery.
+
+The limit is one number for the whole horizon, which is the first of the limitations above. "Once above, stay above" would need a yes/no variable per step, or a forced charge that ignores prices. The battery never ends up lower than it started, and the full charge still comes in time.
