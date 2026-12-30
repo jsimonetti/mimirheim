@@ -203,7 +203,12 @@ The objective is in EUR/h. Energy cost enters it as price times power (EUR/kWh Ã
 
 - **Device costs.** `device.objective_terms(t)` returns EUR for the step, so a device can be understood on its own. `ObjectiveBuilder._device_cost_terms` divides it by `dt`. This covers wear costs and the low-SOC penalty of every device type.
 - **PV tie-break terms.** They pass through the same conversion. They are not costs, and at about 1e-6 they stay far below any price.
-- **Terminal SOC value.** `ObjectiveBuilder._terminal_soc_terms` divides the average import price by `dt`.
+- **Terminal SOC value.** `ObjectiveBuilder._terminal_soc_terms` divides the average import price by `dt`, and multiplies it by `StoredEnergy.output_efficiency`.
+
+**Stored energy counts after losses.** A kWh in the cells saves only `output_efficiency` kWh of import, so the objective gives it `avg_import_price Ã— output_efficiency`. `soc_credit_eur` uses the same value, so the objective equals the reported net cost plus wear, penalties and confidence, apart from a constant and the value of heat. Before, the objective used the full price and stored panel power that was worth more when used at once. The consequences:
+
+- A store serves the house whenever the import price is above the average of the horizon. Before, it had to be above the average divided by the efficiency.
+- At a constant price, using and keeping stored energy are worth the same. Without `wear_cost_eur_per_kwh` the solver may choose either. Where segments or a curve have different efficiencies, it does use the store, at its most efficient power, because the value is based on the average efficiency. A wear cost or `min_dispatch_gain_eur` prevents such cycles.
 
 Before this conversion existed for device costs, they counted at a quarter of their configured value: a device term that includes `dt` looks correct in isolation, and so does the energy term that leaves it out. `tests/unit/test_device_cost_units.py` checks both sides together.
 

@@ -257,6 +257,19 @@ def test_energy_that_the_plan_uses_up_is_not_gain() -> None:
     assert grid_cost_eur(case.bundle, out.schedule) == pytest.approx(1.16)
 
 
+def test_a_battery_does_not_cycle_when_the_price_never_changes() -> None:
+    """A battery without wear cost may be used or kept: both are worth the same.
+
+    The solver can then empty it for nothing, and the threshold prevents that.
+    """
+    case = _solved([0.30] * 4, charge_kw=4.0, discharge_kw=4.0)
+
+    out = apply_gain_threshold(case.result, case.bundle, case.config)
+
+    assert out.dispatch_suppressed
+    assert all(step.devices["bat"].kw == 0.0 for step in out.schedule)
+
+
 def test_a_negative_gain_is_not_idled() -> None:
     """The baseline can be out of reach, and then idling costs money.
 

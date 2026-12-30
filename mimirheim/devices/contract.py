@@ -44,7 +44,7 @@ type HouseholdTotal = Literal["pv_forecast", "base_load_forecast"]
 class StoredEnergy:
     """Energy that a device can still use after the horizon.
 
-    The objective values ``final_kwh``, so that the solver does not empty every
+    The objective values what ``final_kwh`` gives the house, so that the solver does not empty every
     store at the end of the horizon. The reported ``soc_credit_eur`` values the
     change from ``initial_kwh`` to ``final_kwh``.
 
@@ -58,8 +58,7 @@ class StoredEnergy:
             left cold, but the reported costs do not count it. They do not
             have to, because the baseline buys the same electricity for heat.
         output_efficiency: The part of a stored kWh that reaches the AC side.
-            The credit counts this loss. The objective does not yet, see
-            ``ObjectiveBuilder._terminal_soc_terms``.
+            The objective and the credit both count this loss.
     """
 
     final_kwh: Any

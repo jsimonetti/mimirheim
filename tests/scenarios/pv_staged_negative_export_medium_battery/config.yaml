@@ -5,9 +5,8 @@
 # does not overflow the battery at step 0; stage 4.5 kW would exceed the
 # remaining capacity and is infeasible. The solver therefore selects stage 2.5
 # at step 0. Steps 1-3 have no PV; the solver imports cheaply from the grid
-# rather than discharging the battery, because the terminal-SoC credit makes
-# each kWh of stored energy worth more than the grid import price over this
-# short horizon.
+# rather than discharging the battery: the price is constant, so a stored kWh is
+# worth as much later as now, and using it costs wear.
 
 mqtt:
   host: localhost

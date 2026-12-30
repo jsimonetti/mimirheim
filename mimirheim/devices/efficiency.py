@@ -23,8 +23,8 @@ def average_discharge_efficiency(
     point gives its efficiency to the power between the point before it and
     itself. The first point is at 0 kW, so it does not count.
 
-    Used to convert a cell-energy SOC delta into its AC-side value when
-    computing ``soc_credit_eur``: each kWh stored in the cell delivers
+    Converts energy in the cells into its AC-side value, for the objective and
+    for ``soc_credit_eur``: each kWh stored in the cell delivers
     ``avg_discharge_eff`` kWh of AC on the way out, which displaces that
     much grid import.
 

@@ -677,7 +677,7 @@ class EvDevice:
         """Return the solver variable for the vehicle's SOC at the last step.
 
         The terminal value prices each kWh retained at the end of the horizon
-        at the average import price, because a V2H-capable vehicle can
+        at the average import price, after discharge losses, because a V2H-capable vehicle can
         discharge it later to displace grid import. Without that value the
         solver could drain a V2H vehicle near the end of the horizon.
 

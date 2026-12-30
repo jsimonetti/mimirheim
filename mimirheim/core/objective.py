@@ -561,7 +561,7 @@ class ObjectiveBuilder:
         For each device whose ``stored_energy(ctx)`` is not None, this method
         produces a term:
 
-            −(avg_import_price / dt) × final_kwh
+            −(avg_import_price / dt) × output_efficiency × final_kwh
 
         The negative sign causes the minimiser to prefer higher end-of-horizon
         SoC. The average is taken over the horizon steps actually used by this
@@ -587,6 +587,13 @@ class ObjectiveBuilder:
         a price below what it would cost to refill — the classic end-of-horizon
         artefact in finite-horizon Model Predictive Control.
 
+        **Why the output efficiency?**
+
+        A stored kWh gives the house less than 1 kWh, and only that part saves
+        import. Without the efficiency, storing panel power seems worth more
+        than using it at once, although it loses energy. ``soc_credit_eur``
+        uses the same value, so the solver minimises what is reported.
+
         Args:
             ctx: The current solve context. Determines which step is T-1.
             devices: All non-grid devices. Only devices that store energy
@@ -610,5 +617,6 @@ class ObjectiveBuilder:
                 continue
             # Subtract from the minimisation objective: makes the solver prefer
             # higher terminal SoC. The coefficient is in EUR/(kWh·step).
-            terms.append(-terminal_value_coeff * stored.final_kwh)
+            value_coeff = terminal_value_coeff * stored.output_efficiency
+            terms.append(-value_coeff * stored.final_kwh)
         return terms

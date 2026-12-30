@@ -1090,3 +1090,91 @@ def test_soc_credit_of_a_battery_follows_the_solver_soc() -> None:
     avg_price = sum(bundle.horizon_prices) / horizon
     assert result.soc_credit_eur == pytest.approx(avg_price * (end_soc - 2.0) * 0.9)
 
+
+# --- The value of stored energy in the objective -------------------------------
+
+
+def test_panel_power_is_used_at_once_when_storing_it_only_loses() -> None:
+    """The example of ticket 07: the house needs 4 kW, the panels give 2 kW DC.
+
+    At a constant price of 0.30 EUR/kWh, 1 kWh of panel power gives the house
+    0.9 kWh now, or 0.95 x 0.95 x 0.9 = 0.81 kWh by way of the battery.
+    """
+    result = build_and_solve(
+        bundle(
+            4,
+            prices=0.30,
+            load=4.0,
+            hybrid_inverter_inputs={"hybrid": {"soc_kwh": 5.0, "pv_forecast_kw": [2.0] * 4}},
+        ),
+        household(
+            static_loads={"house": {}},
+            hybrid_inverters={
+                "hybrid": {
+                    "capacity_kwh": 10.0,
+                    "max_charge_kw": 4.0,
+                    "max_discharge_kw": 4.0,
+                    "battery_charge_efficiency": 0.95,
+                    "battery_discharge_efficiency": 0.95,
+                    "inverter_efficiency": 0.9,
+                    "max_pv_kw": 2.0,
+                }
+            },
+        ),
+    )
+    assert min(step.devices["hybrid"].kw for step in result.schedule) >= 1.8 - 1e-6
+    # The house uses 4 kWh, of which the panels give 1.8.
+    net_cost = result.optimised_cost_eur - result.soc_credit_eur
+    assert net_cost == pytest.approx(0.66, abs=1e-6)
+
+
+_LOSSY = [{"power_max_kw": 4.0, "efficiency": 0.8}]
+
+
+@pytest.mark.parametrize(
+    ("section", "field", "settings", "inputs"),
+    [
+        (
+            "batteries",
+            "battery_inputs",
+            {"capacity_kwh": 10.0, "charge_segments": _LOSSY, "discharge_segments": _LOSSY},
+            {"soc_kwh": 5.0},
+        ),
+        (
+            "ev_chargers",
+            "ev_inputs",
+            {"capacity_kwh": 10.0, "charge_segments": _LOSSY, "discharge_segments": _LOSSY},
+            {"soc_kwh": 5.0, "available": True},
+        ),
+        (
+            "hybrid_inverters",
+            "hybrid_inverter_inputs",
+            {
+                "capacity_kwh": 10.0,
+                "max_charge_kw": 4.0,
+                "max_discharge_kw": 4.0,
+                "battery_charge_efficiency": 1.0,
+                "battery_discharge_efficiency": 0.8,
+                "inverter_efficiency": 1.0,
+                "max_pv_kw": 1.0,
+            },
+            {"soc_kwh": 5.0, "pv_forecast_kw": [0.0] * 4},
+        ),
+    ],
+)
+def test_the_objective_values_stored_energy_as_the_credit_does(
+    section: str, field: str, settings: dict, inputs: dict
+) -> None:
+    """The objective is 4 times the costs in EUR, minus the value of what is stored.
+
+    The start charge of 5 kWh is a constant that the credit takes off.
+    """
+    prices = [0.20, 0.50, 0.30, 0.20]
+    result = build_and_solve(
+        bundle(4, prices=prices, load=2.0, **{field: {"device": inputs}}),
+        household(static_loads={"house": {}}, **{section: {"device": settings}}),
+    )
+    assert result.soc_credit_eur != 0.0
+    start_eur = 5.0 * 0.8 * 0.30
+    net_cost = result.optimised_cost_eur - result.soc_credit_eur
+    assert result.objective_value == pytest.approx(4 * (net_cost - start_eur), abs=1e-6)
