@@ -152,6 +152,12 @@ def test_cbc_backend_accepts_explicit_thread_count() -> None:
     assert abs(backend.var_value(x) - 2.0) < 1e-6
 
 
+@pytest.mark.parametrize(("threads", "given_to_cbc"), [(1, 0), (4, 4), (-1, -1)])
+def test_one_thread_solves_without_a_worker_thread(threads: int, given_to_cbc: int) -> None:
+    """For CBC, 1 is a thread that waits for one worker, and 0 is no worker (ticket 59)."""
+    assert CBCSolverBackend(threads=threads)._m.threads == given_to_cbc
+
+
 def test_cbc_backend_all_cores_setting_does_not_raise() -> None:
     """CBCSolverBackend(threads=-1) (all CPU cores) initialises without error."""
     backend = CBCSolverBackend(threads=-1)

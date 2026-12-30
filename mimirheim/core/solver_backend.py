@@ -259,7 +259,9 @@ class CBCSolverBackend:
         # each value.
         self._m.max_mip_gap = _GAP
         self._m.emphasis = mip.SearchEmphasis.FEASIBILITY
-        self._m.threads = threads
+        # For CBC, 1 means a worker thread and a main thread that waits for it,
+        # which now and then takes 10 seconds. 0 means no worker thread.
+        self._m.threads = 0 if threads == 1 else threads
         # python-mip exposes no high-level property for the rounding
         # heuristic, so it is set through the low-level cbclib C binding.
         # INT_PARAM_ROUND_INT_VARS maps to CBC's roundingHeuristic flag; value
