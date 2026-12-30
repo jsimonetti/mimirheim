@@ -1,0 +1,10 @@
+{
+  "strategy": "minimize_cost",
+  "solve_time_utc": "2026-03-30T00:00:00Z",
+  "horizon_prices": [0.3, 0.1, 0.1, 0.3, 0.3, 0.3],
+  "horizon_export_prices": [0.02, 0.02, 0.02, 0.02, 0.02, 0.02],
+  "horizon_confidence": [1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+  "pv_forecast": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+  "base_load_forecast": [0.4, 0.4, 0.4, 0.4, 0.4, 0.4],
+  "space_heating_inputs": {"heat_pump": {"heat_needed_kwh": 5.5}}
+}

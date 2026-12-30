@@ -60,7 +60,7 @@ The tests find new directories by themselves. For each scenario they check that:
 
 **Adding a scenario:**
 
-1. Write `config.yaml` and `input.json`. A debug dump can serve as input, see section 5.
+1. Write `config.yaml` and `input.json`. A debug dump can serve as input, see section 5. Start `config.yaml` with a line `# Protects: ` that says in one sentence what the scenario protects. Keep new inputs small and round, and write the expected costs below that line, so that a reviewer can follow them by hand. The feature must change the outcome by clearly more than the tolerance; break it in the code once to see the golden fail.
 2. Run `uv run pytest tests/scenarios/ --update-golden`. It writes `golden.json`, but not for a schedule that breaks a validator rule.
 3. Work out from the inputs what the costs and flags should be, and compare. The file is only a record of what the code does; this step is what makes it a test.
 4. Run `uv run pytest tests/scenarios/`. If only `test_other_solver_settings_give_the_same_outcome` fails, the scenario is on an edge. Move its inputs or config away from the edge.
@@ -149,12 +149,13 @@ tests/
   scenarios/
     test_scenarios.py              # compares outcomes with golden.json
     test_validator.py              # checks the schedules against tests/validator
+    test_coverage.py               # every device type and strategy has a scenario
     <scenario_name>/               # input.json, config.yaml, golden.json
   benchmarks/                      # pytest-benchmark performance scenarios
   integration/                     # amqtt in-process broker
 ```
 
-The scenarios are `ev_not_plugged`, `flat_price`, `high_price_spread`, `pv_staged_negative_export_medium_battery`, `pv_staged_negative_export_near_full_battery`, `pv_staged_negative_export_near_full_zex` and `pv_staged_positive_export`.
+Section 12 of the README lists the scenarios.
 
 ---
 

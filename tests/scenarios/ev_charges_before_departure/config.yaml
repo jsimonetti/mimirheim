@@ -1,0 +1,29 @@
+# Protects: a plugged-in car reaches its target before it leaves, in the cheapest steps until then.
+#
+# One step is 15 minutes, so 4 kW during one step is 1 kWh. Amounts are in EUR.
+# The car needs 2 kWh at 80 %, so 2.5 kWh of power: 2.5 steps at 4 kW. It leaves
+# after step 5, so steps 6 and 7 at 0.05 come too late.
+# Car:   1 + 1 kWh at 0.10 and 0.5 kWh at 0.20 = 0.30
+# House: 0.25 kWh x 1.50 (sum of the prices) = 0.375
+# Net:   0.675. Objective: 4 x 0.675 = 2.70
+# Naive: the car charges from step 0: 1 + 1 kWh at 0.40, 0.5 kWh at 0.10 = 0.85.
+#        With the house 1.225
+
+mqtt:
+  host: localhost
+  client_id: mimir-test
+
+grid:
+  import_limit_kw: 17.0
+  export_limit_kw: 17.0
+
+static_loads:
+  house: {}
+
+ev_chargers:
+  car:
+    capacity_kwh: 50.0
+    charge_segments:
+      - power_max_kw: 4.0
+        efficiency: 0.8
+    min_charge_kw: 1.0

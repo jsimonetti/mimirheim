@@ -1,5 +1,5 @@
-# Staged PV with positive export price and medium-full battery.
-# 
+# Protects: staged PV picks the highest stage and exports the surplus when export pays.
+#
 # Export is profitable (+0.15 EUR/kWh). Solver should select the highest
 # feasible stage (register=4.5 kW, clipped to 4.0 kW by forecast) and
 # export the surplus. Battery fills its remaining 0.20 kWh headroom at t=3.

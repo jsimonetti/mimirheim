@@ -1,0 +1,34 @@
+# Protects: one PV array is limited to any power and another is only switched, so that no more is exported at a loss than needed.
+#
+# One step is 15 minutes, so 4 kW during one step is 1 kWh. Amounts are in EUR.
+# The garage can give 1 kW and any power below it. The roof gives 2 kW or nothing.
+# Importing costs 0.20.
+# Steps 0 and 1, house 2.5 kW, export costs 0.10: roof on, garage limited to 0.5 kW
+# Steps 2 and 3, house 1.2 kW, export costs 0.10: roof off, garage 1 kW, 0.2 kW from the
+# grid. That costs 0.04 per hour, and exporting 0.8 kW with the roof on 0.08.
+# Steps 4 and 5, house 1 kW, export earns 0.05: both at full power, 2 kW exported
+# Net:   0.1 kWh x 0.20 - 1 kWh x 0.05 = -0.03. Objective: 4 x -0.03 = -0.12
+# Naive: both always at full power. Export of 0.5 kW, 1.8 kW and 2 kW, two steps each:
+#        0.25 x 0.10 + 0.9 x 0.10 - 1 x 0.05 = 0.065
+# Flags: each array is limited in some steps, and the roof is on in some steps.
+
+mqtt:
+  host: localhost
+  client_id: mimir-test
+
+grid:
+  import_limit_kw: 17.0
+  export_limit_kw: 17.0
+
+static_loads:
+  house: {}
+
+pv_arrays:
+  garage:
+    max_power_kw: 3.0
+    capabilities:
+      power_limit: true
+  roof:
+    max_power_kw: 3.0
+    capabilities:
+      on_off: true
