@@ -10,6 +10,7 @@ The hand-written inverter converts between AC and DC at 0.8. Its battery is
 what it takes and loses 1 kWh for every 0.8 kWh it gives. The panels give 6 kW.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -59,14 +60,18 @@ _REST = _Step()
 
 
 def _case(
-    *steps: _Step, start: float = 5.0, forecast: float = 6.0, suppressed: bool = False
+    *steps: _Step,
+    start: float = 5.0,
+    forecast: float = 6.0,
+    suppressed: bool = False,
+    **fields: float,
 ) -> Case:
     """The inverter as the only device, with the grid taking or giving its AC power."""
     ac = [step.ac for step in steps]
     soc = [start + sum(s.change for s in steps[: t + 1]) for t in range(len(steps))]
     state = {"soc_kwh": start, "pv_forecast_kw": [forecast] * len(steps)}
     return Case(
-        config=household(hybrid_inverters={"inv": _INVERTER}),
+        config=household(hybrid_inverters={"inv": _INVERTER | fields}),
         bundle=bundle(len(steps), hybrid_inverter_inputs={"inv": state}),
         result=schedule(
             [-kw for kw in ac],
@@ -160,11 +165,81 @@ def test_hi_04_power_above_the_limits_of_the_inverter(within: _Step, above: _Ste
     assert_breaks(_case(_REST, above), "HI-04", step=1, device="inv")
 
 
-def test_an_idle_inverter_does_nothing() -> None:
+_CHARGE_TAPER = {"reduce_charge_above_soc_kwh": 8.0, "reduce_charge_min_kw": 1.0}
+_DISCHARGE_TAPER = {"reduce_discharge_below_soc_kwh": 3.0, "reduce_discharge_min_kw": 1.0}
+
+
+def _charging(kw: float) -> _Step:
+    """The panels charge the battery with ``kw`` at the DC bus, and nothing reaches the house."""
+    return _Step(pv=kw, charge=kw, change=kw * 0.9 / 4)
+
+
+def _discharging(kw: float) -> _Step:
+    return _Step(discharge=kw, ac=kw * 0.8, change=-kw / 0.8 / 4)
+
+
+@pytest.mark.parametrize(
+    ("start", "allowed", "above", "taper"),
+    [
+        (9.0, _charging(2.5), _charging(2.6), _CHARGE_TAPER),  # halfway between 4 kW and 1 kW
+        (2.0, _discharging(2.5), _discharging(2.6), _DISCHARGE_TAPER),
+    ],
+)
+def test_hi_05_derated_power(
+    start: float, allowed: _Step, above: _Step, taper: dict[str, float]
+) -> None:
+    assert check(_case(allowed, start=start, **taper)) == []
+    assert_breaks(_case(above, start=start, **taper), "HI-05", step=0, device="inv")
+
+
+def test_hi_05_uses_the_charge_at_the_start_of_the_step() -> None:
+    # 4 kW is allowed at 8.0 kWh. That stores 0.9 kWh, and 2.65 kW is left at 8.9 kWh.
+    assert check(_case(_charging(4.0), _charging(2.65), start=8.0, **_CHARGE_TAPER)) == []
+    case = _case(_charging(4.0), _charging(2.7), start=8.0, **_CHARGE_TAPER)
+    assert_breaks(case, "HI-05", step=1, device="inv")
+
+
+def test_hi_05_does_not_limit_the_panels_or_the_other_direction() -> None:
+    house = _Step(pv=6.0, ac=4.8)
+    assert check(_case(house, _discharging(4.0), start=9.8, **_CHARGE_TAPER)) == []
+    assert check(_case(house, _charging(4.0), start=1.2, **_DISCHARGE_TAPER)) == []
+
+
+@pytest.mark.parametrize(
+    ("field", "run", "other"),
+    [
+        ("min_charge_kw", _charging, _discharging),
+        ("min_discharge_kw", _discharging, _charging),
+    ],
+)
+def test_hi_06_battery_runs_below_its_minimum_power(
+    field: str, run: Callable[[float], _Step], other: Callable[[float], _Step]
+) -> None:
+    # At rest, at the minimum, and in the direction that has no minimum.
+    assert check(_case(_REST, run(1.0), other(0.9), **{field: 1.0})) == []
+    assert_breaks(_case(_REST, run(0.9), **{field: 1.0}), "HI-06", step=1, device="inv")
+
+
+def test_hi_06_applies_to_the_battery_and_not_to_ac_power() -> None:
+    fields = {"min_charge_kw": 1.0, "min_discharge_kw": 1.0}
+    # Panels alone may give the house less than the minimum.
+    assert check(_case(_Step(pv=0.5, ac=0.4), **fields)) == []
+    # 3.2 kW to the house, of which the battery gives only 0.5 kW at the DC bus.
+    little = _Step(pv=3.5, discharge=0.5, ac=3.2, change=-0.5 / 0.8 / 4)
+    assert_breaks(_case(_REST, little, **fields), "HI-06", step=1, device="inv")
+
+
+def test_an_idle_inverter_delivers_what_its_panels_give() -> None:
     """The unpublished values are those of the solved schedule, so they do not count."""
-    idle = _Step(pv=5.0, charge=1.0)
+    # The panels can give 6 kW, which is 4.8 kW after the inverter.
+    idle = _Step(pv=5.0, charge=1.0, ac=4.8)
     assert check(_case(idle, idle, suppressed=True)) == []
-    assert_breaks(_case(_REST, _SUN, suppressed=True), "HI-03", step=1, device="inv")
+
+
+@pytest.mark.parametrize("ac", [0.0, 4.7, 4.9, -1.0])
+def test_hi_01_an_idle_inverter_does_something_else(ac: float) -> None:
+    case = _case(_Step(ac=4.8), _Step(ac=ac), suppressed=True)
+    assert_breaks(case, "HI-01", step=1, device="inv")
 
 
 # --- Solved schedules -------------------------------------------------------
@@ -179,7 +254,10 @@ _SOLVED: dict[str, dict[str, Any]] = {
         "reduce_discharge_min_kw": 1.0,
     },
     "minimum-power": {"min_charge_kw": 1.5, "min_discharge_kw": 1.0},
+    "minimum-charge": {"min_charge_kw": 1.5},
+    "minimum-discharge": {"min_discharge_kw": 1.0},
 }
+_SOLVED["derated-minimum-power"] = _SOLVED["derated"] | _SOLVED["minimum-power"]
 
 
 @pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption", "balanced"])

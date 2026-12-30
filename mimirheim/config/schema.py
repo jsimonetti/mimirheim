@@ -158,8 +158,9 @@ class ObjectivesConfig(BaseModel):
         ge=0.0,
         description=(
             "Minimum benefit in EUR over the naive baseline required for mimirheim to "
-            "dispatch storage. Below this threshold an idle schedule is published instead. "
-            "0.0 (default) disables the check. Applies to minimize_cost and balanced only. "
+            "dispatch storage. Below this threshold an idle schedule is published instead: "
+            "batteries, EV chargers and deferrable loads at 0 kW, and a hybrid inverter at what "
+            "its panels deliver, with its battery at rest. 0.0 (default) disables the check. Applies to minimize_cost and balanced only. "
             "The benefit is measured against the naive baseline (naive_cost_eur): storage "
             "idle, a plugged-in charge-only EV charged at full power (capped by any charge "
             "derating) from the first step with the energy the plan gives it, and a scheduled "
