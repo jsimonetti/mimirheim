@@ -1,5 +1,5 @@
 name: Mimirheim (Edge)
-version: edge-202612262002
+version: edge-202612301453
 slug: mimirheim-edge
 description: >-
   MILP energy optimiser for home battery, PV, and EV scheduling against dynamic
