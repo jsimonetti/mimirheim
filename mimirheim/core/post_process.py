@@ -9,7 +9,8 @@ Current transformations, applied in order by the solve loop in ``__main__``:
 
 1. ``apply_gain_threshold`` — if the benefit of the optimised schedule over the
    naive baseline is below ``config.objectives.min_dispatch_gain_eur``, replace
-   the schedule with an idle one (all storage idle, grid covers base load).
+   the schedule with an idle one (all storage idle, grid covers base load),
+   unless that idle schedule would break a grid limit.
 
 Closed-loop enforcer assignment (setting ``DeviceSetpoint.zero_exchange_active``)
 is performed by ``mimirheim.core.control_arbitration.assign_control_authority``,
@@ -18,7 +19,7 @@ not by this module.
 What this module does not do:
 
 - It does not run the MILP solver or modify solver variables.
-- It does not publish to MQTT or log.
+- It does not publish to MQTT.
 - It does not read configuration from files or environment variables directly;
   all inputs are passed as function arguments.
 - It does not import from ``mimirheim.io``.
@@ -42,6 +43,11 @@ _CONTROLLABLE_TYPES: frozenset[str] = frozenset({"battery", "ev_charger", "defer
 # minimize_consumption strategy minimises kWh from the grid, not EUR, so a
 # cost-based threshold would have no semantic relationship to its objective.
 _THRESHOLD_STRATEGIES: frozenset[str] = frozenset({"minimize_cost", "balanced"})
+
+# How far, in kW, idle grid power may pass a limit before it counts as a breach.
+# The setpoints it is summed from are rounded to 0.0001 kW, so without this a
+# balanced step could seem to export at a limit of zero.
+_LIMIT_TOLERANCE_KW: float = 1e-4
 
 
 def apply_gain_threshold(
@@ -80,6 +86,9 @@ def apply_gain_threshold(
     - The gain is negative (the optimised schedule is already worse than naive,
       which indicates mandatory work such as EV charging is driving up costs;
       idling would make things worse, not better).
+    - The idle schedule would exceed a connection limit (``config.grid``) or a
+      configured cap (``config.constraints``) in any step. Dispatch is then
+      what keeps the household within its limits. The first breach is logged.
 
     Args:
         result: The output of ``build_and_solve``. Not mutated.
@@ -121,12 +130,54 @@ def apply_gain_threshold(
     if gain < 0.0 or gain >= threshold:
         return result
 
+    idle = _build_idle_result(result)
+    breach = _first_limit_breach(idle.schedule, config)
+    if breach is not None:
+        logger.info(
+            "Gain %.4f EUR is below threshold %.4f EUR, but idling would break a grid limit: "
+            "%s. Publishing the solved schedule.",
+            gain,
+            threshold,
+            breach,
+        )
+        return result
+
     logger.info(
         "Gain %.4f EUR is below threshold %.4f EUR; publishing idle schedule.",
         gain,
         threshold,
     )
-    return _build_idle_result(result)
+    return idle
+
+
+def _first_limit_breach(schedule: list[ScheduleStep], config: MimirheimConfig) -> str | None:
+    """Describe the first step in which grid power exceeds a limit.
+
+    Args:
+        schedule: The idle schedule to check.
+        config: Static configuration providing the connection limits and caps.
+
+    Returns:
+        A description for the log, or None when every step is within all limits.
+    """
+    grid, caps = config.grid, config.constraints
+    for step in schedule:
+        for direction, kw, limits in (
+            (
+                "import",
+                step.grid_import_kw,
+                {"grid.import_limit_kw": grid.import_limit_kw, "constraints.max_import_kw": caps.max_import_kw},
+            ),
+            (
+                "export",
+                step.grid_export_kw,
+                {"grid.export_limit_kw": grid.export_limit_kw, "constraints.max_export_kw": caps.max_export_kw},
+            ),
+        ):
+            for name, limit in limits.items():
+                if limit is not None and kw > limit + _LIMIT_TOLERANCE_KW:
+                    return f"{direction} of {kw:.4f} kW in step {step.t} is above {name} ({limit:.4f} kW)"
+    return None
 
 
 def _has_active_deadline(bundle: SolveBundle, config: MimirheimConfig) -> bool:
