@@ -6,6 +6,8 @@ This file governs how an AI coding agent should behave when working on the mimir
 
 ## Source of truth
 
+**[ADR-0001](docs/adr/0001-agent-first-reset.md)** is accepted and takes precedence over this file. Automated checks are the primary authority on correctness, and it is being adopted in steps. No spec is ratified yet, so when prose and code conflict, ask the maintainer which is right. Do not merge pull requests or push to `main` unless the maintainer asks for it.
+
 **README.md** is the authoritative specification for external behaviour: MQTT topics, configuration schema, output format, and strategy semantics. **IMPLEMENTATION_DETAILS.md** is the authoritative specification for internal architecture: class design, data flow, concurrency model, testing approach, and all implementation decisions. It is a table of contents: each numbered section is a one-line summary linking to the full prose under `IMPLEMENTATION_DETAILS/NN_slug.md`.
 
 Before writing or modifying any code, read the relevant sections of both documents. If a user request conflicts with or deviates from the documented design, flag the conflict explicitly and ask the user to confirm the direction before proceeding. Do not silently implement something that contradicts a documented decision.
