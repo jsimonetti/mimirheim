@@ -12,7 +12,7 @@ from tests.validator_support import bundle, household, schedule
 
 def _unbalanced() -> Case:
     """Imports 1 kW that nothing uses, which breaks BAL-01."""
-    return Case(config=household(), bundle=bundle(1), result=schedule([1.0]))
+    return Case(config=household(), bundle=bundle(1), result=schedule([1.0], optimised_cost_eur=0.0625))
 
 
 def test_every_rule_is_shown_to_fail() -> None:
