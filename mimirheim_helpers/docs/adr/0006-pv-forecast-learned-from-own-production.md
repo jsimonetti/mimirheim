@@ -30,5 +30,5 @@ The first version trained on measurements of the Dutch weather institute KNMI an
 
 ## Known limitations
 
-- Leaving out limited hours (`exclude_limiting_entity_ids`) does not work at present. With a SQLite database the query fails, and then no new production is stored for that array.
+- Leaving out limited hours (`exclude_limiting_entity_ids`) works only with numeric sensors that have an hourly mean in Home Assistant. An on/off sensor has no hourly statistics and needs a numeric helper sensor. The table with raw states was not used for this, because it usually goes back only a few days.
 - Several models at once, training again after corrected data, and a user interface were left out on purpose.
