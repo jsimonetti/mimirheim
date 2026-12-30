@@ -307,6 +307,10 @@ mimirheim/
     readiness.py        # ReadinessState: input presence and forecast coverage
     post_process.py     # Minimum dispatch gain check on a solved schedule
     control_arbitration.py  # Selects the closed-loop enforcer per step
+    enforcement.py      # What arbitration asks of a device that can enforce zero exchange
+    device_inputs.py    # What each device type receives over MQTT
+    recovery.py         # Lets a device that starts outside its limits return to them
+    steps.py            # Length of a step, and times converted to steps
   devices/
     contract.py         # Device: what central code may ask of any device
     registry.py         # Every device type: config section and class
@@ -322,9 +326,14 @@ mimirheim/
     combi_heat_pump.py
     derating.py         # Power derating line shared by devices and arbitration
     efficiency.py       # Average discharge efficiency shared by devices and the cost calculation
+    storage.py          # State of charge and headroom shared by batteries, hybrid inverters and cars
+    minimum_run.py      # Minimum run of the heat pumps and the boiler
+    baseline.py         # Baseline shared by the boiler and the heat pumps
+    inputs.py           # Checks that a bundle has the inputs of the configured devices
   io/
     mqtt_client.py      # paho wrapper, loop_start, on_message dispatch
     mqtt_publisher.py   # Publishes SolveResult to all output topics
+    device_outputs.py   # What each device type sends over MQTT, besides its setpoint
     input_parser.py     # Parses raw MQTT payloads into validated input models
     ha_discovery.py     # Home Assistant MQTT discovery payload
     config_service.py   # Serves and accepts config over MQTT
