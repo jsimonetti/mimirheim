@@ -486,7 +486,8 @@ objectives:
   # publishes an idle schedule and sets dispatch_suppressed=true on the status
   # topic. 0.0 (default) disables the check.
   # Useful on flat-price days to avoid marginal battery cycling for tiny gains.
-  # Has no effect when an EV with a charge deadline is connected.
+  # Has no effect when an EV with a charge deadline is connected, or when the
+  # idle schedule would exceed a grid limit or a cap under 'constraints'.
   min_dispatch_gain_eur: 0.0
 
   # Optional exchange-shaping secondary term. When set to a small positive
