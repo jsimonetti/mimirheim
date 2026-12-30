@@ -1,5 +1,6 @@
 """Unit tests for mimirheim/core/solver_backend.py — SolverBackend Protocol and CBCSolverBackend."""
 
+import random
 import time
 from collections.abc import Callable, Container, Iterator
 from contextlib import contextmanager
@@ -149,6 +150,12 @@ def test_cbc_backend_accepts_explicit_thread_count() -> None:
     status = backend.solve()
     assert status == "optimal"
     assert abs(backend.var_value(x) - 2.0) < 1e-6
+
+
+@pytest.mark.parametrize(("threads", "given_to_cbc"), [(1, 0), (4, 4), (-1, -1)])
+def test_one_thread_solves_without_a_worker_thread(threads: int, given_to_cbc: int) -> None:
+    """For CBC, 1 is a thread that waits for one worker, and 0 is no worker (ticket 59)."""
+    assert CBCSolverBackend(threads=threads)._m.threads == given_to_cbc
 
 
 def test_cbc_backend_all_cores_setting_does_not_raise() -> None:
@@ -392,3 +399,139 @@ def test_a_load_that_nothing_can_supply_has_no_schedule(storage: str, strategy: 
     assert case.result.schedule == []
     # A proof ends the solve. Without one it would go on for much of the 59 seconds.
     assert time.monotonic() - started < 15.0
+
+
+# ---------------------------------------------------------------------------
+# A plan that is further from the best than promised
+# ---------------------------------------------------------------------------
+# CBC stops within 0.5 percent of the objective, but does not count the constant
+# part of it. A constant that makes the objective smaller therefore let it stop
+# too early (ticket 60).
+
+
+def _covering_model(constant: float) -> tuple[CBCSolverBackend, Callable[[], float]]:
+    """Return a model whose best objective is 259 plus ``constant``.
+
+    CBC first stops when it has proven that nothing is below 257.99.
+
+    Returns:
+        The backend, and a function that works out the objective from the values.
+    """
+    rng = random.Random(17)
+    backend = CBCSolverBackend(threads=1)
+    x = [backend.add_var(ub=1.0, integer=True) for _ in range(12)]
+    costs = [rng.randint(10, 99) for _ in x]
+    for _ in range(4):
+        sizes = [rng.randint(10, 99) for _ in x]
+        backend.add_constraint(mip.xsum(s * v for s, v in zip(sizes, x, strict=True)) >= sum(sizes) / 2)
+    backend.set_objective_minimize(
+        mip.xsum(c * v for c, v in zip(costs, x, strict=True)) + constant
+    )
+
+    def objective() -> float:
+        return sum(c * backend.var_value(v) for c, v in zip(costs, x, strict=True)) + constant
+
+    return backend, objective
+
+
+@contextmanager
+def _watch_runs(
+    second: Callable[[mip.Model], mip.OptimizationStatus] | None = None, first_takes: float = 0.0
+) -> Iterator[list[float]]:
+    """Record the time limit of every run of CBC, and optionally replace the second run."""
+    limits: list[float] = []
+    optimize = mip.Model.optimize
+
+    def run(model: mip.Model, max_seconds: float) -> mip.OptimizationStatus:
+        limits.append(max_seconds)
+        if len(limits) == 2 and second is not None:
+            return second(model)
+        if len(limits) == 1:
+            time.sleep(first_takes)
+        return optimize(model, max_seconds=max_seconds)
+
+    with patch.object(mip.Model, "optimize", run):
+        yield limits
+
+
+def test_solving_goes_on_until_the_plan_is_within_the_promised_gap() -> None:
+    backend, objective = _covering_model(constant=-200.0)
+    with _watch_runs(first_takes=0.2) as limits:
+        assert backend.solve(time_limit_seconds=5.0) == "optimal"
+    assert backend.objective_value() == pytest.approx(59.0)
+    assert objective() == pytest.approx(59.0)
+    # The second run gets the time that is left, not a new budget.
+    assert len(limits) == 2
+    assert limits[1] <= 4.8
+
+
+def test_a_plan_within_the_promised_gap_is_solved_once() -> None:
+    backend, _ = _covering_model(constant=0.0)
+    with _watch_runs() as limits:
+        assert backend.solve() == "optimal"
+    assert len(limits) == 1
+
+
+def test_a_negligible_difference_near_zero_is_solved_once() -> None:
+    """Near an objective of zero every difference is a large percentage."""
+    backend = CBCSolverBackend(threads=1)
+    x = backend.add_var(ub=1.0, integer=True)
+    y = backend.add_var(ub=1.0)
+    backend.add_constraint(x + y >= 0.5)
+    backend.set_objective_minimize(x + y - 0.5)
+    with (
+        _watch_runs() as limits,
+        patch.object(mip.Model, "objective_bound", property(lambda model: -9e-4)),
+    ):
+        assert backend.solve() == "optimal"
+    assert len(limits) == 1
+
+
+def _finds_nothing(model: mip.Model) -> mip.OptimizationStatus:
+    return mip.OptimizationStatus.NO_SOLUTION_FOUND
+
+
+_optimize = mip.Model.optimize
+
+
+def _finds_a_worse_plan(model: mip.Model) -> mip.OptimizationStatus:
+    """Solve with every variable that costs less than 60 fixed at 1."""
+    cheap = [v for v in model.vars if v.obj < 60]
+    for v in cheap:
+        v.lb = 1.0
+    _optimize(model)
+    for v in cheap:
+        v.lb = 0.0
+    return mip.OptimizationStatus.FEASIBLE
+
+
+def _breaks_the_model(model: mip.Model) -> mip.OptimizationStatus:
+    for v in model.vars:
+        v.lb = -1.0
+    status = _optimize(model)
+    for v in model.vars:
+        v.lb = 0.0
+    return status
+
+
+@pytest.mark.parametrize("second", [_finds_nothing, _finds_a_worse_plan, _breaks_the_model])
+def test_the_first_plan_is_used_when_going_on_does_not_help(
+    second: Callable[[mip.Model], mip.OptimizationStatus], caplog: pytest.LogCaptureFixture
+) -> None:
+    backend, objective = _covering_model(constant=-200.0)
+    with _watch_runs(second), caplog.at_level("WARNING", logger="mimirheim.solver"):
+        assert backend.solve() == "feasible"
+    assert backend.objective_value() == pytest.approx(59.0)
+    assert objective() == pytest.approx(59.0)
+    assert backend.last_status_proved_infeasible is False
+    assert [r for r in caplog.records if "0.5 percent" in r.getMessage()]
+
+
+def test_going_on_does_not_change_the_gap_of_the_next_solve() -> None:
+    backend, _ = _covering_model(constant=-200.0)
+    backend.solve()
+    backend.set_objective_minimize(mip.xsum(backend._m.vars))
+    with patch.object(mip.Model, "optimize", autospec=True, side_effect=_optimize) as runs:
+        backend.solve()
+    model = runs.call_args.args[0]
+    assert (model.max_mip_gap, model.max_mip_gap_abs) == (5e-3, pytest.approx(1e-10))
