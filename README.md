@@ -664,7 +664,7 @@ mimirheim logs to stdout. It connects to the configured MQTT broker and subscrib
 
 ### Debug dumps
 
-When `debug.enabled` is true and `debug.dump_dir` is set, mimirheim writes a pair of JSON files (`<timestamp>_input.json` and `<timestamp>_output.json`) after each solve that returns a result. The input file has the fields of a golden scenario's `input.json` plus a `config` section, without the `mqtt` settings. The output file is rounded and uses datetimes instead of step numbers, so it cannot serve as a `golden.json`. Up to `debug.max_dumps` pairs are kept; the oldest are removed automatically.
+When `debug.enabled` is true and `debug.dump_dir` is set, mimirheim writes a pair of JSON files (`<timestamp>_input.json` and `<timestamp>_output.json`) after each solve that returns a result. The input file has the fields of a golden scenario's `input.json` plus a `config` section, without the `mqtt` settings. The output file is meant for reading and is not a `golden.json`, which has another format. Up to `debug.max_dumps` pairs are kept; the oldest are removed automatically.
 
 ---
 
@@ -1112,7 +1112,7 @@ Several static loads may be configured, for example the heat pump forecast from 
 |---|---|---|---|
 | `balanced_weights.cost_weight` | float ≥ 0 | 1.0 | Weight on revenue/cost terms when strategy is `balanced`. |
 | `balanced_weights.self_sufficiency_weight` | float ≥ 0 | 1.0 | Weight on grid import penalty. |
-| `min_dispatch_gain_eur` | float ≥ 0 | 0.0 | Minimum projected saving in EUR required to dispatch storage. Below this threshold mimirheim publishes an idle schedule. 0.0 disables. The saving is measured against the naive baseline (`naive_cost_eur`): storage idle, a plugged-in charge-only EV charged at full power (capped by any charge derating) from the first step with the energy the plan gives it, and a scheduled deferrable load started at the start of its window. Not applied while an EV charge deadline is active or a deferrable load has a window, is running, or has a committed start. Not applied either when the idle schedule would exceed `grid.import_limit_kw`, `grid.export_limit_kw`, `constraints.max_import_kw` or `constraints.max_export_kw` in any step: the solved schedule is then published and the log says which limit. |
+| `min_dispatch_gain_eur` | float ≥ 0 | 0.0 | Minimum projected saving in EUR required to dispatch storage. Below this threshold mimirheim publishes an idle schedule: batteries, EV chargers and deferrable loads at 0 kW, and a hybrid inverter at what its panels deliver, with its battery at rest. 0.0 disables. The saving is measured against the naive baseline (`naive_cost_eur`): storage idle, a plugged-in charge-only EV charged at full power (capped by any charge derating) from the first step with the energy the plan gives it, and a scheduled deferrable load started at the start of its window. Not applied while an EV charge deadline is active or a deferrable load has a window, is running, or has a committed start. Not applied either when the idle schedule would exceed `grid.import_limit_kw`, `grid.export_limit_kw`, `constraints.max_import_kw` or `constraints.max_export_kw` in any step: the solved schedule is then published and the log says which limit. |
 | `exchange_shaping_weight` | float ≥ 0 | 0.0 | Weight for the optional secondary term `lambda × Σ_t(import_t + export_t)`. Breaks solver indifference on flat or near-symmetric tariffs by favouring lower total exchange. Must be orders of magnitude smaller than typical prices (e.g. `1e-4`). 0.0 disables. |
 
 #### `constraints` (optional)
@@ -1386,14 +1386,14 @@ For PV and load forecasts, publish the timestamped JSON array described in [Sect
 uv run python scripts/check.py  # lint, import boundaries and all tests except benchmarks (what CI runs)
 uv run pytest          # unit + scenario tests only (fast, no broker required)
 uv run pytest -m integration   # integration tests (in-process broker, slower)
-uv run pytest --update-golden  # regenerate golden files after solver changes
+uv run pytest tests/scenarios/ --update-golden  # update golden files after an intended change in behaviour
 ```
 
 ### Test layers
 
 **Unit tests** (`tests/unit/`) — device constraint logic, objective builder, config schema validation, input parser, MQTT publisher, HA discovery, and readiness state. They run without a broker. Tests of device constraints solve small models with the bundled solver. Coverage includes happy paths and validation rejection (sad paths) for every Pydantic model.
 
-**Scenario tests** (`tests/scenarios/`) — golden file regression. `build_and_solve()` is a pure function; each scenario is a directory with `input.json`, `config.yaml`, and `golden.json`. The test calls the solver and compares the result field-by-field. Golden files are committed and updated only deliberately with `--update-golden`.
+**Scenario tests** (`tests/scenarios/`) — golden file regression. Each scenario is a directory with `input.json`, `config.yaml`, and `golden.json`. The test runs the steps of the solve loop and compares the objective, the costs, the status and the control flags. The schedule itself is not compared, because different schedules can be equally good; it is checked against physical rules instead. Golden files are committed and updated only deliberately with `--update-golden`.
 
 | Scenario | Assertion |
 |---|---|

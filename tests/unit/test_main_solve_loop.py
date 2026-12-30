@@ -234,3 +234,23 @@ def test_infeasible_solve_is_logged_with_the_bundle_timestamp(
     assert "infeasible" in errors[0]
     assert "2026-04-02T14:07:00+00:00" in errors[0]
     assert client.statuses() == ["error", "ok"]
+
+
+def test_failure_after_the_solve_still_dumps_what_was_solved(
+    run_loop: Callable[..., None],
+    client: FakePaho,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The result of the last step that succeeded is kept when a later step raises."""
+
+    def _fail(*_args: Any) -> None:
+        raise RuntimeError("no enforcer")
+
+    monkeypatch.setattr(entry_point, "assign_control_authority", _fail)
+
+    run_loop(_bundle(1), _bundle(2))
+
+    assert client.statuses() == ["error", "error"]
+    dumps = sorted((tmp_path / "debug").glob("*_output.json"))
+    assert [len(json.loads(d.read_text())["schedule"]) for d in dumps] == [4, 4]
