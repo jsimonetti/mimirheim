@@ -3,10 +3,6 @@
 Restated from IMPLEMENTATION_DETAILS section 8, "Thermal boiler and DHW tank
 dynamics" and "Building thermal model (BTM)", and from the docstrings of the
 configuration models, without reference to the device classes. Holds no rules.
-
-The cooling of a tank is a fixed number of degrees per hour, as the
-configuration has it (``cooling_rate_k_per_hour``). The heat loss coefficient
-in IMPLEMENTATION_DETAILS does not exist in the configuration.
 """
 
 from collections.abc import Iterator, Sequence

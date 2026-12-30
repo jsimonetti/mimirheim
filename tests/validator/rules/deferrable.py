@@ -6,8 +6,7 @@ whether the power looks like one run at all, DL-02 whether that run is where it
 may be.
 
 Restated from README, "Deferrable load" and "Deferrable start time", and the
-docstring of ``DeferrableLoadConfig``. README also says that a start time in
-the future is ignored. Rule DL-02 of the spec, and the product, keep to it.
+docstring of ``DeferrableLoadConfig``.
 """
 
 from collections.abc import Iterator

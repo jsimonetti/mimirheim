@@ -56,9 +56,9 @@ def heat_demand_is_met(case: Case) -> Iterator[Finding]:
 def heat_pump_has_the_power(case: Case) -> Iterator[Finding]:
     """An on/off heat pump is off or at rated power, a staged one off or within its stages.
 
-    The lowest stage above zero is the least a compressor can do, so between
-    off and that stage there is nothing (``HeatingStage``, and
-    IMPLEMENTATION_DETAILS section 8, "Space heating heat pump model").
+    The lowest stage above zero is the minimum of the compressor, so between off
+    and that stage there is nothing. ``HeatingStage`` lists the stages as "off,
+    minimum, half, or full power".
     """
     for name, config, _, power in _heat_pumps(case):
         if config.stages is None:
