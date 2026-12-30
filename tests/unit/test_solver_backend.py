@@ -1,6 +1,7 @@
 """Unit tests for mimirheim/core/solver_backend.py — SolverBackend Protocol and CBCSolverBackend."""
 
-from collections.abc import Callable, Iterator
+import time
+from collections.abc import Callable, Container, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
@@ -188,15 +189,15 @@ def _model_with_every_rule() -> tuple[CBCSolverBackend, list[Any]]:
 
 
 @contextmanager
-def _cbc_solves_a_looser_model(loosen: _Loosen, run: int) -> Iterator[None]:
-    """Make one run of CBC wrong, counted from 1."""
+def _cbc_solves_a_looser_model(loosen: _Loosen, runs: Container[int]) -> Iterator[None]:
+    """Make the numbered runs of CBC wrong, counted from 1. A failed solve takes two runs."""
     count = 0
     optimize = mip.Model.optimize
 
     def wrong(model: mip.Model, max_seconds: float) -> mip.OptimizationStatus:
         nonlocal count
         count += 1
-        changes = loosen(model) if count == run else []
+        changes = loosen(model) if count in runs else []
         right = [getattr(target, name) for target, name, _ in changes]
         for target, name, looser in changes:
             setattr(target, name, looser)
@@ -214,14 +215,14 @@ def test_values_that_break_the_model_are_never_returned(
     loosen: _Loosen, caplog: pytest.LogCaptureFixture
 ) -> None:
     backend, x = _model_with_every_rule()
-    with _cbc_solves_a_looser_model(loosen, run=1):
+    with _cbc_solves_a_looser_model(loosen, runs={1, 2}):
         assert backend.solve() == "infeasible"
     # This is a fault of the solver, not a proof that no schedule exists.
     assert backend.last_status_proved_infeasible is False
     assert backend.objective_value() == 0.0
     with pytest.raises(TypeError):
         backend.var_value(x[0])
-    assert _errors(caplog) == 1
+    assert _errors(caplog) == 2
 
 
 def _errors(caplog: pytest.LogCaptureFixture) -> int:
@@ -230,7 +231,7 @@ def _errors(caplog: pytest.LogCaptureFixture) -> int:
 
 def test_a_later_solve_of_the_same_model_is_not_affected() -> None:
     backend, x = _model_with_every_rule()
-    with _cbc_solves_a_looser_model(_LOOSER["upper-bound"], run=1):
+    with _cbc_solves_a_looser_model(_LOOSER["upper-bound"], runs={1, 2}):
         assert backend.solve() == "infeasible"
         assert backend.solve() == "optimal"
     assert [backend.var_value(v) for v in x] == pytest.approx([4.5, 1.0, 4.0, 4.5, 1.0, 2.0])
@@ -255,11 +256,11 @@ def test_a_household_never_gets_values_that_break_the_model(
     def negative_power(model: mip.Model) -> list[tuple[Any, str, Any]]:
         return [(v, "lb", -5.0) for v in model.vars if v.var_type == mip.CONTINUOUS]
 
-    run = ["full-charge-probe", "phase-1", "phase-2"].index(wrong) + 1
-    with _cbc_solves_a_looser_model(negative_power, run=run):
+    first = ["full-charge-probe", "phase-1", "phase-2"].index(wrong) + 1
+    with _cbc_solves_a_looser_model(negative_power, runs={first, first + 1}):
         case = solve(config, inputs)
 
-    assert _errors(caplog) == 1
+    assert _errors(caplog) == 2
     if wrong == "phase-2":
         assert case.result.solve_status == "infeasible"
         assert case.result.schedule == []
@@ -271,3 +272,55 @@ def test_a_household_never_gets_values_that_break_the_model(
     assert (enforced is None) == (wrong == "full-charge-probe")
     # BAT-08: the full charge that is due is not in the schedule.
     assert {v.rule for v in validate(case)} == ({"BAT-08"} if enforced is None else set())
+
+
+# ---------------------------------------------------------------------------
+# Second attempt
+# ---------------------------------------------------------------------------
+
+
+@contextmanager
+def _first_run_finds_nothing(seconds: float = 0.0) -> Iterator[list[float]]:
+    """Let the first run of CBC end after ``seconds`` without a solution.
+
+    Yields:
+        The time limits of all runs so far.
+    """
+    limits: list[float] = []
+    optimize = mip.Model.optimize
+
+    def run(model: mip.Model, max_seconds: float) -> mip.OptimizationStatus:
+        limits.append(max_seconds)
+        if len(limits) > 1:
+            return optimize(model, max_seconds=max_seconds)
+        time.sleep(seconds)
+        return mip.OptimizationStatus.NO_SOLUTION_FOUND
+
+    with patch.object(mip.Model, "optimize", run):
+        yield limits
+
+
+def test_a_solve_without_a_solution_gets_a_second_attempt() -> None:
+    """Its answer is usable, but its proof of optimality is not trusted."""
+    backend, x = _model_with_every_rule()
+    with _first_run_finds_nothing():
+        assert backend.solve() == "feasible"
+    assert backend.var_value(x[0]) == pytest.approx(4.5)
+
+
+def test_both_attempts_together_stay_within_the_time_limit() -> None:
+    backend, _ = _model_with_every_rule()
+    with _first_run_finds_nothing(seconds=0.2) as limits:
+        backend.solve(time_limit_seconds=1.0)
+    assert limits[0] == pytest.approx(0.8)
+    assert 0.0 < limits[1] <= 0.8
+
+
+def test_a_proof_that_there_is_no_solution_needs_no_second_attempt() -> None:
+    backend, x = _model_with_every_rule()
+    backend.add_constraint(x[0] >= 5.0)
+    run = mip.Model.optimize
+    with patch.object(mip.Model, "optimize", autospec=True, side_effect=run) as optimize:
+        assert backend.solve() == "infeasible"
+    assert optimize.call_count == 1
+    assert backend.last_status_proved_infeasible is True

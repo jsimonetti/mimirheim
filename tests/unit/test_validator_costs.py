@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from tests.validator import Case, KnownFault, assert_valid
+from tests.validator import Case, assert_valid
 from tests.validator.rules.balance import DEVICE_SECTIONS
 from tests.validator.rules.costs import Costs, grid_cost_eur, recomputed_costs
 from tests.validator_support import (

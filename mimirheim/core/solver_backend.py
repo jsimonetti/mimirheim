@@ -16,6 +16,7 @@ This module does not import from any other ``mimirheim`` module.
 
 import logging
 import math
+import time
 from typing import Any, Protocol, runtime_checkable
 
 import mip
@@ -29,6 +30,10 @@ logger = logging.getLogger("mimirheim.solver")
 # integer variable can multiply that by a coefficient such as a power limit.
 # 1e-4 kW is 0.1 W, which no device can follow.
 _VIOLATION_TOLERANCE = 1e-4
+
+# Share of the time budget for the attempt without preprocessing. The rest is
+# used only when that attempt ends without a usable solution.
+_FIRST_ATTEMPT_SHARE = 0.8
 
 
 @runtime_checkable
@@ -213,13 +218,10 @@ class CBCSolverBackend:
         # unsatisfiable, as opposed to running out of time without an
         # incumbent — both of which solve() reports as "infeasible".
         self.last_status_proved_infeasible = False
-        # Tuning parameters below (preprocessing, gap tolerance, feasibility
-        # emphasis, threads, rounding heuristic): see IMPLEMENTATION_DETAILS.md §2,
+        # Tuning parameters below (gap tolerance, feasibility emphasis,
+        # threads, rounding heuristic): see IMPLEMENTATION_DETAILS.md §2,
         # subsection "CBC tuning parameters", for the benchmark data behind
         # each value.
-        # 0 turns preprocessing off. With it, CBC reports "optimal" for values
-        # that break the model.
-        self._m.preprocess = 0
         self._m.max_mip_gap = 5e-3
         self._m.emphasis = mip.SearchEmphasis.FEASIBILITY
         self._m.threads = threads
@@ -301,42 +303,66 @@ class CBCSolverBackend:
         "no model can do this" and "the solver ran out of time" call for
         opposite responses — has to be able to tell them apart.
 
-        The values are compared with the model afterwards. If they break it, an
-        error is logged, the values are discarded and the result is
-        ``"infeasible"``.
+        CBC runs without preprocessing, because with it CBC has reported
+        ``"optimal"`` for impossible values and for needlessly expensive plans.
+        If that ends without a usable solution and without a proof that there
+        is none, a second attempt uses preprocessing in the time that is left,
+        because it sometimes finds a schedule where the first cannot. That
+        answer is never reported as ``"optimal"``. See
+        mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md.
+
+        The values of both attempts are compared with the model. Values that
+        break it are logged as an error and discarded.
 
         Args:
-            time_limit_seconds: Wall-clock time budget for this solve.
+            time_limit_seconds: Wall-clock time budget for both attempts together.
 
         Returns:
             ``"optimal"``, ``"feasible"``, or ``"infeasible"``.
         """
+        started = time.monotonic()
+        status = self._attempt(time_limit_seconds * _FIRST_ATTEMPT_SHARE, preprocess=False)
+        if status == "infeasible" and not self.last_status_proved_infeasible:
+            remaining = time_limit_seconds - (time.monotonic() - started)
+            if remaining > 0.0:
+                status = self._attempt(remaining, preprocess=True)
+                # Its proof that there is no solution is not trusted either.
+                self.last_status_proved_infeasible = False
+                if status == "optimal":
+                    status = "feasible"
+        return status
+
+    def _attempt(self, time_limit_seconds: float, *, preprocess: bool) -> str:
+        """Run CBC once, and discard its values if they break the model.
+
+        Args:
+            time_limit_seconds: Wall-clock time budget for this attempt.
+            preprocess: Whether CBC may simplify the model first.
+
+        Returns:
+            ``"optimal"``, ``"feasible"``, or ``"infeasible"``.
+        """
+        self._m.preprocess = 1 if preprocess else 0
         status = self._m.optimize(max_seconds=time_limit_seconds)
-        if status in (MipStatus.OPTIMAL, MipStatus.FEASIBLE):
-            size, place = self._largest_violation()
-            if size > _VIOLATION_TOLERANCE:
-                # After a reset there are no values left that could be read.
-                self._m.reset()
-                logger.error(
-                    "The solver returned values that break the model by %g (%s); "
-                    "they are not used.",
-                    size,
-                    place,
-                )
-                status = MipStatus.ERROR
         self.last_status_proved_infeasible = status in (
             MipStatus.INFEASIBLE,
             MipStatus.INT_INFEASIBLE,
         )
-        if status == MipStatus.OPTIMAL:
-            return "optimal"
-        if status == MipStatus.FEASIBLE:
-            return "feasible"
-        if self.last_status_proved_infeasible:
+        if status not in (MipStatus.OPTIMAL, MipStatus.FEASIBLE):
+            # Includes NO_SOLUTION_FOUND, UNBOUNDED and ERROR: there is nothing
+            # to extract a schedule from.
             return "infeasible"
-        # NO_SOLUTION_FOUND, UNBOUNDED, LOADED, ERROR, or any other status.
-        # Treat as infeasible: no schedule can be extracted safely.
-        return "infeasible"
+        size, place = self._largest_violation()
+        if size > _VIOLATION_TOLERANCE:
+            # After a reset there are no values left that could be read.
+            self._m.reset()
+            logger.error(
+                "The solver returned values that break the model by %g (%s); they are not used.",
+                size,
+                place,
+            )
+            return "infeasible"
+        return "optimal" if status == MipStatus.OPTIMAL else "feasible"
 
     def _largest_violation(self) -> tuple[float, str]:
         """Compare the values of the last solve with the model that CBC holds.
