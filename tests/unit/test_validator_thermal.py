@@ -15,6 +15,7 @@ The numbers are chosen so that temperatures can be followed by hand:
 """
 
 import random
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -208,6 +209,13 @@ def test_sh_01_heat_demand_is_not_met() -> None:
     assert_breaks(_heat_pump([2.0, 0.0, 2.0], 4.1, _ON_OFF), "SH-01", step=None, device="dev")
 
 
+def test_sh_01_a_demand_out_of_reach_takes_all_the_heat_there_is() -> None:
+    # Two steps give at most 4 kWh.
+    assert check(_heat_pump([2.0, 2.0], 9.0, _ON_OFF)) == []
+    assert_breaks(_heat_pump([2.0, 0.0], 9.0, _ON_OFF), "SH-01", step=None, device="dev")
+    assert_breaks(_heat_pump([2.0, 0.0], 4.0, _ON_OFF), "SH-01", step=None, device="dev")
+
+
 def test_sh_01_interpolates_the_heat_between_stages() -> None:
     # Halfway 2 and 5 kW it gives (8 + 15) / 2 = 11.5 kW, so 2.875 kWh. Using
     # the average COP would give 12.25 kW.
@@ -366,6 +374,28 @@ def test_chp_02_heat_demand_is_not_met() -> None:
     assert check(_combi([4.0, 0.0], [0.0, 4.0], needed=3.0)) == []
     case = _combi([4.0, 0.0], [0.0, 4.0], needed=3.1)
     assert_breaks(case, "CHP-02", step=None, device="dev")
+
+
+def test_chp_02_a_demand_out_of_reach_takes_all_steps_that_water_does_not_need() -> None:
+    # From 50.5 C the tank needs heat in the second step, which leaves one of two.
+    fits = _combi([0.0, 4.0], [4.0, 0.0], start=50.5, needed=9.0)
+    assert check(fits) == []
+    lazy = _combi([4.0, 4.0], [0.0, 0.0], start=50.5, needed=9.0)
+    assert_breaks(lazy, "CHP-02", step=None, device="dev")
+
+
+def test_btm_01_the_house_waits_only_for_water_that_is_needed() -> None:
+    cold = {"indoor": 15.0, "elec_power_kw": 4.0, "building_thermal": _HOUSE}
+    assert check(_combi([4.0, 0.0], [0.0, 4.0], start=50.0, **cold)) == []
+    assert_breaks(_combi([4.0, 0.0], [0.0, 4.0], start=55.0, **cold), "BTM-01", step=0, device="dev")
+
+
+def test_a_heater_waits_when_the_connection_is_full() -> None:
+    case = _boiler([0.0, 0.0], 45.0)
+    assert_breaks(case, "TB-02", step=0, device="dev")
+    grid = case.config.grid.model_copy(update={"import_limit_kw": 3.0})
+    full = replace(case, config=case.config.model_copy(update={"grid": grid}))
+    assert check(full) == []
 
 
 def test_chp_02_heats_the_house_without_heat_demand() -> None:

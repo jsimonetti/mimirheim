@@ -4,7 +4,7 @@
 
 If `build_and_solve()` returns `solve_status: "infeasible"`, mimirheim must **not** publish a new schedule. The previous retained topics remain on the broker unchanged, so downstream consumers continue operating on the last good schedule. The failure is reported on the `last_solve` status topic and logged at ERROR with the time the bundle was triggered. Debug dump files are named after the same time, so the operator can find the matching dump.
 
-Infeasibility usually means a config error (such as an import limit too low to cover the static load) or a demand that cannot be met (such as more heat than the heat pump can deliver, or a comfort band it cannot hold) rather than a transient condition. It should not be silently retried.
+Infeasibility usually means a config error (such as an import limit too low to cover the static load) or a demand that cannot be met (such as a comfort band that the heat pump cannot hold) rather than a transient condition. It should not be silently retried. A measured state outside its range, and a heat demand that is out of reach, do not make a solve infeasible: see section 8, "Recovery from outside a range".
 
 ## Solver exception
 

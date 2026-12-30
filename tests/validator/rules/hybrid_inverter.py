@@ -16,8 +16,7 @@ from dataclasses import dataclass, replace
 
 from mimirheim.config.schema import HybridInverterConfig
 from tests.validator.engine import STEP_HOURS, TOLERANCE, Case, Finding, rule
-from tests.validator.ranges import outside_range
-from tests.validator.storage import StorageStep, derated_limit_kw, storage_steps
+from tests.validator.storage import StorageStep, derated_limit_kw, recovery_problem, storage_steps
 
 
 @dataclass(frozen=True)
@@ -94,12 +93,23 @@ def dc_bus_balances(case: Case) -> Iterator[Finding]:
 
 @rule("HI-02")
 def inverter_charge_stays_in_range(case: Case) -> Iterator[Finding]:
-    """The charge stays between ``min_soc_kwh`` and ``capacity_kwh``."""
+    """The charge stays between ``min_soc_kwh`` and ``capacity_kwh``.
+
+    A battery that is measured outside that range returns to it as fast as it can.
+    """
     for f in _flows(case):
-        if f.ac.after_kwh is None:
-            continue
-        problem = outside_range(
-            f.ac.before_kwh, f.ac.after_kwh, f.config.min_soc_kwh, f.config.capacity_kwh
+        config = f.config
+        problem = recovery_problem(
+            case,
+            replace(f.ac, charge_kw=f.charge_kw, discharge_kw=f.discharge_kw),
+            case.bundle.hybrid_inverter_inputs[f.name].soc_kwh,
+            config.min_soc_kwh,
+            config.capacity_kwh,
+            most_stored_kw=_charge_limit_kw(config, f.ac.before_kwh) * config.battery_charge_efficiency,
+            most_drawn_kw=_discharge_limit_kw(config, f.ac.before_kwh)
+            / config.battery_discharge_efficiency,
+            min_charge_kw=config.min_charge_kw,
+            min_discharge_kw=config.min_discharge_kw,
         )
         if problem:
             yield Finding(f"charge in kWh of {problem}", f.ac.t, f.name)
@@ -157,33 +167,41 @@ def inverter_power_stays_within_limits(case: Case) -> Iterator[Finding]:
                 yield Finding(f"{what} of {kw:.4f} kW is above {limit:.4f} kW", f.ac.t, f.name)
 
 
+def _charge_limit_kw(config: HybridInverterConfig, soc_kwh: float) -> float:
+    """Return the highest charge power at the DC bus at a state of charge."""
+    if config.reduce_charge_above_soc_kwh is None or config.reduce_charge_min_kw is None:
+        return config.max_charge_kw
+    return derated_limit_kw(
+        soc_kwh,
+        full_kw=config.max_charge_kw,
+        from_kwh=config.reduce_charge_above_soc_kwh,
+        reduced_kw=config.reduce_charge_min_kw,
+        at_kwh=config.capacity_kwh,
+    )
+
+
+def _discharge_limit_kw(config: HybridInverterConfig, soc_kwh: float) -> float:
+    """Return the highest discharge power at the DC bus at a state of charge."""
+    if config.reduce_discharge_below_soc_kwh is None or config.reduce_discharge_min_kw is None:
+        return config.max_discharge_kw
+    return derated_limit_kw(
+        soc_kwh,
+        full_kw=config.max_discharge_kw,
+        from_kwh=config.reduce_discharge_below_soc_kwh,
+        reduced_kw=config.reduce_discharge_min_kw,
+        at_kwh=config.min_soc_kwh,
+    )
+
+
 @rule("HI-05")
 def inverter_power_is_derated_near_the_ends(case: Case) -> Iterator[Finding]:
     """Near full and near empty the battery limit falls with the charge at the start of the step."""
     for f in _flows(case):
         config, before = f.config, f.ac.before_kwh
-        limits = []
-        if config.reduce_charge_above_soc_kwh is not None and config.reduce_charge_min_kw is not None:
-            limit = derated_limit_kw(
-                before,
-                full_kw=config.max_charge_kw,
-                from_kwh=config.reduce_charge_above_soc_kwh,
-                reduced_kw=config.reduce_charge_min_kw,
-                at_kwh=config.capacity_kwh,
-            )
-            limits.append(("charge", f.charge_kw, limit, config.max_charge_kw))
-        if (
-            config.reduce_discharge_below_soc_kwh is not None
-            and config.reduce_discharge_min_kw is not None
-        ):
-            limit = derated_limit_kw(
-                before,
-                full_kw=config.max_discharge_kw,
-                from_kwh=config.reduce_discharge_below_soc_kwh,
-                reduced_kw=config.reduce_discharge_min_kw,
-                at_kwh=config.min_soc_kwh,
-            )
-            limits.append(("discharge", f.discharge_kw, limit, config.max_discharge_kw))
+        limits = [
+            ("charge", f.charge_kw, _charge_limit_kw(config, before), config.max_charge_kw),
+            ("discharge", f.discharge_kw, _discharge_limit_kw(config, before), config.max_discharge_kw),
+        ]
         for direction, kw, limit, full in limits:
             # At full power HI-04 applies.
             if limit < full and kw > limit + TOLERANCE:

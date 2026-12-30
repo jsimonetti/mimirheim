@@ -120,8 +120,11 @@ def test_hi_02_charge_leaves_its_range(start: float, step: _Step) -> None:
 
 
 def test_hi_02_a_battery_outside_its_range_must_recover() -> None:
-    assert check(_case(_GRID, _GRID, _REST, start=0.2)) == []
-    assert_breaks(_case(_GRID, _REST, start=0.2), "HI-02", step=1, device="inv")
+    # 4 kW at the DC bus stores 0.9 kWh in a step.
+    full = _Step(charge=4.0, ac=-5.0, change=0.9)
+    assert check(_case(full, _GRID, _REST, start=0.0)) == []
+    assert_breaks(_case(_GRID, full, start=0.0), "HI-02", step=0, device="inv")
+    assert_breaks(_case(_REST, full, start=0.2), "HI-02", step=0, device="inv")
 
 
 @pytest.mark.parametrize(

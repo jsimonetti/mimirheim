@@ -6,10 +6,17 @@ what heats it.
 
 from collections.abc import Iterator
 
-from mimirheim.config.schema import SpaceHeatingConfig
-from mimirheim.core.bundle import SpaceHeatingInputs
+from mimirheim.config.schema import CombiHeatPumpConfig, SpaceHeatingConfig
+from mimirheim.core.bundle import CombiHeatPumpInputs, SpaceHeatingInputs
 from tests.validator.engine import STEP_HOURS, TOLERANCE, Case, Finding, rule
-from tests.validator.thermal import off_or_rated, room_findings, short_runs, staged_heat_kw
+from tests.validator.thermal import (
+    KWH_PER_LITRE_K,
+    off_or_rated,
+    possible_power,
+    room_findings,
+    short_runs,
+    staged_heat_kw,
+)
 
 
 def _heat_pumps(
@@ -30,12 +37,48 @@ def _heat_kw(config: SpaceHeatingConfig, power: list[float]) -> list[float]:
     return [kw * config.cop for kw in power]
 
 
+def _possible_heat_kw(case: Case, config: SpaceHeatingConfig, power: list[float]) -> list[float]:
+    """Return the most heat that a heat pump could give in each step.
+
+    That is not always at the top stage, because a higher stage is less efficient.
+    """
+    if config.stages is not None:
+        most_kw = max(config.stages, key=lambda stage: stage.elec_kw * stage.cop).elec_kw
+    else:
+        assert config.elec_power_kw is not None
+        most_kw = config.elec_power_kw
+    return _heat_kw(config, possible_power(case, power, most_kw))
+
+
+def _possible_space_heat_kw(
+    case: Case, name: str, config: CombiHeatPumpConfig, inputs: CombiHeatPumpInputs
+) -> list[float]:
+    """Return the most heat that a combined heat pump could give the house in each step.
+
+    Hot water comes first: in a step in which the tank would get too cold
+    without heat, the house gets none.
+    """
+    water = case.internal(name, "hot_water_kw")
+    space = case.internal(name, "space_heating_kw")
+    total = [w + s for w, s in zip(water, space, strict=True)]
+    possible = []
+    temperature = inputs.current_temp_c
+    for t, kw in enumerate(possible_power(case, total, config.elec_power_kw)):
+        temperature -= config.cooling_rate_k_per_hour * STEP_HOURS
+        water_is_needed = temperature < config.min_temp_c
+        possible.append(0.0 if water_is_needed else kw * config.cop_sh)
+        kwh_per_k = config.volume_liters * KWH_PER_LITRE_K
+        temperature += water[t] * config.cop_dhw * STEP_HOURS / kwh_per_k
+    return possible
+
+
 @rule("SH-01")
 def heat_demand_is_met(case: Case) -> Iterator[Finding]:
     """The heat over the horizon is at least ``heat_needed_kwh``.
 
     A demand of zero means that the heat pump stays off
-    (``SpaceHeatingInputs``). With a building model the demand is ignored.
+    (``SpaceHeatingInputs``). With a building model the demand is ignored. When
+    the demand is more than the heat pump can give, it gives all that it can.
     """
     for name, config, inputs, power in _heat_pumps(case):
         if config.building_thermal is not None:
@@ -46,9 +89,13 @@ def heat_demand_is_met(case: Case) -> Iterator[Finding]:
                     yield Finding(f"runs at {kw:.4f} kW without heat demand", t, name)
             continue
         heat = sum(_heat_kw(config, power)) * STEP_HOURS
-        if heat < inputs.heat_needed_kwh - TOLERANCE:
+        required = inputs.heat_needed_kwh
+        at_best = _possible_heat_kw(case, config, power)
+        if required > len(power) * max(at_best) * STEP_HOURS:
+            required = sum(at_best) * STEP_HOURS
+        if heat < required - TOLERANCE:
             yield Finding(
-                f"gives {heat:.4f} kWh of heat, but needs {inputs.heat_needed_kwh} kWh", device=name
+                f"gives {heat:.4f} kWh of heat, but needs {required:.4f} kWh", device=name
             )
 
 
@@ -82,7 +129,7 @@ def heat_pump_runs_for_its_minimum(case: Case) -> Iterator[Finding]:
 
 @rule("BTM-01")
 def room_stays_comfortable(case: Case) -> Iterator[Finding]:
-    """The indoor temperature stays between ``comfort_min_c`` and ``comfort_max_c``."""
+    """The indoor temperature stays between ``comfort_min_c`` and ``comfort_max_c``, or returns."""
     for name, config, inputs, power in _heat_pumps(case):
         if config.building_thermal is not None:
             yield from room_findings(
@@ -91,6 +138,7 @@ def room_stays_comfortable(case: Case) -> Iterator[Finding]:
                 inputs.current_indoor_temp_c,
                 inputs.outdoor_temp_forecast_c,
                 _heat_kw(config, power),
+                _possible_heat_kw(case, config, power),
             )
     for name, combi in case.config.combi_heat_pumps.items():
         if combi.building_thermal is not None and name in case.bundle.combi_hp_inputs:
@@ -101,4 +149,5 @@ def room_stays_comfortable(case: Case) -> Iterator[Finding]:
                 state.current_indoor_temp_c,
                 state.outdoor_temp_forecast_c,
                 [kw * combi.cop_sh for kw in case.internal(name, "space_heating_kw")],
+                _possible_space_heat_kw(case, name, combi, state),
             )

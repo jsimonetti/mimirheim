@@ -4,7 +4,13 @@ from collections.abc import Iterator
 
 from mimirheim.config.schema import ThermalBoilerConfig
 from tests.validator.engine import Case, Finding, rule
-from tests.validator.thermal import off_or_rated, short_runs, tank_findings, tank_is_full
+from tests.validator.thermal import (
+    off_or_rated,
+    possible_power,
+    short_runs,
+    tank_findings,
+    tank_is_full,
+)
 
 
 def _boilers(case: Case) -> Iterator[tuple[str, ThermalBoilerConfig, list[float]]]:
@@ -23,10 +29,17 @@ def boiler_is_off_or_at_rated_power(case: Case) -> Iterator[Finding]:
 
 @rule("TB-02")
 def boiler_tank_stays_in_range(case: Case) -> Iterator[Finding]:
-    """The water stays between ``min_temp_c`` and ``setpoint_c``."""
+    """The water stays between ``min_temp_c`` and ``setpoint_c``, or returns there."""
     for name, config, power in _boilers(case):
         start = case.bundle.thermal_boiler_inputs[name].current_temp_c
-        yield from tank_findings(config, name, start, [kw * config.cop for kw in power])
+        possible = possible_power(case, power, config.elec_power_kw)
+        yield from tank_findings(
+            config,
+            name,
+            start,
+            [kw * config.cop for kw in power],
+            [kw * config.cop for kw in possible],
+        )
 
 
 @rule("TB-03")
