@@ -2,7 +2,7 @@
   "strategy": "minimize_cost",
   "strategy_degraded": false,
   "solve_time_utc": "2026-04-07T13:00:00Z",
-  "objective_value": -4.98665887,
+  "objective_value": -4.9850354800000005,
   "solve_status": "optimal",
   "dispatch_suppressed": false,
   "naive_cost_eur": 0.395,

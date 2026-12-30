@@ -205,15 +205,22 @@ class ObjectiveBuilder:
             if not isinstance(economic, (int, float)):
                 terms.append(economic)
             for d in devices:
-                terms.extend(self._wear_terms(d, t))
+                terms.extend(self._device_cost_terms(ctx, d, t))
 
         terms.extend(self._terminal_soc_terms(ctx, devices, bundle))
         terms.extend(self._exchange_shaping_terms(ctx, grid, config))
         return terms
 
     @staticmethod
-    def _wear_terms(device: Any, t: int) -> list[Any]:
-        """Return a device's objective terms at step ``t`` as a flat list.
+    def _device_cost_terms(ctx: ModelContext, device: Any, t: int) -> list[Any]:
+        """Return a device's objective terms at step ``t``, in objective units.
+
+        ``Device.objective_terms`` returns a cost in EUR for the step, such as
+        wear or a low-SOC penalty. The objective is in EUR/h, because energy
+        cost enters it as price times power without the step length. Dividing
+        by ``dt`` brings the two to the same scale. Without it, device costs
+        weigh four times too little at the 15-minute step. See
+        IMPLEMENTATION_DETAILS.md §8, subsection "Units of the objective".
 
         ``Device.objective_terms`` has three possible return shapes: a scalar
         zero when the device has no cost to contribute, a single solver
@@ -222,18 +229,17 @@ class ObjectiveBuilder:
         pointless work and some backends object to it.
 
         Args:
+            ctx: Model context providing the step length ``dt``.
             device: Any device implementing ``objective_terms(t)``.
             t: Time step index.
 
         Returns:
             Zero or more solver expressions.
         """
-        wear = device.objective_terms(t)
-        if isinstance(wear, list):
-            return [w for w in wear if not isinstance(w, (int, float))]
-        if isinstance(wear, (int, float)):
-            return []
-        return [wear]
+        cost = device.objective_terms(t)
+        terms = cost if isinstance(cost, list) else [cost]
+        per_hour = 1.0 / ctx.dt
+        return [per_hour * c for c in terms if not isinstance(c, (int, float))]
 
     @staticmethod
     def _set_objective(ctx: ModelContext, terms: list[Any]) -> None:
@@ -270,7 +276,7 @@ class ObjectiveBuilder:
         For each time step t, the contribution to the objective is:
 
             confidence[t] × (import_price[t] × import[t] − export_price[t] × export[t])
-            + Σ_d device.objective_terms(t)
+            + Σ_d device.objective_terms(t) / dt
 
         A terminal SoC value term is also added for each storage device (battery
         and V2H-capable EV when plugged in) — see ``_terminal_soc_terms`` for
@@ -457,7 +463,7 @@ class ObjectiveBuilder:
 
             cost_weight_norm × cost_obj
             + self_sufficiency_weight_norm × self_suf_obj
-            + Σ_t Σ_d device.objective_terms(t)
+            + Σ_t Σ_d device.objective_terms(t) / dt
 
         where the normalised weights sum to 1, and:
 
@@ -504,7 +510,7 @@ class ObjectiveBuilder:
         # Device wear cost terms (unconditional, not confidence-weighted).
         for t in ctx.T:
             for d in devices:
-                cost_terms.extend(self._wear_terms(d, t))
+                cost_terms.extend(self._device_cost_terms(ctx, d, t))
 
         # Terminal SoC value: preserves stored energy across the horizon
         # boundary. Same semantics as in _minimize_cost.
