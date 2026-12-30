@@ -274,7 +274,7 @@ This enforces that at every time step, total production equals total consumption
 min_temp_c <= T_tank[t] <= setpoint_c
 ```
 
-These are explicit hard constraints, with both limits rounded to a temperature that the tank can reach (see "Which temperatures a tank can reach"). The variable's own bounds are 5 degrees wider on both sides, as slack for numerical noise.
+These are explicit hard constraints, with both limits rounded to a temperature that the tank can reach (see "Which temperatures a tank can reach"). The variable's own bounds are 5 degrees wider on both sides, as slack for numerical noise. A tank that is measured outside its limits returns to them first, see "Recovery from outside a range".
 
 Let $V$ be the tank volume in litres (`volume_liters`), $c_p = 0.001163$ kWh/(litre·K) the specific heat of water, and $r$ the cooling rate in K/h (`cooling_rate_k_per_hour`):
 
@@ -344,7 +344,7 @@ In the last row `value` is the tank temperature, the number of steps in which th
 Σ_t hp_heat[t] * dt >= heat_needed_kwh
 ```
 
-The solver chooses when to heat, not whether to. A demand above what the heat pump can deliver within the horizon makes the solve infeasible.
+The solver chooses when to heat, not whether to. A demand above what the heat pump can deliver within the horizon is lowered to that, with a warning in the log, see "Recovery from outside a range".
 
 When `heat_needed_kwh == 0.0` and no BTM is configured, `hp_on[t] == 0` holds the heat pump off at every step. Cost alone would not do that: at a negative price, running earns money.
 
@@ -389,11 +389,38 @@ $$T_{in}[0] - \frac{\Delta t}{C} \cdot P_{heat}[0] = \alpha \cdot T_{in,0} + \be
 T_indoor[t] ∈ [comfort_min_c, comfort_max_c]
 ```
 
-These are hard bounds in the solver, not soft constraints. If the comfort band cannot physically be maintained (e.g. the outdoor forecast is extremely cold and `elec_power_kw` is insufficient), the solve returns infeasible. The operator must either widen the comfort band or increase HP capacity.
+These are hard bounds in the solver, not soft constraints. A room that is measured outside the band returns to it first, see "Recovery from outside a range". If a room starts inside the band and cannot physically be kept there (e.g. the outdoor forecast is extremely cold and `elec_power_kw` is insufficient), the solve returns infeasible. The operator must either widen the comfort band or increase HP capacity.
 
 **Linearity.** The BTM introduces no bilinear or non-linear terms. `P_heat[t]` is itself a linear expression in existing HP variables (binary × affine, or SOS2), and the ODE coefficients $\alpha$, $\beta_{out}$, $\Delta t / C$ are all scalar constants computed before the model is built. The BTM adds exactly $H$ continuous variables and $H$ equality constraints.
 
 **Outdoor forecast format.** The `outdoor_temp_forecast_c` list is already at 15-minute resolution — one value per solver step. No resampling is applied. If the list is shorter than the active horizon, `add_constraints()` raises `ValueError` with the device name, which the solve loop catches and logs before skipping the solve.
+
+## Recovery from outside a range
+
+A measured state can lie outside its configured range: a tank above its setpoint, a room colder than its comfort band, a battery below `min_soc_kwh`. No schedule can have it back inside at the end of the first step, so with only the normal limits the whole house would get no schedule. `mimirheim/core/recovery.py` handles this for tanks, rooms, batteries, hybrid inverters and connected EVs, and for a heat demand that is out of reach. README, "Measured states outside their range", describes the behaviour.
+
+**A start inside the range changes nothing.** The model then has no extra variables or constraints, so the limits are hard and the solve takes as long as before.
+
+**Two states.** A device keeps its normal variables and limits, called `within[t]` here. For a start below the range, the real state is an expression:
+
+```
+real[t] = within[t] - unavoidable_t - late[t]
+```
+
+For a start above the range both terms are added. The dynamics, the terminal value and the published SOC use the real state. While the device recovers, `within[t]` is the nearest limit. The derating lines and the low-SOC penalty use `within[t]`, because outside the range a derating line would give a negative ceiling.
+
+- `unavoidable_t` is a number, not a decision: how far outside the range the state still is at the end of step $t$ when the device does its best from the start. Its best is full power, or for a tank or room that is too warm no power at all. It is zero from the step in which the device can be back, so from there on the limit is hard.
+- `late[t] >= 0` is a variable: how much further outside the state is because the rest of the house is in the way. Examples are a connection that cannot carry the device, or two batteries that share a direction and must recover in opposite ones. A heater that only has to stay off can always do its best, so there it is left out.
+
+**The probe.** `settle_shortfalls` solves the model once for the smallest total of all `late[t]`, in kWh, before the full-charge probe and before any costs. It then fixes every `late[t]` at the value found. The costs therefore cannot trade recovery for money, and no penalty weight had to be chosen. The total is usually zero, and then the 0.5 percent gap of the solver plays no part. The probe gets a tenth of the time budget. A penalty in the objective was not used: it would need a weight above any price, and `minimize_consumption` has no prices in its first phase.
+
+**A tank** can only reach certain temperatures. `reachable_tank_range` allows a tank that starts above `setpoint_c` its unheated temperature until heat fits again, and a tank that starts below `min_temp_c` the temperature that it has when it is heated in every step. A tank above its setpoint counts as full, so it may end a short run.
+
+**Demand out of reach.** `reachable_demand` lowers `heat_needed_kwh` to what the heat pump can deliver on its own and logs a warning. For a combined heat pump, that is every step that hot water does not need, when the tank is heated as late as its minimum temperature allows. No schedule leaves more steps for the house. A `missing` variable, settled by the same probe, covers a connection that cannot carry that.
+
+A demand that the heat pump itself could meet, but the connection cannot, still makes the solve infeasible, like the departure target of an EV.
+
+**The minimum dispatch gain** does not replace the schedule by an idle one while a battery, hybrid inverter or EV has to recover.
 
 ## Full-charge target probe (two-phase witness solve)
 

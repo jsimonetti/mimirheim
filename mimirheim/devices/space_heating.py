@@ -36,9 +36,10 @@ from collections.abc import Collection
 from typing import Any, ClassVar
 
 from mimirheim.config.schema import HeatingStage, SpaceHeatingConfig
+from mimirheim.core.building_thermal import add_building_thermal_constraints, allow_room_recovery
 from mimirheim.core.bundle import DeviceSetpoint, DeviceType, SolveBundle, SpaceHeatingInputs
-from mimirheim.core.building_thermal import add_building_thermal_constraints
 from mimirheim.core.context import ModelContext
+from mimirheim.core.recovery import reachable_demand
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.inputs import require_inputs
 
@@ -260,7 +261,8 @@ class SpaceHeatingDevice:
 
         The comfort bounds [comfort_min_c, comfort_max_c] are enforced by the
         variable bounds declared in ``add_variables``; no explicit inequality is
-        added here.
+        added here. A room measured outside them returns first, see
+        ``allow_room_recovery``.
 
         Args:
             ctx: The current solve context.
@@ -286,6 +288,23 @@ class SpaceHeatingDevice:
             # On/off mode.
             return (cfg.elec_power_kw * cfg.cop) * self._hp_on[t]  # type: ignore[operator]
 
+        # The heat pump at its best: the stage that gives the most heat, or on.
+        if stages is not None:
+            best = max(stages, key=lambda stage: stage.elec_kw * stage.cop)
+            most_heat_kw, cop = best.elec_kw * best.cop, best.cop
+        else:
+            assert cfg.elec_power_kw is not None and cfg.cop is not None
+            most_heat_kw, cop = cfg.elec_power_kw * cfg.cop, cfg.cop
+        self._T_indoor = allow_room_recovery(
+            ctx,
+            device_name=self.name,
+            btm=cfg.building_thermal,  # type: ignore[arg-type]
+            indoor_temp=self._T_indoor,
+            current_indoor_temp_c=inputs.current_indoor_temp_c,
+            outdoor_temp_forecast_c=inputs.outdoor_temp_forecast_c,
+            most_heat_kw=[most_heat_kw] * len(ctx.T),
+            cop=cop,
+        )
         add_building_thermal_constraints(
             ctx,
             device_name=self.name,
@@ -311,11 +330,17 @@ class SpaceHeatingDevice:
         thermal_per_step = cfg.elec_power_kw * cfg.cop * ctx.dt  # type: ignore[operator]
 
         # The total thermal output summed over all steps must be at least
-        # heat_needed_kwh. The solver can satisfy this with the minimum number
-        # of active steps subject to the minimum run constraint.
+        # heat_needed_kwh, or all that the heat pump can give if that is less.
+        # The solver can satisfy this with the minimum number of active steps
+        # subject to the minimum run constraint.
+        required = reachable_demand(
+            ctx,
+            device=self.name,
+            needed_kwh=inputs.heat_needed_kwh,
+            most_kwh=len(ctx.T) * thermal_per_step,
+        )
         ctx.solver.add_constraint(
-            sum(thermal_per_step * self._hp_on[t] for t in ctx.T)
-            >= inputs.heat_needed_kwh
+            sum(thermal_per_step * self._hp_on[t] for t in ctx.T) >= required
         )
 
     def _add_constraints_staged(
@@ -330,14 +355,21 @@ class SpaceHeatingDevice:
         """
         # Total heat lower-bound: the solver must produce at least heat_needed_kwh
         # across all steps. Each stage contributes w[t][s] * elec_kw[s] * cop[s] *
-        # dt kWh; the off stage (elec_kw=0, cop=0) contributes nothing.
+        # dt kWh; the off stage (elec_kw=0, cop=0) contributes nothing. When
+        # even the best stage in every step is not enough, that is required.
+        required = reachable_demand(
+            ctx,
+            device=self.name,
+            needed_kwh=inputs.heat_needed_kwh,
+            most_kwh=len(ctx.T) * ctx.dt * max(s.elec_kw * s.cop for s in stages),
+        )
         ctx.solver.add_constraint(
             sum(
                 self._w[t][s] * stages[s].elec_kw * stages[s].cop * ctx.dt
                 for t in ctx.T
                 for s in range(1, len(stages))
             )
-            >= inputs.heat_needed_kwh
+            >= required
         )
 
     def _add_min_run_constraints(self, ctx: ModelContext) -> None:

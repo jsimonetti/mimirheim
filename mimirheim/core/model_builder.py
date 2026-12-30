@@ -29,6 +29,7 @@ from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.bundle import BatteryCareStatus, ScheduleStep, SolveBundle, SolveResult
 from mimirheim.core.context import ModelContext
 from mimirheim.core.objective import ObjectiveBuilder
+from mimirheim.core.recovery import settle_shortfalls
 from mimirheim.core.solver_backend import CBCSolverBackend
 from mimirheim.devices.contract import ChargesFully, ChoosesStart, Device, SharesDirection
 from mimirheim.devices.grid import Grid
@@ -40,6 +41,10 @@ logger = logging.getLogger("mimirheim.solver")
 # values a few ULPs off the true optimum, so pinning soc[t] to exactly what the
 # probe reported can be marginally tighter than what the probe proved feasible.
 _CARE_EPS_KWH = 1e-6
+
+# Share of the time budget for finding the fastest recovery. Only a cycle in
+# which a device starts outside its range, or has too high a demand, uses it.
+_RECOVERY_SHARE = 0.1
 
 
 def _probe_care_targets(
@@ -273,12 +278,14 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
            its own inputs from ``bundle``.
         6. Add the power balance constraint for each time step:
            ``sum(d.net_power(t) for d in all_devices) + grid.net_power(t) == 0``.
-        7. Call ``ObjectiveBuilder().build(...)`` to set the objective. For
+        7. If a device starts outside its range, or has a heat demand that is
+           out of reach, solve once for the fastest recovery and require it.
+        8. Call ``ObjectiveBuilder().build(...)`` to set the objective. For
            the ``minimize_consumption`` strategy this also runs a phase-1
            solve internally; ``build`` returns the solver budget that remains.
-        8. Call ``ctx.solver.solve()`` with that remaining budget.
-        9. If infeasible, return an empty ``SolveResult``.
-        10. Extract variable values and assemble ``SolveResult``.
+        9. Call ``ctx.solver.solve()`` with that remaining budget.
+        10. If infeasible, return an empty ``SolveResult``.
+        11. Extract variable values and assemble ``SolveResult``.
 
     Args:
         bundle: Validated snapshot of all runtime inputs for this solve cycle.
@@ -360,8 +367,18 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     objective_builder = ObjectiveBuilder()
     objective_builder.add_hard_cap_constraints(ctx, grid, config)
 
+    # Devices that start outside their range, or are asked for too much heat,
+    # get as close as the household allows. This comes before the full-charge
+    # target, which must fit the schedules that are left.
+    recovery_budget = config.solver.time_limit_seconds * _RECOVERY_SHARE
+    started = time.monotonic()
+    settle_shortfalls(ctx, recovery_budget)
+    # CBC now and then takes 10 seconds longer than it may. That must not use up
+    # the time for the schedule itself.
+    probe_seconds = min(time.monotonic() - started, recovery_budget) if ctx.shortfalls else 0.0
+
     fully_charging = [device for device in all_devices if isinstance(device, ChargesFully)]
-    probe_seconds = _probe_care_targets(ctx, fully_charging, config)
+    probe_seconds += _probe_care_targets(ctx, fully_charging, config)
 
     # Carried on the result so the publisher can put the floor and the
     # last-full timestamp on a retained topic. That topic is also where the

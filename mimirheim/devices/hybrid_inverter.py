@@ -18,6 +18,7 @@ from typing import Any, ClassVar
 from mimirheim.config.schema import HybridInverterConfig
 from mimirheim.core.bundle import DeviceSetpoint, DeviceType, HybridInverterInputs, SolveBundle
 from mimirheim.core.context import ModelContext
+from mimirheim.core.recovery import allow_recovery
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.derating import charge_ceiling_line, discharge_ceiling_line
 from mimirheim.devices.inputs import require_inputs
@@ -253,6 +254,28 @@ class HybridInverterDevice:
         # would leave the model without a solution.
         pv_cap = clip_forecast(inputs.pv_forecast_kw, cfg.max_pv_kw)
 
+        # A battery measured outside its range returns to it first, as in
+        # Battery: within_range[t] is soc[t], moved to the nearest limit.
+        within_range = self.soc
+        start_within_range = min(max(inputs.soc_kwh, cfg.min_soc_kwh), cfg.capacity_kwh)
+        too_low = inputs.soc_kwh < cfg.min_soc_kwh
+        cell_kw = (
+            cfg.max_charge_kw * eff_bat_charge
+            if too_low
+            else -cfg.max_discharge_kw * one_over_eff_bat_discharge
+        )
+        self.soc = allow_recovery(
+            ctx,
+            device=self.name,
+            state=within_range,
+            start=inputs.soc_kwh,
+            low=cfg.min_soc_kwh,
+            high=cfg.capacity_kwh,
+            best=lambda t, soc: soc + cell_kw * ctx.dt,
+            kwh_per_unit=1.0,
+            worst=0.0 if too_low else inputs.soc_kwh,
+        )
+
         for t in ctx.T:
             # PV forecast clip: pv_dc[t] bounded by the clipped forecast; the
             # solver may curtail below it.
@@ -319,7 +342,7 @@ class HybridInverterDevice:
             # economic gain from discharging outweighs the penalty.
             if self._soc_low:
                 ctx.solver.add_constraint(
-                    self._soc_low[t] >= cfg.optimal_lower_soc_kwh - self.soc[t]
+                    self._soc_low[t] >= cfg.optimal_lower_soc_kwh - within_range[t]
                 )
 
             # Minimum operating power floors: see IMPLEMENTATION_DETAILS.md §8,
@@ -362,7 +385,7 @@ class HybridInverterDevice:
         if charge_line is not None:
             slope_c, rhs_c = charge_line
             for t in ctx.T:
-                soc_prev = inputs.soc_kwh if t == 0 else self.soc[t - 1]
+                soc_prev = start_within_range if t == 0 else within_range[t - 1]
                 ctx.solver.add_constraint(
                     self.bat_charge_dc[t] - slope_c * soc_prev <= rhs_c
                 )
@@ -378,7 +401,7 @@ class HybridInverterDevice:
         if discharge_line is not None:
             slope_d, rhs_d = discharge_line
             for t in ctx.T:
-                soc_prev = inputs.soc_kwh if t == 0 else self.soc[t - 1]
+                soc_prev = start_within_range if t == 0 else within_range[t - 1]
                 ctx.solver.add_constraint(
                     self.bat_discharge_dc[t] - slope_d * soc_prev <= rhs_d
                 )

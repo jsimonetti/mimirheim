@@ -9,7 +9,8 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 from mimirheim.config.schema import EfficiencyBreakpoint, EfficiencySegment
-from tests.validator.engine import TOLERANCE, Case, Finding
+from tests.validator.engine import STEP_HOURS, TOLERANCE, Case, Finding
+from tests.validator.ranges import outside_range, spare_kw
 
 
 @dataclass(frozen=True)
@@ -110,6 +111,104 @@ def derated_limit_kw(
     """
     share = min(1.0, max(0.0, (soc_kwh - from_kwh) / (at_kwh - from_kwh)))
     return full_kw + share * (reduced_kw - full_kw)
+
+
+def most_cell_power_kw(
+    limit_kw: float,
+    segments: Sequence[EfficiencySegment] | None,
+    curve: Sequence[EfficiencyBreakpoint] | None,
+    *,
+    charging: bool,
+) -> float:
+    """Return the highest power at the cells when at most ``limit_kw`` is drawn or given.
+
+    A curve can lose so much at high power that less of it is better.
+    """
+    powers = [limit_kw, *(p.power_kw for p in curve or [] if p.power_kw < limit_kw)]
+    return max(cell_power_range_kw(kw, segments, curve, charging=charging)[1] for kw in powers)
+
+
+def recovery_problem(
+    case: Case,
+    step: StorageStep,
+    initial_kwh: float,
+    low_kwh: float,
+    high_kwh: float,
+    *,
+    most_stored_kw: float,
+    most_drawn_kw: float,
+    min_charge_kw: float | None,
+    min_discharge_kw: float | None,
+    must_wait: bool = False,
+) -> str | None:
+    """Return what is wrong with the state of charge after a step, or None.
+
+    Storage inside its range stays inside. Storage that starts outside returns
+    as fast as it can. It may be slower when the connection has no room left for
+    it, or less than its minimum power.
+
+    Args:
+        case: The schedule.
+        step: What the device does.
+        initial_kwh: The measured charge.
+        low_kwh: Lower end of the range.
+        high_kwh: Upper end of the range.
+        most_stored_kw: Highest power into the cells in this step.
+        most_drawn_kw: Highest power out of the cells in this step.
+        min_charge_kw: The lowest power at which it can charge.
+        min_discharge_kw: The lowest power at which it can discharge.
+        must_wait: Whether another device that shares its direction recovers
+            the other way in this step.
+    """
+    if step.after_kwh is None:
+        return None
+
+    def is_blocked(direction: str, kw: float, minimum_kw: float | None) -> bool:
+        needed_kw = 0.0 if kw > TOLERANCE else (minimum_kw or 0.0)
+        return must_wait or spare_kw(case, step.t, direction) <= needed_kw + TOLERANCE
+
+    up = step.before_kwh + most_stored_kw * STEP_HOURS
+    if is_blocked("import", step.charge_kw, min_charge_kw):
+        up = step.after_kwh
+    down = step.before_kwh - most_drawn_kw * STEP_HOURS
+    if is_blocked("export", step.discharge_kw, min_discharge_kw):
+        down = step.after_kwh
+    return outside_range(
+        step.before_kwh,
+        step.after_kwh,
+        low_kwh,
+        high_kwh,
+        fastest_up=up,
+        fastest_down=down,
+        started_outside=not low_kwh - TOLERANCE <= initial_kwh <= high_kwh + TOLERANCE,
+    )
+
+
+def recovers_the_other_way(
+    case: Case, device: str, t: int, others: dict[str, tuple[float, float, float]]
+) -> bool:
+    """Return whether another device returns to its range in the opposite direction.
+
+    Args:
+        case: The schedule.
+        device: The device that would have to wait.
+        t: The step.
+        others: Per device that shares the direction its measured charge and
+            the ends of its range.
+    """
+    own_kw = case.result.schedule[t].devices[device].kw
+    for name, (initial, low, high) in others.items():
+        if name == device:
+            continue
+        steps = list(storage_steps(case, name, initial))
+        if t >= len(steps):
+            continue
+        other = steps[t]
+        returns_up = other.before_kwh < low - TOLERANCE and other.charge_kw > TOLERANCE
+        returns_down = other.before_kwh > high + TOLERANCE and other.discharge_kw > TOLERANCE
+        if (returns_up or returns_down) and abs(own_kw) <= TOLERANCE:
+            return True
+    return False
 
 
 def opposing_directions(case: Case, devices: Sequence[str], kind: str) -> Iterator[Finding]:

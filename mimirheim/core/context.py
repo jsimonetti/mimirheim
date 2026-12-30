@@ -4,15 +4,35 @@ This module defines ``ModelContext``, a short-lived container created once at th
 start of each solve in ``build_and_solve()`` and passed to every device and
 objective builder method.
 
-``ModelContext`` holds exactly three attributes: the solver instance, the time
-index range, and the time step duration. It deliberately does not carry
+``ModelContext`` holds the solver instance, the time index range, the time step
+duration, and the shortfalls that devices declare while they recover (see
+``mimirheim.core.recovery``). It deliberately does not carry
 ``SolveBundle`` or ``MimirheimConfig`` — those are passed explicitly at each call site
 so the data flow remains visible in the model-building code.
 
 This module imports only from ``mimirheim.core.solver_backend``.
 """
 
+from dataclasses import dataclass
+from typing import Any
+
 from mimirheim.core.solver_backend import SolverBackend
+
+
+@dataclass(frozen=True)
+class Shortfall:
+    """How far a device stays behind the best it could do on its own.
+
+    Attributes:
+        device: Name of the device, for the log.
+        amounts: Solver variables, all zero or more, in the unit of the device.
+        kwh_per_unit: Weight of one unit in kWh, so that degrees and kWh of
+            different devices can be added up.
+    """
+
+    device: str
+    amounts: list[Any]
+    kwh_per_unit: float
 
 
 class ModelContext:
@@ -34,6 +54,10 @@ class ModelContext:
             fixed at 15 minutes and only the horizon length varies. Used to
             convert power (kW) to energy (kWh) in SOC update constraints and
             wear cost terms.
+        shortfalls: What devices that start outside their range, or that cannot
+            deliver what is asked, allow themselves to miss. Empty in a normal
+            solve. ``core.recovery.settle_shortfalls`` makes them as small as
+            possible before the real objective is set.
     """
 
     def __init__(self, solver: SolverBackend, horizon: int, dt: float) -> None:
@@ -52,3 +76,4 @@ class ModelContext:
         self.solver = solver
         self.T = range(horizon)
         self.dt = dt
+        self.shortfalls: list[Shortfall] = []

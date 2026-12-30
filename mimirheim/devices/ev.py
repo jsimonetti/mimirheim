@@ -31,6 +31,7 @@ from typing import Any, ClassVar
 from mimirheim.config.schema import EvConfig
 from mimirheim.core.bundle import DeviceSetpoint, DeviceType, EvInputs, SolveBundle
 from mimirheim.core.context import ModelContext
+from mimirheim.core.recovery import allow_recovery
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.efficiency import average_discharge_efficiency
 from mimirheim.devices.inputs import require_inputs
@@ -490,6 +491,38 @@ class EvDevice:
                     for i in range(len(self.config.discharge_segments)):
                         ctx.solver.add_constraint(self.discharge_seg[t, i] == 0.0)
 
+        # A vehicle measured outside its range returns to it first, as far as
+        # its window and the charger allow. As in Battery, within_range[t] is
+        # soc[t], moved to the nearest limit.
+        within_range = self.soc
+        start_within_range = min(
+            max(inputs.soc_kwh, self.config.min_soc_kwh), self.config.capacity_kwh
+        )
+        too_low = inputs.soc_kwh < self.config.min_soc_kwh
+        first_step = 0
+        if too_low:
+            step_kwh = max_charge_energy_kwh(self.config, start_within_range, ctx.dt)
+            if inputs.window_earliest is not None:
+                first_step = _earliest_to_step(inputs.window_earliest, solve_time_utc, ctx.dt)
+        else:
+            step_kwh = -ctx.dt * sum(
+                s.power_max_kw / s.efficiency for s in self.config.discharge_segments
+            )
+        steps_connected = len(ctx.T)
+        if departs_in_horizon:
+            steps_connected = 0 if window_step is None else window_step + 1
+        self.soc = allow_recovery(
+            ctx,
+            device=self.name,
+            state=within_range,
+            start=inputs.soc_kwh,
+            low=self.config.min_soc_kwh,
+            high=self.config.capacity_kwh,
+            best=lambda t, soc: soc + (step_kwh if first_step <= t < steps_connected else 0.0),
+            kwh_per_unit=1.0,
+            worst=0.0 if too_low else inputs.soc_kwh,
+        )
+
         for t in ctx.T:
             # --- Energy balance for SOC update ---
             energy_stored = sum(
@@ -589,7 +622,7 @@ class EvDevice:
         if derate_line is not None:
             slope_c, rhs_c = derate_line
             for t in ctx.T:
-                soc_prev = inputs.soc_kwh if t == 0 else self.soc[t - 1]
+                soc_prev = start_within_range if t == 0 else within_range[t - 1]
                 total_charge = sum(
                     self.charge_seg[t, i]
                     for i in range(len(self.config.charge_segments))
@@ -612,7 +645,7 @@ class EvDevice:
             # soc_break, so the inactive side of each Big-M pair is always slack.
             big_m = self.config.capacity_kwh - self.config.min_soc_kwh
             for t in ctx.T:
-                soc_prev = inputs.soc_kwh if t == 0 else self.soc[t - 1]
+                soc_prev = start_within_range if t == 0 else within_range[t - 1]
                 relaxed = self._derate_floor_relaxed[t]
                 # relaxed[t]=0 forces soc_prev <= soc_break (normal zone);
                 # relaxed[t]=1 forces soc_prev >= soc_break (relaxed zone).

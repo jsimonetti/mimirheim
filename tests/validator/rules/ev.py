@@ -19,6 +19,8 @@ from tests.validator.storage import (
     derated_limit_kw,
     max_power_kw,
     opposing_directions,
+    recovers_the_other_way,
+    recovery_problem,
     storage_steps,
 )
 
@@ -122,10 +124,15 @@ def no_power_without_a_car(case: Case) -> Iterator[Finding]:
 def charge_and_power_stay_in_range(case: Case) -> Iterator[Finding]:
     """Charge stays between minimum and capacity, and power within the segments.
 
-    A car that is measured outside its range moves towards it in every step in
-    which the charger can do that, and never further away. Without discharge
-    segments the highest discharge power is zero.
+    A car that is measured outside its range returns to it as fast as its charger
+    can, in the steps in which it may. Without discharge segments the highest
+    discharge power is zero.
     """
+    v2h_cars = {
+        c.name: (c.inputs.soc_kwh, c.config.min_soc_kwh, c.config.capacity_kwh)
+        for c in _chargers(case)
+        if c.inputs.available and c.config.discharge_segments
+    }
     for charger, step in _steps(case):
         config = charger.config
         for direction, kw, limit in (
@@ -134,26 +141,28 @@ def charge_and_power_stay_in_range(case: Case) -> Iterator[Finding]:
         ):
             if kw > limit + TOLERANCE:
                 yield Finding(f"{direction} of {kw:.4f} kW is above {limit} kW", step.t, charger.name)
-        if step.after_kwh is None:
-            continue
-        can_discharge = charger.connected(step.t) and bool(config.discharge_segments)
-        for bound, sign, can_recover in (
-            (config.min_soc_kwh, 1.0, charger.may_charge(step.t)),
-            (config.capacity_kwh, -1.0, can_discharge),
-        ):
-            shortfall = sign * (bound - step.after_kwh)
-            shortfall_before = sign * (bound - step.before_kwh)
-            if shortfall <= TOLERANCE:
-                continue
-            if shortfall_before <= TOLERANCE:
-                message = f"charge of {step.after_kwh:.4f} kWh passes {bound} kWh"
-            elif shortfall > shortfall_before + TOLERANCE:
-                message = f"charge of {step.after_kwh:.4f} kWh moves away from {bound} kWh"
-            elif can_recover and shortfall > shortfall_before - TOLERANCE:
-                message = f"charge of {step.after_kwh:.4f} kWh does not return towards {bound} kWh"
-            else:
-                continue
-            yield Finding(message, step.t, charger.name)
+        stored = drawn = 0.0
+        if charger.may_charge(step.t):
+            limit = _charge_limit_kw(config, step.before_kwh)
+            _, stored = cell_power_range_kw(limit, config.charge_segments, None, charging=True)
+        if charger.connected(step.t) and config.discharge_segments:
+            limit = max_power_kw(config.discharge_segments, None)
+            _, drawn = cell_power_range_kw(limit, config.discharge_segments, None, charging=False)
+        problem = recovery_problem(
+            case,
+            step,
+            charger.inputs.soc_kwh,
+            config.min_soc_kwh,
+            config.capacity_kwh,
+            most_stored_kw=stored,
+            most_drawn_kw=drawn,
+            min_charge_kw=config.min_charge_kw,
+            min_discharge_kw=config.min_discharge_kw,
+            must_wait=charger.name in v2h_cars
+            and recovers_the_other_way(case, charger.name, step.t, v2h_cars),
+        )
+        if problem:
+            yield Finding(f"charge in kWh of {problem}", step.t, charger.name)
 
 
 @rule("EV-03")
