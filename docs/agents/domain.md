@@ -5,7 +5,7 @@ How the engineering skills should consume this repo's domain documentation when 
 ## Before exploring, read these
 
 - **`GLOSSARY-MAP.md`** at the repo root: it points at one `GLOSSARY.md` per modeled context. Read each one relevant to the topic.
-- **`docs/adr/`** at the repo root (system-wide decisions), if it exists.
+- **`docs/adr/`** at the repo root: system-wide decisions. Start with `0001-agent-first-reset.md`.
 - **`<package>/docs/adr/`**: context-scoped ADRs. Currently only `mimirheim_shared/docs/adr/` exists.
 
 If any of these files don't exist, proceed silently. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill creates them lazily when terms or decisions actually get resolved.
@@ -15,7 +15,7 @@ If any of these files don't exist, proceed silently. Don't flag their absence; d
 ```
 /
 ├── GLOSSARY-MAP.md
-├── docs/adr/                     ← system-wide decisions (not created yet)
+├── docs/adr/                     ← system-wide decisions
 ├── mimirheim/
 │   ├── GLOSSARY.md                ← solver/device domain (not modeled yet)
 │   └── docs/adr/
