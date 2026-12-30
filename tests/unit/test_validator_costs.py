@@ -467,12 +467,9 @@ def test_a_solved_departure_target_uses_the_cheap_hours() -> None:
         raise KnownFault(f"{case.result.optimised_cost_eur:.4f} EUR, but 0.25 EUR is possible")
 
 
-# --- Idle hybrid inverter (ticket 47) ------------------------------------------
+# --- Idle hybrid inverter -----------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True, raises=KnownFault, reason="idling a hybrid inverter stops its panels (ticket 47)"
-)
 def test_an_idle_hybrid_inverter_still_uses_its_panels() -> None:
     """The battery is full, so the plan is the baseline: 1.8 of the 4 kW comes from the panels."""
     hybrid = _CONFIG["hybrid_inverters"]["hybrid"]
@@ -489,5 +486,4 @@ def test_an_idle_hybrid_inverter_still_uses_its_panels() -> None:
     idle = idle_version(case)
     assert idle.result.dispatch_suppressed
     cost = grid_cost_eur(idle.bundle, idle.result.schedule)
-    if cost > 0.66 + 1e-6:
-        raise KnownFault(f"idling costs {cost:.2f} EUR, and the baseline 0.66 EUR")
+    assert cost == pytest.approx(0.66)
