@@ -43,7 +43,8 @@ from tests.validator_support import arbitrated, idle_version, solve
 # the households that took the solver more than 0.2 s. Their schedules are valid
 # too; ``--seeds`` includes them.
 _SLOW = {3, 4, 5, 7, 12, 13, 31, 38, 43, 44, 48, 52, 58}
-SEEDS = [seed for seed in range(60) if seed not in _SLOW]
+# Seed 216 has a hybrid inverter with a forecast below zero, which few households have.
+SEEDS = [seed for seed in range(60) if seed not in _SLOW] + [216]
 RELATION_SEEDS = SEEDS[:8]
 
 # The solver stops within 0.5 percent of the best objective (``max_mip_gap``).
