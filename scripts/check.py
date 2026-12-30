@@ -46,7 +46,7 @@ MAX_PARALLEL = 6
 
 # These test directories run as several steps, so that no single step uses up the
 # time limit of the core tier, or most of that of the full tier.
-TEST_PARTS = {"tests": 4, "scripts/tests": 3, "tests/integration": 3}
+TEST_PARTS = {"tests": 5, "scripts/tests": 4, "tests/integration": 3}
 
 # A failure report longer than this loses its middle part. The end is kept
 # because pytest puts its list of failed tests and its totals there.

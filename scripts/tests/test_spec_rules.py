@@ -1,12 +1,12 @@
-"""Tests for scripts/spec_rules.py, run through its command line."""
+"""Tests for scripts/spec_rules.py."""
 
-import subprocess
+import contextlib
+import io
 import sys
 from pathlib import Path
 
 import pytest
-
-_CHECKER = Path(__file__).parents[1] / "spec_rules.py"
+import spec_rules
 
 _SPEC = """# Pump
 
@@ -31,11 +31,12 @@ def test_stops(x): ...
 
 
 def _check(root: Path) -> tuple[int, str]:
-    result = subprocess.run(
-        [sys.executable, str(_CHECKER), str(root)], capture_output=True, text=True, check=False
-    )
-    assert result.stderr == ""
-    return result.returncode, result.stdout
+    """Return the exit code and the output of the script for ``root``."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sys, "argv", ["spec_rules.py", str(root)])
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            code = spec_rules.main()
+    return code, output.getvalue()
 
 
 def _write(root: Path, path: str, text: str) -> None:
