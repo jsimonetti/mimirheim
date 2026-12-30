@@ -14,11 +14,26 @@ code.
 This module does not import from any other ``mimirheim`` module.
 """
 
+import logging
+import math
+import time
 from typing import Any, Protocol, runtime_checkable
 
 import mip
 from mip import OptimizationStatus as MipStatus
-from mip.cbc import cbclib
+from mip.cbc import cbclib, ffi
+
+logger = logging.getLogger("mimirheim.solver")
+
+# How far a returned value may lie outside a bound, a row or a whole number, in
+# the unit of the variable or the row. CBC itself works to 1e-6, and rounding an
+# integer variable can multiply that by a coefficient such as a power limit.
+# 1e-4 kW is 0.1 W, which no device can follow.
+_VIOLATION_TOLERANCE = 1e-4
+
+# Share of the time budget for the attempt without preprocessing. The rest is
+# used only when that attempt ends without a usable solution.
+_FIRST_ATTEMPT_SHARE = 0.8
 
 
 @runtime_checkable
@@ -92,6 +107,9 @@ class SolverBackend(Protocol):
         the status is ``"feasible"`` (not ``"optimal"``). The incumbent is
         still available via ``var_value``.
 
+        An implementation must never return ``"optimal"`` or ``"feasible"`` for
+        values that break the model. It reports that as ``"infeasible"``.
+
         Args:
             time_limit_seconds: Maximum wall-clock time to spend solving.
                 Defaults to 59 seconds to fit inside a 60-second solve cycle.
@@ -101,8 +119,8 @@ class SolverBackend(Protocol):
             - ``"optimal"``: the solver proved the solution is globally optimal.
             - ``"feasible"``: a solution was found but optimality is not proven
               (time limit reached with an incumbent).
-            - ``"infeasible"``: no solution satisfies all constraints. The
-              schedule from the previous cycle should be retained unchanged.
+            - ``"infeasible"``: there is no usable solution. The schedule from
+              the previous cycle should be retained unchanged.
         """
         ...
 
@@ -285,26 +303,103 @@ class CBCSolverBackend:
         "no model can do this" and "the solver ran out of time" call for
         opposite responses — has to be able to tell them apart.
 
+        CBC runs without preprocessing, because with it CBC has reported
+        ``"optimal"`` for impossible values and for needlessly expensive plans.
+        If that ends without a usable solution and without a proof that there
+        is none, a second attempt uses preprocessing in the time that is left,
+        because it sometimes finds a schedule where the first cannot. That
+        answer is never reported as ``"optimal"``. See
+        mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md.
+
+        The values of both attempts are compared with the model. Values that
+        break it are logged as an error and discarded.
+
         Args:
-            time_limit_seconds: Wall-clock time budget for this solve.
+            time_limit_seconds: Wall-clock time budget for both attempts together.
 
         Returns:
             ``"optimal"``, ``"feasible"``, or ``"infeasible"``.
         """
+        started = time.monotonic()
+        status = self._attempt(time_limit_seconds * _FIRST_ATTEMPT_SHARE, preprocess=False)
+        if status == "infeasible" and not self.last_status_proved_infeasible:
+            remaining = time_limit_seconds - (time.monotonic() - started)
+            if remaining > 0.0:
+                status = self._attempt(remaining, preprocess=True)
+                # Its proof that there is no solution is not trusted either.
+                self.last_status_proved_infeasible = False
+                if status == "optimal":
+                    status = "feasible"
+        return status
+
+    def _attempt(self, time_limit_seconds: float, *, preprocess: bool) -> str:
+        """Run CBC once, and discard its values if they break the model.
+
+        Args:
+            time_limit_seconds: Wall-clock time budget for this attempt.
+            preprocess: Whether CBC may simplify the model first.
+
+        Returns:
+            ``"optimal"``, ``"feasible"``, or ``"infeasible"``.
+        """
+        self._m.preprocess = 1 if preprocess else 0
         status = self._m.optimize(max_seconds=time_limit_seconds)
         self.last_status_proved_infeasible = status in (
             MipStatus.INFEASIBLE,
             MipStatus.INT_INFEASIBLE,
         )
-        if status == MipStatus.OPTIMAL:
-            return "optimal"
-        if status == MipStatus.FEASIBLE:
-            return "feasible"
-        if self.last_status_proved_infeasible:
+        if status not in (MipStatus.OPTIMAL, MipStatus.FEASIBLE):
+            # Includes NO_SOLUTION_FOUND, UNBOUNDED and ERROR: there is nothing
+            # to extract a schedule from.
             return "infeasible"
-        # NO_SOLUTION_FOUND, UNBOUNDED, LOADED, ERROR, or any other status.
-        # Treat as infeasible: no schedule can be extracted safely.
-        return "infeasible"
+        size, place = self._largest_violation()
+        if size > _VIOLATION_TOLERANCE:
+            # After a reset there are no values left that could be read.
+            self._m.reset()
+            logger.error(
+                "The solver returned values that break the model by %g (%s); they are not used.",
+                size,
+                place,
+            )
+            return "infeasible"
+        return "optimal" if status == MipStatus.OPTIMAL else "feasible"
+
+    def _largest_violation(self) -> tuple[float, str]:
+        """Compare the values of the last solve with the model that CBC holds.
+
+        Reads rows and bounds from CBC in bulk, because going through the
+        objects of python-mip takes many times longer.
+
+        Returns:
+            How far the worst value lies outside its rule, and which rule that
+            is. Infinity if CBC returned something that is not a number.
+        """
+        model = self._m.solver._model
+        num_cols = self._m.num_cols
+        x = ffi.unpack(cbclib.Cbc_getColSolution(model), num_cols)
+        lower = ffi.unpack(cbclib.Cbc_getColLower(model), num_cols)
+        upper = ffi.unpack(cbclib.Cbc_getColUpper(model), num_cols)
+        if not all(map(math.isfinite, x)):
+            return math.inf, "a value that is not finite"
+
+        worst, place = 0.0, "nothing"
+        for i, (value, low, high) in enumerate(zip(x, lower, upper, strict=True)):
+            outside = max(low - value, value - high)
+            if outside > worst:
+                worst, place = outside, f"bound of variable {i}"
+            if cbclib.Cbc_isInteger(model, i) and abs(value - round(value)) > worst:
+                worst, place = abs(value - round(value)), f"whole number of variable {i}"
+        for row in range(self._m.num_rows):
+            size = cbclib.Cbc_getRowNz(model, row)
+            columns = ffi.unpack(cbclib.Cbc_getRowIndices(model, row), size)
+            factors = ffi.unpack(cbclib.Cbc_getRowCoeffs(model, row), size)
+            excess = sum(f * x[i] for f, i in zip(factors, columns, strict=True))
+            excess -= cbclib.Cbc_getRowRHS(model, row)
+            sense = cbclib.Cbc_getRowSense(model, row)
+            outside = excess if sense == b"L" else -excess if sense == b"G" else abs(excess)
+            if outside > worst:
+                worst, place = outside, f"row {row}"
+        return worst, place
 
     def var_value(self, var: Any) -> float:
         """Return the solver-assigned value of a variable.

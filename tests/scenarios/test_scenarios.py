@@ -44,8 +44,13 @@ def test_other_solver_settings_give_the_same_outcome(
     class OtherSettings(CBCSolverBackend):
         def __init__(self, threads: int) -> None:
             super().__init__(threads=1)
-            self._m.preprocess = 0
             self._m.emphasis = mip.SearchEmphasis.DEFAULT
+
+        def _attempt(self, time_limit_seconds: float, *, preprocess: bool) -> str:
+            # The product first solves without preprocessing. Of the settings tried,
+            # only this one gives another schedule, for
+            # ``pv_staged_negative_export_near_full_zex``.
+            return super()._attempt(time_limit_seconds, preprocess=True)
 
     monkeypatch.setattr("mimirheim.core.model_builder.CBCSolverBackend", OtherSettings)
 
