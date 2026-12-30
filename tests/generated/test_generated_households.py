@@ -19,10 +19,12 @@ says "did not prove its limit within the budget".
 from __future__ import annotations
 
 import pytest
+from _pytest.mark import ParameterSet
 
 from mimirheim.core.bundle import SolveBundle, SolveResult
 from tests.generated.households import STRATEGIES, Household, generate
 from tests.generated.known_faults import (
+    GAP_SEEDS,
     KNOWN_FAULTS,
     KnownFault,
     excused_rules,
@@ -56,8 +58,18 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
     for name, fixed in (("seed", SEEDS), ("relation_seed", RELATION_SEEDS)):
         if name in metafunc.fixturenames:
             chosen = metafunc.config.getoption("seeds")
-            seeds = fixed if chosen is None else chosen
+            seeds = list(fixed if chosen is None else chosen)
+            if metafunc.function is test_a_battery_with_panels_equals_a_hybrid_inverter:
+                seeds += [seed for seed in GAP_SEEDS[:1] if seed not in seeds]
+                seeds = [_expect_gap_fault(seed) if seed in GAP_SEEDS else seed for seed in seeds]
             metafunc.parametrize(name, seeds, ids=lambda seed: f"seed-{seed}")
+
+
+def _expect_gap_fault(seed: int) -> ParameterSet:
+    """Return the seed, marked to fail until ticket 60 is fixed."""
+    return pytest.param(
+        seed, id=f"seed-{seed}", marks=pytest.mark.xfail(strict=True, reason="ticket 60")
+    )
 
 
 def _report(seed: int, problems: list[str]) -> str:
