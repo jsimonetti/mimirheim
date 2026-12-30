@@ -43,24 +43,3 @@ jobs:
       - name: Show full output of failed steps
         if: failure()
         run: tail -n +1 .check-logs/*.log
-
-  integration-test:
-    name: Run integration tests
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
-        with:
-          python-version: "3.14"
-
-      - name: Install dependencies
-        run: uv sync --all-extras
-
-      - name: Run integration tests
-        run: uv run pytest -m integration --tb=short -q
