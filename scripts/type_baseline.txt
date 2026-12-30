@@ -132,11 +132,7 @@ mimirheim/devices/ev.py :: EvDevice._needs_derate_floor_relaxation :: operator :
 mimirheim/devices/ev.py :: EvDevice.add_constraints :: operator :: Unsupported operand types for - ("None" and "float") :: (self.config.min_charge_kw - rhs_c) / slope_c
 mimirheim/devices/ev.py :: charge_derate_line :: operator :: Unsupported operand types for - ("None" and "Literal[0]") :: slope = (config.reduce_charge_min_kw - max_charge_kw) / (
 mimirheim/devices/ev.py :: charge_derate_line :: operator :: Unsupported operand types for - ("None" and "float") :: slope = (config.reduce_charge_min_kw - max_charge_kw) / (
-mimirheim/devices/space_heating.py :: SpaceHeatingDevice._add_constraints_staged :: arg-type :: Argument 1 to "len" has incompatible type "list[HeatingStage] | None"; expected "Sized" :: n_stages = len(stages)
-mimirheim/devices/space_heating.py :: SpaceHeatingDevice._add_constraints_staged :: index :: Value of type "list[HeatingStage] | None" is not indexable :: self._w[t][s] * stages[s].elec_kw * stages[s].cop * ctx.dt
-mimirheim/devices/space_heating.py :: SpaceHeatingDevice._add_constraints_staged :: unused-ignore :: Unused "type: ignore" comment :: stages = cfg.stages  # type: ignore[assignment]
 mimirheim/devices/space_heating.py :: SpaceHeatingDevice.add_variables :: arg-type :: Argument 2 to "add_sos2" of "SolverBackend" has incompatible type "list[int]"; expected "list[float]" :: ctx.solver.add_sos2(weights, sos2_weights)
-mimirheim/devices/space_heating.py :: SpaceHeatingDevice.net_power :: unused-ignore :: Unused "type: ignore" comment :: return -(cfg.elec_power_kw * self._hp_on[t])  # type: ignore[operator]
 mimirheim/io/mqtt_client.py :: MqttClient._build_topic_handlers :: index :: Invalid index type "str | None" for "dict[str, Any]"; expected type "str" :: handlers[btm_inputs.topic_current_indoor_temp_c] = parse_current_indoor_temp
 mimirheim/io/mqtt_client.py :: MqttClient._build_topic_handlers :: index :: Invalid index type "str | None" for "dict[str, Any]"; expected type "str" :: handlers[btm_inputs.topic_current_indoor_temp_c] = parse_current_indoor_temp
 mimirheim/io/mqtt_client.py :: MqttClient._build_topic_handlers :: index :: Invalid index type "str | None" for "dict[str, Any]"; expected type "str" :: handlers[btm_inputs.topic_outdoor_temp_forecast_c] = parse_outdoor_temp_forecast

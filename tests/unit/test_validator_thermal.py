@@ -21,7 +21,7 @@ import pytest
 from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.bundle import SolveBundle
 from mimirheim.core.model_builder import build_and_solve
-from tests.validator import Case, KnownFault, assert_valid
+from tests.validator import Case, assert_valid
 from tests.validator_support import (
     assert_breaks,
     bundle,
@@ -385,6 +385,8 @@ _SOLVED: dict[str, tuple[str, dict[str, Any], dict[str, Any]]] = {
     "on-off": ("space_heating_hp", _ON_OFF | {"min_run_steps": 3}, {"heat_needed_kwh": 9.0}),
     "staged": ("space_heating_hp", _STAGED | {"min_run_steps": 3}, {"heat_needed_kwh": 9.0}),
     "on-off-building": ("space_heating_hp", _ON_OFF | {"min_run_steps": 2} | _MODELLED, _INDOOR),
+    # The room loses about 3 kW, and the lowest stage gives 8 kW of heat.
+    "staged-building": ("space_heating_hp", _STAGED | {"min_run_steps": 2} | _MODELLED, _INDOOR),
     "combi": (
         "combi_heat_pump",
         _REAL_TANK | {"cop_dhw": 2.5, "cop_sh": 4.0, "min_run_steps": 2},
@@ -420,12 +422,43 @@ def test_solved_thermal_schedules_are_valid(
     assert_valid(idle_version(case))
 
 
-def test_a_solved_run_may_be_cut_short_by_the_end_of_the_horizon() -> None:
-    """Only the last step is cheap, and what the tank holds then has a value."""
-    config = _REAL_TANK | {"min_run_steps": 4}
-    prices = [0.50] * 7 + [0.01]
-    case = _solved("thermal_boiler", config, {"current_temp_c": 58.0}, prices)
-    assert [t for t, setpoint in case.setpoints("dev") if setpoint.kw < -0.1] == [7]
+def _on(case: Case) -> list[int]:
+    """Return the steps in which the device runs."""
+    return [t for t, setpoint in case.setpoints("dev") if setpoint.kw < -0.1]
+
+
+# Each device could do with one step of heat, and has a minimum run of four steps.
+_ONE_STEP: dict[str, tuple[str, dict[str, Any], dict[str, Any]]] = {
+    "boiler": ("thermal_boiler", _REAL_TANK, {"current_temp_c": 58.0}),
+    "on-off": ("space_heating_hp", _ON_OFF, {"heat_needed_kwh": 1.0}),
+    "staged": ("space_heating_hp", _STAGED, {"heat_needed_kwh": 1.0}),
+    "combi": (
+        "combi_heat_pump",
+        _REAL_TANK | {"cop_dhw": 1.0, "cop_sh": 4.0},
+        {"current_temp_c": 58.0, "heat_needed_kwh": 1.0},
+    ),
+}
+
+
+@pytest.mark.parametrize(("kind", "config", "state"), _ONE_STEP.values(), ids=_ONE_STEP)
+def test_a_solved_run_may_be_cut_short_by_the_end_of_the_horizon(
+    kind: str, config: dict[str, Any], state: dict[str, Any]
+) -> None:
+    """Only the last step is cheap. What a tank holds then has a value."""
+    case = _solved(kind, config | {"min_run_steps": 4}, state, [0.50] * 7 + [0.01])
+    assert _on(case) == [7]
+    assert_valid(case)
+
+
+@pytest.mark.parametrize(("kind", "config", "state"), _ONE_STEP.values(), ids=_ONE_STEP)
+def test_a_solved_run_from_step_0_honours_its_minimum(
+    kind: str, config: dict[str, Any], state: dict[str, Any]
+) -> None:
+    """Step 0 earns more than the three steps after it cost."""
+    if "current_temp_c" in state:
+        state = state | {"current_temp_c": 52.0}  # leaves room for four steps of heat
+    case = _solved(kind, config | {"min_run_steps": 4}, state, [-0.90] + [0.10] * 7)
+    assert _on(case)[:4] == [0, 1, 2, 3]
     assert_valid(case)
 
 
@@ -435,57 +468,40 @@ def test_reading_unpublished_values_does_not_change_the_result() -> None:
     assert build_and_solve(case.bundle, case.config) == case.result
 
 
-# --- Known faults -----------------------------------------------------------
-# Each test shows one fault only, so that fixing it turns that test red.
-
-
-def _fault(reason: str) -> pytest.MarkDecorator:
-    return pytest.mark.xfail(strict=True, raises=KnownFault, reason=reason)
-
-
 # The house can take all the heat, so only the heat pump's own limits count.
 _ROOMY = {"building_thermal": _BIG_HOUSE | {"comfort_min_c": 5.0, "comfort_max_c": 40.0}}
 
 
-@_fault("F1: a staged heat pump exceeds its top stage with a building model (ticket 09)")
-def test_f1_a_staged_heat_pump_stays_within_its_top_stage() -> None:
+def test_a_staged_heat_pump_stays_within_its_top_stage() -> None:
     config = _STAGED | _ROOMY
     case = _solved("space_heating_hp", config, _INDOOR, [-0.30] * 8)
-    assert_valid(case, known_faults={"SH-02"})
+    assert_valid(case)
 
 
-@_fault("F2: a staged heat pump ignores its minimum run with a building model (ticket 09)")
-def test_f2_a_staged_heat_pump_honours_its_minimum_run() -> None:
-    # With a single stage above zero, F1 cannot occur.
+def test_a_staged_heat_pump_honours_its_minimum_run() -> None:
+    # With a single stage above zero, only the minimum run is tested.
     stages = [_STAGES[0], _STAGES[2]]
     config = {"stages": stages, "min_run_steps": 4} | _ROOMY
     prices = [0.30, -0.10, 0.30, 0.30, -0.10, 0.30, 0.30, 0.30]
     case = _solved("space_heating_hp", config, _INDOOR, prices)
-    assert_valid(case, known_faults={"SH-03"})
+    assert_valid(case)
 
 
-@_fault("F3: a heat pump without heat demand runs at negative prices (ticket 09)")
-def test_f3_a_staged_heat_pump_stays_off_without_heat_demand() -> None:
+def test_a_staged_heat_pump_stays_off_without_heat_demand() -> None:
     case = _solved("space_heating_hp", _STAGED, {"heat_needed_kwh": 0.0}, [-0.30] * 8)
-    assert_valid(case, known_faults={"SH-01", "SH-02"})
+    assert_valid(case)
 
 
-@_fault("F3: a heat pump without heat demand runs at negative prices (ticket 09)")
-def test_f3_an_on_off_heat_pump_stays_off_without_heat_demand() -> None:
+def test_an_on_off_heat_pump_stays_off_without_heat_demand() -> None:
     case = _solved("space_heating_hp", _ON_OFF, {"heat_needed_kwh": 0.0}, [-0.30] * 8)
-    assert_valid(case, known_faults={"SH-01"})
+    assert_valid(case)
 
 
-@_fault("F4: a boiler that starts at step 0 can stop too early (ticket 10)")
-def test_f4_a_boiler_that_starts_at_step_0_honours_its_minimum_run() -> None:
-    config = _REAL_TANK | {"min_run_steps": 4}
-    case = _solved("thermal_boiler", config, {"current_temp_c": 55.0}, [0.01] + [0.50] * 11)
-    assert_valid(case, known_faults={"TB-03"})
-
-
-@_fault("A combi heats the house without heat demand at negative prices (ticket 43)")
 def test_a_combi_does_not_heat_the_house_without_heat_demand() -> None:
     config = _REAL_TANK | {"cop_dhw": 2.5, "cop_sh": 4.0, "min_run_steps": 0}
-    state = {"current_temp_c": 58.0, "heat_needed_kwh": 0.0}
+    state = {"current_temp_c": 52.0, "heat_needed_kwh": 0.0}
     case = _solved("combi_heat_pump", config, state, [-0.30] * 8)
-    assert_valid(case, known_faults={"CHP-02"})
+    # The tank would get too cold without heat, so the unit does run.
+    assert max(case.internal("dev", "hot_water_kw")) > 1.0
+    assert max(case.internal("dev", "space_heating_kw")) < 0.1
+    assert_valid(case)

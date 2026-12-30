@@ -185,7 +185,7 @@ A hybrid inverter combines battery storage with a directly coupled PV input. The
 
 ### Thermal boiler
 
-A hot-water tank heated by a resistive element (`cop: 1.0`) or a hot water heat pump (`cop` above 1). Tank temperature is tracked as a decision variable across the horizon. The solver may heat at any step (`heater_on[t] = 1`) as long as the tank stays between `min_temp_c` and `setpoint_c`. An optional minimum run length avoids short cycling. It applies to runs that start after the first step of the horizon; a run that starts at the first step may be shorter.
+A hot-water tank heated by a resistive element (`cop: 1.0`) or a hot water heat pump (`cop` above 1). Tank temperature is tracked as a decision variable across the horizon. The solver may heat at any step (`heater_on[t] = 1`) as long as the tank stays between `min_temp_c` and `setpoint_c`. An optional minimum run length avoids short cycling. See [Minimum run length](#minimum-run-length).
 
 ### Space heating heat pump
 
@@ -194,15 +194,21 @@ A heat pump that delivers space heating only (no DHW). The configured fields sel
 - **On/off** (`elec_power_kw` and `cop`): a binary `hp_on[t]` variable; full power and full heat output when on.
 - **Power stages** (`stages`): a list of operating points, for inverter-driven compressors. The heat pump is off, or runs at a stage or at any point between two adjacent stages. This uses a Special Ordered Set of Type 2 (SOS2).
 
-With `stages` and `building_thermal` together, the solver currently does not enforce the highest stage or the minimum run length. When the published heat demand is zero and `building_thermal` is not configured, no constraints are added: the heat pump normally stays off because running costs money, but negative prices can make it run.
+When the published heat demand is zero and `building_thermal` is not configured, the heat pump stays off, also at negative prices.
 
 If `building_thermal` is configured, indoor temperature is tracked as a decision variable and the degree-days heat demand constraint is replaced by the BTM thermal dynamics model (see [§2](#2-mathematical-model)).
 
 ### Combi heat pump
 
-A heat pump that covers both domestic hot water (DHW) and space heating (SH) using a single compressor. DHW and SH are mutually exclusive at each time step — the heat pump can operate in exactly one mode per step (or be idle). The DHW mode maintains the hot-water tank temperature; the SH mode delivers space heating.
+A heat pump that covers both domestic hot water (DHW) and space heating (SH) using a single compressor. DHW and SH are mutually exclusive at each time step — the heat pump can operate in exactly one mode per step (or be idle). The DHW mode maintains the hot-water tank temperature; the SH mode delivers space heating. When the published heat demand is zero and `building_thermal` is not configured, the heat pump does not heat the house, also at negative prices, but it still heats water.
 
 If `building_thermal` is configured, indoor temperature tracking follows the same BTM model as the space heating HP. The DHW tank dynamics are unaffected by the BTM configuration.
+
+### Minimum run length
+
+Thermal boilers, space heating heat pumps and combi heat pumps have `min_run_steps`. Once such a device starts, the plan keeps it on for at least that many steps. Only the end of the horizon may cut a run short, because that part of the plan is never executed.
+
+Known limitation: mimirheim does not know whether a device is already running, so each solve plans as if the device was off before the first step. A new solve can stop a run that an earlier solve started, before it reaches the minimum. If a compressor must not make short cycles, make sure that the device or your automation prevents them too.
 
 ---
 
