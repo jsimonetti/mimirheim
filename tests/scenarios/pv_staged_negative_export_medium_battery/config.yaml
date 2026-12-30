@@ -45,7 +45,3 @@ pv_arrays:
     - 4.5
 static_loads:
   house: {}
-# The plan imports 0.05 kW in some steps. That is also the default threshold for
-# an enforcer, so rounding in the solver would decide whether there is one.
-control:
-  exchange_epsilon_kw: 0.06
