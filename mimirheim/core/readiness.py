@@ -636,16 +636,14 @@ class ReadinessState:
                                 earliest_step = max(
                                     0, math.ceil(delta_e / 0.25 - 1e-9)
                                 )
-                            # Follows the same per-step limits as the solver:
-                            # charge taper, minimum powers and V2H.
+                            # Follows the same per-step charge limits as the
+                            # solver: the taper and the minimum power.
                             deliverable = min(
                                 cfg_ev.capacity_kwh,
                                 reachable_soc_kwh(
                                     cfg_ev,
                                     ev_state.soc,
-                                    target_kwh,
-                                    earliest_step,
-                                    window_step,
+                                    window_step - earliest_step + 1,
                                     0.25,
                                 ),
                             )
