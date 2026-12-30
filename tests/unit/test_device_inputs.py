@@ -1,4 +1,4 @@
-"""Each device takes its own inputs from the bundle, and a mismatch is an error.
+"""Devices get their inputs from the bundle and work together in one solve.
 
 The household of ``test_device_type_lists.py`` has a device of every type. The
 cases with several solar arrays or static loads are in
@@ -7,6 +7,7 @@ cases with several solar arrays or static loads are in
 
 import pytest
 
+from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.bundle import SolveBundle, SolveResult
 from mimirheim.core.model_builder import build_and_solve
 from mimirheim.devices.registry import DEVICE_CLASSES
@@ -92,3 +93,43 @@ def test_a_hybrid_inverter_accounts_for_the_solar_total() -> None:
     )
     result = build_and_solve(bundle, configure({"hybrid_inverters": "device"}))
     assert result.naive_cost_eur == pytest.approx(2 * 0.25 * 1.0 * 0.4)
+
+
+@pytest.mark.parametrize(
+    ("section", "field", "extra"),
+    [("batteries", "battery_inputs", {}), ("ev_chargers", "ev_inputs", {"available": True})],
+)
+def test_two_stores_never_move_in_opposite_directions(
+    section: str, field: str, extra: dict[str, bool]
+) -> None:
+    """At a negative price, moving energy between the two would earn money.
+
+    Every kWh lost on the way is a kWh more to import, for which the household
+    is paid.
+    """
+    segments = [{"power_max_kw": 4.0, "efficiency": 0.8}]
+    store = {"capacity_kwh": 4.0, "charge_segments": segments, "discharge_segments": segments}
+    config = MimirheimConfig.model_validate(
+        {
+            "mqtt": {"host": "localhost", "client_id": "test"},
+            "grid": {"import_limit_kw": 20.0, "export_limit_kw": 0.0},
+            section: {"full": store, "empty": store},
+        }
+    )
+    horizon = 12
+    bundle = SolveBundle.model_validate(
+        {
+            "solve_time_utc": "2026-01-01T00:00:00Z",
+            "horizon_prices": [-0.3] * horizon,
+            "horizon_export_prices": [-0.3] * horizon,
+            "horizon_confidence": [1.0] * horizon,
+            "pv_forecast": [0.0] * horizon,
+            "base_load_forecast": [0.0] * horizon,
+            field: {"full": {"soc_kwh": 4.0} | extra, "empty": {"soc_kwh": 0.0} | extra},
+        }
+    )
+    result = build_and_solve(bundle, config)
+    assert result.schedule
+    for step in result.schedule:
+        powers = [setpoint.kw for setpoint in step.devices.values()]
+        assert min(powers) > -1e-6 or max(powers) < 1e-6, step

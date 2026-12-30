@@ -138,7 +138,7 @@ class PvDevice:
     def add_variables(self, ctx: ModelContext) -> None:
         """No-op — PV variables are created in add_constraints where the forecast is available.
 
-        The calling convention in model_builder requires add_variables(ctx) to
+        The device contract requires add_variables(ctx) to
         accept only the context. Because the forecast is not yet known at that
         point, variables are deferred to add_constraints.
 

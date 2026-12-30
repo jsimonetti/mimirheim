@@ -1,14 +1,12 @@
 """Unit tests for mimirheim/core/model_builder.py — naive and optimised cost helpers.
 
-Tests call _compute_naive_cost and _compute_optimised_cost directly without
-a solver. All tests must fail before the implementation exists (TDD).
-
-The exception is the staged-array baseline test at the end, which goes through
-build_and_solve: what it guards is the ceiling model_builder picks per array,
-which is not visible from _compute_naive_cost alone.
+The cost functions are called without a solve. Where they need a device, it is
+a real one, and ``_PlannedCharge`` stands in for the solution. The other tests
+go through build_and_solve.
 """
 
 from datetime import datetime, timedelta, timezone
+from typing import Any
 
 import pytest
 
@@ -19,16 +17,61 @@ from mimirheim.core.bundle import (
     DeviceSetpoint,
     EvInputs,
     HybridInverterInputs,
-    ScheduleStep,
     SolveBundle,
     SolveResult,
 )
 from mimirheim.core.model_builder import (
     _compute_naive_cost,
     _compute_soc_credit,
-    _naive_flexible_load_kw,
     build_and_solve,
 )
+from mimirheim.core.context import ModelContext
+from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.devices.contract import Device
+from mimirheim.devices.registry import DEVICE_CLASSES
+
+
+class _PlannedCharge(CBCSolverBackend):
+    """Answers every question about the solution with one planned charge in kWh."""
+
+    def __init__(self, charge_kwh: float) -> None:
+        super().__init__()
+        self.charge_kwh = charge_kwh
+
+    def var_value(self, var: Any) -> float:
+        return self.charge_kwh
+
+
+def _context(horizon: int, final_soc_kwh: float = 0.0) -> ModelContext:
+    return ModelContext(_PlannedCharge(final_soc_kwh), horizon=horizon, dt=0.25)
+
+
+def _devices(bundle: SolveBundle, config: MimirheimConfig, ctx: ModelContext) -> list[Device]:
+    """Return the devices of a household, with their inputs."""
+    devices = [
+        device_class(name, cfg)
+        for section, device_class in DEVICE_CLASSES.items()
+        for name, cfg in getattr(config, section).items()
+    ]
+    for device in devices:
+        device.add_variables(ctx)
+        device.add_constraints_from(ctx, bundle)
+    return devices
+
+
+def _naive_load_kw(
+    bundle: SolveBundle, config: MimirheimConfig, name: str, final_soc_kwh: float = 0.0
+) -> list[float]:
+    """Return what a device draws in the baseline, for a plan that ends with this charge."""
+    ctx = _context(len(bundle.horizon_prices), final_soc_kwh)
+    [device] = [d for d in _devices(bundle, config, ctx) if d.name == name]
+    return [-kw for kw in device.baseline_power_kw(ctx)]
+
+
+def _credit(bundle: SolveBundle, config: MimirheimConfig, final_soc_kwh: float) -> float:
+    """Return the credit for a plan in which every store ends with this charge."""
+    ctx = _context(len(bundle.horizon_prices), final_soc_kwh)
+    return _compute_soc_credit(bundle, ctx, _devices(bundle, config, ctx))
 
 
 def _bundle(
@@ -60,7 +103,7 @@ def test_naive_cost_no_pv() -> None:
         pv_forecast=[0.0, 0.0, 0.0, 0.0],
         base_load_forecast=[4.0, 4.0, 4.0, 4.0],
     )
-    result = _compute_naive_cost(bundle, horizon=4, dt=0.25)
+    result = _compute_naive_cost(bundle, _context(4), [])
     assert abs(result - 1.0) < 1e-9
 
 
@@ -72,7 +115,7 @@ def test_naive_cost_pv_exactly_covers_load() -> None:
         pv_forecast=[3.0, 3.0, 3.0, 3.0],
         base_load_forecast=[3.0, 3.0, 3.0, 3.0],
     )
-    result = _compute_naive_cost(bundle, horizon=4, dt=0.25)
+    result = _compute_naive_cost(bundle, _context(4), [])
     assert result == 0.0
 
 
@@ -85,7 +128,7 @@ def test_naive_cost_pv_surplus_credits_export_revenue() -> None:
         base_load_forecast=[1.0],
     )
     # net = 1 - 3 = -2 kW (exporting). contribution = -2 * 0.08 * 0.25 = -0.04 EUR.
-    result = _compute_naive_cost(bundle, horizon=1, dt=0.25)
+    result = _compute_naive_cost(bundle, _context(1), [])
     assert result < 0, f"Expected negative cost (export revenue), got {result}"
     assert abs(result - (-0.04)) < 1e-9
 
@@ -99,7 +142,7 @@ def test_naive_cost_negative_export_price_adds_to_cost() -> None:
         base_load_forecast=[0.0],
     )
     # net = 0 - 4 = -4 kW. contribution = -4 * -0.02 * 0.25 = +0.02 EUR.
-    result = _compute_naive_cost(bundle, horizon=1, dt=0.25)
+    result = _compute_naive_cost(bundle, _context(1), [])
     assert result > 0, f"Expected positive cost (negative export price), got {result}"
     assert abs(result - 0.02) < 1e-9
 
@@ -115,7 +158,7 @@ def test_naive_cost_mixed_steps() -> None:
     # Step 0: net = 2 - 5 = -3 kW, export. contribution = -3 * 0.08 * 0.25 = -0.06 EUR.
     # Step 1: net = 4 - 1 = +3 kW, import. contribution = 3 * 0.30 * 0.25 = +0.225 EUR.
     expected = -0.06 + 0.225
-    result = _compute_naive_cost(bundle, horizon=2, dt=0.25)
+    result = _compute_naive_cost(bundle, _context(2), [])
     assert abs(result - expected) < 1e-9
 
 
@@ -131,7 +174,7 @@ def test_naive_cost_does_not_use_old_max_zero_clip() -> None:
         pv_forecast=[6.0],
         base_load_forecast=[2.0],
     )
-    result = _compute_naive_cost(bundle, horizon=1, dt=0.25)
+    result = _compute_naive_cost(bundle, _context(1), [])
     old_formula_result = 0.0  # max(0, 2 - 6) * 0.25 * 0.25 = 0
     assert result != old_formula_result, (
         "naive_cost used the old max(0, ...) clip: result is 0 but should be negative"
@@ -156,16 +199,12 @@ def test_device_setpoint_soc_kwh_accepts_float() -> None:
     assert sp.soc_kwh == 5.5
 
 
-def test_naive_cost_uses_the_clipped_pv_series_when_given_one() -> None:
+def test_naive_cost_counts_only_what_an_array_can_deliver() -> None:
     """The baseline must not be credited with PV the arrays cannot produce.
 
-    build_and_solve hands the devices the raw per-array series, which they
-    clip to max_power_kw themselves, and separately clips its own copy to
-    each array's max_deliverable_kw before calling this function. Both paths
-    therefore work under the same physical limits even though they arrive
-    there by different routes. Comparing an optimised plan built on 5 kW
-    against a baseline built on the raw 8 kW forecast would understate the
-    saving the optimiser found.
+    The devices clip the forecast to what the array can deliver. Comparing an
+    optimised plan built on 5 kW against a baseline built on the raw 8 kW
+    forecast would understate the saving the optimiser found.
     """
     bundle = _bundle(
         import_prices=[0.25, 0.25],
@@ -173,26 +212,21 @@ def test_naive_cost_uses_the_clipped_pv_series_when_given_one() -> None:
         pv_forecast=[8.0, 8.0],
         base_load_forecast=[8.0, 8.0],
     )
-    # Unclipped: PV covers the load exactly, so the naive cost is zero.
-    assert _compute_naive_cost(bundle, horizon=2, dt=0.25) == 0.0
+    # Without an array the total counts, and covers the load exactly.
+    assert _compute_naive_cost(bundle, _context(2), []) == 0.0
 
     # Clipped to a 5 kW array: 3 kW is imported each step.
     # 3 kW x 0.25 h x 0.25 EUR/kWh = 0.1875 EUR per step.
-    clipped = _compute_naive_cost(bundle, horizon=2, dt=0.25, pv_forecast_kw=[5.0, 5.0])
+    config = MimirheimConfig.model_validate(
+        {
+            "mqtt": {"host": "localhost", "client_id": "test"},
+            "grid": {"import_limit_kw": 20.0, "export_limit_kw": 20.0},
+            "pv_arrays": {"roof": {"max_power_kw": 5.0}},
+        }
+    )
+    ctx = _context(2)
+    clipped = _compute_naive_cost(bundle, ctx, _devices(bundle, config, ctx))
     assert abs(clipped - 0.375) < 1e-9
-
-
-def test_naive_cost_falls_back_to_the_bundle_series() -> None:
-    """A caller with no configured PV array passes None and gets the old behaviour."""
-    bundle = _bundle(
-        import_prices=[0.25, 0.25],
-        export_prices=[0.0, 0.0],
-        pv_forecast=[2.0, 2.0],
-        base_load_forecast=[4.0, 4.0],
-    )
-    assert _compute_naive_cost(bundle, horizon=2, dt=0.25) == _compute_naive_cost(
-        bundle, horizon=2, dt=0.25, pv_forecast_kw=None
-    )
 
 
 def test_naive_cost_of_a_staged_array_stops_at_the_highest_register() -> None:
@@ -412,95 +446,38 @@ def test_soc_credit_of_a_hybrid_inverter_follows_the_cell_not_the_ac_side() -> N
     assert result.soc_credit_eur == pytest.approx(0.25 * (end_soc - 10.0) * 0.9 * 0.96)
 
 
-def test_soc_credit_skips_a_hybrid_inverter_it_cannot_value() -> None:
-    """No terminal SOC, no step for the device, or no config for the inputs:
-    no credit, and no error.
-
-    ``soc_kwh`` is optional on ``DeviceSetpoint`` and schedules from older
-    builds do not carry it for hybrid inverters.
-    """
-    config = MimirheimConfig.model_validate(
-        {
-            "mqtt": {"host": "localhost", "client_id": "test"},
-            "grid": {"import_limit_kw": 20.0, "export_limit_kw": 20.0},
-            "hybrid_inverters": {
-                name: {
-                    "capacity_kwh": 10.0,
-                    "max_charge_kw": 4.0,
-                    "max_discharge_kw": 4.0,
-                    "max_pv_kw": 4.0,
-                }
-                for name in ("hi", "absent")
-            },
-        }
-    )
-    bundle = SolveBundle(
-        solve_time_utc=datetime(2026, 6, 1, 12, tzinfo=timezone.utc),
-        horizon_prices=[0.25],
-        horizon_export_prices=[0.0],
-        horizon_confidence=[1.0],
-        pv_forecast=[0.0],
-        base_load_forecast=[0.0],
-        hybrid_inverter_inputs={
-            "hi": HybridInverterInputs(soc_kwh=2.0, pv_forecast_kw=[0.0]),
-            "absent": HybridInverterInputs(soc_kwh=2.0, pv_forecast_kw=[0.0]),
-            "unconfigured": HybridInverterInputs(soc_kwh=2.0, pv_forecast_kw=[0.0]),
-        },
-    )
-    schedule = [
-        ScheduleStep(
-            t=0,
-            grid_import_kw=0.0,
-            grid_export_kw=0.0,
-            devices={
-                "hi": DeviceSetpoint(kw=-2.0, type="hybrid_inverter"),
-                "unconfigured": DeviceSetpoint(kw=-2.0, type="hybrid_inverter", soc_kwh=2.5),
-            },
-        )
-    ]
-
-    assert _compute_soc_credit(bundle, schedule, config) == 0.0
-
-
 # ---------------------------------------------------------------------------
 # soc_credit_eur is measured at the cell for every storage device
 # ---------------------------------------------------------------------------
 
 
-def _storage_config() -> MimirheimConfig:
-    """One battery and one V2H EV charger, both charging at 95%.
+def _storage_config(section: str) -> MimirheimConfig:
+    """A battery, or an EV charger with V2H, that charges at 95%.
 
-    The two discharge efficiencies differ so that a loop reading the wrong
-    device's config, or the two being swapped, changes the result.
+    The two discharge efficiencies differ, so that reading the wrong one
+    changes the result.
     """
+    discharge_efficiency = {"batteries": 0.9, "ev_chargers": 0.85}[section]
+    store = {
+        "capacity_kwh": 40.0,
+        "charge_segments": [{"power_max_kw": 4.0, "efficiency": 0.95}],
+        "discharge_segments": [{"power_max_kw": 4.0, "efficiency": discharge_efficiency}],
+    }
     return MimirheimConfig.model_validate(
         {
             "mqtt": {"host": "localhost", "client_id": "test"},
             "grid": {"import_limit_kw": 20.0, "export_limit_kw": 20.0},
-            "batteries": {
-                "bat": {
-                    "capacity_kwh": 10.0,
-                    "charge_segments": [{"power_max_kw": 4.0, "efficiency": 0.95}],
-                    "discharge_segments": [{"power_max_kw": 4.0, "efficiency": 0.9}],
-                }
-            },
-            "ev_chargers": {
-                "ev": {
-                    "capacity_kwh": 40.0,
-                    "charge_segments": [{"power_max_kw": 4.0, "efficiency": 0.95}],
-                    "discharge_segments": [{"power_max_kw": 4.0, "efficiency": 0.85}],
-                }
-            },
+            section: {"store": store},
         }
     )
 
 
 # Discharge efficiency per device under test, matching _storage_config.
-_STORAGE_CASES = [("bat", "battery", 0.9), ("ev", "ev_charger", 0.85)]
+_STORAGE_CASES = [("batteries", 0.9), ("ev_chargers", 0.85)]
 
 
 def _storage_bundle() -> SolveBundle:
-    """A single step at 0.25 EUR/kWh with both storage devices at 2 kWh."""
+    """A single step at 0.25 EUR/kWh, with the store at 2 kWh."""
     return SolveBundle(
         solve_time_utc=datetime(2026, 6, 1, 12, tzinfo=timezone.utc),
         horizon_prices=[0.25],
@@ -508,27 +485,14 @@ def _storage_bundle() -> SolveBundle:
         horizon_confidence=[1.0],
         pv_forecast=[0.0],
         base_load_forecast=[0.0],
-        battery_inputs={"bat": BatteryInputs(soc_kwh=2.0)},
-        ev_inputs={"ev": EvInputs(soc_kwh=2.0, available=True)},
+        battery_inputs={"store": BatteryInputs(soc_kwh=2.0)},
+        ev_inputs={"store": EvInputs(soc_kwh=2.0, available=True)},
     )
 
 
-def _one_step(name: str, device_type: str, *, kw: float, soc_kwh: float) -> list[ScheduleStep]:
-    """A one-step schedule carrying a single storage device's AC power and SOC."""
-    return [
-        ScheduleStep(
-            t=0,
-            # Grid flows are irrelevant to the credit, which reads only SOC.
-            grid_import_kw=max(-kw, 0.0),
-            grid_export_kw=0.0,
-            devices={name: DeviceSetpoint(kw=kw, type=device_type, soc_kwh=soc_kwh)},
-        )
-    ]
-
-
-@pytest.mark.parametrize(("name", "device_type", "discharge_eff"), _STORAGE_CASES)
+@pytest.mark.parametrize(("section", "discharge_eff"), _STORAGE_CASES)
 def test_soc_credit_of_absorbed_energy_is_measured_at_the_cell(
-    name: str, device_type: str, discharge_eff: float
+    section: str, discharge_eff: float
 ) -> None:
     """Charging losses must not be credited as stored energy.
 
@@ -537,20 +501,16 @@ def test_soc_credit_of_absorbed_energy_is_measured_at_the_cell(
     credits energy that was lost as heat in the charger and never existed in
     the cell to be discharged later.
     """
-    credit = _compute_soc_credit(
-        _storage_bundle(),
-        _one_step(name, device_type, kw=-4.0, soc_kwh=2.95),
-        _storage_config(),
-    )
+    credit = _credit(_storage_bundle(), _storage_config(section), final_soc_kwh=2.95)
 
     # 0.95 kWh gained at the cell, worth discharge_eff x that at the AC
     # terminals on the way back out, valued at the average import price.
     assert credit == pytest.approx(0.25 * 0.95 * discharge_eff)
 
 
-@pytest.mark.parametrize(("name", "device_type", "discharge_eff"), _STORAGE_CASES)
+@pytest.mark.parametrize(("section", "discharge_eff"), _STORAGE_CASES)
 def test_soc_credit_of_delivered_energy_is_measured_at_the_cell(
-    name: str, device_type: str, discharge_eff: float
+    section: str, discharge_eff: float
 ) -> None:
     """Energy spent from the cell is debited in full, not net of discharge loss.
 
@@ -558,11 +518,7 @@ def test_soc_credit_of_delivered_energy_is_measured_at_the_cell(
     cell gave up 1.0 kWh to produce it. Charging the AC figure understates the
     loss, so the horizon looks cheaper than it was.
     """
-    credit = _compute_soc_credit(
-        _storage_bundle(),
-        _one_step(name, device_type, kw=3.6, soc_kwh=1.0),
-        _storage_config(),
-    )
+    credit = _credit(_storage_bundle(), _storage_config(section), final_soc_kwh=1.0)
 
     # 1.0 kWh drained from the cell, worth discharge_eff kWh of AC.
     assert credit == pytest.approx(-0.25 * 1.0 * discharge_eff)
@@ -579,16 +535,10 @@ def test_soc_credit_skips_an_unavailable_ev() -> None:
     to zero; it is now the only thing preventing a large wrong figure.
     """
     bundle = _storage_bundle().model_copy(
-        update={"ev_inputs": {"ev": EvInputs(soc_kwh=20.0, available=False)}}
+        update={"ev_inputs": {"store": EvInputs(soc_kwh=20.0, available=False)}}
     )
 
-    credit = _compute_soc_credit(
-        bundle,
-        _one_step("ev", "ev_charger", kw=0.0, soc_kwh=0.0),
-        _storage_config(),
-    )
-
-    assert credit == 0.0
+    assert _credit(bundle, _storage_config("ev_chargers"), final_soc_kwh=0.0) == 0.0
 
 
 def test_soc_credit_skips_a_charge_only_ev() -> None:
@@ -603,22 +553,14 @@ def test_soc_credit_skips_a_charge_only_ev() -> None:
             "mqtt": {"host": "localhost", "client_id": "test"},
             "grid": {"import_limit_kw": 20.0, "export_limit_kw": 20.0},
             "ev_chargers": {
-                "ev": {
+                "store": {
                     "capacity_kwh": 40.0,
                     "charge_segments": [{"power_max_kw": 4.0, "efficiency": 0.95}],
                 }
             },
         }
     )
-    bundle = _storage_bundle().model_copy(update={"battery_inputs": {}})
-
-    credit = _compute_soc_credit(
-        bundle,
-        _one_step("ev", "ev_charger", kw=-4.0, soc_kwh=2.95),
-        config,
-    )
-
-    assert credit == 0.0
+    assert _credit(_storage_bundle(), config, final_soc_kwh=2.95) == 0.0
 
 
 def test_charge_only_ev_is_charged_to_its_target_and_not_credited() -> None:
@@ -696,19 +638,6 @@ def _charge_only_ev_config(
     )
 
 
-def _ev_schedule(soc_kwh: list[float]) -> list[ScheduleStep]:
-    """A schedule carrying only the car's SOC per step; power is irrelevant here."""
-    return [
-        ScheduleStep(
-            t=t,
-            grid_import_kw=0.0,
-            grid_export_kw=0.0,
-            devices={"car": DeviceSetpoint(kw=0.0, type="ev_charger", soc_kwh=soc)},
-        )
-        for t, soc in enumerate(soc_kwh)
-    ]
-
-
 def _ev_bundle(horizon: int, *, available: bool = True) -> SolveBundle:
     return SolveBundle(
         solve_time_utc=datetime(2026, 11, 1, 18, tzinfo=timezone.utc),
@@ -729,13 +658,7 @@ def test_naive_ev_charges_at_full_power_from_the_first_step() -> None:
     the remaining 1.75 kWh at 7 kW. Nothing is drawn after that, whenever the
     plan itself charged.
     """
-    load = _naive_flexible_load_kw(
-        _ev_bundle(6),
-        _charge_only_ev_config(),
-        _ev_schedule([20.0, 20.0, 20.0, 20.0, 25.0, 30.0]),
-        {},
-        0.25,
-    )
+    load = _naive_load_kw(_ev_bundle(6), _charge_only_ev_config(), "car", final_soc_kwh=30.0)
 
     assert load == pytest.approx([11.0, 11.0, 11.0, 7.0, 0.0, 0.0])
 
@@ -749,12 +672,8 @@ def test_naive_ev_follows_the_charge_taper() -> None:
     (27.7451171875). The last 2.2548828125 kWh to reach 30 kWh fit under that
     step's 9.063720703125 kW ceiling, at 9.01953125 kW.
     """
-    load = _naive_flexible_load_kw(
-        _ev_bundle(6),
-        _charge_only_ev_config(derate=(20.0, 1.0)),
-        _ev_schedule([20.0, 20.0, 20.0, 20.0, 25.0, 30.0]),
-        {},
-        0.25,
+    load = _naive_load_kw(
+        _ev_bundle(6), _charge_only_ev_config(derate=(20.0, 1.0)), "car", final_soc_kwh=30.0
     )
 
     assert load == pytest.approx([11.0, 10.3125, 9.66796875, 9.01953125, 0.0, 0.0])
@@ -768,12 +687,8 @@ def test_naive_ev_taper_applies_to_cell_energy_after_losses() -> None:
     kWh (24.81078125). The last 1.18921875 kWh to reach 26 kWh need
     ``1.18921875 / (0.9 * 0.25)`` kW, under that step's 9.7973046875 kW ceiling.
     """
-    load = _naive_flexible_load_kw(
-        _ev_bundle(4),
-        _charge_only_ev_config(efficiency=0.9, derate=(20.0, 1.0)),
-        _ev_schedule([20.0, 22.0, 24.0, 26.0]),
-        {},
-        0.25,
+    load = _naive_load_kw(
+        _ev_bundle(4), _charge_only_ev_config(efficiency=0.9, derate=(20.0, 1.0)), "car", final_soc_kwh=26.0
     )
 
     assert load == pytest.approx([11.0, 10.38125, 1.18921875 / 0.225, 0.0])
@@ -785,12 +700,8 @@ def test_naive_ev_draws_charging_losses_from_the_grid() -> None:
     At 90% a full 11 kW step adds 2.475 kWh to the cell. 4.95 kWh of cell
     energy takes exactly two full steps.
     """
-    load = _naive_flexible_load_kw(
-        _ev_bundle(3),
-        _charge_only_ev_config(efficiency=0.9),
-        _ev_schedule([20.0, 22.0, 24.95]),
-        {},
-        0.25,
+    load = _naive_load_kw(
+        _ev_bundle(3), _charge_only_ev_config(efficiency=0.9), "car", final_soc_kwh=24.95
     )
 
     assert load == pytest.approx([11.0, 11.0, 0.0])
@@ -798,16 +709,10 @@ def test_naive_ev_draws_charging_losses_from_the_grid() -> None:
 
 def test_naive_ev_is_idle_when_unplugged_or_not_charged() -> None:
     """No energy delivered in the plan means no energy in the baseline."""
-    unplugged = _naive_flexible_load_kw(
-        _ev_bundle(2, available=False),
-        _charge_only_ev_config(),
-        _ev_schedule([5.0, 5.0]),
-        {},
-        0.25,
+    unplugged = _naive_load_kw(
+        _ev_bundle(2, available=False), _charge_only_ev_config(), "car", final_soc_kwh=5.0
     )
-    idle = _naive_flexible_load_kw(
-        _ev_bundle(2), _charge_only_ev_config(), _ev_schedule([20.0, 20.0]), {}, 0.25
-    )
+    idle = _naive_load_kw(_ev_bundle(2), _charge_only_ev_config(), "car", final_soc_kwh=20.0)
 
     assert unplugged == [0.0, 0.0]
     assert idle == [0.0, 0.0]
@@ -815,29 +720,19 @@ def test_naive_ev_is_idle_when_unplugged_or_not_charged() -> None:
 
 def test_naive_baseline_leaves_a_v2h_ev_to_the_soc_credit() -> None:
     """A V2H car is storage: its energy is valued by soc_credit_eur instead."""
-    config = _storage_config()
-    bundle = _storage_bundle().model_copy(update={"battery_inputs": {}})
-
-    load = _naive_flexible_load_kw(
-        bundle, config, _one_step("ev", "ev_charger", kw=-4.0, soc_kwh=2.95), {}, 0.25
-    )
-
-    assert load == [0.0]
+    config = _storage_config("ev_chargers")
+    assert _naive_load_kw(_storage_bundle(), config, "store", final_soc_kwh=2.95) == [0.0]
 
 
 def test_naive_cost_includes_the_flexible_load() -> None:
     """The flexible load adds to base load before the import/export split."""
-    bundle = _bundle(
-        import_prices=[0.30, 0.30],
-        export_prices=[0.05, 0.05],
-        pv_forecast=[2.0, 0.0],
-        base_load_forecast=[0.5, 0.5],
-    )
+    bundle = _ev_bundle(2).model_copy(update={"pv_forecast": [12.0, 0.0]})
+    # 5.5 kWh is two full steps of 11 kW.
+    ctx = _context(2, final_soc_kwh=25.5)
+    cost = _compute_naive_cost(bundle, ctx, _devices(bundle, _charge_only_ev_config(), ctx))
 
-    cost = _compute_naive_cost(bundle, 2, 0.25, flexible_load_kw=[1.0, 1.0])
-
-    # Step 0: 0.5 + 1.0 - 2.0 = -0.5 kW exported. Step 1: 1.5 kW imported.
-    assert cost == pytest.approx(-0.5 * 0.05 * 0.25 + 1.5 * 0.30 * 0.25)
+    # Step 0: 0.5 + 11.0 - 12.0 = -0.5 kW exported. Step 1: 11.5 kW imported.
+    assert cost == pytest.approx(-0.5 * 0.05 * 0.25 + 11.5 * 0.30 * 0.25)
 
 
 def test_smart_charging_of_a_charge_only_ev_shows_as_a_saving() -> None:
@@ -886,19 +781,6 @@ def _dishwasher_config() -> MimirheimConfig:
     )
 
 
-def _dishwasher_schedule(kw: list[float]) -> list[ScheduleStep]:
-    """A schedule carrying only the dishwasher's planned draw per step."""
-    return [
-        ScheduleStep(
-            t=t,
-            grid_import_kw=0.0,
-            grid_export_kw=0.0,
-            devices={"dishwasher": DeviceSetpoint(kw=v, type="deferrable_load")},
-        )
-        for t, v in enumerate(kw)
-    ]
-
-
 def test_naive_deferrable_load_starts_at_the_start_of_its_window() -> None:
     """A load the solver scheduled runs its profile from the window's first
     step in the baseline, wherever the plan put it."""
@@ -914,13 +796,7 @@ def test_naive_deferrable_load_starts_at_the_start_of_its_window() -> None:
         }
     )
 
-    load = _naive_flexible_load_kw(
-        bundle,
-        _dishwasher_config(),
-        _dishwasher_schedule([0.0, 0.0, 0.0, 0.0, 0.0, -2.0, -1.0]),
-        {"dishwasher": t0 + timedelta(minutes=75)},
-        0.25,
-    )
+    load = _naive_load_kw(bundle, _dishwasher_config(), "dishwasher")
 
     assert load == pytest.approx([0.0, 0.0, 2.0, 1.0, 0.0, 0.0, 0.0])
 
@@ -928,13 +804,12 @@ def test_naive_deferrable_load_starts_at_the_start_of_its_window() -> None:
 def test_naive_deferrable_load_already_running_draws_as_planned() -> None:
     """A running or committed load was not scheduled by this solve: the
     baseline draws exactly what the plan draws, so it nets out."""
-    load = _naive_flexible_load_kw(
-        _ev_bundle(3).model_copy(update={"ev_inputs": {}}),
-        _dishwasher_config(),
-        _dishwasher_schedule([-1.0, 0.0, 0.0]),
-        {},
-        0.25,
+    bundle = _ev_bundle(3)
+    started = bundle.solve_time_utc - timedelta(minutes=15)
+    bundle = bundle.model_copy(
+        update={"ev_inputs": {}, "deferrable_start_times": {"dishwasher": started}}
     )
+    load = _naive_load_kw(bundle, _dishwasher_config(), "dishwasher")
 
     assert load == pytest.approx([1.0, 0.0, 0.0])
 

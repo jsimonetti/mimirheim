@@ -278,8 +278,8 @@ class ObjectiveBuilder:
             confidence[t] × (import_price[t] × import[t] − export_price[t] × export[t])
             + Σ_d device.objective_terms(t) / dt
 
-        A terminal SoC value term is also added for each storage device (battery
-        and V2H-capable EV when plugged in) — see ``_terminal_soc_terms`` for
+        A terminal SoC value term is also added for each device that stores
+        energy — see ``_terminal_soc_terms`` for
         the coefficient and why the division by ``dt`` is necessary.
 
         The confidence weighting means that steps with low-quality forecasts
@@ -558,10 +558,10 @@ class ObjectiveBuilder:
     ) -> list[Any]:
         """Build terminal SoC value terms for every storage device.
 
-        For each device that exposes a ``terminal_soc_var(ctx)`` method and
-        returns a non-None solver variable, this method produces a term:
+        For each device whose ``stored_energy(ctx)`` is not None, this method
+        produces a term:
 
-            −(avg_import_price / dt) × soc[T-1]
+            −(avg_import_price / dt) × final_kwh
 
         The negative sign causes the minimiser to prefer higher end-of-horizon
         SoC. The average is taken over the horizon steps actually used by this
@@ -589,15 +589,14 @@ class ObjectiveBuilder:
 
         Args:
             ctx: The current solve context. Determines which step is T-1.
-            devices: All non-grid devices. Only devices with a
-                ``terminal_soc_var`` method contribute terms.
+            devices: All non-grid devices. Only devices that store energy
+                contribute terms.
             bundle: Runtime inputs. Import prices are read from
                 ``bundle.horizon_prices`` to compute the average.
 
         Returns:
-            A list of linear expressions, one per storage device with a
-            non-trivial terminal SoC variable. Empty when no storage devices
-            are present or all return ``None``.
+            A list of linear expressions, one per device that stores energy.
+            Empty when there is none.
         """
         avg_import_price = (
             sum(bundle.horizon_prices[t] for t in ctx.T) / len(ctx.T)
@@ -606,13 +605,10 @@ class ObjectiveBuilder:
 
         terms: list[Any] = []
         for d in devices:
-            get_soc = getattr(d, "terminal_soc_var", None)
-            if get_soc is None:
-                continue
-            soc_var = get_soc(ctx)
-            if soc_var is None or isinstance(soc_var, (int, float)):
+            stored = d.stored_energy(ctx)
+            if stored is None or isinstance(stored.final_kwh, (int, float)):
                 continue
             # Subtract from the minimisation objective: makes the solver prefer
             # higher terminal SoC. The coefficient is in EUR/(kWh·step).
-            terms.append(-terminal_value_coeff * soc_var)
+            terms.append(-terminal_value_coeff * stored.final_kwh)
         return terms

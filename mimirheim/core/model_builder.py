@@ -20,33 +20,19 @@ but never from ``mimirheim.io``.
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from mimirheim.config.schema import MimirheimConfig
-from mimirheim.core.bundle import (
-    BatteryCareStatus,
-    DeviceSetpoint,
-    ScheduleStep,
-    SolveBundle,
-    SolveResult,
-)
+from mimirheim.core.bundle import BatteryCareStatus, ScheduleStep, SolveBundle, SolveResult
 from mimirheim.core.context import ModelContext
 from mimirheim.core.objective import ObjectiveBuilder
 from mimirheim.core.solver_backend import CBCSolverBackend
-from mimirheim.devices.battery import Battery
-from mimirheim.devices.deferrable_load import DeferrableLoad, first_start_step
-from mimirheim.devices.efficiency import average_discharge_efficiency
-from mimirheim.devices.ev import EvDevice, charge_derate_line, max_charge_energy_kwh
+from mimirheim.devices.contract import ChargesFully, ChoosesStart, Device, SharesDirection
 from mimirheim.devices.grid import Grid
-from mimirheim.devices.hybrid_inverter import HybridInverterDevice
-from mimirheim.devices.pv import PvDevice, PvInputs, clip_forecast
-from mimirheim.devices.static_load import StaticLoad, StaticLoadInputs
-from mimirheim.devices.space_heating import SpaceHeatingDevice
-from mimirheim.devices.thermal_boiler import ThermalBoilerDevice
-from mimirheim.devices.combi_heat_pump import CombiHeatPumpDevice
+from mimirheim.devices.registry import DEVICE_CLASSES
 
 logger = logging.getLogger("mimirheim.solver")
 
@@ -58,14 +44,14 @@ _CARE_EPS_KWH = 1e-6
 
 def _probe_care_targets(
     ctx: ModelContext,
-    batteries: list[Battery],
+    stores: Sequence[ChargesFully],
     config: MimirheimConfig,
 ) -> float:
     """Pin each due full-charge target to a step the model can actually reach.
 
     Solves the model once with a purely feasibility-driven objective (minimise
-    the total SOC gap between each due battery and its own target) to obtain a
-    witness trajectory, then pins each battery's target to a step and hold
+    the total SOC gap between each due store and its own target) to obtain a
+    witness trajectory, then pins each store's target to a step and hold
     length that witness already achieved. This guarantees the policy can never
     make the real solve infeasible, at the cost of occasionally under-enforcing
     a target that was in fact reachable (a bounded, self-correcting loss —
@@ -81,19 +67,19 @@ def _probe_care_targets(
         ctx: The solve context, with every constraint already added —
             including the grid hard caps, which are normally added by
             ``ObjectiveBuilder`` and must be in place before this runs.
-        batteries: All battery devices in the model.
+        stores: All devices in the model that can have a full-charge policy.
         config: Static configuration, for the solver budget.
 
     Returns:
-        Seconds of the cycle's solver budget consumed. Zero when no battery had
+        Seconds of the cycle's solver budget consumed. Zero when no store had
         a target due, in which case no probe was run and the model is untouched.
     """
     due = [
-        bat
-        for bat in batteries
-        if bat.care is not None
-        and bat.care.deadline_step is not None
-        and bat.care.full_target_kwh is not None
+        (store, store.care.deadline_step, store.care.full_target_kwh, store.care.hold_steps)
+        for store in stores
+        if store.care is not None
+        and store.care.deadline_step is not None
+        and store.care.full_target_kwh is not None
     ]
     if not due:
         return 0.0
@@ -105,13 +91,13 @@ def _probe_care_targets(
     started = time.monotonic()
 
     gap_sum: Any = None
-    for bat in due:
-        assert bat.care is not None and bat.care.full_target_kwh is not None
+    for store, deadline_step, target, _ in due:
         for t in ctx.T:
-            if t < bat.care.deadline_step:
+            if t < deadline_step:
                 continue
-            gap = ctx.solver.add_var(lb=0.0, ub=bat.config.capacity_kwh)
-            ctx.solver.add_constraint(gap >= bat.care.full_target_kwh - bat.soc[t])
+            # gap: kWh that the store is short of its target at the end of step t.
+            gap = ctx.solver.add_var(lb=0.0, ub=store.config.capacity_kwh)
+            ctx.solver.add_constraint(gap >= target - store.soc[t])
             gap_sum = gap if gap_sum is None else gap_sum + gap
 
     if gap_sum is None:
@@ -132,15 +118,13 @@ def _probe_care_targets(
             "model is infeasible"
             if getattr(ctx.solver, "last_status_proved_infeasible", False)
             else "no solution within the probe budget",
-            ", ".join(bat.name for bat in due),
+            ", ".join(store.name for store, *_ in due),
         )
         return elapsed
 
-    for bat in due:
-        assert bat.care is not None and bat.care.full_target_kwh is not None
-        target = bat.care.full_target_kwh
-        window = [t for t in ctx.T if t >= bat.care.deadline_step]
-        witness = {t: ctx.solver.var_value(bat.soc[t]) for t in window}
+    for store, deadline_step, target, asked_hold_steps in due:
+        window = [t for t in ctx.T if t >= deadline_step]
+        witness = {t: ctx.solver.var_value(store.soc[t]) for t in window}
 
         # Tolerance on the way in, and the enforced value is then taken from
         # the witness rather than from the target, so a constraint is never
@@ -152,41 +136,41 @@ def _probe_care_targets(
             start = reached[0]
             # soc[t] is measured at step boundaries, so a hold of H intervals
             # needs H + 1 consecutive boundaries at the target (one extra
-            # unless the battery arrived already full). See README.md's
+            # unless the store arrived already full). See README.md's
             # "Periodic full charge (soc_ratchet)" section for the full
             # boundaries-vs-intervals reasoning.
             arrived_full = (
                 start == 0
-                and bat.initial_soc_kwh is not None
-                and bat.initial_soc_kwh >= target - _CARE_EPS_KWH
+                and store.initial_soc_kwh is not None
+                and store.initial_soc_kwh >= target - _CARE_EPS_KWH
             )
-            want = max(1, bat.care.hold_steps + (0 if arrived_full else 1))
+            want = max(1, asked_hold_steps + (0 if arrived_full else 1))
             run = [start]
             for t in range(start + 1, start + want):
                 if t not in witness or witness[t] < target - _CARE_EPS_KWH:
                     break
                 run.append(t)
-            # Capped at what was asked: a battery that arrived full with a
+            # Capped at what was asked: a store that arrived full with a
             # hold of 0 still has soc[0] pinned, which is one interval held,
             # but it was asked for a touch and a touch reports 0.
-            intervals = min(bat.care.hold_steps, len(run) - (0 if arrived_full else 1))
+            intervals = min(asked_hold_steps, len(run) - (0 if arrived_full else 1))
             run_min = min(witness[t] for t in run)
             # Not below 0, which the status model rejects. Only a target below
             # the tolerance itself gets there.
             enforced = target if run_min >= target else max(0.0, run_min - _CARE_EPS_KWH)
-            if intervals < bat.care.hold_steps:
+            if intervals < asked_hold_steps:
                 # debug, not info: while the deadline sits near the horizon end
                 # this fires on every rolling solve until the run fits, and
                 # enforced_hold_steps on the status topic already reports it.
                 logger.debug(
                     "Battery %s: full-charge hold of %d interval(s) cannot be "
                     "sustained from step %d in this horizon; holding for %d.",
-                    bat.name,
-                    bat.care.hold_steps,
+                    store.name,
+                    asked_hold_steps,
                     start,
                     intervals,
                 )
-            bat.enforce_care_target(
+            store.enforce_care_target(
                 ctx, start, enforced, boundaries=len(run), hold_steps=intervals
             )
             continue
@@ -198,7 +182,7 @@ def _probe_care_targets(
             logger.warning(
                 "Full-charge probe for battery %s did not prove its limit "
                 "within the budget; leaving the target unenforced.",
-                bat.name,
+                store.name,
             )
             continue
 
@@ -212,12 +196,12 @@ def _probe_care_targets(
         logger.info(
             "Battery %s cannot reach its full-charge target of %.2f kWh in "
             "this horizon; requiring %.2f kWh at step %d instead.",
-            bat.name,
+            store.name,
             target,
             best_kwh,
             best_step,
         )
-        bat.enforce_care_target(ctx, best_step, best_kwh, boundaries=1, hold_steps=0)
+        store.enforce_care_target(ctx, best_step, best_kwh, boundaries=1, hold_steps=0)
 
     return elapsed
 
@@ -243,8 +227,8 @@ def _dt_from_horizon(horizon: int) -> float:
 def _eval_net_power(ctx: ModelContext, expr: Any) -> float:
     """Evaluate a device's net_power expression after a solve.
 
-    Some devices (PV, StaticLoad) return a plain Python float from
-    ``net_power(t)``; others (Battery, EV, Grid) return a solver expression.
+    Some devices, such as those that follow a forecast, return a plain Python
+    float from ``net_power(t)``; others return a solver expression.
     This helper dispatches correctly for both cases.
 
     A device returning a Python numeric means it has no solver variables — its
@@ -280,11 +264,13 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
         1. Derive ``horizon`` and ``dt`` from the length of
            ``bundle.horizon_prices``.
         2. Create a fresh ``CBCSolverBackend`` and ``ModelContext``.
-        3. Instantiate all device objects from ``config``.
-        4. Give every group of two or more batteries or EV chargers a shared
-           direction binary, then call ``add_variables(ctx)`` on all devices.
-        5. Call ``add_constraints(ctx, inputs)`` on all devices, passing the
-           relevant slice of ``bundle`` to each.
+        3. Create a device for each entry in the device sections of ``config``,
+           and check that ``bundle`` has their inputs.
+        4. Give every group of two or more devices of one type that share a
+           direction the same direction binary, then call
+           ``add_variables(ctx)`` on all devices.
+        5. Call ``add_constraints_from(ctx, bundle)`` on all devices. Each takes
+           its own inputs from ``bundle``.
         6. Add the power balance constraint for each time step:
            ``sum(d.net_power(t) for d in all_devices) + grid.net_power(t) == 0``.
         7. Call ``ObjectiveBuilder().build(...)`` to set the objective. For
@@ -318,69 +304,26 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     # --- Instantiate all devices ---
     grid = Grid(config=config.grid)
 
-    batteries = [
-        Battery(name=name, config=cfg)
-        for name, cfg in config.batteries.items()
-    ]
-    pv_devices = [
-        PvDevice(name=name, config=cfg)
-        for name, cfg in config.pv_arrays.items()
-    ]
-    ev_devices = [
-        EvDevice(name=name, config=cfg)
-        for name, cfg in config.ev_chargers.items()
-    ]
-    deferrable_loads = [
-        DeferrableLoad(name=name, config=cfg)
-        for name, cfg in config.deferrable_loads.items()
-    ]
-    static_loads = [
-        StaticLoad(name=name, config=cfg)
-        for name, cfg in config.static_loads.items()
-    ]
-    hybrid_inverters = [
-        HybridInverterDevice(name=name, config=cfg)
-        for name, cfg in config.hybrid_inverters.items()
-    ]
-    thermal_boilers = [
-        ThermalBoilerDevice(name=name, config=cfg)
-        for name, cfg in config.thermal_boilers.items()
-    ]
-    space_heating_hps = [
-        SpaceHeatingDevice(name=name, config=cfg)
-        for name, cfg in config.space_heating_hps.items()
-    ]
-    combi_heat_pumps = [
-        CombiHeatPumpDevice(name=name, config=cfg)
-        for name, cfg in config.combi_heat_pumps.items()
-    ]
+    # The order of DEVICE_CLASSES is the order of the variables and constraints.
+    groups: list[Sequence[Device]] = []
+    for section, device_class in DEVICE_CLASSES.items():
+        configured = getattr(config, section)
+        device_class.check_inputs(bundle, configured)
+        groups.append([device_class(name, cfg) for name, cfg in configured.items()])
+    all_devices = [device for group in groups for device in group]
 
-    all_devices: list[Any] = [
-        *batteries, *pv_devices, *ev_devices, *deferrable_loads, *static_loads,
-        *hybrid_inverters, *thermal_boilers, *space_heating_hps, *combi_heat_pumps,
-    ]
-
-    # bat_system_mode[t] / ev_shared_mode[t]: shared charge/discharge direction
-    # binary, one per step, forcing every battery (or every EV charger with V2H)
-    # to move the same way. A charger without V2H ignores it. Prevents an anti-roundtrip loss (one device charging while
-    # another discharges in the same step). Runs before add_variables so a
-    # device handed a shared binary never also creates its own. See
+    # shared_mode[t]: direction of all devices of one type in step t, 1 for
+    # charging and 0 for discharging. It prevents the loss of one device
+    # charging while another discharges. Runs before add_variables, so that a
+    # device given a shared binary does not also create its own. See
     # IMPLEMENTATION_DETAILS.md §8, subsection "Anti-roundtrip direction binary".
-    if len(batteries) >= 2:
-        bat_shared_mode = {
-            t: ctx.solver.add_var(lb=0.0, ub=1.0, integer=True)
-            for t in ctx.T
-        }
-        for bat in batteries:
-            bat.set_external_mode(bat_shared_mode)
-
-    if len(ev_devices) >= 2:
-        ev_shared_mode = {
-            t: ctx.solver.add_var(lb=0.0, ub=1.0, integer=True)
-            for t in ctx.T
-        }
-        for ev in ev_devices:
-            ev.set_external_mode(ev_shared_mode)
+    for group in groups:
+        sharing = [device for device in group if isinstance(device, SharesDirection)]
+        if len(sharing) < 2:
+            continue
+        shared_mode = {t: ctx.solver.add_var(lb=0.0, ub=1.0, integer=True) for t in ctx.T}
+        for sharer in sharing:
+            sharer.set_external_mode(shared_mode)
 
     # --- Add variables ---
     grid.add_variables(ctx)
@@ -390,160 +333,8 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     # --- Add constraints ---
     grid.add_constraints(ctx, inputs=None)
 
-    for bat in batteries:
-        bat_inputs = bundle.battery_inputs.get(bat.name)
-        if bat_inputs is None:
-            raise ValueError(
-                f"Battery {bat.name!r} appears in config but has no entry in "
-                f"bundle.battery_inputs."
-            )
-        # solve_time_utc is what turns the full-charge policy's interval into
-        # a horizon step; without it the policy is skipped entirely.
-        bat.add_constraints(
-            ctx, inputs=bat_inputs, solve_time_utc=bundle.solve_time_utc
-        )
-
-    unknown_pv = set(bundle.pv_forecasts) - set(config.pv_arrays)
-    if unknown_pv:
-        # A stale key (e.g. an array that was removed from the config after
-        # the dump was written) passes the bundle's sum-consistency check,
-        # which means its power is counted in the summed pv_forecast, yet it
-        # has no device to enter the power balance or the naive-cost baseline
-        # below. The solve would quietly run on less PV than the bundle says
-        # it carries.
-        raise ValueError(
-            f"bundle.pv_forecasts contains unknown PV array(s) "
-            f"{sorted(unknown_pv)!r}; configured arrays are "
-            f"{sorted(config.pv_arrays)!r}."
-        )
-
-    # Sum of what the arrays, and the hybrid inverters' own panels, can
-    # actually deliver, accumulated below. The naive-cost baseline uses this
-    # rather than bundle.pv_forecast so that the comparison is against the
-    # same physical limits the optimised plan works under. Crediting the
-    # baseline with production clipped away for the devices would understate
-    # the savings the optimiser found.
-    clipped_pv_kw = [0.0] * horizon
-
-    for pv in pv_devices:
-        # Each array gets its own forecast series. Handing every device the
-        # summed bundle.pv_forecast would count total PV once per array in
-        # the power balance (and publish fleet-total setpoints per device).
-        forecast_kw = bundle.pv_forecasts.get(pv.name)
-        if forecast_kw is None:
-            if len(pv_devices) == 1:
-                # Backward compatibility: older dump files carry only the
-                # summed series. With a single array the sum IS the array.
-                forecast_kw = bundle.pv_forecast
-            else:
-                raise ValueError(
-                    f"PV array {pv.name!r} has no entry in bundle.pv_forecasts. "
-                    "Per-array forecasts are required when more than one "
-                    "pv_arrays device is configured; the summed pv_forecast "
-                    "cannot be attributed to individual arrays."
-                )
-        # max_deliverable_kw, not max_power_kw: a staged inverter is capped by
-        # its highest register, which the schema allows to sit below the
-        # configured peak.
-        for t, kw in enumerate(clip_forecast(forecast_kw, pv.max_deliverable_kw)):
-            if t >= horizon:
-                break
-            clipped_pv_kw[t] += kw
-        pv.add_constraints(
-            ctx,
-            inputs=PvInputs(forecast_kw=forecast_kw),
-        )
-
-    for ev in ev_devices:
-        ev_inputs = bundle.ev_inputs.get(ev.name)
-        if ev_inputs is None:
-            raise ValueError(
-                f"EV charger {ev.name!r} appears in config but has no entry in "
-                f"bundle.ev_inputs."
-            )
-        ev.add_constraints(ctx, inputs=ev_inputs, solve_time_utc=bundle.solve_time_utc)
-
-    for dl in deferrable_loads:
-        window = bundle.deferrable_windows.get(dl.name)
-        start_time = bundle.deferrable_start_times.get(dl.name)
-        dl.add_constraints(
-            ctx,
-            window=window,
-            solve_time_utc=bundle.solve_time_utc,
-            start_time=start_time,
-        )
-
-    unknown_loads = set(bundle.static_load_forecasts) - set(config.static_loads)
-    if unknown_loads:
-        # A stale key passes the bundle's sum check, so its power is counted
-        # in base_load_forecast, yet no device puts it in the power balance.
-        raise ValueError(
-            f"bundle.static_load_forecasts contains unknown static load(s) "
-            f"{sorted(unknown_loads)!r}; configured loads are "
-            f"{sorted(config.static_loads)!r}."
-        )
-
-    for sl in static_loads:
-        # Each load gets its own series. Handing every device the summed
-        # base_load_forecast would count the household load once per load.
-        load_kw = bundle.static_load_forecasts.get(sl.name)
-        if load_kw is None:
-            if len(static_loads) == 1:
-                # Backward compatibility: older dump files carry only the
-                # summed series. With a single load the sum IS the load.
-                load_kw = bundle.base_load_forecast
-            else:
-                raise ValueError(
-                    f"Static load {sl.name!r} has no entry in "
-                    "bundle.static_load_forecasts. Per-load forecasts are "
-                    "required when more than one static_loads device is "
-                    "configured; the summed base_load_forecast cannot be "
-                    "attributed to individual loads."
-                )
-        sl.add_constraints(ctx, inputs=StaticLoadInputs(forecast_kw=load_kw))
-
-    for hi in hybrid_inverters:
-        hi_inputs = bundle.hybrid_inverter_inputs.get(hi.name)
-        if hi_inputs is None:
-            raise ValueError(
-                f"Hybrid inverter {hi.name!r} appears in config but has no entry in "
-                f"bundle.hybrid_inverter_inputs."
-            )
-        hi.add_constraints(ctx, inputs=hi_inputs)
-        # Without storage dispatch a hybrid's panels still feed the house,
-        # through its inverter, so the naive baseline counts them too.
-        panel_kw = hi_inputs.panel_ac_power_kw(hi.config.max_pv_kw, hi.config.inverter_efficiency)
-        for t, kw in enumerate(panel_kw):
-            if t >= horizon:
-                break
-            clipped_pv_kw[t] += kw
-
-    for tb in thermal_boilers:
-        tb_inputs = bundle.thermal_boiler_inputs.get(tb.name)
-        if tb_inputs is None:
-            raise ValueError(
-                f"Thermal boiler {tb.name!r} appears in config but has no entry in "
-                f"bundle.thermal_boiler_inputs."
-            )
-        tb.add_constraints(ctx, inputs=tb_inputs)
-
-    for sh in space_heating_hps:
-        sh_inputs = bundle.space_heating_inputs.get(sh.name)
-        if sh_inputs is None:
-            raise ValueError(
-                f"Space heating HP {sh.name!r} appears in config but has no entry in "
-                f"bundle.space_heating_inputs."
-            )
-        sh.add_constraints(ctx, inputs=sh_inputs)
-
-    for chp in combi_heat_pumps:
-        chp_inputs = bundle.combi_hp_inputs.get(chp.name)
-        if chp_inputs is None:
-            raise ValueError(
-                f"Combi heat pump {chp.name!r} appears in config but has no entry in "
-                f"bundle.combi_hp_inputs."
-            )
-        chp.add_constraints(ctx, inputs=chp_inputs)
+    for device in all_devices:
+        device.add_constraints_from(ctx, bundle)
 
     # --- Power balance ---
     # At each time step, the sum of all device net_power contributions plus the
@@ -569,7 +360,8 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     objective_builder = ObjectiveBuilder()
     objective_builder.add_hard_cap_constraints(ctx, grid, config)
 
-    probe_seconds = _probe_care_targets(ctx, batteries, config)
+    fully_charging = [device for device in all_devices if isinstance(device, ChargesFully)]
+    probe_seconds = _probe_care_targets(ctx, fully_charging, config)
 
     # Carried on the result so the publisher can put the floor and the
     # last-full timestamp on a retained topic. That topic is also where the
@@ -578,32 +370,10 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     # enforced_target_kwh is not known until then, and before the solve because
     # the policy state is true whether or not a schedule comes out.
     battery_care: dict[str, BatteryCareStatus] = {}
-    for bat in batteries:
-        if bat.care is None:
-            continue
-        bat_inputs = bundle.battery_inputs[bat.name]
-        battery_care[bat.name] = BatteryCareStatus(
-            last_full_utc=bat_inputs.last_full_utc,
-            # Carried through so the retained payload can restore it: a battery
-            # never yet seen full has nothing else to measure its first interval
-            # from, and losing the baseline on every restart would keep its
-            # first balance charge permanently out of reach.
-            care_since_utc=bat_inputs.care_since_utc,
-            floor_kwh=bat.care.floor_kwh,
-            hours_since_full=bat.care.hours_since_full,
-            full_target_kwh=bat.care.full_target_kwh,
-            deadline_step=bat.care.deadline_step,
-            enforced_target_kwh=(
-                bat.care_target[1] if bat.care_target is not None else None
-            ),
-            enforced_step=(
-                bat.care_target[0] if bat.care_target is not None else None
-            ),
-            hold_steps=bat.care.hold_steps,
-            enforced_hold_steps=(
-                bat.care_target[2] if bat.care_target is not None else None
-            ),
-        )
+    for store in fully_charging:
+        care_status = store.care_status()
+        if care_status is not None:
+            battery_care[store.name] = care_status
 
     # --- Objective ---
     # build() returns the solver budget left for the solve below. Most
@@ -664,147 +434,37 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     obj_val = ctx.solver.objective_value()
 
     # --- Extract schedule ---
-    # For each time step, the solver has chosen setpoints for every device;
-    # the code below reads those values into DeviceSetpoint/ScheduleStep
-    # objects. Closed-loop device variables (steps the arbitration layer will
+    # For each time step, the solver has chosen setpoints for every device,
+    # which each device reads into a DeviceSetpoint. Closed-loop device variables (steps the arbitration layer will
     # later mark zero_exchange_active) are deliberately NOT suppressed here —
     # see IMPLEMENTATION_DETAILS.md §9, subsection "Why the solver does not
     # zero out closed-loop device variables".
-    schedule: list[ScheduleStep] = []
-    for t in ctx.T:
-        device_setpoints: dict[str, DeviceSetpoint] = {}
-
-        for bat in batteries:
-            device_setpoints[bat.name] = DeviceSetpoint(
-                kw=_eval_net_power(ctx, bat.net_power(t)),
-                type="battery",
-                soc_kwh=ctx.solver.var_value(bat.soc[t]),
-            )
-        for pv in pv_devices:
-            pv_kw = _eval_net_power(ctx, pv.net_power(t))
-            caps = pv.config.capabilities
-            # power_limit_kw: the production limit setpoint to send to the
-            # inverter register. In staged mode this is the chosen stage kW
-            # (the register value), not the effective clipped output. The
-            # hardware must receive the stage value so it programs the correct
-            # power level; the solar resource then determines actual AC output.
-            # In continuous power_limit mode this equals the solver's chosen
-            # curtailed output. In fixed mode (no capabilities) it is None.
-            if pv.config.production_stages is not None:
-                power_limit_kw = pv.chosen_stage_kw(t)
-            else:
-                power_limit_kw = pv_kw if caps.power_limit else None
-            # zero_exchange_active: the discrete closed-loop mode register.
-            # Initialised to False for devices that have the capability
-            # configured, or None for devices that do not. The final per-step
-            # value is set later by control_arbitration.assign_control_authority,
-            # which runs after this function returns.
-            zero_exchange_active = False if caps.zero_export else None
-            # on_off_active: True when the solver chose to switch on the array
-            # at this step; False when it chose to switch it off. None when the
-            # device has no on/off capability configured.
-            on_off_active = pv.is_on(t) if caps.on_off else None
-            # pv_is_curtailed: True when mimirheim is actively limiting PV output
-            # below what the solar resource could deliver. Published for all
-            # controllable modes (staged, power_limit, on_off). None for fixed
-            # mode arrays, where the forecast is always used as-is.
-            is_controllable = (
-                pv.config.production_stages is not None
-                or caps.power_limit
-                or caps.on_off
-            )
-            pv_is_curtailed = pv.is_curtailed(t) if is_controllable else None
-            device_setpoints[pv.name] = DeviceSetpoint(
-                kw=pv_kw,
-                type="pv",
-                power_limit_kw=power_limit_kw,
-                zero_exchange_active=zero_exchange_active,
-                on_off_active=on_off_active,
-                pv_is_curtailed=pv_is_curtailed,
-            )
-        for ev in ev_devices:
-            # zero_exchange_active: initialise to False (not in closed-loop mode)
-            # for devices that have the capability register, or None for devices
-            # that do not. The final per-step value is set later by
-            # control_arbitration.assign_control_authority, based on grid
-            # exchange and enforcer selection.
-            ev_zea = False if ev.config.capabilities.zero_exchange else None
-            # loadbalance_active: initialise to False for loadbalance-capable
-            # devices, None otherwise.
-            ev_lb = False if ev.config.capabilities.loadbalance else None
-            device_setpoints[ev.name] = DeviceSetpoint(
-                kw=_eval_net_power(ctx, ev.net_power(t)),
-                type="ev_charger",
-                zero_exchange_active=ev_zea,
-                loadbalance_active=ev_lb,
-                soc_kwh=ctx.solver.var_value(ev.soc[t]),
-            )
-        for dl in deferrable_loads:
-            device_setpoints[dl.name] = DeviceSetpoint(
-                kw=_eval_net_power(ctx, dl.net_power(t)),
-                type="deferrable_load",
-            )
-        for sl in static_loads:
-            device_setpoints[sl.name] = DeviceSetpoint(
-                kw=_eval_net_power(ctx, sl.net_power(t)),
-                type="static_load",
-            )
-        for hi in hybrid_inverters:
-            hi_cfg = config.hybrid_inverters[hi.name]
-            # zero_exchange_active is False (explicitly disabled) when the inverter
-            # supports the zero-export/import constraint, and None when the
-            # capability is absent (field left unset in the setpoint).
-            hi_zea = False if hi_cfg.capabilities.zero_exchange else None
-            device_setpoints[hi.name] = DeviceSetpoint(
-                kw=_eval_net_power(ctx, hi.net_power(t)),
-                type="hybrid_inverter",
-                zero_exchange_active=hi_zea,
-                soc_kwh=ctx.solver.var_value(hi.soc[t]),
-            )
-        for tb in thermal_boilers:
-            device_setpoints[tb.name] = DeviceSetpoint(
-                kw=_eval_net_power(ctx, tb.net_power(t)),
-                type="thermal_boiler",
-            )
-        for sh in space_heating_hps:
-            device_setpoints[sh.name] = DeviceSetpoint(
-                kw=_eval_net_power(ctx, sh.net_power(t)),
-                type="space_heating_hp",
-            )
-        for chp in combi_heat_pumps:
-            device_setpoints[chp.name] = DeviceSetpoint(
-                kw=_eval_net_power(ctx, chp.net_power(t)),
-                type="combi_heat_pump",
-            )
-
-        schedule.append(
-            ScheduleStep(
-                t=t,
-                grid_import_kw=ctx.solver.var_value(grid.import_[t]),
-                grid_export_kw=ctx.solver.var_value(grid.export_[t]),
-                devices=device_setpoints,
-            )
+    schedule = [
+        ScheduleStep(
+            t=t,
+            grid_import_kw=ctx.solver.var_value(grid.import_[t]),
+            grid_export_kw=ctx.solver.var_value(grid.export_[t]),
+            devices={
+                device.name: device.read_setpoint(
+                    ctx, t, _eval_net_power(ctx, device.net_power(t))
+                )
+                for device in all_devices
+            },
         )
+        for t in ctx.T
+    ]
 
-    # Extract the solver-recommended start datetime for each deferrable load
-    # that was in binary scheduling state (i.e. dl.start is populated).
-    # We scan the completed schedule for the first step where the load's kw is
-    # nonzero, then convert the step index to a wall-clock UTC datetime.
+    # The start of each run that this solve planned, as a wall-clock time.
     # bundle.solve_time_utc is already the 15-minute slot boundary (floored by
     # ReadinessState.snapshot()), so it is used directly as the step origin.
-    _step_td = timedelta(seconds=int(dt * 3600))
-
-    deferrable_recommended_starts: dict[str, datetime] = {}
-    for dl in deferrable_loads:
-        if not dl.start:
-            # Not in scheduling state — running, committed, or no window.
-            continue
-        for step in schedule:
-            kw = step.devices.get(dl.name, DeviceSetpoint(kw=0.0, type="deferrable_load")).kw
-            if abs(kw) > 1e-9:
-                recommended_dt = bundle.solve_time_utc + _step_td * step.t
-                deferrable_recommended_starts[dl.name] = recommended_dt
-                break
+    recommended_starts: dict[str, datetime] = {}
+    for device in all_devices:
+        if isinstance(device, ChoosesStart):
+            start_step = device.chosen_start_step(ctx)
+            if start_step is not None:
+                recommended_starts[device.name] = bundle.solve_time_utc + timedelta(
+                    seconds=int(dt * 3600) * start_step
+                )
 
     return SolveResult(
         strategy=bundle.strategy,
@@ -817,53 +477,37 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
         solve_time_utc=bundle.solve_time_utc,
         objective_value=obj_val,
         solve_status=status,
-        naive_cost_eur=_compute_naive_cost(
-            bundle,
-            horizon,
-            dt,
-            # With no PV array or hybrid inverter configured there is nothing
-            # to clip against, so fall back to whatever the bundle carries.
-            pv_forecast_kw=clipped_pv_kw if pv_devices or hybrid_inverters else None,
-            flexible_load_kw=_naive_flexible_load_kw(
-                bundle, config, schedule, deferrable_recommended_starts, dt
-            ),
-        ),
+        naive_cost_eur=_compute_naive_cost(bundle, ctx, all_devices),
         optimised_cost_eur=_compute_optimised_cost(bundle, schedule, dt),
-        soc_credit_eur=_compute_soc_credit(bundle, schedule, config),
+        soc_credit_eur=_compute_soc_credit(bundle, ctx, all_devices),
         schedule=schedule,
-        deferrable_recommended_starts=deferrable_recommended_starts,
+        deferrable_recommended_starts=recommended_starts,
         battery_care=battery_care,
     )
 
 
 def _compute_naive_cost(
-    bundle: SolveBundle,
-    horizon: int,
-    dt: float,
-    pv_forecast_kw: list[float] | None = None,
-    flexible_load_kw: list[float] | None = None,
+    bundle: SolveBundle, ctx: ModelContext, devices: Sequence[Device]
 ) -> float:
     """Compute the naive baseline cost in EUR over the horizon.
 
     The naive baseline represents operating without any storage dispatch:
     the household imports whatever PV cannot cover, and exports any PV surplus
-    directly to the grid. No battery, EV, or deferrable load optimisation occurs.
+    directly to the grid.
 
-    Flexible loads still deliver the same service as in the plan, but timed
-    the naive way (see ``_naive_flexible_load_kw``): a charge-only EV charges
-    at full power from the first step, a deferrable load starts at the start
-    of its window. Without them, every kWh the plan moves to a cheaper hour
-    would count against the plan as if the baseline never consumed it.
+    ``Device.baseline_power_kw`` gives the power of each device. Flexible loads
+    deliver the same service as in the plan, but timed the naive way. Without
+    them, every kWh the plan moves to a cheaper hour would count against the
+    plan as if the baseline never consumed it. Panels count for what they can
+    deliver, so that baseline and plan have the same physical limits.
 
-    The PV series is the one the arrays can actually deliver, clipped to each
-    array's ceiling by the caller, so that the baseline and the optimised plan
-    are compared under the same physical limits. It includes each hybrid
-    inverter's own panels, clipped to ``max_pv_kw`` and taken through the
-    inverter: with no storage dispatch they still feed the house.
+    The totals ``base_load_forecast`` and ``pv_forecast`` in the bundle count
+    only when no device replaces them, see ``Device.baseline_total``. The solver
+    does not know a total without a device, so the plan leaves it out.
 
     Formula for each step t:
 
-        net_kw = base_load[t] + flexible_load[t] - pv[t]
+        net_kw = load[t] - production[t]
 
         if net_kw >= 0:
             cost += net_kw * import_price[t] * dt     # shortfall drawn from grid
@@ -878,134 +522,34 @@ def _compute_naive_cost(
     import cost across the horizon.
 
     Args:
-        bundle: Solve inputs providing forecasts and prices.
-        horizon: Number of time steps in the horizon.
-        dt: Step duration in hours (always 0.25 for 15-minute steps).
-        pv_forecast_kw: PV production per step in kW, already clipped by the
-            caller to each array's deliverable ceiling. That is the configured
-            peak, or the highest production stage where a staged inverter's
-            registers stop below it. A hybrid inverter's panels are clipped to
-            ``max_pv_kw`` and then multiplied by ``inverter_efficiency``. When
-            None, ``bundle.pv_forecast`` is used as it stands; callers with
-            neither a PV array nor a hybrid inverter configured pass None.
-        flexible_load_kw: AC power in kW per step drawn by flexible loads run
-            the naive way, from ``_naive_flexible_load_kw``. None means no
-            flexible load.
+        bundle: Solve inputs providing prices and the household totals.
+        ctx: The context of a solve that found a schedule.
+        devices: All devices of that solve except the grid.
 
     Returns:
         Naive cost in EUR. Negative values indicate net export revenue.
     """
-    pv_kw = pv_forecast_kw if pv_forecast_kw is not None else bundle.pv_forecast
-    flex_kw = flexible_load_kw if flexible_load_kw is not None else [0.0] * horizon
+    replaced = {device.baseline_total for device in devices}
+    baselines = [device.baseline_power_kw(ctx) for device in devices]
+    if "base_load_forecast" not in replaced:
+        baselines.append([-kw for kw in bundle.base_load_forecast])
+    if "pv_forecast" not in replaced:
+        baselines.append(bundle.pv_forecast)
+
     total = 0.0
-    for t in range(horizon):
-        net_kw = bundle.base_load_forecast[t] + flex_kw[t] - pv_kw[t]
+    for t in ctx.T:
+        # Device power is negative for a load.
+        net_kw = -sum(power_kw[t] for power_kw in baselines)
         if net_kw >= 0.0:
             # Load exceeds PV: import the shortfall from the grid.
-            total += net_kw * bundle.horizon_prices[t] * dt
+            total += net_kw * bundle.horizon_prices[t] * ctx.dt
         else:
             # PV exceeds load: export the surplus to the grid.
             # net_kw is negative; multiplying by export_price and dt gives a
             # negative contribution (revenue) when export_price > 0, or a
             # positive contribution (cost) when export_price < 0.
-            total += net_kw * bundle.horizon_export_prices[t] * dt
+            total += net_kw * bundle.horizon_export_prices[t] * ctx.dt
     return total
-
-
-def _naive_flexible_load_kw(
-    bundle: SolveBundle,
-    config: MimirheimConfig,
-    schedule: list[ScheduleStep],
-    recommended_starts: dict[str, datetime],
-    dt: float,
-) -> list[float]:
-    """Return the AC power per step that flexible loads draw in the naive baseline.
-
-    The baseline must deliver the same service as the plan, or every kWh the
-    plan consumes counts against it. Each flexible load therefore takes the
-    same energy as in the plan, timed the way it would run without
-    mimirheim:
-
-    - A plugged-in charge-only EV charger (no ``discharge_segments``) charges
-      at full power, every charge segment at ``power_max_kw``, from the first
-      step until the cell holds what the plan's terminal SOC holds. With
-      charge derating configured, each step is capped at the derate line
-      evaluated at that step's start-of-step SOC. The last step is partial. Charging losses at full power are drawn from the grid
-      as well, so the comparison is at equal cell energy.
-    - A deferrable load the solver scheduled in this solve (one with a
-      recommended start) runs its ``power_profile`` from the first step that
-      begins inside its window instead of the planned start.
-    - A deferrable load that is already running or committed was not
-      scheduled by this solve, so the baseline draws exactly what the plan
-      draws.
-
-    A V2H EV is left out: it is storage, and ``soc_credit_eur`` values the
-    energy it ends with. An unplugged EV has no SOC balance, so its schedule
-    SOC carries no meaning and it is left out as well.
-
-    Args:
-        bundle: Solve inputs providing initial SOC and availability per EV.
-        config: Static configuration providing each charger's segments.
-        schedule: Assembled schedule from the solver. Must be non-empty.
-        recommended_starts: Solver-chosen start per deferrable load in binary
-            scheduling state, keyed by device name.
-        dt: Step duration in hours.
-
-    Returns:
-        AC power in kW per step, one value per schedule step. Never negative.
-    """
-    load = [0.0] * len(schedule)
-
-    for name, ev_inputs in bundle.ev_inputs.items():
-        if not ev_inputs.available:
-            continue
-        ev_cfg = config.ev_chargers.get(name)
-        terminal_soc = _terminal_soc_kwh(schedule, name)
-        if ev_cfg is None or terminal_soc is None or ev_cfg.discharge_segments:
-            continue
-        needed_kwh = terminal_soc - ev_inputs.soc_kwh
-        full_kw = sum(seg.power_max_kw for seg in ev_cfg.charge_segments)
-        derate_line = charge_derate_line(ev_cfg)
-        soc_kwh = ev_inputs.soc_kwh
-        for t in range(len(schedule)):
-            # Charge derating caps each step at the ceiling line evaluated at
-            # its start-of-step SOC, the same rule the solver applies.
-            step_kw = full_kw
-            if derate_line is not None:
-                step_kw = min(full_kw, max(0.0, derate_line[0] * soc_kwh + derate_line[1]))
-            cell_kwh_per_step = max_charge_energy_kwh(ev_cfg, soc_kwh, dt)
-            # A remainder this small is solver rounding, not energy to deliver.
-            if needed_kwh <= 1e-9 or cell_kwh_per_step <= 0.0:
-                break
-            share = min(1.0, needed_kwh / cell_kwh_per_step)
-            load[t] += step_kw * share
-            needed_kwh -= cell_kwh_per_step * share
-            soc_kwh += cell_kwh_per_step * share
-
-    deferrable_names = {
-        name
-        for step in schedule
-        for name, sp in step.devices.items()
-        if sp.type == "deferrable_load"
-    }
-    for name in deferrable_names:
-        dl_cfg = config.deferrable_loads.get(name)
-        window = bundle.deferrable_windows.get(name)
-        if name in recommended_starts and dl_cfg is not None and window is not None:
-            # The same first step as DeferrableLoad allows. The plan's own
-            # start is at or after it, so the shifted run fits the horizon.
-            first = first_start_step(window.earliest, bundle.solve_time_utc, dt)
-            for i, kw in enumerate(dl_cfg.power_profile):
-                if first + i < len(load):
-                    load[first + i] += kw
-            continue
-        for t, step in enumerate(schedule):
-            sp = step.devices.get(name)
-            if sp is not None:
-                # Consumption is negative kw in the schedule.
-                load[t] += max(0.0, -sp.kw)
-
-    return load
 
 
 def _compute_optimised_cost(
@@ -1036,26 +580,8 @@ def _compute_optimised_cost(
     )
 
 
-def _terminal_soc_kwh(schedule: list[ScheduleStep], name: str) -> float | None:
-    """Return a device's cell SOC at the final step of the schedule.
-
-    Args:
-        schedule: Assembled schedule from the solver. Must be non-empty.
-        name: Device name to look up in the final step.
-
-    Returns:
-        The terminal SOC in kWh, or None when the schedule carries no setpoint
-        for the device or the setpoint has no ``soc_kwh``. Either way there is
-        no SOC change to value.
-    """
-    last = schedule[-1].devices.get(name)
-    return None if last is None else last.soc_kwh
-
-
 def _compute_soc_credit(
-    bundle: SolveBundle,
-    schedule: list[ScheduleStep],
-    config: MimirheimConfig,
+    bundle: SolveBundle, ctx: ModelContext, devices: Sequence[Device]
 ) -> float:
     """Compute the estimated future value of stored energy built up over the horizon.
 
@@ -1064,92 +590,44 @@ def _compute_soc_credit(
     is worth: the net SOC increase at end-of-horizon, converted to its AC-side
     equivalent via discharge efficiency, valued at the average import price.
 
-    Formula per storage device:
+    Formula per device, with the fields of ``StoredEnergy``:
 
-        delta_kwh = soc_kwh[T-1] - initial_soc_kwh
-        soc_credit += avg_import_price * delta_kwh * discharge_eff
+        soc_credit += avg_import_price * (final_kwh - initial_kwh) * output_efficiency
 
-    ``delta_kwh`` is measured at the cell, not at the AC terminals, because
+    The change is measured at the cell, not at the AC terminals, because
     the question the credit answers is how much energy remains available to
     discharge later. Charging losses never reach the cell and so are not
     stored energy; discharge losses mean a cell gives up more than the AC
     figure in order to deliver it. Summing the schedule's AC kW instead
-    overstates the credit in both directions. ``discharge_eff`` converts the
+    overstates the credit in both directions. ``output_efficiency`` converts the
     cell figure back to AC, which is what makes the credit comparable with
     ``optimised_cost_eur``.
 
-    A charge-only EV charger (no ``discharge_segments``) is not storage from
-    the household's point of view and is left out, as is an unplugged EV.
-
-    For a battery or an EV charger the single discharge efficiency already
-    spans the whole cell-to-AC path. A hybrid inverter splits that path into
-    a cell-level ``battery_discharge_efficiency`` and a separate
-    ``inverter_efficiency``, so its two factors multiply to the equivalent
-    figure.
+    A device whose ``StoredEnergy`` has no ``initial_kwh`` gets no credit. That
+    is the case for heat in a tank, although the objective gives it a value.
 
     A positive credit means the horizon ends with more stored energy than it
     started with. Subtract from ``optimised_cost_eur`` for a fair comparison
     against ``naive_cost_eur``.
 
     Args:
-        bundle: Solve inputs providing initial SOC per device and import prices.
-        schedule: Assembled schedule from the solver. Must be non-empty;
-            infeasible solves return before this is called.
-        config: Static system configuration providing efficiency curves.
+        bundle: Solve inputs providing import prices.
+        ctx: The context of a solve that found a schedule.
+        devices: All devices of that solve except the grid.
 
     Returns:
         Estimated future value of the net SOC change in EUR. May be negative
         when the horizon ends with less stored energy than it started with.
     """
-    n = len(schedule)
-    avg_import_price = sum(bundle.horizon_prices[t] for t in range(n)) / n
+    avg_import_price = sum(bundle.horizon_prices[t] for t in ctx.T) / len(ctx.T)
 
     credit = 0.0
-
-    for name, bat_inputs in bundle.battery_inputs.items():
-        bat_cfg = config.batteries.get(name)
-        terminal_soc = _terminal_soc_kwh(schedule, name)
-        if bat_cfg is None or terminal_soc is None:
+    for device in devices:
+        stored = device.stored_energy(ctx)
+        if stored is None or stored.initial_kwh is None:
             continue
-        discharge_eff = average_discharge_efficiency(
-            bat_cfg.discharge_segments,
-            bat_cfg.discharge_efficiency_curve,
-        )
-        credit += avg_import_price * (terminal_soc - bat_inputs.soc_kwh) * discharge_eff
-
-    for name, ev_inputs in bundle.ev_inputs.items():
-        # An unplugged EV gets no SOC balance constraint, so soc[t] is a free
-        # variable that reads as its lower bound rather than the vehicle's real
-        # SOC. Valuing that against the real initial SOC would debit the whole
-        # pack as though it had been emptied.
-        if not ev_inputs.available:
-            continue
-        ev_cfg = config.ev_chargers.get(name)
-        terminal_soc = _terminal_soc_kwh(schedule, name)
-        if ev_cfg is None or terminal_soc is None:
-            continue
-        # A charge-only EV (no V2H) can never return energy to the house, so
-        # what it charges is consumption, like a deferrable load, not storage.
-        if not ev_cfg.discharge_segments:
-            continue
-        discharge_eff = average_discharge_efficiency(
-            ev_cfg.discharge_segments,
-            None,  # EvConfig uses only the segments model; no SOS2 curve
-        )
-        credit += avg_import_price * (terminal_soc - ev_inputs.soc_kwh) * discharge_eff
-
-    for name, hi_inputs in bundle.hybrid_inverter_inputs.items():
-        hi_cfg = config.hybrid_inverters.get(name)
-        terminal_soc = _terminal_soc_kwh(schedule, name)
-        if hi_cfg is None or terminal_soc is None:
-            continue
-        credit += (
-            avg_import_price
-            * (terminal_soc - hi_inputs.soc_kwh)
-            * hi_cfg.battery_discharge_efficiency
-            * hi_cfg.inverter_efficiency
-        )
-
+        gained_kwh = ctx.solver.var_value(stored.final_kwh) - stored.initial_kwh
+        credit += avg_import_price * gained_kwh * stored.output_efficiency
     return credit
 
 

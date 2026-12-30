@@ -73,8 +73,13 @@ RULES = (
         ("mimirheim.devices",),
         exceptions={
             "mimirheim/core/control_arbitration.py": ("mimirheim.devices.derating",),
-            # The model builder creates every device, so it may import them all.
-            "mimirheim/core/model_builder.py": ("mimirheim.devices",),
+            # The model builder must not name a type of device, so it may not
+            # import their modules. The registry gives it the classes.
+            "mimirheim/core/model_builder.py": (
+                "mimirheim.devices.contract",
+                "mimirheim.devices.grid",
+                "mimirheim.devices.registry",
+            ),
             "mimirheim/core/objective.py": ("mimirheim.devices.grid",),
             "mimirheim/core/readiness.py": ("mimirheim.devices.ev",),
         },

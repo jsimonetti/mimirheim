@@ -62,9 +62,6 @@ mimirheim/config/schema.py :: MimirheimConfig._derive_device_topics :: attr-defi
 mimirheim/config/schema.py :: MimirheimConfig._derive_device_topics :: attr-defined :: "BatteryOutputsConfig" has no attribute "zero_export_mode" :: if cfg.outputs.zero_export_mode is None:
 mimirheim/config/schema.py :: SpaceHeatingConfig._validate_mode :: union-attr :: Item "None" of "list[HeatingStage] | None" has no attribute "__iter__" (not iterable) :: powers = [s.elec_kw for s in self.stages]
 mimirheim/core/control_arbitration.py :: assign_control_authority :: no-redef :: Name "updates" already defined on line N :: updates: dict = {}
-mimirheim/core/model_builder.py :: _probe_care_targets :: operator :: Unsupported operand types for < ("int" and "None") :: if t < bat.care.deadline_step:
-mimirheim/core/model_builder.py :: _probe_care_targets :: operator :: Unsupported operand types for >= ("int" and "None") :: window = [t for t in ctx.T if t >= bat.care.deadline_step]
-mimirheim/core/model_builder.py :: build_and_solve :: assignment :: Incompatible types in assignment (expression has type "float | None", variable has type "float") :: power_limit_kw = pv_kw if caps.power_limit else None
 mimirheim/core/readiness.py :: ReadinessState.__init__ :: arg-type :: Argument 1 to "add" of "set" has incompatible type "str | None"; expected "str" :: chp_cfg.building_thermal.inputs.topic_outdoor_temp_forecast_c
 mimirheim/core/readiness.py :: ReadinessState.__init__ :: arg-type :: Argument 1 to "add" of "set" has incompatible type "str | None"; expected "str" :: self._sensor_topics.add(bat_cfg.inputs.soc.topic)
 mimirheim/core/readiness.py :: ReadinessState.__init__ :: arg-type :: Argument 1 to "add" of "set" has incompatible type "str | None"; expected "str" :: self._sensor_topics.add(chp_cfg.building_thermal.inputs.topic_current_indoor_temp_c)

@@ -72,8 +72,7 @@ def first_start_step(earliest: datetime, solve_time: datetime, dt_hours: float) 
     """Return the first step in which a load may start, given its window opening.
 
     That is the first step that begins at or after ``earliest``, so a time
-    within a step rounds up. The naive cost baseline in ``model_builder`` uses
-    this function too, so that both place the run by the same rule.
+    within a step rounds up. The naive baseline starts the run in this step.
 
     Args:
         earliest: The earliest permitted start.

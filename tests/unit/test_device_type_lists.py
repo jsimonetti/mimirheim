@@ -14,8 +14,8 @@ Not repeated here, because another test derives the full set by itself:
 - the golden scenarios (``tests/scenarios/test_coverage.py``)
 - the contract snapshot (``_check_households`` in ``scripts/contract_snapshot.py``)
 - the generated households (``tests/generated/test_generated_households.py``)
-- the naive baseline and the stored-energy credit in ``model_builder``
-  (``test_device_contract.py``)
+
+``model_builder`` has no list: it creates the devices from the registry.
 """
 
 import json
@@ -43,6 +43,7 @@ from mimirheim.core.bundle import (
 )
 from mimirheim.core.control_arbitration import assign_control_authority
 from mimirheim.core.readiness import ReadinessState
+from mimirheim.devices.contract import ChargesFully, ChoosesStart, SharesDirection
 from mimirheim.devices.registry import DEVICE_CLASSES
 from mimirheim.io import mqtt_publisher
 from mimirheim.io.ha_discovery import publish_discovery
@@ -177,8 +178,24 @@ NO_REGISTER = "it has no control topic"
 STORAGE_NOT_LOAD = "it is storage"
 PRODUCES = "it produces"
 PUBLISHED = "the validator needs only published values"
+OWN_DIRECTION = "several hybrid inverters may move in opposite directions"
+ONE_WAY = "it does not both charge and discharge"
+NO_SINGLE_RUN = "it does not have one run with a start"
+NO_SUCH_POLICY = "its configuration has no such policy"
 NOT_DRAWN = "the energy flow chart does not draw it"
 HEAT_PUMPS = ("thermal_boiler", "space_heating_hp", "combi_heat_pump")
+
+
+
+def _implementing(contract: type) -> set[str]:
+    """Return the types whose devices ``isinstance`` accepts for a contract."""
+    config = configure({section: section for section in DEVICE_CLASSES})
+    return {
+        cls.setpoint_type
+        for section, cls in DEVICE_CLASSES.items()
+        if isinstance(cls(section, getattr(config, section)[section]), contract)
+    }
+
 
 # Per table: its device types, and the reason for each type that it leaves out.
 PARTIAL_TABLES: dict[str, tuple[set[str], dict[str, str]]] = {
@@ -211,6 +228,19 @@ PARTIAL_TABLES: dict[str, tuple[set[str], dict[str, str]]] = {
             *household._LOAD_TYPES,
         },
         {},
+    ),
+    "devices that share a direction": (
+        _implementing(SharesDirection),
+        {"hybrid_inverter": OWN_DIRECTION}
+        | dict.fromkeys(ALL_TYPES - {"battery", "ev_charger", "hybrid_inverter"}, ONE_WAY),
+    ),
+    "devices with a planned start": (
+        _implementing(ChoosesStart),
+        dict.fromkeys(ALL_TYPES - {"deferrable_load"}, NO_SINGLE_RUN),
+    ),
+    "devices with a periodic full charge": (
+        _implementing(ChargesFully),
+        dict.fromkeys(ALL_TYPES - {"battery"}, NO_SUCH_POLICY),
     ),
     "unpublished solver values": (
         {cls.setpoint_type for cls in DEVICE_CLASSES.values() if cls in _QUANTITIES},

@@ -15,15 +15,21 @@ class ModelContext:
         self.dt = dt             # time step duration in hours (0.25 for quarter-hourly)
 ```
 
-`ModelContext` does **not** carry `SolveBundle` or `MimirheimConfig`. Those are passed explicitly where needed so that the data flow stays visible at each call site. Devices receive their slice of the bundle as arguments of `add_constraints` and read their config from `self.config` (set at construction per §6).
+`ModelContext` does **not** carry `SolveBundle` or `MimirheimConfig`. Those are passed explicitly where needed so that the data flow stays visible at each call site. Devices take their part of the bundle in `add_constraints_from` and read their config from `self.config` (set at construction per §6).
 
 `dt` is always `0.25` (15 minutes). The horizon length $H$ is variable — it equals the number of 15-minute steps between `solve_start` and `horizon_end` as computed by `ReadinessState` (section 7), capped at `solver.max_horizon_steps`. The time step duration is fixed regardless of horizon length.
 
 ## Device method contract
 
-`mimirheim/devices/contract.py` defines the `Device` Protocol: `add_variables`, `net_power`, `objective_terms`, `stored_energy`, `baseline_power_kw` and the setpoint type. `mimirheim/devices/registry.py` lists the class for each config section, and the type checker verifies there that each class implements the contract. `tests/unit/test_device_type_lists.py` compares every other list of device types with the registry.
+`mimirheim/devices/contract.py` defines the `Device` Protocol, which is all that `build_and_solve`, the schedule, the naive baseline and the stored-energy credit know about a device. None of them names a device type, and `scripts/import_boundaries.py` keeps the device modules out of `model_builder.py`. `mimirheim/devices/registry.py` lists the class for each config section, and the type checker verifies there that each class implements the contract. `tests/unit/test_device_type_lists.py` compares every other list of device types with the registry.
 
-`stored_energy` and `baseline_power_kw` have no caller in the solver yet. `model_builder.py` still works out the baseline and the stored-energy credit per device type, and `tests/unit/test_device_contract.py` shows that both give the same costs for every golden scenario.
+The order of the registry is the order of the variables and constraints in the model. Keep it: another order can make CBC return another of several equally good schedules, or take longer.
+
+What only some types do is in three small Protocols beside `Device`: `SharesDirection`, `ChoosesStart` and `ChargesFully`. A class takes part by having their members, and central code asks with `isinstance`. `tests/unit/test_device_type_lists.py` records which types take part and why the others do not.
+
+**Household totals.** The bundle has a total for the base load and for PV beside the forecasts per device. `Device.baseline_total` says which total the baselines of a type replace. The naive cost counts a total only when no configured device replaces it. The power balance never does: without a device, a total is not in the plan. A hybrid inverter replaces the PV total too, because its panels have their own forecast.
+
+**Heat in a tank.** `stored_energy` of a boiler or combi heat pump returns the heat, so the objective gives it a value at the end of the horizon. It has no `initial_kwh`, so `soc_credit_eur` does not count it.
 
 `Grid` is not a `Device`: it has no name and there is always one. It does have the four methods below, which every device class has.
 
@@ -43,7 +49,7 @@ def objective_terms(self, t: int) -> Any:
     0, one expression, or a list of expressions."""
 ```
 
-`add_variables`, `net_power` and `objective_terms` are called in a loop over all devices. `add_constraints` is not: its arguments differ per device, so `build_and_solve` calls it per device type with the relevant slice of the bundle. `Battery` and `EvDevice` also take `solve_time_utc`; `DeferrableLoad` takes `window`, `solve_time_utc` and `start_time` instead of an inputs model. `PvDevice` creates its variables in `add_constraints`, because their bounds are the forecast.
+`build_and_solve` calls each step in a loop over all devices. The arguments of `add_constraints` differ per device, so it calls `add_constraints_from(ctx, bundle)` instead, in which a device looks up its own inputs and passes them on. `check_inputs` has then already rejected a bundle that does not match the configured devices. `Battery` and `EvDevice` also take `solve_time_utc`; `DeferrableLoad` takes `window`, `solve_time_utc` and `start_time` instead of an inputs model. `PvDevice` creates its variables in `add_constraints`, because their bounds are the forecast.
 
 `LinExpr` is the solver expression type produced when device variables are combined arithmetically (e.g. `self.charge_seg[t, 0] + self.charge_seg[t, 1]`). It is whatever type `SolverBackend.add_var()` returns when added together. Device code must only use its own variables, never variables belonging to another device. A device without a variable at a step returns a plain number, for example a static load or a fixed PV array.
 
@@ -103,7 +109,7 @@ This adds one binary per time step. The guard is always applied unconditionally 
 
 With two or more batteries (or two or more EV chargers), each device's own `mode[t]` binary (see above) only rules out that device charging and discharging in the same step — it says nothing about two different devices choosing opposite directions in the same step (one charges while another discharges). Because each device's efficiency and wear cost is paid independently, such a roundtrip always delivers less net stored energy than the alternative (both idle, or only one charging). The objective's efficiency and wear terms already penalise this economically, but under edge-case numeric conditions (e.g. a degenerate LP where several solutions tie on cost) the solver can still produce a roundtripping schedule.
 
-`mimirheim/core/model_builder.py` closes this gap directly: when two or more batteries are present, it creates one shared `bat_system_mode[t]` binary per step (before calling `add_variables`, so no device creates its own per-device copy alongside it) and hands it to every battery via `set_external_mode`. All batteries then share the same charge/discharge direction at each step, ruling out the roundtrip by construction rather than relying on the objective to make it unattractive. The same binary is created for EV chargers when two or more are configured, but it only binds chargers with V2H.
+`mimirheim/core/model_builder.py` closes this gap directly: when two or more devices of a type that implements `SharesDirection` are present, such as two batteries, it creates one shared `shared_mode[t]` binary per step (before calling `add_variables`, so no device creates its own per-device copy alongside it) and hands it to each of them via `set_external_mode`. All batteries then share the same charge/discharge direction at each step, ruling out the roundtrip by construction rather than relying on the objective to make it unattractive. The same binary is created for EV chargers when two or more are configured, but it only binds chargers with V2H.
 
 **A vehicle without V2H is exempt.** It ignores the shared binary, so it may charge while a V2H vehicle discharges. Such a transfer can lower the bill, for example when the vehicle must leave during expensive hours and the other one was charged cheaply. Handing it the binary anyway is harmless, and it spares `build_and_solve` a separate case. V2H vehicles never move in opposite directions among themselves.
 

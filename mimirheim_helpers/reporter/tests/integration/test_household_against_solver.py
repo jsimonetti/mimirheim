@@ -23,13 +23,15 @@ import math
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.bundle import SolveBundle, SolveResult
-from mimirheim.core.model_builder import _naive_flexible_load_kw, build_and_solve, debug_dump
+from mimirheim.core import model_builder
+from mimirheim.core.model_builder import build_and_solve, debug_dump
 from reporter.household import build_household_html
 
 _AMS = ZoneInfo("Europe/Amsterdam")
@@ -191,6 +193,17 @@ def solved_without_van(
     return _solve_and_render(bundle, config, tmp_path_factory.mktemp("dumps"))
 
 
+def _naive_load_kw(bundle: SolveBundle, config: MimirheimConfig, names: set[str]) -> list[float]:
+    """Solve again, and return what the solver's baseline counts for these devices."""
+    with patch.object(
+        model_builder, "_compute_naive_cost", wraps=model_builder._compute_naive_cost
+    ) as naive_cost:
+        build_and_solve(bundle, config)
+    _, ctx, devices = naive_cost.call_args.args
+    powers = [device.baseline_power_kw(ctx) for device in devices if device.name in names]
+    return [-sum(step) for step in zip(*powers, strict=True)]
+
+
 def test_the_case_exercises_every_clipping_path() -> None:
     """Guard the case itself: without these it would prove nothing."""
     bundle = _bundle()
@@ -227,9 +240,7 @@ def test_each_days_baseline_adds_the_solvers_naive_flexible_load(solved, solved_
     night hours without PV, so their cost adds to the day unchanged."""
     bundle, config, result, payload = solved
     _, _, _, without = solved_without_van
-    flex = _naive_flexible_load_kw(
-        bundle, config, result.schedule, result.deferrable_recommended_starts, 0.25
-    )
+    flex = _naive_load_kw(bundle, config, {"van", "dishwasher"})
     # Guard the case: the van starts at once at its full 7 kW and tapers from
     # its third step (start-of-step SOC above 12 kWh), the dishwasher
     # sits at its window's first step (step 12, 01:00 local) in the baseline,
