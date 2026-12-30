@@ -494,7 +494,7 @@ def _render_summary_html(inp: dict, out: dict, schedule: list[dict]) -> str:
             tooltip=(
                 "When the optimised schedule saves less than the configured minimum gain "
                 "over the naive baseline, mimirheim discards it and publishes an idle schedule "
-                "(all devices at zero setpoint) instead. "
+                "(storage at rest) instead. "
                 "'yes' means this solve cycle was below that threshold."
             ),
         )

@@ -1651,29 +1651,36 @@ def test_hybrid_without_soc_carries_the_last_known_soc() -> None:
     assert [_flags(s) for s in out.schedule] == [_PV_OVER_HI, _PV_OVER_HI]
 
 
-def test_suppressed_schedule_reaches_arbitration_with_the_hybrid_gated() -> None:
-    """A dispatch-suppressed schedule (kw 0, no SoC) keeps a full hybrid gated."""
+@pytest.mark.parametrize(
+    "soc_kwh,house_kw,flags",
+    [
+        (5.0, 4.94, _HI_ENFORCES),  # the panels cover the house, and the battery has room both ways
+        (10.0, 4.94, _PV_OVER_HI),  # full
+        (1.0, 4.94, _PV_OVER_HI),  # empty
+        (5.0, 8.0, {"hi": (False, None), "pv": (False, None)}),  # the grid supplies 3.06 kW
+    ],
+)
+def test_an_idle_hybrid_inverter_in_arbitration(soc_kwh: float, house_kw: float, flags: dict) -> None:
+    """An idle hybrid inverter may enforce only where its panels balance the house.
+
+    Its panels give 2 * 0.97 = 1.94 kW next to 3 kW from the array. That output
+    must not make a full or empty battery look as if it moves away from its bound.
+    """
     from mimirheim.core.post_process import apply_gain_threshold
 
     raw = _config_hybrid_soc().model_dump(exclude_none=True)
     raw["objectives"] = {**raw.get("objectives", {}), "min_dispatch_gain_eur": 1.0}
     config = MimirheimConfig.model_validate(raw)
-    bundle = _bundle_with_hybrid_soc(10.0, horizon=2)
-    planned = _result([_hybrid_step(t, -1.0, 10.0) for t in range(2)]).model_copy(
-        update={"naive_cost_eur": 0.5, "optimised_cost_eur": 0.4}
-    )
+    bundle = _bundle_with_hybrid_soc(soc_kwh, horizon=2)
+    house = DeviceSetpoint(kw=-house_kw, type="static_load")
+    steps = [_hybrid_step(t, -1.0, soc_kwh) for t in range(2)]
+    steps = [s.model_copy(update={"devices": {**s.devices, "house": house}}) for s in steps]
+    planned = _result(steps).model_copy(update={"naive_cost_eur": 0.5, "optimised_cost_eur": 0.4})
+
     suppressed = apply_gain_threshold(planned, bundle, config)
-    assert suppressed.dispatch_suppressed
-    assert all(s.devices["hi"].soc_kwh is None and s.devices["hi"].kw == 0.0 for s in suppressed.schedule)
-    # Keep the steps at zero exchange (PV covering the load) so the
-    # arbitration has to pick an enforcer on them.
-    suppressed = suppressed.model_copy(
-        update={
-            "schedule": [
-                s.model_copy(update={"grid_import_kw": 0.0, "grid_export_kw": 0.0})
-                for s in suppressed.schedule
-            ]
-        }
-    )
     out = assign_control_authority(suppressed, bundle, config)
-    assert [_flags(s) for s in out.schedule] == [_PV_OVER_HI, _PV_OVER_HI]
+
+    assert suppressed.dispatch_suppressed
+    assert [s.devices["hi"].kw for s in out.schedule] == pytest.approx([1.94, 1.94])
+    for step in out.schedule:
+        assert {name: _flags(step)[name] for name in flags} == flags

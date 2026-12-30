@@ -229,11 +229,17 @@ def test_hi_06_applies_to_the_battery_and_not_to_ac_power() -> None:
     assert_breaks(_case(_REST, little, **fields), "HI-06", step=1, device="inv")
 
 
-def test_an_idle_inverter_does_nothing() -> None:
+def test_an_idle_inverter_delivers_what_its_panels_give() -> None:
     """The unpublished values are those of the solved schedule, so they do not count."""
-    idle = _Step(pv=5.0, charge=1.0)
+    # The panels can give 6 kW, which is 4.8 kW after the inverter.
+    idle = _Step(pv=5.0, charge=1.0, ac=4.8)
     assert check(_case(idle, idle, suppressed=True)) == []
-    assert_breaks(_case(_REST, _SUN, suppressed=True), "HI-03", step=1, device="inv")
+
+
+@pytest.mark.parametrize("ac", [0.0, 4.7, 4.9, -1.0])
+def test_hi_01_an_idle_inverter_does_something_else(ac: float) -> None:
+    case = _case(_Step(ac=4.8), _Step(ac=ac), suppressed=True)
+    assert_breaks(case, "HI-01", step=1, device="inv")
 
 
 # --- Solved schedules -------------------------------------------------------

@@ -12,7 +12,7 @@ carries what the panels give.
 """
 
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from mimirheim.config.schema import HybridInverterConfig
 from tests.validator.engine import STEP_HOURS, TOLERANCE, Case, Finding, rule
@@ -47,8 +47,10 @@ class _Flows:
 def _flows(case: Case) -> Iterator[_Flows]:
     """Yield what each hybrid inverter does in each step.
 
-    An idle schedule keeps the unpublished values of the solve it replaces.
-    An inverter at rest there does nothing, so its flows are zero.
+    An idle schedule keeps the unpublished values of the solve it replaces, so
+    they are not used. There the battery rests and the panels give all that they
+    can, as in the naive baseline. Without a published state of charge the
+    charge is taken as constant, whatever the AC power is.
     """
     for name, config in case.config.hybrid_inverters.items():
         if name not in case.bundle.hybrid_inverter_inputs:
@@ -56,10 +58,13 @@ def _flows(case: Case) -> Iterator[_Flows]:
         inputs = case.bundle.hybrid_inverter_inputs[name]
         dc = [case.internal(name, q) for q in ("pv_kw", "charge_kw", "discharge_kw")]
         for step in storage_steps(case, name, inputs.soc_kwh):
-            at_rest = max(step.charge_kw, step.discharge_kw) <= TOLERANCE
-            idle = case.result.dispatch_suppressed and at_rest
-            pv, charge, discharge = (0.0 if idle else values[step.t] for values in dc)
             available = min(max(inputs.pv_forecast_kw[step.t], 0.0), config.max_pv_kw)
+            if case.result.dispatch_suppressed:
+                pv, charge, discharge = available, 0.0, 0.0
+                if step.after_kwh is None:
+                    step = replace(step, after_kwh=step.before_kwh)
+            else:
+                pv, charge, discharge = (values[step.t] for values in dc)
             yield _Flows(name, config, step, available, pv, charge, discharge)
 
 

@@ -93,7 +93,7 @@ absorb   = charge_limit_dc(soc) / inverter_efficiency - charge_kw + discharge_kw
 
 The gate errs towards exclusion: a full hybrid that could absorb a surplus by curtailing PV, or an empty one exporting PV, is skipped and the next candidate takes the role. At mid SoC the supply direction is not checked, so a hybrid already discharging at its limit can still be selected.
 
-A step without `soc_kwh` carries the last known SoC forward unchanged. Net AC power says nothing about the battery when PV covers it, so estimating SoC from power would let a full hybrid drift out of the gate. With no measured and no published SoC the gate is skipped.
+A step without `soc_kwh` carries the last known SoC forward unchanged. Net AC power says nothing about the battery when PV covers it, so estimating SoC from power would let a full hybrid drift out of the gate. In a schedule that `apply_gain_threshold` suppressed the setpoint is exactly that: the battery rests and the inverter delivers what its panels give, so the SoC does stay where it is. With no measured and no published SoC the gate is skipped.
 
 ### Protected holds
 
