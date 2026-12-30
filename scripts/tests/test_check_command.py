@@ -18,8 +18,9 @@ _PYPROJECT = """
 [tool.ruff.lint]
 select = ["F"]
 [tool.pytest.ini_options]
-addopts = "--import-mode=importlib"
+addopts = "-m 'not integration' --import-mode=importlib"
 testpaths = ["tests", "mimirheim_helpers/reporter/tests"]
+markers = ["integration: needs a broker"]
 [tool.mypy]
 files = ["mimirheim"]
 explicit_package_bases = true
@@ -37,7 +38,17 @@ def repo(tree: Path) -> Path:
     for tests in ("tests", "mimirheim_helpers/reporter/tests"):
         (tree / tests).mkdir(exist_ok=True)
         (tree / tests / "test_ok.py").write_text("def test_ok():\n    assert True\n")
+    _write_integration_test(tree, "True")
     return tree
+
+
+def _write_integration_test(repo: Path, condition: str) -> None:
+    file = repo / "tests" / "integration" / "test_broker.py"
+    file.parent.mkdir(exist_ok=True)
+    file.write_text(
+        "import pytest\n\n\n@pytest.mark.integration\n"
+        f"def test_broker():\n    assert {condition}\n"
+    )
 
 
 def _check(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -55,6 +66,7 @@ def test_a_clean_repository_prints_one_line_per_step(repo: Path) -> None:
     lines = result.stdout.splitlines()
     assert sorted(line.split()[1] for line in lines[:-1]) == [
         "imports",
+        "integration",
         "lint",
         "tests:mimirheim_helpers/reporter/tests",
         "tests:tests",
@@ -72,6 +84,7 @@ def test_every_failure_is_shown_and_passing_output_is_not(repo: Path) -> None:
     (repo / "tests" / "test_bad.py").write_text(failing)
     # Broken as well, but outside the core tier.
     (repo / "mimirheim_helpers/reporter/tests/test_bad.py").write_text(failing)
+    _write_integration_test(repo, "1 == 2")
 
     result = _check(repo, "core")
 
@@ -82,6 +95,7 @@ def test_every_failure_is_shown_and_passing_output_is_not(repo: Path) -> None:
     assert "assert 0 == -1" in result.stdout
     assert "60 failed" in result.stdout
     assert "reporter" not in result.stdout
+    assert "integration" not in result.stdout
     assert len(result.stdout.splitlines()) < 70
     logs = [log.read_text() for log in (repo / ".check-logs").glob("tests_tests*.log")]
     assert len(logs) == 1
