@@ -14,7 +14,13 @@ from collections.abc import Iterator
 from mimirheim.config.schema import CombiHeatPumpConfig
 from mimirheim.core.bundle import CombiHeatPumpInputs
 from tests.validator.engine import STEP_HOURS, TOLERANCE, Case, Finding, rule
-from tests.validator.thermal import off_or_rated, short_runs, tank_findings
+from tests.validator.thermal import (
+    off_or_rated,
+    room_is_warm,
+    short_runs,
+    tank_findings,
+    tank_is_full,
+)
 
 
 def _heat_pumps(case: Case) -> Iterator[tuple[str, CombiHeatPumpConfig, CombiHeatPumpInputs]]:
@@ -73,13 +79,44 @@ def tank_and_heat_demand_are_met(case: Case) -> Iterator[Finding]:
             )
 
 
+def _house_is_served(
+    config: CombiHeatPumpConfig, inputs: CombiHeatPumpInputs, space_kw: list[float]
+) -> list[bool]:
+    """Return per step whether the house has no use for heat in it.
+
+    With a building model that is when the heat would make the room too warm.
+    Otherwise it is when the steps before it gave all of ``heat_needed_kwh``.
+    """
+    heat = [kw * config.cop_sh for kw in space_kw]
+    if config.building_thermal is not None:
+        assert inputs.current_indoor_temp_c is not None
+        assert inputs.outdoor_temp_forecast_c is not None
+        return room_is_warm(
+            config.building_thermal,
+            inputs.current_indoor_temp_c,
+            inputs.outdoor_temp_forecast_c,
+            heat,
+            config.elec_power_kw * config.cop_sh,
+        )
+    return [
+        sum(heat[:t]) * STEP_HOURS >= inputs.heat_needed_kwh - TOLERANCE for t in range(len(heat))
+    ]
+
+
 @rule("CHP-03")
 def combi_runs_for_its_minimum(case: Case) -> Iterator[Finding]:
-    """A unit that starts keeps running for ``min_run_steps``.
+    """A unit that starts keeps running for ``min_run_steps``, or until nothing needs its heat.
 
     The minimum protects the compressor, so a change of use does not end a run
-    (``mimirheim/docs/adr/0007-thermal-device-models.md``).
+    (``mimirheim/docs/adr/0007-thermal-device-models.md``). A run may end early
+    only when the tank is full and the house has no use for heat either.
     """
-    for name, config, _ in _heat_pumps(case):
+    for name, config, inputs in _heat_pumps(case):
         power = [-setpoint.kw for _, setpoint in case.setpoints(name)]
-        yield from short_runs(name, power, config.min_run_steps)
+        water = [kw * config.cop_dhw for kw in case.internal(name, "hot_water_kw")]
+        full = tank_is_full(
+            config, inputs.current_temp_c, water, config.elec_power_kw * config.cop_dhw
+        )
+        served = _house_is_served(config, inputs, list(case.internal(name, "space_heating_kw")))
+        no_room = [f and s for f, s in zip(full, served, strict=True)]
+        yield from short_runs(name, power, config.min_run_steps, no_room)

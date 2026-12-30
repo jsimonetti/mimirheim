@@ -2712,7 +2712,7 @@ class ThermalBoilerConfig(BaseModel):
             K/hour when the heater is off. Combines standby heat loss through tank
             insulation and expected hot water draws from the household.
         min_run_steps: Minimum number of consecutive 15-minute steps the heater
-            must remain on once started. Use 0 or 1 for resistive elements (free
+            must remain on once started, unless the tank is full. Use 0 or 1 for resistive elements (free
             cycling). Use 4 (one hour) for heat pump compressors to avoid
             short-cycling that accelerates compressor wear.
         wear_cost_eur_per_kwh: Optional cycling cost per kWh of electrical
@@ -2759,8 +2759,9 @@ class ThermalBoilerConfig(BaseModel):
         default=0,
         description=(
             "Minimum consecutive active steps once started. 0 = free cycling. Avoids short "
-            "cycling. Only the end of the horizon may cut a run short. A run that an earlier "
-            "solve started is not protected."
+            "cycling. Only a full tank or the end of the horizon may cut a run short. The tank is "
+            "full when one more step would take it above setpoint_c. A run that an earlier solve "
+            "started is not protected."
         ),
     )
     wear_cost_eur_per_kwh: float = Field(
@@ -3036,7 +3037,9 @@ class CombiHeatPumpConfig(BaseModel):
             insulation losses and expected hot water draws.
         min_run_steps: Minimum consecutive 15-minute steps the HP must run
             once started, across both modes combined. A mode switch (e.g.
-            DHW→SH) within a running block counts as continuous operation.
+            DHW→SH) within a running block counts as continuous operation. A
+            run may end early when the tank is full and the house has no use
+            for heat either.
         wear_cost_eur_per_kwh: Cycling cost per kWh of electrical consumption
             in EUR. Discourages unnecessary cycling.
         inputs: MQTT input topic configuration. Required for live operation.
@@ -3070,8 +3073,9 @@ class CombiHeatPumpConfig(BaseModel):
         ge=0, default=4,
         description=(
             "Minimum consecutive active steps. A switch between DHW and space heating counts "
-            "as one continuous run. Only the end of the horizon may cut a run short. A run "
-            "that an earlier solve started is not protected."
+            "as one continuous run. A run may end early when one more step would take the tank "
+            "above setpoint_c and the house has no use for heat either. The end of the horizon "
+            "may cut a run short too. A run that an earlier solve started is not protected."
         ),
     )
     wear_cost_eur_per_kwh: float = Field(

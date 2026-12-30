@@ -272,9 +272,9 @@ $$T_{tank}[t] = T_{tank}[t-1] - r \cdot \Delta t + \frac{P_{elec} \cdot cop \cdo
 
 Cooling is a constant rate. It covers standing losses and typical hot water use, and does not depend on the tank or ambient temperature. The initial condition uses `current_temp_c` from the MQTT sensor reading.
 
-The binary `on[t]` is `heater_on[t]` in the boiler, with `cop` 1.0 for a resistive element or higher for a hot water heat pump. In the combi heat pump it is `dhw_mode[t]`, with `cop_dhw`. When `min_run_steps > 1`, a minimum run-time constraint requires at least that many consecutive steps once switched on, which prevents short cycling within one plan.
+The binary `on[t]` is `heater_on[t]` in the boiler, with `cop` 1.0 for a resistive element or higher for a hot water heat pump. In the combi heat pump it is `dhw_mode[t]`, with `cop_dhw`. When `min_run_steps > 1`, a minimum run requires at least that many consecutive steps once switched on, which prevents short cycling within one plan. See "Minimum run of a device that heats a tank".
 
-**Minimum run-time via a start sentinel** (used by the boiler, space heating and combi devices whenever `min_run_steps > 1`). A binary `start[t]` detects the off-to-on transition and propagates the run length forward:
+**Minimum run-time via a start sentinel** (used by the space heating heat pump when `min_run_steps > 1`). A binary `start[t]` detects the off-to-on transition and propagates the run length forward:
 
 ```
 start[t] >= on[t] - on[t-1]                 (forces start[t]=1 on transition to on)
@@ -286,9 +286,32 @@ on[t+τ]  >= start[t]   for τ in 1..min_run_steps-1, where t+τ < horizon
 
 **A run that starts at step 0.** `start[t]` compares with `t-1`, so it does not exist for `t=0`. The constraint `on[tau] >= on[0]` for `tau` in `1 .. min_run_steps-1`, within the horizon, sets the minimum for a run that starts there. This matters most of all, because step 0 is the step that is executed.
 
-**The end of the horizon may cut a run short.** A run may start in the last steps, where fewer than `min_run_steps` remain. That part of the plan is never executed: a later solve, with a longer view, plans it again. Forbidding late starts would only take choices away, and could make a demand that needs those last steps infeasible.
+**The end of the horizon may cut a run short**, for every device with a minimum run. A run may start in the last steps, where fewer than `min_run_steps` remain. That part of the plan is never executed: a later solve, with a longer view, plans it again. Forbidding late starts would only take choices away, and could make a demand that needs those last steps infeasible.
 
 **Known limitation: a run in progress is not protected.** mimirheim has no input that says a device is already running. Every solve treats step 0 as if the device was off before it. A solve can therefore stop a device that started in an earlier solve and has not reached its minimum, and a device that keeps running must again be planned for the full minimum from step 0. Protecting a run in progress would need a new input, which changes the MQTT contract. Until then, a compressor needs its own protection against short cycles.
+
+## Minimum run of a device that heats a tank
+
+One minimum run can heat a tank by more than its whole range: an hour at 5 kW of heat warms 200 litres by about 21 C. The minimum run and `setpoint_c` cannot both hold then, and the minimum run gives way. `add_min_run_until_full` in `thermal_boiler.py` builds this rule for the boiler and the combi heat pump. A run shorter than `min_run_steps` may end at the start of step $t$ only when nothing can take the heat of step $t$:
+
+- **The tank is full:** one more step of heat would take it above `setpoint_c`.
+- **For a combi heat pump, the house has no use for heat either.** Without a building model, the steps before $t$ have delivered all of `heat_needed_kwh`. With one, a step of heat would take the room above `comfort_max_c`.
+
+A plan is therefore never forced into a minimum run that cannot be completed. While the tank or the house can take heat, the run can continue; when neither can, it may end.
+
+The combi heat pump continues by heating the house because the minimum protects the compressor, which does not care where the heat goes, and because the heat is needed anyway. Two simpler rules were rejected. If a full tank alone could end the run, a unit would make short cycles in winter, when it does not have to. If any heat demand at all kept the run going, a demand of 1 kWh would make the unit heat the house for the rest of every hot water run.
+
+**Which temperatures a tank can reach.** The heater is on or off for whole steps, so at the end of step $t$ the tank is at `current_temp_c` minus the cooling so far, plus a whole number of steps of heat. `tank_full_condition` takes the highest of those temperatures that is not above the setpoint. The tank is full before step $t$ when it reaches that temperature without heat in step $t$.
+
+**Constraints.** `short_stop[t]` lies between 0 and 1 and must be 1 when a short run ends at $t$. The device stops at $t$ when `on[t-1] - on[t]` is 1. The run was short when it was off `k` steps before $t$, for some `k` up to the minimum, or when the horizon began after that:
+
+```
+on[t-1] - on[t] - on[t-k] <= short_stop[t]     for k in 2..min_run_steps, where t-k >= 0
+on[t-1] - on[t]           <= short_stop[t]     for t < min_run_steps
+value[t] >= least + (when_full[t] - least) * short_stop[t]     for each condition
+```
+
+In the last row `value` is the tank temperature, the number of steps in which the house was heated, or the part of the room temperature that is left after one step. `least` is the lowest value it can have, so the row asks nothing when `short_stop[t]` is 0. `short_stop` does not have to be a binary: the first two rows already make it 1 when it matters, and 0 is always allowed otherwise.
 
 ## Space heating heat pump model
 
@@ -322,7 +345,7 @@ hp_on[t] == dhw_mode[t] + sh_mode[t]
 
 The DHW mode feeds the hot-water tank (same dynamics as `ThermalBoilerDevice`). The SH mode delivers space heating power `sh_mode[t] * elec_power_kw * cop_sh` kW of thermal output.
 
-The minimum run length applies to `hp_on[t]`, so a switch between DHW and SH mode counts as one continuous run.
+The minimum run length applies to `hp_on[t]`, so a switch between DHW and SH mode counts as one continuous run. It may end early when neither the tank nor the house can take more heat. See "Minimum run of a device that heats a tank".
 
 When `building_thermal` is not configured, the SH mode power must satisfy the aggregate demand `heat_needed_kwh` over the horizon (same as the space heating HP degree-days constraint). When that demand is zero, `sh_mode[t] == 0` at every step, so the house is not heated at any price; the tank still can be. When `building_thermal` is configured, the BTM replaces the degree-days constraint for the SH portion.
 
