@@ -122,20 +122,22 @@ def test_ev_02_leaves_its_range(soc: list[float]) -> None:
     [
         (0.5, [0.4, 2.0], 0),  # moves further away
         (0.5, [0.5, 2.0], 0),  # stays where it is
+        (0.5, [1.5, 2.0], 0),  # recovers at two thirds of the power it needs
         (20.5, [20.5, 20.0], 0),
         (0.5, [2.0, 1.9], 1),  # leaves again after it recovered
     ],
 )
 def test_ev_02_a_car_out_of_range_must_recover(start: float, soc: list[float], step: int) -> None:
-    assert check(_case(0.5, [1.5, 2.0, 3.0], **_V2H)) == []
+    assert check(_case(0.5, [2.0, 2.0, 3.0], **_V2H)) == []
     assert_breaks(_case(start, soc, **_V2H), "EV-02", step=step, device="car")
 
 
 def test_ev_02_a_car_that_cannot_recover_may_rest() -> None:
     """A charger without V2H cannot empty a car, and none can charge an absent one."""
     assert check(_case(20.5, [20.5, 20.5])) == []
-    assert check(_case(0.5, [0.5, 1.5], state={"window_earliest": _after(15)})) == []
-    assert check(_case(0.5, [1.5, 1.5], state={"window_latest": _after(15)})) == []
+    low = {"min_soc_kwh": 4.0}
+    assert check(_case(0.5, [0.5, 2.5], state={"window_earliest": _after(15)}, **low)) == []
+    assert check(_case(0.5, [2.5, 2.5], state={"window_latest": _after(15)}, **low)) == []
     assert_breaks(_case(20.5, [20.6]), "EV-02", step=0, device="car")
 
 

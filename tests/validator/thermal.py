@@ -13,8 +13,8 @@ from mimirheim.config.schema import (
     HeatingStage,
     ThermalBoilerConfig,
 )
-from tests.validator.engine import STEP_HOURS, TOLERANCE, Finding
-from tests.validator.ranges import outside_range
+from tests.validator.engine import STEP_HOURS, TOLERANCE, Case, Finding
+from tests.validator.ranges import outside_range, spare_kw
 
 # Heating a litre of water by one degree takes 4.186 kJ, and a kWh is 3600 kJ.
 KWH_PER_LITRE_K = 4.186 / 3600
@@ -24,31 +24,74 @@ KWH_PER_LITRE_K = 4.186 / 3600
 # A thermometer in a tank or a room shows no more than 0.1 degree.
 _TEMPERATURE_TOLERANCE = 1e-3
 
+# Keeps float error from making a tank that is exactly warm enough too cold.
+_ROUNDING_K = 1e-6
+
+
+def possible_power(case: Case, power_kw: Sequence[float], most_kw: float) -> list[float]:
+    """Return the highest power that a device could draw in each step.
+
+    That is ``most_kw``, or what it draws in the schedule if the connection
+    cannot carry more.
+    """
+    return [
+        most_kw if most_kw - kw <= spare_kw(case, t, "import") + TOLERANCE else kw
+        for t, kw in enumerate(power_kw)
+    ]
+
+
+def _outside(value: float, low: float, high: float) -> bool:
+    return not low - _TEMPERATURE_TOLERANCE <= value <= high + _TEMPERATURE_TOLERANCE
+
+
+def steps_that_water_needs(config: CombiHeatPumpConfig, start_c: float, steps: int) -> int:
+    """Return in how many steps a combined heat pump must heat its tank.
+
+    Heating as late as possible needs the fewest steps: only when the tank
+    would otherwise end a step below ``min_temp_c``.
+    """
+    rise = config.elec_power_kw * config.cop_dhw * STEP_HOURS / (config.volume_liters * KWH_PER_LITRE_K)
+    needed, temperature = 0, start_c
+    for _ in range(steps):
+        temperature -= config.cooling_rate_k_per_hour * STEP_HOURS
+        if temperature < config.min_temp_c - _ROUNDING_K:
+            needed += 1
+            temperature += rise
+    return needed
+
 
 def tank_findings(
     config: ThermalBoilerConfig | CombiHeatPumpConfig,
     device: str,
     start_c: float,
     heat_kw: Sequence[float],
+    possible_heat_kw: Sequence[float],
 ) -> Iterator[Finding]:
     """Yield a finding for each step in which the tank leaves its range.
+
+    A tank that starts outside its range must return to it with all the heat
+    that is possible, or without any heat.
 
     Args:
         config: The device that heats the tank.
         device: Name of the device.
         start_c: Measured temperature at the start of the horizon.
         heat_kw: Heat that goes into the tank in each step.
+        possible_heat_kw: The most heat that could go into it in each step.
     """
     before = start_c
     for t, kw in enumerate(heat_kw):
         at_rest = before - config.cooling_rate_k_per_hour * STEP_HOURS
-        after = at_rest + kw * STEP_HOURS / (config.volume_liters * KWH_PER_LITRE_K)
+        kelvin_per_kw = STEP_HOURS / (config.volume_liters * KWH_PER_LITRE_K)
+        after = at_rest + kw * kelvin_per_kw
         problem = outside_range(
             before,
             after,
             config.min_temp_c,
             config.setpoint_c,
-            at_rest=at_rest,
+            fastest_up=at_rest + possible_heat_kw[t] * kelvin_per_kw,
+            fastest_down=at_rest,
+            started_outside=_outside(start_c, config.min_temp_c, config.setpoint_c),
             tolerance=_TEMPERATURE_TOLERANCE,
         )
         if problem:
@@ -62,11 +105,13 @@ def room_findings(
     start_c: float | None,
     outdoor_c: Sequence[float] | None,
     heat_kw: Sequence[float],
+    possible_heat_kw: Sequence[float],
 ) -> Iterator[Finding]:
     """Yield a finding for each step in which the room leaves its comfort band.
 
     The house loses heat in proportion to the temperature difference with
-    outside at the start of the step.
+    outside at the start of the step. As for a tank, a room that starts outside
+    its band must return to it as fast as possible.
 
     Args:
         building: The thermal model of the building.
@@ -74,6 +119,7 @@ def room_findings(
         start_c: Measured indoor temperature at the start of the horizon.
         outdoor_c: Forecast of the outdoor temperature per step.
         heat_kw: Heat that goes into the building in each step.
+        possible_heat_kw: The most heat that could go into it in each step.
     """
     if start_c is None or outdoor_c is None or len(outdoor_c) < len(heat_kw):
         yield Finding("the building model lacks a temperature, but there is a schedule", device=device)
@@ -88,7 +134,10 @@ def room_findings(
             after,
             building.comfort_min_c,
             building.comfort_max_c,
-            at_rest=at_rest,
+            fastest_up=at_rest
+            + possible_heat_kw[t] * STEP_HOURS / building.thermal_capacity_kwh_per_k,
+            fastest_down=at_rest,
+            started_outside=_outside(start_c, building.comfort_min_c, building.comfort_max_c),
             tolerance=_TEMPERATURE_TOLERANCE,
         )
         if problem:

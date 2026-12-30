@@ -14,13 +14,25 @@ from collections.abc import Iterator
 from mimirheim.config.schema import CombiHeatPumpConfig
 from mimirheim.core.bundle import CombiHeatPumpInputs
 from tests.validator.engine import STEP_HOURS, TOLERANCE, Case, Finding, rule
-from tests.validator.thermal import off_or_rated, short_runs, tank_findings
+from tests.validator.thermal import (
+    off_or_rated,
+    possible_power,
+    short_runs,
+    steps_that_water_needs,
+    tank_findings,
+)
 
 
 def _heat_pumps(case: Case) -> Iterator[tuple[str, CombiHeatPumpConfig, CombiHeatPumpInputs]]:
     for name, config in case.config.combi_heat_pumps.items():
         if name in case.bundle.combi_hp_inputs:
             yield name, config, case.bundle.combi_hp_inputs[name]
+
+
+def _total_kw(case: Case, name: str) -> list[float]:
+    """Return the power for both uses together in each step."""
+    water, space = case.internal(name, "hot_water_kw"), case.internal(name, "space_heating_kw")
+    return [w + s for w, s in zip(water, space, strict=True)]
 
 
 @rule("CHP-01")
@@ -52,11 +64,19 @@ def tank_and_heat_demand_are_met(case: Case) -> Iterator[Finding]:
     A demand of zero means that no space heating is needed
     (``CombiHeatPumpInputs``), so then there is none. With a building model the
     demand is ignored.
+
+    A demand can be more than the unit can give within the horizon. Hot water
+    comes first, and all steps that it does not need then heat the house.
     """
     for name, config, inputs in _heat_pumps(case):
         water = case.internal(name, "hot_water_kw")
+        possible = possible_power(case, _total_kw(case, name), config.elec_power_kw)
         yield from tank_findings(
-            config, name, inputs.current_temp_c, [kw * config.cop_dhw for kw in water]
+            config,
+            name,
+            inputs.current_temp_c,
+            [kw * config.cop_dhw for kw in water],
+            [kw * config.cop_dhw for kw in possible],
         )
         if config.building_thermal is not None:
             continue
@@ -67,9 +87,15 @@ def tank_and_heat_demand_are_met(case: Case) -> Iterator[Finding]:
                     yield Finding(f"heats the house at {kw:.4f} kW without heat demand", t, name)
             continue
         heat = sum(space) * config.cop_sh * STEP_HOURS
-        if heat < inputs.heat_needed_kwh - TOLERANCE:
+        steps = len(space)
+        free_steps = steps - steps_that_water_needs(config, inputs.current_temp_c, steps)
+        required = inputs.heat_needed_kwh
+        if required > free_steps * config.elec_power_kw * config.cop_sh * STEP_HOURS:
+            blocked = sum(kw < config.elec_power_kw - TOLERANCE for kw in possible)
+            required = (free_steps - blocked) * config.elec_power_kw * config.cop_sh * STEP_HOURS
+        if heat < required - TOLERANCE:
             yield Finding(
-                f"gives {heat:.4f} kWh of heat, but needs {inputs.heat_needed_kwh} kWh", device=name
+                f"gives {heat:.4f} kWh of heat, but needs {required:.4f} kWh", device=name
             )
 
 

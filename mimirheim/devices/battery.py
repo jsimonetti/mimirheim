@@ -18,6 +18,7 @@ from mimirheim.config.schema import BatteryConfig
 from mimirheim.core.battery_care import CarePlan, care_plan
 from mimirheim.core.bundle import BatteryInputs
 from mimirheim.core.context import ModelContext
+from mimirheim.core.recovery import allow_recovery
 from mimirheim.devices.derating import charge_ceiling_line, discharge_ceiling_line
 
 
@@ -344,6 +345,26 @@ class Battery:
         max_charge_kw = self._max_charge_kw()
         max_discharge_kw = self._max_discharge_kw()
 
+        # A battery measured outside min_soc_kwh..capacity_kwh returns to that
+        # range first. within_range[t] is then the nearest limit, and otherwise
+        # the same as soc[t]. The derating lines and the low-SOC penalty use it,
+        # because they are only defined inside the range.
+        within_range = self.soc
+        start_within_range = min(max(inputs.soc_kwh, self.config.min_soc_kwh), self.config.capacity_kwh)
+        too_low = inputs.soc_kwh < self.config.min_soc_kwh
+        step_kwh = self._most_stored_kwh(ctx.dt) if too_low else -self._most_drawn_kwh(ctx.dt)
+        self.soc = allow_recovery(
+            ctx,
+            device=self.name,
+            state=within_range,
+            start=inputs.soc_kwh,
+            low=self.config.min_soc_kwh,
+            high=self.config.capacity_kwh,
+            best=lambda t, soc: soc + step_kwh,
+            kwh_per_unit=1.0,
+            worst=0.0 if too_low else inputs.soc_kwh,
+        )
+
         for t in ctx.T:
             # --- Build the energy stored and energy drawn expressions ---
 
@@ -469,7 +490,7 @@ class Battery:
         if self._soc_low:
             for t in ctx.T:
                 ctx.solver.add_constraint(
-                    self._soc_low[t] >= self.config.optimal_lower_soc_kwh - self.soc[t]
+                    self._soc_low[t] >= self.config.optimal_lower_soc_kwh - within_range[t]
                 )
 
         # Power derating near SOC extremes: linear charge/discharge power
@@ -486,7 +507,7 @@ class Battery:
         if charge_line is not None:
             slope_c, rhs_c = charge_line
             for t in ctx.T:
-                soc_prev = inputs.soc_kwh if t == 0 else self.soc[t - 1]
+                soc_prev = start_within_range if t == 0 else within_range[t - 1]
                 ctx.solver.add_constraint(
                     self.charge_ac_kw(t) - slope_c * soc_prev <= rhs_c
                 )
@@ -501,12 +522,26 @@ class Battery:
         if discharge_line is not None:
             slope_d, rhs_d = discharge_line
             for t in ctx.T:
-                soc_prev = inputs.soc_kwh if t == 0 else self.soc[t - 1]
+                soc_prev = start_within_range if t == 0 else within_range[t - 1]
                 ctx.solver.add_constraint(
                     self.discharge_ac_kw(t) - slope_d * soc_prev <= rhs_d
                 )
 
         self._add_care_constraints(ctx, inputs, solve_time_utc)
+
+    def _most_stored_kwh(self, dt: float) -> float:
+        """Return the most energy that one step of charging adds to the cells, in kWh."""
+        cfg = self.config
+        if cfg.charge_efficiency_curve is not None:
+            return dt * max(p.power_kw * p.efficiency for p in cfg.charge_efficiency_curve)
+        return dt * sum(s.power_max_kw * s.efficiency for s in cfg.charge_segments or [])
+
+    def _most_drawn_kwh(self, dt: float) -> float:
+        """Return the most energy that one step of discharging takes from the cells, in kWh."""
+        cfg = self.config
+        if cfg.discharge_efficiency_curve is not None:
+            return dt * max(p.power_kw / p.efficiency for p in cfg.discharge_efficiency_curve)
+        return dt * sum(s.power_max_kw / s.efficiency for s in cfg.discharge_segments or [])
 
     def _add_care_constraints(
         self,

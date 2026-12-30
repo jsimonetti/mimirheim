@@ -21,7 +21,10 @@ So the plan is the proof that the household is valid, and the validator checks
 it. A household for which the solver finds nothing is a fault, never a reason
 to leave it out. The plan is not a good one, and says nothing about cost.
 
-Every measured state lies within its configured range. Ticket 12 adds others.
+Every measured state lies within its configured range, unless ``outside=True``.
+Then most devices start outside theirs, or have a higher heat demand than they
+can meet, and the plan brings them back as fast as the device can. To look at
+such a household, add the word ``outside`` to the command above.
 
 This module uses no solver or device code (``scripts/import_boundaries.py``).
 """
@@ -88,6 +91,8 @@ class _Draft:
     # Power that the plan may draw in another step than the solver, which the
     # grid must have room for.
     spare_import_kw: float = 0.0
+    # Whether measured states may lie outside their range.
+    outside: bool = False
 
     def add(
         self, section: str, name: str, config: dict[str, Any], kind: str, power: Sequence[float],
@@ -102,6 +107,10 @@ class _Draft:
 
     def chance(self, probability: float) -> bool:
         return self.rng.random() < probability
+
+    def side(self) -> int:
+        """Return where a device starts: -1 below its range, 1 above it, 0 inside."""
+        return self.rng.choice((-1, -1, 0, 1, 1)) if self.outside else 0
 
     def between(self, low: float, high: float, digits: int = 2) -> float:
         return round(self.rng.uniform(low, high), digits)
@@ -122,10 +131,16 @@ def _ceil(value: float, digits: int = 3) -> float:
     return math.ceil(value * 10**digits) / 10**digits
 
 
-def generate(seed: int) -> Household:
-    """Return the household of a seed."""
-    rng = random.Random(seed)
-    draft = _Draft(rng, rng.randint(_MIN_STEPS, _MAX_STEPS))
+def generate(seed: int, *, outside: bool = False) -> Household:
+    """Return the household of a seed.
+
+    Args:
+        seed: Any number.
+        outside: Whether most devices start outside their range. This gives a
+            different household than the same seed without it.
+    """
+    rng = random.Random(f"outside {seed}" if outside else seed)
+    draft = _Draft(rng, rng.randint(_MIN_STEPS, _MAX_STEPS), outside=outside)
     # A static load is optional, but most homes have one.
     if draft.chance(0.9):
         _add_static_loads(draft)
@@ -344,19 +359,26 @@ def _derating(draft: _Draft, minimum: float, capacity: float, max_kw: float, *, 
     }
 
 
-def _start_charge(draft: _Draft, minimum: float, capacity: float) -> float:
+def _start_charge(draft: _Draft, minimum: float, capacity: float, side: int = 0) -> float:
     """Return a measured charge, often at one of the ends, where faults hide."""
+    if side > 0:
+        return draft.between(capacity * 1.02, capacity * 1.3)
+    if side < 0 and minimum > 0.0:
+        return _floor(draft.between(0.0, minimum * 0.95), 2)
     kind = draft.rng.choice(("empty", "full", "almost full", "between", "between", "between"))
     if kind == "between":
         return draft.between(minimum, capacity)
     return {"empty": minimum, "full": capacity, "almost full": round(capacity - 0.1, 2)}[kind]
 
 
-def _directions(draft: _Draft) -> list[int]:
+def _directions(draft: _Draft, side: int = 0) -> list[int]:
     """Return a direction per step: 1 to charge, -1 to discharge, 0 to rest.
 
-    Batteries share one, and so do cars.
+    Batteries share one, and so do cars. When they start outside their range on
+    one side, it is always the direction that brings them back.
     """
+    if side:
+        return [-side] * draft.steps
     directions: list[int] = []
     while len(directions) < draft.steps:
         directions += [draft.rng.choice((-1, 0, 1))] * draft.rng.randint(1, 4)
@@ -400,6 +422,26 @@ def _discharge_limit_kw(config: BatteryConfig | EvConfig, soc: float) -> float:
     )
 
 
+def _recovery_kw(
+    config: BatteryConfig | EvConfig, soc: float, limit: float, *, charging: bool
+) -> tuple[float, float]:
+    """Return the power that brings storage back fastest, and that power at the cells."""
+    direction = "charge" if charging else "discharge"
+    segments = getattr(config, f"{direction}_segments")
+    curve = getattr(config, f"{direction}_efficiency_curve", None)
+
+    def cells(kw: float) -> float:
+        return cell_power_range_kw(kw, segments, curve, charging=charging)[1]
+
+    powers = [limit, *(point.power_kw for point in curve or [] if point.power_kw < limit)]
+    fastest = max(powers, key=cells)
+    if not charging and soc - cells(fastest) * STEP_HOURS < config.min_soc_kwh:
+        # A small battery would become too empty. Less also brings it back, and
+        # this is still above any minimum power.
+        fastest = _floor(0.6 * limit, 4)
+    return fastest, cells(fastest)
+
+
 def _dispatch(
     draft: _Draft,
     config: BatteryConfig | EvConfig,
@@ -407,7 +449,7 @@ def _dispatch(
     directions: Sequence[int],
     floor_kwh: float,
 ) -> tuple[list[float], list[float]]:
-    """Follow the directions as far as the device can.
+    """Follow the directions as far as the device can, and at full power while outside its range.
 
     Returns:
         The power per step, positive when discharging, and the charge at the
@@ -418,7 +460,14 @@ def _dispatch(
     curves = [getattr(config, f"{d}_efficiency_curve", None) for d in ("charge", "discharge")]
     for direction in directions:
         kw = 0.0
-        if direction > 0:
+        if direction > 0 and soc < config.min_soc_kwh:
+            kw, cells = _recovery_kw(config, soc, _charge_limit_kw(config, soc), charging=True)
+            soc += cells * STEP_HOURS
+            kw = -kw
+        elif direction < 0 and soc > config.capacity_kwh:
+            kw, cells = _recovery_kw(config, soc, _discharge_limit_kw(config, soc), charging=False)
+            soc -= cells * STEP_HOURS
+        elif direction > 0:
             # At most all of the power is stored, so this never overfills.
             room_kw = (config.capacity_kwh - soc) / STEP_HOURS
             kw = -_some_power(draft, min(_charge_limit_kw(config, soc), room_kw), config.min_charge_kw)
@@ -436,7 +485,8 @@ def _dispatch(
 
 
 def _add_batteries(draft: _Draft) -> None:
-    directions = _directions(draft)
+    side = draft.side()
+    directions = _directions(draft, side)
     for i in range(1 if draft.chance(0.6) else 2):
         name = f"battery_{i}"
         capacity = draft.between(2.0, 15.0, 1)
@@ -465,7 +515,7 @@ def _add_batteries(draft: _Draft) -> None:
         if draft.chance(0.3):
             settings["optimal_lower_soc_kwh"] = round((minimum + capacity) / 2, 2)
             settings["soc_low_penalty_eur_per_kwh_h"] = draft.between(0.0, 0.1, 3)
-        start = _start_charge(draft, minimum, capacity)
+        start = _start_charge(draft, minimum, capacity, side)
         inputs: dict[str, Any] = {"soc_kwh": start}
         floor = minimum
         if draft.chance(0.2):
@@ -489,12 +539,13 @@ def _add_batteries(draft: _Draft) -> None:
 
 
 def _add_evs(draft: _Draft) -> None:
-    directions = _directions(draft)
+    side = draft.side()
+    directions = _directions(draft, side)
     for i in range(1 if draft.chance(0.6) else 2):
-        _add_ev(draft, f"car_{i}", directions)
+        _add_ev(draft, f"car_{i}", directions, side)
 
 
-def _add_ev(draft: _Draft, name: str, directions: Sequence[int]) -> None:
+def _add_ev(draft: _Draft, name: str, directions: Sequence[int], side: int) -> None:
     capacity = draft.between(20.0, 80.0, 0)
     minimum = round(capacity * draft.rng.choice((0.0, 0.1)), 1)
     charge_kw, discharge_kw = draft.rng.choice((3.7, 7.4, 11.0)), draft.rng.choice((3.7, 7.4))
@@ -518,7 +569,7 @@ def _add_ev(draft: _Draft, name: str, directions: Sequence[int]) -> None:
     if v2h and draft.chance(0.3):
         settings["min_discharge_kw"] = 1.0
     config = EvConfig.model_validate(settings)
-    start = _start_charge(draft, minimum, capacity)
+    start = _start_charge(draft, minimum, capacity, side)
     if draft.chance(0.15):
         # No car. The charge is the last one that was seen, and stays unused.
         draft.inputs.setdefault("ev_inputs", {})[name] = {"soc_kwh": start, "available": False}
@@ -540,7 +591,7 @@ def _add_ev(draft: _Draft, name: str, directions: Sequence[int]) -> None:
     ]
     power, charge = _dispatch(draft, config, start, possible, minimum)
     if "window_latest" in inputs and draft.chance(0.8):
-        reached = charge[min(leaves, draft.steps) - 1]
+        reached = min(charge[min(leaves, draft.steps) - 1], capacity)
         inputs["target_soc_kwh"] = _floor(reached if draft.chance(0.6) else reached * 0.95)
         moments = [t for t in range(opens, min(leaves, draft.steps)) if directions[t] > 0]
         if start == round(capacity - 0.1, 2) and moments and draft.chance(0.5):
@@ -594,7 +645,8 @@ def _add_hybrid(draft: _Draft) -> None:
         config["min_charge_kw"] = round(charge_kw * 0.2, 2)
     if draft.chance(0.3):
         config["min_discharge_kw"] = round(discharge_kw * 0.2, 2)
-    start = _start_charge(draft, minimum, capacity)
+    side = draft.side()
+    start = _start_charge(draft, minimum, capacity, side)
     forecast = _sun(draft, peak)
 
     # The battery, seen from the DC bus, is a battery with one segment.
@@ -611,7 +663,7 @@ def _add_hybrid(draft: _Draft) -> None:
             for direction, kw in (("charge", charge_kw), ("discharge", discharge_kw))
         }
     )
-    dc, charge = _dispatch(draft, battery, start, _directions(draft), minimum)
+    dc, charge = _dispatch(draft, battery, start, _directions(draft, side), minimum)
     panels = [min(peak, max(0.0, kw)) * (1.0 if draft.chance(0.8) else 0.5) for kw in forecast]
     efficiency = config["inverter_efficiency"]
     surplus = [pv + kw for pv, kw in zip(panels, dc, strict=True)]
@@ -627,26 +679,60 @@ def _add_hybrid(draft: _Draft) -> None:
 # --- Heat ---------------------------------------------------------------------
 
 
-def _runs(draft: _Draft, minimum: int) -> list[bool]:
-    """Return when a heater is on, in runs that only the horizon cuts short."""
+def _runs(draft: _Draft, minimum: int, side: int = 0) -> list[bool]:
+    """Return when a heater is on, in runs that only the horizon cuts short.
+
+    A heater whose tank or house starts too cold begins with a run, and one
+    whose tank or house starts too warm begins with a pause.
+    """
     on: list[bool] = []
+    if side < 0:
+        on = [True] * (max(1, minimum) + draft.rng.randint(0, 6))
+    elif side > 0:
+        on = [False] * draft.rng.randint(2, draft.steps)
     while len(on) < draft.steps:
         on += [False] * draft.rng.randint(0 if not on else 1, 6)
         on += [True] * (max(1, minimum) + draft.rng.randint(0, 3))
     return on[: draft.steps]
 
 
-def _range_around(draft: _Draft, values: Sequence[float], widest: float) -> tuple[float, float]:
-    """Return a range that holds all values, with little or no room to spare."""
+def _range_around(
+    draft: _Draft, values: Sequence[float], widest: float, best_steps: int = 0, side: int = 0
+) -> tuple[float, float]:
+    """Return a range that holds all values, with little or no room to spare.
+
+    With a ``side``, the first value lies outside the range if possible: up to
+    ``best_steps`` of the next ones may be outside too. In those steps the
+    device does its best to return.
+    """
 
     def spare() -> float:
         return draft.rng.choice((0.0, 0.0, draft.rng.uniform(0.0, widest)))
 
+    if side:
+        # Every step after which all values lie on the inside of the start.
+        returns = [
+            t
+            for t in range(1, min(best_steps, len(values) - 1) + 1)
+            if all(side * (values[0] - value) > 0.05 for value in values[t:])
+        ]
+        if returns:
+            inside = values[draft.rng.choice(returns) :]
+            if side < 0:
+                return _floor(min(inside), 2), _ceil(max(values) + spare() + 0.01, 2)
+            return _floor(min(values) - spare() - 0.01, 2), _ceil(max(inside), 2)
     # The range may not be empty, also when the values are all the same.
     return _floor(min(values) - spare() - 0.01, 2), _ceil(max(values) + spare() + 0.01, 2)
 
 
-def _tank(draft: _Draft, heat_kw: Sequence[float]) -> tuple[dict[str, float], float]:
+def _best_steps(on: Sequence[bool], side: int) -> int:
+    """Return in how many steps from the start a heater helps its tank or house to return."""
+    return next((t for t, step in enumerate(on) if step != (side < 0)), len(on))
+
+
+def _tank(
+    draft: _Draft, heat_kw: Sequence[float], best_steps: int = 0, side: int = 0
+) -> tuple[dict[str, float], float]:
     """Return the settings of a tank that can take this heat, and its temperature."""
     litres, cooling = draft.rng.choice((80.0, 150.0, 300.0)), draft.between(0.1, 3.0, 1)
     start = draft.between(42.0, 60.0, 1)
@@ -654,7 +740,7 @@ def _tank(draft: _Draft, heat_kw: Sequence[float]) -> tuple[dict[str, float], fl
     for kw in heat_kw:
         rise = kw * STEP_HOURS / (litres * KWH_PER_LITRE_K)
         temperatures.append(temperatures[-1] - cooling * STEP_HOURS + rise)
-    low, high = _range_around(draft, temperatures, 10.0)
+    low, high = _range_around(draft, temperatures, 10.0, best_steps, side)
     settings = {
         "volume_liters": litres,
         "cooling_rate_k_per_hour": cooling,
@@ -664,7 +750,9 @@ def _tank(draft: _Draft, heat_kw: Sequence[float]) -> tuple[dict[str, float], fl
     return settings, start
 
 
-def _building(draft: _Draft, heat_kw: Sequence[float]) -> tuple[dict[str, float], dict[str, Any]]:
+def _building(
+    draft: _Draft, heat_kw: Sequence[float], best_steps: int = 0, side: int = 0
+) -> tuple[dict[str, float], dict[str, Any]]:
     """Return a building that is comfortable with this heat, and its temperatures."""
     capacity, loss = draft.between(3.0, 15.0, 1), draft.between(0.05, 0.6)
     outdoor = draft.series(-5.0, 15.0)
@@ -673,7 +761,7 @@ def _building(draft: _Draft, heat_kw: Sequence[float]) -> tuple[dict[str, float]
     for kw, outside in zip(heat_kw, outdoor, strict=True):
         change = (kw - loss * (temperatures[-1] - outside)) * STEP_HOURS / capacity
         temperatures.append(temperatures[-1] + change)
-    low, high = _range_around(draft, temperatures, 2.0)
+    low, high = _range_around(draft, temperatures, 2.0, best_steps, side)
     settings = {
         "thermal_capacity_kwh_per_k": capacity,
         "heat_loss_coeff_kw_per_k": loss,
@@ -691,8 +779,9 @@ def _demand_kwh(draft: _Draft, heat_kw: Sequence[float]) -> float:
 def _add_boiler(draft: _Draft) -> None:
     kw, cop = draft.between(0.5, 3.0, 1), draft.rng.choice((1.0, 2.5, 3.5))
     minimum = draft.rng.choice((0, 2, 4))
-    on = _runs(draft, minimum)
-    tank, start = _tank(draft, [kw * cop * step for step in on])
+    side = draft.side()
+    on = _runs(draft, minimum, side)
+    tank, start = _tank(draft, [kw * cop * step for step in on], _best_steps(on, side), side)
     config = tank | {
         "elec_power_kw": kw,
         "cop": cop,
@@ -710,7 +799,13 @@ def _add_space_heating(draft: _Draft) -> None:
     # Without a building model, no demand means that the heat pump stays off.
     has_building = draft.chance(0.4)
     idle = not has_building and draft.chance(0.25)
-    on = [False] * draft.steps if idle else _runs(draft, minimum)
+    side = draft.side()
+    on = [False] * draft.steps if idle else _runs(draft, minimum, side)
+    # A demand that is out of reach takes the most heat in every step.
+    too_much = not has_building and side < 0
+    if too_much:
+        on = [True] * draft.steps
+    best_steps = _best_steps(on, side) if has_building else 0
     heat: Callable[[float], float]
     if draft.chance(0.5):
         top = draft.between(1.5, 5.0, 1)
@@ -724,6 +819,11 @@ def _add_space_heating(draft: _Draft) -> None:
         drawn = [
             step * draft.rng.choice((lowest, top, draft.between(lowest, top, 3))) for step in on
         ]
+        if side < 0:
+            most = max(stages, key=lambda stage: stage.elec_kw * stage.cop).elec_kw
+            drawn = [
+                most if too_much or t < best_steps else kw for t, kw in enumerate(drawn)
+            ]
 
         def heat(kw: float) -> float:
             return staged_heat_kw(stages, kw)
@@ -736,12 +836,65 @@ def _add_space_heating(draft: _Draft) -> None:
 
     heat_kw = [heat(kw) for kw in drawn]
     inputs: dict[str, Any] = {"heat_needed_kwh": _demand_kwh(draft, heat_kw)}
+    if too_much:
+        inputs["heat_needed_kwh"] = _ceil(sum(heat_kw) * STEP_HOURS * draft.between(1.0, 2.0))
     if has_building:
-        config["building_thermal"], temperatures = _building(draft, heat_kw)
+        config["building_thermal"], temperatures = _building(draft, heat_kw, best_steps, side)
         inputs |= temperatures
     power = [-kw for kw in drawn]
     draft.add("space_heating_hps", "heat_pump", config, "space_heating_hp", power)
     draft.inputs["space_heating_inputs"] = {"heat_pump": inputs}
+
+
+def _water_when_needed(
+    draft: _Draft, config: dict[str, Any], start: float, side: int
+) -> tuple[dict[str, float], list[bool]]:
+    """Return a tank and the steps that heat it, which are the fewest and latest possible."""
+    litres, cooling = draft.rng.choice((80.0, 150.0, 300.0)), draft.between(0.1, 3.0, 1)
+    low = round(start - side * draft.between(1.0, 5.0, 1), 1)
+    rise = config["elec_power_kw"] * config["cop_dhw"] * STEP_HOURS / (litres * KWH_PER_LITRE_K)
+    temperatures, for_water = [start], []
+    for _ in range(draft.steps):
+        temperature = temperatures[-1] - cooling * STEP_HOURS
+        for_water.append(temperature < low - 1e-6)
+        temperatures.append(temperature + rise * for_water[-1])
+    # Too warm is anywhere above the highest temperature after some cooling.
+    returned = temperatures[1:] if side > 0 else temperatures
+    settings = {
+        "volume_liters": litres,
+        "cooling_rate_k_per_hour": cooling,
+        "min_temp_c": low,
+        "setpoint_c": _ceil(max(*returned, low) + 0.01, 2),
+    }
+    return settings, for_water
+
+
+def _add_combi_outside(draft: _Draft, config: dict[str, Any], side: int) -> None:
+    """Add a unit that heats water only when it must, and otherwise the house or nothing.
+
+    Too cold, it always runs, so its minimum run is met. Too warm, it heats no
+    house, and a minimum run would be too much for the tank.
+    """
+    kw = config["elec_power_kw"]
+    start = draft.between(42.0, 60.0, 1)
+    tank, for_water = _water_when_needed(draft, config, start, side)
+    if side > 0:
+        config["min_run_steps"] = 0
+    water = [kw * step for step in for_water]
+    space = [kw * (side < 0 and not step) for step in for_water]
+    space_heat = [used * config["cop_sh"] for used in space]
+    inputs: dict[str, Any] = {"current_temp_c": start, "heat_needed_kwh": 0.0}
+    if draft.chance(0.5):
+        config["building_thermal"], temperatures = _building(draft, space_heat, draft.steps, side)
+        inputs |= temperatures
+    elif side < 0:
+        most = sum(space_heat) * STEP_HOURS
+        inputs["heat_needed_kwh"] = _ceil((most + 0.1) * draft.between(1.0, 2.0))
+    draft.internals["combi", "hot_water_kw"] = water
+    draft.internals["combi", "space_heating_kw"] = space
+    power = [-w - s for w, s in zip(water, space, strict=True)]
+    draft.add("combi_heat_pumps", "combi", config | tank, "combi_heat_pump", power)
+    draft.inputs["combi_hp_inputs"] = {"combi": inputs}
 
 
 def _add_combi(draft: _Draft) -> None:
@@ -752,6 +905,10 @@ def _add_combi(draft: _Draft) -> None:
         "cop_sh": draft.between(3.0, 5.0, 1),
         "min_run_steps": draft.rng.choice((0, 2, 4)),
     }
+    side = draft.side()
+    if side:
+        _add_combi_outside(draft, config, side)
+        return
     has_building = draft.chance(0.4)
     only_water = not has_building and draft.chance(0.25)
     on = _runs(draft, config["min_run_steps"])
@@ -794,4 +951,4 @@ def describe(household: Household) -> Iterator[str]:
 
 
 if __name__ == "__main__":
-    print("\n".join(describe(generate(int(sys.argv[1])))))
+    print("\n".join(describe(generate(int(sys.argv[1]), outside="outside" in sys.argv))))

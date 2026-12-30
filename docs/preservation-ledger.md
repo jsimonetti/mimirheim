@@ -1709,6 +1709,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Space heating heat pump model | open | |
 | Combi heat pump model | open | |
 | Building thermal model (BTM) | open | |
+| Recovery from outside a range | open | |
 | Full-charge target probe (two-phase witness solve) | open | |
 | SOC ratchet floor clamp | open | |
 | Power derating near SOC extremes | open | |

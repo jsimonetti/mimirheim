@@ -45,6 +45,10 @@ _CONTROLLABLE_TYPES: frozenset[str] = frozenset({"battery", "ev_charger", "defer
 # cost-based threshold would have no semantic relationship to its objective.
 _THRESHOLD_STRATEGIES: frozenset[str] = frozenset({"minimize_cost", "balanced"})
 
+# How far, in kWh, a measured charge may lie outside its range before it has to
+# return. It absorbs the rounding of a percentage that was converted to kWh.
+_RANGE_TOLERANCE_KWH: float = 1e-4
+
 # How far, in kW, idle grid power may pass a limit before it counts as a breach.
 # The setpoints it is summed from are rounded to 0.0001 kW, so without this a
 # balanced step could seem to export at a limit of zero.
@@ -85,6 +89,8 @@ def apply_gain_threshold(
     - Any battery had a full-charge target enforced on this solve. The balance
       charge is mandatory work; idling the battery would strip it out while the
       retained status still reported the target as met.
+    - A battery, a hybrid inverter or a connected EV starts outside its range of
+      charge and can return to it. Idle storage would stay outside.
     - The gain is negative (the optimised schedule is already worse than naive,
       which indicates mandatory work such as EV charging is driving up costs;
       idling would make things worse, not better).
@@ -114,6 +120,9 @@ def apply_gain_threshold(
         return result
 
     if _has_active_deadline(bundle, config):
+        return result
+
+    if _must_recover(bundle, config):
         return result
 
     if any(
@@ -226,6 +235,43 @@ def _has_active_deadline(bundle: SolveBundle, config: MimirheimConfig) -> bool:
         if dl_cfg is not None and start + step * len(dl_cfg.power_profile) > bundle.solve_time_utc:
             return True
 
+    return False
+
+
+def _must_recover(bundle: SolveBundle, config: MimirheimConfig) -> bool:
+    """Return whether any storage starts outside its range and can return to it.
+
+    Args:
+        bundle: The current solve inputs, with the measured charge.
+        config: Static configuration with the range of each device.
+
+    Returns:
+        True if at least one battery, hybrid inverter or connected EV is below
+        its minimum or above its capacity. An EV without V2H that is above its
+        capacity does not count, because its charger cannot discharge it.
+    """
+
+    def too_low(soc_kwh: float, min_soc_kwh: float) -> bool:
+        return soc_kwh < min_soc_kwh - _RANGE_TOLERANCE_KWH
+
+    def too_high(soc_kwh: float, capacity_kwh: float) -> bool:
+        return soc_kwh > capacity_kwh + _RANGE_TOLERANCE_KWH
+
+    for name, battery in config.batteries.items():
+        soc = bundle.battery_inputs[name].soc_kwh
+        if too_low(soc, battery.min_soc_kwh) or too_high(soc, battery.capacity_kwh):
+            return True
+    for name, inverter in config.hybrid_inverters.items():
+        soc = bundle.hybrid_inverter_inputs[name].soc_kwh
+        if too_low(soc, inverter.min_soc_kwh) or too_high(soc, inverter.capacity_kwh):
+            return True
+    for name, car in config.ev_chargers.items():
+        ev = bundle.ev_inputs[name]
+        if ev.available and (
+            too_low(ev.soc_kwh, car.min_soc_kwh)
+            or (bool(car.discharge_segments) and too_high(ev.soc_kwh, car.capacity_kwh))
+        ):
+            return True
     return False
 
 

@@ -37,8 +37,10 @@ from typing import Any
 
 from mimirheim.config.schema import CombiHeatPumpConfig
 from mimirheim.core.bundle import CombiHeatPumpInputs
-from mimirheim.core.building_thermal import add_building_thermal_constraints
+from mimirheim.core.building_thermal import add_building_thermal_constraints, allow_room_recovery
 from mimirheim.core.context import ModelContext
+from mimirheim.core.recovery import reachable_demand
+from mimirheim.devices.thermal_boiler import allow_tank_recovery
 
 # Specific heat capacity of water: 4186 J/(kg·K) = 4186/3600/1000 kWh/(L·K).
 # Identical constant to ThermalBoilerDevice — shared physics.
@@ -181,6 +183,17 @@ class CombiHeatPumpDevice:
         # Temperature rise per step in DHW mode.
         dhw_heat_rise = cfg.elec_power_kw * cfg.cop_dhw * ctx.dt / thermal_cap_kwh_per_k
 
+        # A tank measured outside its limits returns to them first.
+        within_limits = self._T_tank
+        self._T_tank = allow_tank_recovery(
+            ctx,
+            cfg,
+            device=self.name,
+            cop=cfg.cop_dhw,
+            tank_temp=within_limits,
+            current_temp_c=inputs.current_temp_c,
+        )
+
         for t in ctx.T:
             ctx.solver.add_constraint(
                 self._dhw_mode[t] + self._sh_mode[t] <= 1
@@ -195,8 +208,8 @@ class CombiHeatPumpDevice:
                 == prior_temp - cool_per_step + dhw_heat_rise * self._dhw_mode[t]
             )
 
-            ctx.solver.add_constraint(self._T_tank[t] >= cfg.min_temp_c)
-            ctx.solver.add_constraint(self._T_tank[t] <= cfg.setpoint_c)
+            ctx.solver.add_constraint(within_limits[t] >= cfg.min_temp_c)
+            ctx.solver.add_constraint(within_limits[t] <= cfg.setpoint_c)
 
         # BTM path replaces the degree-days lower bound with indoor
         # temperature dynamics and comfort constraints; heat_needed_kwh is
@@ -205,9 +218,14 @@ class CombiHeatPumpDevice:
             self._add_btm_sh_constraints(ctx, inputs)
         elif inputs.heat_needed_kwh > 0.0:
             sh_thermal_per_step = cfg.elec_power_kw * cfg.cop_sh * ctx.dt
+            required = reachable_demand(
+                ctx,
+                device=self.name,
+                needed_kwh=inputs.heat_needed_kwh,
+                most_kwh=sum(self._steps_free_for_house(ctx, inputs)) * sh_thermal_per_step,
+            )
             ctx.solver.add_constraint(
-                sum(sh_thermal_per_step * self._sh_mode[t] for t in ctx.T)
-                >= inputs.heat_needed_kwh
+                sum(sh_thermal_per_step * self._sh_mode[t] for t in ctx.T) >= required
             )
         else:
             # No heat needed: the HP does not heat the house, but may still
@@ -217,6 +235,34 @@ class CombiHeatPumpDevice:
                 ctx.solver.add_constraint(self._sh_mode[t] == 0)
 
         self._add_min_run_constraints(ctx)
+
+    def _steps_free_for_house(self, ctx: ModelContext, inputs: CombiHeatPumpInputs) -> list[bool]:
+        """Return the steps that can heat the house when water is heated as late as allowed.
+
+        Hot water comes first. A step is needed for it when the tank would
+        otherwise end that step below ``min_temp_c``. No schedule that keeps the
+        tank warm leaves the house more heat by the end of any step.
+
+        Args:
+            ctx: The current solve context.
+            inputs: Live state for this device, with the tank temperature.
+
+        Returns:
+            For each step, whether it is free.
+        """
+        cfg = self.config
+        kwh_per_k = cfg.volume_liters * _WATER_THERMAL_CAP_KWH_PER_LITRE_K
+        rise = cfg.elec_power_kw * cfg.cop_dhw * ctx.dt / kwh_per_k
+        cool = cfg.cooling_rate_k_per_hour * ctx.dt
+        temp = inputs.current_temp_c
+        free = []
+        for _ in ctx.T:
+            temp -= cool
+            # The small margin absorbs rounding, as in 49.999999 C.
+            free.append(temp >= cfg.min_temp_c - 1e-6)
+            if not free[-1]:
+                temp += rise
+        return free
 
     def _add_btm_sh_constraints(
         self, ctx: ModelContext, inputs: CombiHeatPumpInputs
@@ -238,7 +284,8 @@ class CombiHeatPumpDevice:
         the building cools toward outdoor temperature at the natural rate.
 
         Comfort bounds [comfort_min_c, comfort_max_c] are enforced by the
-        variable bounds declared in add_variables.
+        variable bounds declared in add_variables. A room measured outside them
+        returns first, see ``allow_room_recovery``.
 
         Args:
             ctx: The current solve context.
@@ -260,6 +307,19 @@ class CombiHeatPumpDevice:
             """
             return (cfg.elec_power_kw * cfg.cop_sh) * self._sh_mode[t]
 
+        self._T_indoor = allow_room_recovery(
+            ctx,
+            device_name=self.name,
+            btm=cfg.building_thermal,  # type: ignore[arg-type]
+            indoor_temp=self._T_indoor,
+            current_indoor_temp_c=inputs.current_indoor_temp_c,
+            outdoor_temp_forecast_c=inputs.outdoor_temp_forecast_c,
+            most_heat_kw=[
+                cfg.elec_power_kw * cfg.cop_sh * free
+                for free in self._steps_free_for_house(ctx, inputs)
+            ],
+            cop=cfg.cop_sh,
+        )
         add_building_thermal_constraints(
             ctx,
             device_name=self.name,

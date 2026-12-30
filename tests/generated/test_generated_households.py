@@ -11,12 +11,15 @@ fixed set, for instance after a change to the solver model::
     uv run pytest tests/generated --seeds 1000:3000
 
 The second takes several minutes, because now and then a household needs up to
-half a minute. Split the range over several terminals to use more cores. On a
+half a minute. Each seed gives two households: a normal one, and one whose
+devices start outside their range. Split the range over several terminals to use more cores. On a
 busy machine BAT-08 can fail because the solver ran out of time; the log then
 says "did not prove its limit within the budget".
 """
 
 from __future__ import annotations
+
+from collections.abc import Iterator
 
 import pytest
 from _pytest.mark import ParameterSet
@@ -37,6 +40,8 @@ from tests.generated.variants import (
 )
 from tests.validator import Violation, validate
 from tests.validator.rules.balance import DEVICE_SECTIONS
+from tests.validator.engine import STEP_HOURS
+from tests.validator.thermal import steps_that_water_needs
 from tests.validator_support import arbitrated, idle_version, solve
 
 # The full tier has little time left, so the fixed set is small and leaves out
@@ -46,6 +51,9 @@ _SLOW = {3, 4, 5, 7, 12, 13, 31, 38, 43, 44, 48, 52, 58}
 # Seed 216 has a hybrid inverter with a forecast below zero, which few households have.
 SEEDS = [seed for seed in range(60) if seed not in _SLOW] + [216]
 RELATION_SEEDS = SEEDS[:8]
+# Households whose devices start outside their range. Together they have every kind
+# of state outside its range, and every one of them is solved quickly.
+OUTSIDE_SEEDS = [1, 4, 5, 6, 9, 11, 19, 20, 29, 30, 61, 62, 64, 66, 72]
 
 # The solver stops within 0.5 percent of the best objective (``max_mip_gap``).
 _GAP = 0.005
@@ -56,7 +64,11 @@ _ROUNDING = 1e-3
 
 def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
     """Run the fixed seeds, or those of ``--seeds``."""
-    for name, fixed in (("seed", SEEDS), ("relation_seed", RELATION_SEEDS)):
+    for name, fixed in (
+        ("seed", SEEDS),
+        ("relation_seed", RELATION_SEEDS),
+        ("outside_seed", OUTSIDE_SEEDS),
+    ):
         if name in metafunc.fixturenames:
             chosen = metafunc.config.getoption("seeds")
             seeds = list(fixed if chosen is None else chosen)
@@ -73,16 +85,61 @@ def _expect_gap_fault(seed: int) -> ParameterSet:
     )
 
 
-def _report(seed: int, problems: list[str]) -> str:
+def _report(seed: int, problems: list[str], outside: bool = False) -> str:
     """Return a failure message that says how to reproduce it."""
     return "\n".join(
         [
             f"household {seed}: {len(problems)} problems. "
             f"Repeat with: uv run pytest tests/generated --seeds {seed}",
-            f"Show it with: uv run python -m tests.generated.households {seed}",
+            f"Show it with: uv run python -m tests.generated.households {seed}{' outside' * outside}",
             *problems[:10],
         ]
     )
+
+
+def _outside(household: Household) -> Iterator[str]:
+    """Yield what starts outside its range, or needs more heat than there can be."""
+    config, bundle = household.config, household.bundle
+
+    def side(kind: str, value: float | None, low: float, high: float) -> Iterator[str]:
+        if value is not None and not low <= value <= high:
+            yield f"{kind} {'low' if value < low else 'high'}"
+
+    hours = len(bundle.horizon_prices) * STEP_HOURS
+    for name, battery in config.batteries.items():
+        soc = bundle.battery_inputs[name].soc_kwh
+        yield from side("battery", soc, battery.min_soc_kwh, battery.capacity_kwh)
+    for name, hybrid in config.hybrid_inverters.items():
+        soc = bundle.hybrid_inverter_inputs[name].soc_kwh
+        yield from side("hybrid", soc, hybrid.min_soc_kwh, hybrid.capacity_kwh)
+    for name, car in config.ev_chargers.items():
+        ev = bundle.ev_inputs[name]
+        if ev.available:
+            yield from side("car", ev.soc_kwh, car.min_soc_kwh, car.capacity_kwh)
+    for name, boiler in config.thermal_boilers.items():
+        tank_c = bundle.thermal_boiler_inputs[name].current_temp_c
+        yield from side("boiler", tank_c, boiler.min_temp_c, boiler.setpoint_c)
+    for name, combi in config.combi_heat_pumps.items():
+        combi_state = bundle.combi_hp_inputs[name]
+        yield from side("combi", combi_state.current_temp_c, combi.min_temp_c, combi.setpoint_c)
+        if room := combi.building_thermal:
+            room_c = combi_state.current_indoor_temp_c
+            yield from side("combi room", room_c, room.comfort_min_c, room.comfort_max_c)
+        else:
+            steps = len(bundle.horizon_prices)
+            free = steps - steps_that_water_needs(combi, combi_state.current_temp_c, steps)
+            if combi_state.heat_needed_kwh > free * STEP_HOURS * combi.elec_power_kw * combi.cop_sh:
+                yield "combi demand"
+    for name, heat_pump in config.space_heating_hps.items():
+        state = bundle.space_heating_inputs[name]
+        if room := heat_pump.building_thermal:
+            room_c = state.current_indoor_temp_c
+            yield from side("room", room_c, room.comfort_min_c, room.comfort_max_c)
+        else:
+            heat_kw = [s.elec_kw * s.cop for s in heat_pump.stages or []]
+            heat_kw += [(heat_pump.elec_power_kw or 0.0) * (heat_pump.cop or 0.0)]
+            if state.heat_needed_kwh > max(heat_kw) * hours + 1e-9:
+                yield "demand"
 
 
 def _violations(household: Household) -> list[Violation]:
@@ -117,6 +174,29 @@ def test_the_plan_proves_that_the_household_is_valid() -> None:
         excused = {"BAT-08"} | excused_rules(household)
         problems = [v for v in validate(household.plan, skip=("ACC",)) if v.rule not in excused]
         assert not problems, _report(seed, list(map(str, problems)))
+
+
+def test_the_plan_brings_every_device_back_into_its_range() -> None:
+    for seed in range(300):
+        household = generate(seed, outside=True)
+        problems = [str(v) for v in validate(household.plan, skip=("ACC",)) if v.rule != "BAT-08"]
+        assert not problems, _report(seed, problems, outside=True)
+
+
+def test_every_kind_of_state_outside_its_range_occurs() -> None:
+    found = {kind for seed in OUTSIDE_SEEDS for kind in _outside(generate(seed, outside=True))}
+    kinds = {
+        f"{device} {side}"
+        for device in ("battery", "hybrid", "car", "boiler", "combi", "combi room", "room")
+        for side in ("low", "high")
+    }
+    assert found == kinds | {"demand", "combi demand"}
+    assert not any(kind for seed in range(300) for kind in _outside(generate(seed)))
+
+
+def test_a_household_outside_its_ranges_gets_a_valid_schedule(outside_seed: int) -> None:
+    problems = _violations(generate(outside_seed, outside=True))
+    assert not problems, _report(outside_seed, list(map(str, problems)), outside=True)
 
 
 def test_a_valid_household_gets_a_valid_schedule(seed: int) -> None:

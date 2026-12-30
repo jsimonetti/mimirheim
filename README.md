@@ -103,7 +103,7 @@ When no building thermal model is configured, the space heating heat pump uses a
 
 $$\sum_{t=0}^{H-1} p^{hp}[t] \cdot \text{COP}_{sh} \cdot \Delta t \ge Q^{sh}$$
 
-where $p^{hp}[t]$ is the electrical input power of the heat pump at step $t$. The solver is free to choose which steps the heat pump runs, subject to any minimum run-time constraints. This is a hard constraint: the optimiser chooses when to heat, not whether to. It moves operation to the cheapest steps that still meet the total demand. A demand above what the heat pump can deliver within the horizon makes the solve infeasible.
+where $p^{hp}[t]$ is the electrical input power of the heat pump at step $t$. The solver is free to choose which steps the heat pump runs, subject to any minimum run-time constraints. This is a hard constraint: the optimiser chooses when to heat, not whether to. It moves operation to the cheapest steps that still meet the total demand. When the demand is more than the heat pump can deliver within the horizon, the solver plans as much heat as possible and mimirheim logs a warning. A combined heat pump then heats water only as far as the tank needs, and spends the other steps on the house.
 
 ### Building thermal model (BTM)
 
@@ -128,6 +128,14 @@ The comfort band imposes hard bounds on $T_{in}[t]$:
 $$T_{min} \le T_{in}[t] \le T_{max} \quad \forall\, t$$
 
 The solver optimises the HP schedule to minimise energy cost while keeping indoor temperature within the configured comfort range. The BTM enables pre-heating: running the HP when electricity is cheap to store heat in the building fabric for later hours.
+
+### Measured states outside their range
+
+A tank can be hotter than its setpoint, a room colder than its comfort band, and a battery emptier than `min_soc_kwh`. The schedule then brings that state back to its range as fast as the device can, whatever the prices are and with any strategy. It is slower only where the rest of the house is in the way, for example when the grid connection cannot carry more. Once the state is back, the limits are hard again. A state that starts inside its range never leaves it, so a heat pump that is too weak to keep a comfortable room comfortable still has no schedule.
+
+- A tank above `setpoint_c` or a room above `comfort_max_c` only cools down. The device stays off until heat fits again, and in warm weather a room can stay too warm.
+- A battery, hybrid inverter or connected EV below `min_soc_kwh` charges at full power, also from the grid. Above `capacity_kwh` it discharges. An EV that cannot discharge stays where it is.
+- When a device cannot win against the losses, for example a small heat pump in severe frost, it gives all that it can.
 
 ### Objective
 
@@ -185,7 +193,7 @@ A hybrid inverter combines battery storage with a directly coupled PV input. The
 
 ### Thermal boiler
 
-A hot-water tank heated by a resistive element (`cop: 1.0`) or a hot water heat pump (`cop` above 1). Tank temperature is tracked as a decision variable across the horizon. The solver may heat at any step (`heater_on[t] = 1`) as long as the tank stays between `min_temp_c` and `setpoint_c`. An optional minimum run length avoids short cycling. See [Minimum run length](#minimum-run-length).
+A hot-water tank heated by a resistive element (`cop: 1.0`) or a hot water heat pump (`cop` above 1). Tank temperature is tracked as a decision variable across the horizon. The solver may heat at any step (`heater_on[t] = 1`) as long as the tank stays between `min_temp_c` and `setpoint_c`. A tank that is measured outside those limits [returns to them first](#measured-states-outside-their-range). An optional minimum run length avoids short cycling. See [Minimum run length](#minimum-run-length).
 
 ### Space heating heat pump
 

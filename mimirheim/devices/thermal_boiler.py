@@ -12,11 +12,13 @@ as a ``ThermalBoilerInputs`` argument to ``add_constraints``. All solver interac
 go through ``ModelContext.solver``.
 """
 
+from collections.abc import Mapping
 from typing import Any
 
-from mimirheim.config.schema import ThermalBoilerConfig
+from mimirheim.config.schema import CombiHeatPumpConfig, ThermalBoilerConfig
 from mimirheim.core.bundle import ThermalBoilerInputs
 from mimirheim.core.context import ModelContext
+from mimirheim.core.recovery import allow_recovery
 
 # Specific heat capacity of water: 4186 J/(kg·K) = 4186/3600 Wh/(kg·K).
 # One litre of water weighs approximately 1 kg.
@@ -24,6 +26,47 @@ from mimirheim.core.context import ModelContext
 # Used to convert electrical energy input (kWh) to temperature rise (K):
 #   ΔT = kWh_thermal / (volume_L × _WATER_THERMAL_CAP_KWH_PER_LITRE_K)
 _WATER_THERMAL_CAP_KWH_PER_LITRE_K: float = 4186 / 3600 / 1000  # kWh/(L·K)
+
+
+def allow_tank_recovery(
+    ctx: ModelContext,
+    config: ThermalBoilerConfig | CombiHeatPumpConfig,
+    *,
+    device: str,
+    cop: float,
+    tank_temp: Mapping[int, Any],
+    current_temp_c: float,
+) -> dict[int, Any]:
+    """Return the real temperature of a tank, which may start outside its range.
+
+    Args:
+        ctx: The current solve context.
+        config: The device that heats the tank.
+        device: Its name.
+        cop: Its coefficient of performance for heating water.
+        tank_temp: Solver variables that are kept between ``min_temp_c`` and
+            ``setpoint_c``.
+        current_temp_c: Measured temperature at the start of the horizon.
+
+    Returns:
+        The temperature at the end of each step, see ``allow_recovery``.
+    """
+    kwh_per_k = config.volume_liters * _WATER_THERMAL_CAP_KWH_PER_LITRE_K
+    cool = config.cooling_rate_k_per_hour * ctx.dt
+    too_cold = current_temp_c < config.min_temp_c
+    # Heat at full power brings back a cold tank, and only cooling a hot one.
+    rise = config.elec_power_kw * cop * ctx.dt / kwh_per_k if too_cold else 0.0
+    return allow_recovery(
+        ctx,
+        device=device,
+        state=tank_temp,
+        start=current_temp_c,
+        low=config.min_temp_c,
+        high=config.setpoint_c,
+        best=lambda t, temp: temp - cool + rise,
+        kwh_per_unit=kwh_per_k / cop,
+        always_possible=not too_cold,
+    )
 
 
 class ThermalBoilerDevice:
@@ -126,7 +169,8 @@ class ThermalBoilerDevice:
         with ``inputs.current_temp_c`` as the initial condition at ``t=0``),
         hard bounds (``min_temp_c <= T_tank[t] <= setpoint_c``, enforced as
         explicit constraints because the dynamics can otherwise push past
-        tightened variable bounds), and, when ``min_run_steps > 1``, the
+        tightened variable bounds; a tank measured outside them returns first,
+        see ``allow_tank_recovery``), and, when ``min_run_steps > 1``, the
         minimum run-time constraint. See IMPLEMENTATION_DETAILS.md §8,
         subsection "Thermal boiler and DHW tank dynamics", for the tank model
         derivation and the start-sentinel run-length mechanism.
@@ -148,6 +192,16 @@ class ThermalBoilerDevice:
         cool_per_step = cfg.cooling_rate_k_per_hour * ctx.dt
         heat_rise_per_step = cfg.elec_power_kw * cfg.cop * ctx.dt / thermal_cap_kwh_per_k
 
+        within_limits = self._T_tank
+        self._T_tank = allow_tank_recovery(
+            ctx,
+            cfg,
+            device=self.name,
+            cop=cfg.cop,
+            tank_temp=within_limits,
+            current_temp_c=inputs.current_temp_c,
+        )
+
         for t in ctx.T:
             # prior_temp: inputs.current_temp_c at t=0, else the previous
             # step's solver variable.
@@ -159,8 +213,8 @@ class ThermalBoilerDevice:
 
             # Hard temperature bounds as explicit constraints, not variable
             # bounds — the dynamics can otherwise push past a tightened bound.
-            ctx.solver.add_constraint(self._T_tank[t] >= cfg.min_temp_c)
-            ctx.solver.add_constraint(self._T_tank[t] <= cfg.setpoint_c)
+            ctx.solver.add_constraint(within_limits[t] >= cfg.min_temp_c)
+            ctx.solver.add_constraint(within_limits[t] <= cfg.setpoint_c)
 
         # Minimum run length (e.g. a compressor that must run in blocks). The
         # end of the horizon may cut a run short. See IMPLEMENTATION_DETAILS.md
