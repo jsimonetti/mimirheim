@@ -2,10 +2,10 @@
 
 Covers the same-hour averaging and horizon-filling logic.
 
-After Plan 51, ``HourlyProfile.from_readings`` no longer accepts a ``unit``
-parameter. All unit conversion happens inside ``fetch_statistics``; readings
-arrive as kWh/h values. ``build_forecast`` similarly removes ``sum_units`` and
-``subtract_units`` arguments.
+Readings arrive as kWh/h values, because all unit conversion happens inside
+``fetch_statistics``. ``HourlyProfile.from_readings`` and ``build_forecast``
+therefore take no unit arguments. The reasons are in
+``mimirheim_helpers/docs/adr/0007-base-load-from-recorder-statistics.md``.
 """
 from __future__ import annotations
 

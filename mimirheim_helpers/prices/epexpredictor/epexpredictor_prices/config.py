@@ -127,8 +127,9 @@ class ConfidenceDecayConfig(BaseModel):
     explicit instruction: these numbers describe how much a
     day-or-more-ahead forecast can generally be trusted, not anything
     specific to weather or price. Anchored to fetch time, not to the API's
-    own ``knownUntil`` real/predicted boundary (see the plan's Purpose
-    section for the reasoning). ``known_until_confidence`` is an addition
+    own ``knownUntil`` real/predicted boundary (see
+    ``mimirheim_helpers/docs/adr/0005-predicted-prices-from-epexpredictor.md``
+    for the reasoning). ``known_until_confidence`` is an addition
     specific to this helper, with no PV equivalent, layered on top of that
     base mechanism.
 

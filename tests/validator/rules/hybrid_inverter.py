@@ -1,0 +1,151 @@
+"""Rules for hybrid inverters: HI-01 to HI-04.
+
+The schedule publishes the AC power and the state of charge. What the panels
+and the battery do on the DC side are the unpublished values ``pv_kw``,
+``charge_kw`` and ``discharge_kw``, all in kW at the DC bus.
+
+Restated from IMPLEMENTATION_DETAILS section 8, "Hybrid inverter DC bus power
+balance", and the docstring of ``HybridInverterConfig``. Not checked, because
+the spec has no rule for it: reduced power near full and empty, and minimum
+power.
+"""
+
+from collections.abc import Iterator
+from dataclasses import dataclass
+
+from mimirheim.config.schema import HybridInverterConfig
+from tests.validator.engine import STEP_HOURS, TOLERANCE, Case, Finding, rule
+from tests.validator.ranges import outside_range
+from tests.validator.storage import StorageStep, storage_steps
+
+
+@dataclass(frozen=True)
+class _Flows:
+    """What a hybrid inverter does in one step.
+
+    Attributes:
+        name: Device name.
+        config: Its configuration.
+        ac: AC power and state of charge, as published. Here "charge" is power
+            from the house to the inverter, also when panels produce.
+        available_kw: Highest power that the panels can give.
+        pv_kw: Power from the panels.
+        charge_kw: Power from the DC bus to the battery.
+        discharge_kw: Power from the battery to the DC bus.
+    """
+
+    name: str
+    config: HybridInverterConfig
+    ac: StorageStep
+    available_kw: float
+    pv_kw: float
+    charge_kw: float
+    discharge_kw: float
+
+
+def _flows(case: Case) -> Iterator[_Flows]:
+    """Yield what each hybrid inverter does in each step.
+
+    An idle schedule keeps the unpublished values of the solve it replaces.
+    An inverter at rest there does nothing, so its flows are zero.
+    """
+    for name, config in case.config.hybrid_inverters.items():
+        if name not in case.bundle.hybrid_inverter_inputs:
+            continue
+        inputs = case.bundle.hybrid_inverter_inputs[name]
+        dc = [case.internal(name, q) for q in ("pv_kw", "charge_kw", "discharge_kw")]
+        for step in storage_steps(case, name, inputs.soc_kwh):
+            at_rest = max(step.charge_kw, step.discharge_kw) <= TOLERANCE
+            idle = case.result.dispatch_suppressed and at_rest
+            pv, charge, discharge = (0.0 if idle else values[step.t] for values in dc)
+            available = min(max(inputs.pv_forecast_kw[step.t], 0.0), config.max_pv_kw)
+            yield _Flows(name, config, step, available, pv, charge, discharge)
+
+
+@rule("HI-01")
+def dc_bus_balances(case: Case) -> Iterator[Finding]:
+    """What comes onto the DC bus leaves it, and the panels give no more than they can.
+
+    The panels may give less than the forecast: the inverter can curtail them.
+    AC power is counted net, so taking and giving in one step shows up as a
+    loss that the balance does not allow.
+    """
+    for f in _flows(case):
+        if not -TOLERANCE <= f.pv_kw <= f.available_kw + TOLERANCE:
+            yield Finding(
+                f"the panels give {f.pv_kw:.4f} kW and can give {f.available_kw:.4f} kW",
+                f.ac.t,
+                f.name,
+            )
+        efficiency = f.config.inverter_efficiency
+        supply = f.pv_kw + f.discharge_kw + f.ac.charge_kw * efficiency
+        demand = f.charge_kw + f.ac.discharge_kw / efficiency
+        if abs(supply - demand) > TOLERANCE:
+            yield Finding(
+                f"{supply:.4f} kW comes onto the DC bus and {demand:.4f} kW leaves it", f.ac.t, f.name
+            )
+
+
+@rule("HI-02")
+def inverter_charge_stays_in_range(case: Case) -> Iterator[Finding]:
+    """The charge stays between ``min_soc_kwh`` and ``capacity_kwh``."""
+    for f in _flows(case):
+        if f.ac.after_kwh is None:
+            continue
+        problem = outside_range(
+            f.ac.before_kwh, f.ac.after_kwh, f.config.min_soc_kwh, f.config.capacity_kwh
+        )
+        if problem:
+            yield Finding(f"charge in kWh of {problem}", f.ac.t, f.name)
+
+
+@rule("HI-03")
+def inverter_charge_follows_power(case: Case) -> Iterator[Finding]:
+    """The change in charge is what the battery takes or gives, after losses.
+
+    It does one of the two in a step. Doing both would only lose energy.
+    """
+    for f in _flows(case):
+        if min(f.charge_kw, f.discharge_kw) > TOLERANCE:
+            yield Finding(
+                f"the battery takes {f.charge_kw:.4f} kW and gives {f.discharge_kw:.4f} kW at once",
+                f.ac.t,
+                f.name,
+            )
+        if f.ac.after_kwh is None:
+            yield Finding("the schedule has no state of charge", f.ac.t, f.name)
+            continue
+        expected = STEP_HOURS * (
+            f.charge_kw * f.config.battery_charge_efficiency
+            - f.discharge_kw / f.config.battery_discharge_efficiency
+        )
+        change = f.ac.after_kwh - f.ac.before_kwh
+        if abs(change - expected) > TOLERANCE:
+            yield Finding(
+                f"charge changes by {change:.4f} kWh, but the power gives {expected:.4f} kWh",
+                f.ac.t,
+                f.name,
+            )
+
+
+@rule("HI-04")
+def inverter_power_stays_within_limits(case: Case) -> Iterator[Finding]:
+    """AC power and battery power stay within what the unit can do.
+
+    The AC limits follow from the DC limits: at most what fills the battery at
+    full power, and at most what panels and battery give together.
+    """
+    for f in _flows(case):
+        config, efficiency = f.config, f.config.inverter_efficiency
+        for what, kw, limit in (
+            ("battery charge", f.charge_kw, config.max_charge_kw),
+            ("battery discharge", f.discharge_kw, config.max_discharge_kw),
+            ("AC import", f.ac.charge_kw, config.max_charge_kw / efficiency),
+            (
+                "AC export",
+                f.ac.discharge_kw,
+                (config.max_discharge_kw + config.max_pv_kw) * efficiency,
+            ),
+        ):
+            if kw > limit + TOLERANCE:
+                yield Finding(f"{what} of {kw:.4f} kW is above {limit:.4f} kW", f.ac.t, f.name)

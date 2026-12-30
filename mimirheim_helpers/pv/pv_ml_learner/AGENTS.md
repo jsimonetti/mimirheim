@@ -22,8 +22,7 @@ Read these before making any changes to this tool:
   not committed; where it and the wiki disagree, the code and the wiki win.
 - [wiki/Developer/Helper-API.md](../../../wiki/Developer/Helper-API.md) — MQTT contract for all mimirheim input topics.
 
-The original design in `plans/done/41_pv_ml_forecast_helper.md` is historical.
-Its KNMI and Meteoserver sections no longer apply.
+The design decisions and their reasons are in [ADR-0006](../../docs/adr/0006-pv-forecast-learned-from-own-production.md).
 
 ---
 

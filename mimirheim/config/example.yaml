@@ -65,14 +65,14 @@ batteries:
     # justify the wear. Typical range: 0.02 – 0.05 EUR/kWh.
     wear_cost_eur_per_kwh: 0.02
 
-    # --- SOC penalty (plan 21) ---
+    # --- SOC penalty ---
     # Preferred minimum SOC. When SOC falls below this level, the solver
     # accrues a soft penalty to discourage dispatch below the desired buffer.
     # Set both to 0.0 (default) to disable.
     optimal_lower_soc_kwh: 1.0         # preferred minimum buffer in kWh
     soc_low_penalty_eur_per_kwh_h: 0.05 # penalty rate: EUR per kWh of deficit per hour
 
-    # --- Power derating near SOC limits (plan 22) ---
+    # --- Power derating near SOC limits ---
     # Reduces charge power as the battery approaches full, and discharge power
     # as it approaches empty, replicating battery management system behaviour.
     # Set both fields in a pair, or omit both to disable.
@@ -84,7 +84,7 @@ batteries:
     # Hardware capability flags.
     capabilities:
       # True if the hardware only accepts discrete power stages (e.g. 0 / 25 / 50 / 100 %).
-      # When true, mimirheim rounds setpoints to the nearest supported stage before publishing.
+      # Currently has no effect: setpoints are published without rounding.
       staged_power: false
       # True if the battery inverter supports a closed-loop zero-exchange firmware mode.
       # When true, the inverter autonomously holds grid exchange near zero using local
@@ -96,7 +96,7 @@ batteries:
     #
     # There is no separate shutdown or idle topic. When the solver decides the
     # battery should do nothing, it publishes kw: 0.0 to the generic setpoint
-    # topic (mimirheim/device/<name>/setpoint). Your downstream automation (HA,
+    # topic (mimir/device/<name>/setpoint). Your downstream automation (HA,
     # Node-RED) should map kw: 0.0 to whatever the inverter's idle command is —
     # for most inverters this is simply writing 0 to the charge/discharge power
     # register.
@@ -117,7 +117,7 @@ batteries:
     #       topic: "homeassistant/sensor/battery_soc/state"  # optional
     #       unit: kwh    # preferred when the sensor reports absolute kWh
 
-  # --- Example 2: SOS2 piecewise-linear efficiency model (plan 23) ---
+  # --- Example 2: SOS2 piecewise-linear efficiency model ---
   # Use this when the manufacturer provides efficiency measurements at several
   # power levels, e.g. from a datasheet or field measurements.
   battery_sos2_example:
@@ -152,9 +152,10 @@ batteries:
 # ---------------------------------------------------------------------------
 # Named map. You may configure zero or more PV arrays.
 #
-# PV output is not a decision variable — the solver uses the forecast as a
-# fixed parameter. The capabilities and outputs sections control what control
-# commands mimirheim sends to the inverter after each solve.
+# Without power_limit, on_off or production_stages, the solver uses the forecast
+# as a fixed parameter. With one of them, it can also plan to produce less than
+# the forecast, and mimirheim sends the matching command to the inverter after
+# each solve. power_limit, on_off and production_stages are mutually exclusive.
 
 pv_arrays:
   pv_roof:
@@ -163,7 +164,7 @@ pv_arrays:
     # Override to read from a different MQTT source:
     #   topic_forecast: "homeassistant/sensor/pv_forecast/state"
 
-    # Staged power mode (plan 30). Uncomment production_stages when your inverter
+    # Staged power mode. Uncomment production_stages when your inverter
     # only accepts discrete power register values (e.g. 0/25/50/100% of rated power).
     # List the supported kW levels in ascending order. The first value MUST be 0.0
     # (the off state). max_power_kw must be >= the last (largest) value.
@@ -177,7 +178,7 @@ pv_arrays:
     #   - 3.0
     #   - 4.5
 
-    # Hardware capability flags (plan 18).
+    # Hardware capability flags.
     # Enable the flags that your inverter supports. Only enabled capabilities
     # result in published output topics. Set power_limit: false if you use
     # production_stages above (they are mutually exclusive).
@@ -186,7 +187,7 @@ pv_arrays:
       zero_export: false       # inverter has a discrete zero-export register
       on_off: false            # inverter supports discrete on/off switching
 
-    # MQTT output topics for production limit and zero-export commands (plan 18).
+    # MQTT output topics for production limit and zero-export commands.
     # Only published when the corresponding capability flag is true.
     # When production_stages is active, power_limit_kw receives the chosen
     # stage value (the hardware register value) rather than the effective output.
@@ -278,13 +279,16 @@ deferrable_loads:
 # ---------------------------------------------------------------------------
 # Named map. Static loads are inflexible — lighting, fridge, TV, etc.
 # The solver cannot shift or reduce these; they are fixed parameters.
+#
+# Optional, but recommended in most setups. Without a static load, mimirheim
+# plans as if the household uses no electricity besides the configured devices.
 
 static_loads:
   base_load: {}    # topic_forecast derived to mimir/input/baseload/base_load/forecast
                    # override: topic_forecast: "mimir/input/base_load_forecast"
 
 # ---------------------------------------------------------------------------
-# Hybrid inverters (plan 24)
+# Hybrid inverters
 # ---------------------------------------------------------------------------
 # Named map. A hybrid inverter is a DC-coupled system combining PV, battery,
 # and the AC grid through a single inverter stage. The DC bus balance is
@@ -301,8 +305,8 @@ hybrid_inverters:
     min_soc_kwh: 0.5         # minimum battery SOC
     max_charge_kw: 5.0       # maximum DC charge power
     max_discharge_kw: 5.0    # maximum DC discharge power
-    battery_charge_efficiency: 0.95    # DC-side round-trip charge efficiency
-    battery_discharge_efficiency: 0.95 # DC-side round-trip discharge efficiency
+    battery_charge_efficiency: 0.95    # one-way: DC bus to battery
+    battery_discharge_efficiency: 0.95 # one-way: battery to DC bus
 
     # Inverter (AC–DC conversion)
     inverter_efficiency: 0.97  # AC→DC (import) and DC→AC (export/home supply) efficiency
@@ -322,7 +326,7 @@ hybrid_inverters:
         unit: kwh
 
 # ---------------------------------------------------------------------------
-# Thermal boilers (plan 25)
+# Thermal boilers
 # ---------------------------------------------------------------------------
 # Named map. Models a domestic hot water (DHW) boiler: resistive immersion
 # heater (cop=1.0) or a DHW heat pump (cop >= 2.0). The tank temperature is
@@ -351,7 +355,7 @@ thermal_boilers:
     #   topic_current_temp: "homeassistant/sensor/boiler_temp/state"
 
 # ---------------------------------------------------------------------------
-# Space heating heat pumps (plan 26)
+# Space heating heat pumps
 # ---------------------------------------------------------------------------
 # Named map. Models a space heating heat pump using the degree-days demand
 # approach. The external system (HA, Node-RED) computes how much heat the
@@ -381,7 +385,7 @@ space_heating_hps:
     #   topic_heat_needed_kwh: "mimir/input/space_heating/heat_needed_kwh"
     #   topic_heat_produced_today_kwh: "mimir/input/space_heating/heat_produced_today_kwh"
 
-    # Optional: building thermal model (plan 28). When set, the degree-days
+    # Optional: building thermal model. When set, the degree-days
     # heat_needed_kwh approach is replaced by an indoor temperature model.
     # The solver tracks T_indoor per step and keeps it within the comfort band.
     # Calibrate thermal_capacity_kwh_per_k from the building's cool-down rate;
@@ -418,7 +422,7 @@ space_heating_hps:
     #     topic_outdoor_temp_forecast_c: "mimir/input/outdoor_temp_forecast"
 
 # ---------------------------------------------------------------------------
-# Combined DHW and space heating heat pumps (plan 27)
+# Combined DHW and space heating heat pumps
 # ---------------------------------------------------------------------------
 # Named map. A combi heat pump covers both domestic hot water (DHW) and space
 # heating (SH) from one compressor. It operates in DHW mode or SH mode per
@@ -451,10 +455,9 @@ combi_heat_pumps:
     #   topic_current_temp     -> mimir/input/combi_hp/combi_hp/temp_c
     #   topic_heat_needed_kwh  -> mimir/input/combi_hp/combi_hp/sh_heat_needed_kwh
     # Override: inputs:
-    # Override: inputs:
     #   topic_current_temp: "homeassistant/sensor/combi_boiler_temp/state"
 
-    # Optional: building thermal model for the SH mode (plan 28).
+    # Optional: building thermal model for the SH mode.
     # When set, the degree-days SH constraint is replaced by a comfort band.
     # DHW mode and tank dynamics are unaffected.
     #
@@ -486,7 +489,8 @@ objectives:
   # publishes an idle schedule and sets dispatch_suppressed=true on the status
   # topic. 0.0 (default) disables the check.
   # Useful on flat-price days to avoid marginal battery cycling for tiny gains.
-  # Has no effect when an EV with a charge deadline is connected.
+  # Has no effect when an EV with a charge deadline is connected, or when the
+  # idle schedule would exceed a grid limit or a cap under 'constraints'.
   min_dispatch_gain_eur: 0.0
 
   # Optional exchange-shaping secondary term. When set to a small positive
@@ -613,15 +617,13 @@ mqtt:
 # ---------------------------------------------------------------------------
 # Debug
 # ---------------------------------------------------------------------------
-# Write solve dumps to disk at DEBUG log level.
+# Dumps are written when enabled is true and dump_dir is set. enabled (default
+# false) also sets the log level to DEBUG.
 # Each solve pair is: <timestamp>_input.json and <timestamp>_output.json.
-# Format is identical to golden test files — drop a pair into tests/scenarios/
-# to create a regression test.
-#
-# dump_dir: null disables file writing even when log level is DEBUG.
+# dump_dir: null disables file writing even when enabled is true.
 
 debug:
-  dump_dir: /tmp/mimirheim_dumps   # set to e.g. "/tmp/mimirheim_dumps" to enable
+  dump_dir: /tmp/mimirheim_dumps   # written only when enabled is true
   max_dumps: 50    # rotate oldest files when limit is reached; 0 = unlimited
 
 # ---------------------------------------------------------------------------

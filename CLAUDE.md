@@ -28,7 +28,7 @@ The `wiki/` directory contains user-facing and developer documentation derived f
 
 ## Implementation tracking
 
-`plans/` is retired. Files under `plans/done/` remain for historical reference only; do not add new files there.
+ADRs that name a plan as their source refer to retired documents. `docs/preservation-ledger.md` records where their content went and names the git tag that keeps them.
 
 Implementation work is tracked as tickets per `docs/agents/issue-tracker.md`: one file per ticket at `.scratch/<feature-slug>/issues/NN-slug.md`, numbering restarting at `01` per feature. A feature's tickets are normally produced by a grilling session.
 
@@ -72,7 +72,7 @@ Do not add features, refactors, or "improvements" that were not requested. If yo
 
 ### Type annotations
 
-All public functions and methods must have complete type annotations on parameters and return values. This is non-negotiable: the codebase uses Pydantic and a typed Protocol (`Device`), and unannotated code breaks the contract.
+All public functions and methods must have complete type annotations on parameters and return values. This is non-negotiable: Pydantic validates by annotation, and all device classes share one method contract (IMPLEMENTATION_DETAILS §8) that only their signatures document.
 
 ### Pydantic models
 
@@ -146,9 +146,9 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     inputs (prices, forecasts, device states) and the static system configuration,
     constructs a linear programme, solves it, and returns the optimal schedule.
 
-    The function is deliberately a pure function with no I/O side effects. It
-    does not read from MQTT, write files, or log. Callers are responsible for
-    obtaining the inputs and acting on the result.
+    The function does not read from MQTT, write files, or change its inputs.
+    Callers are responsible for obtaining the inputs and acting on the result.
+    Logging is allowed here, but must never affect the result.
 
     Args:
         bundle: Validated snapshot of all runtime inputs for this solve cycle.
@@ -190,7 +190,7 @@ uv run pytest path/to/tests           # run one part of the tests
 uv run python -m mimirheim --config config.yaml   # run the application
 ```
 
-`scripts/check.py` decides whether a change is acceptable. It runs lint, import boundaries, type checks and tests, and prints one line per step plus a short report for each failure. The full output of a failed step is in `.check-logs/`. CI and the release build run the full tier. The core tier leaves out the tests of `mimirheim_helpers/`, so after editing a helper also run `uv run pytest` on its `tests` directory. Integration tests and benchmarks are not part of either tier.
+`scripts/check.py` decides whether a change is acceptable. It runs lint, import boundaries, type checks and tests, and prints one line per step plus a short report for each failure. The full output of a failed step is in `.check-logs/`. CI and the release build run the full tier. The core tier leaves out the tests of `mimirheim_helpers/` and the integration tests, so after editing a helper also run `uv run pytest` on its `tests` directory. The full tier runs the integration tests in `tests/integration/`, so put new ones there. Benchmarks are not part of either tier.
 
 Import boundaries and their known exceptions are listed in `scripts/import_boundaries.py`. Do not add an exception without asking the maintainer.
 
@@ -285,15 +285,21 @@ The following structure is canonical. Do not create modules outside this layout 
 mimirheim/
   config/
     schema.py           # MimirheimConfig and all *Config Pydantic models
+    formspec.py         # Labels, help text and tiers for the config editor
     example.yaml        # Annotated example configuration
   core/
     bundle.py           # SolveBundle, SolveResult, per-device input models
     context.py          # ModelContext
-    solver_backend.py   # SolverBackend Protocol and HiGHS implementation
+    solver_backend.py   # SolverBackend Protocol and CBC implementation
     objective.py        # ObjectiveBuilder
-    model_builder.py    # build_and_solve() and power balance assembly
+    model_builder.py    # build_and_solve(), power balance assembly, debug_dump()
+    building_thermal.py # Indoor temperature constraints shared by the heat pumps
+    battery_care.py     # Periodic full-charge policy (soc_ratchet)
     confidence.py       # Helpers that consume per-step confidence values
-    readiness.py        # ReadinessState and per-topic staleness tracking
+    forecast.py         # Horizon computation, resampling, price merge
+    readiness.py        # ReadinessState: input presence and forecast coverage
+    post_process.py     # Minimum dispatch gain check on a solved schedule
+    control_arbitration.py  # Selects the closed-loop enforcer per step
   devices/
     battery.py
     pv.py
@@ -301,17 +307,29 @@ mimirheim/
     grid.py
     deferrable_load.py
     static_load.py
+    hybrid_inverter.py
+    thermal_boiler.py
+    space_heating.py
+    combi_heat_pump.py
+    derating.py         # Power derating line shared by devices and arbitration
   io/
     mqtt_client.py      # paho wrapper, loop_start, on_message dispatch
     mqtt_publisher.py   # Publishes SolveResult to all output topics
     input_parser.py     # Parses raw MQTT payloads into validated input models
+    ha_discovery.py     # Home Assistant MQTT discovery payload
+    config_service.py   # Serves and accepts config over MQTT
+    awaiting_configuration.py  # Runs the config service when the config is invalid
+  docs/adr/             # Decisions about the solver, devices, objective and topics
+  GLOSSARY.md
   __main__.py           # Entry point: config load, solve loop, signal handling
+mimirheim_shared/       # Config service protocol and helpers shared by all daemons
+mimirheim_helpers/      # Separate daemons: prices, pv, baseload, reporter, scheduler, config_editor
 tests/
   unit/            # one module per unit under test; see the directory listing
   scenarios/       # one directory per golden-file scenario
   validator/       # independent rules for a solved schedule; shares no code with the solver
   benchmarks/      # pytest-benchmark performance scenarios
-  integration/     # require a live MQTT broker; run with -m integration
+  integration/     # use an in-process MQTT broker; run with -m integration
   conftest.py
 scripts/
   check.py              # the check command
@@ -319,12 +337,13 @@ scripts/
   type_check.py         # mypy, compared with the recorded errors
   type_baseline.txt     # type errors that existed before type checking
   tests/                # tests of the scripts above
+docs/
+  adr/                  # system-wide decisions
+  agents/               # issue tracker and domain documentation instructions
 pyproject.toml
 README.md
 IMPLEMENTATION_DETAILS.md
 AGENTS.md
-plans/            # retired; historical step files only, see plans/done/
-  done/
 .scratch/         # active implementation tracking, see docs/agents/issue-tracker.md
   <feature-slug>/
     spec.md
@@ -341,7 +360,7 @@ Device modules must not import from `mimirheim/io/`. Config models must not impo
 
 These rules are documented in IMPLEMENTATION_DETAILS and must not be violated without an explicit design change:
 
-- `build_and_solve()` is a pure function. It has no side effects and no I/O. Do not add logging, file writes, or MQTT calls inside it. `debug_dump()` is called by the solve loop after `build_and_solve()` returns, not inside it.
+- The result of `build_and_solve()` depends only on its arguments. Do not write files, make MQTT calls, or change the inputs inside it. Logging is allowed, but must never affect the result. The clock may only be read for the solver's time budget. `debug_dump()` is called by the solve loop after `build_and_solve()` returns, not inside it.
 - Device classes never import from `mimirheim/io/`. Runtime inputs are passed in as arguments; devices never fetch their own data.
 - All Pydantic models use `extra="forbid"`.
 - Confidence values are supplied externally in `SolveBundle`. mimirheim does not compute or decay confidence internally.

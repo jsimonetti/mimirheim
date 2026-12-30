@@ -15,7 +15,7 @@ from tests.validator_support import T0, bundle, household, solve
 
 
 # ---------------------------------------------------------------------------
-# CBCSolverBackend tests (step 33)
+# CBCSolverBackend tests
 # ---------------------------------------------------------------------------
 
 

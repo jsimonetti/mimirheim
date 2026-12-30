@@ -162,8 +162,8 @@ class HybridInverterDevice:
         # in kWh. It is zero when soc[t] >= optimal_lower_soc_kwh and equals
         # the deficit otherwise. Used by the soft lower-bound penalty in
         # objective_terms. Not created when optimal_lower_soc_kwh == 0 (the
-        # default) to keep the variable count identical to the pre-plan-54
-        # behaviour for most users.
+        # default), because the penalty is then off and the variables would only
+        # make the model larger.
         soc_low_ub = self.config.optimal_lower_soc_kwh - self.config.min_soc_kwh
         if soc_low_ub > 0.0:
             for t in ctx.T:
@@ -398,9 +398,9 @@ class HybridInverterDevice:
         **Wear cost**: penalises AC-side energy throughput (ac_to_dc + dc_to_ac)
         multiplied by the configured cost per kWh. Using AC power means the
         wear cost scales with the energy actually exchanged with the grid and
-        home, capturing both battery degradation and inverter losses. Prior to
-        plan 54 this used DC-side power; the change aligns the cost basis with
-        the Battery device.
+        home, capturing both battery degradation and inverter losses. The
+        same configured cost therefore means the same as for the Battery
+        device, see mimirheim/docs/adr/0005-storage-model-choices.md.
 
         **Soft SOC lower bound**: when ``soc_low_penalty_eur_per_kwh_h`` > 0,
         accrues a penalty proportional to the SOC deficit below

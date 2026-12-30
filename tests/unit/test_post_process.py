@@ -7,6 +7,7 @@ Closed-loop enforcer tests (formerly ``apply_zero_export_flags``) have been
 moved to ``tests/unit/test_control_arbitration.py``.
 """
 
+import logging
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -391,7 +392,7 @@ def test_idle_schedule_has_same_length_as_original() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Hybrid inverter in idle schedule (Plan 55 — F2)
+# Hybrid inverter in idle schedule
 # ---------------------------------------------------------------------------
 
 
@@ -462,3 +463,73 @@ def test_idle_schedule_grid_balance_correct_with_hybrid_inverter() -> None:
         assert step.grid_import_kw == pytest.approx(1.0)
         assert step.grid_export_kw == pytest.approx(0.0)
 
+
+# ---------------------------------------------------------------------------
+# Grid limits: an idle schedule that breaks one is not published
+# ---------------------------------------------------------------------------
+
+
+def _limited(idle_kw: float, section: str, limits: dict[str, float]) -> tuple[SolveResult, MimirheimConfig]:
+    """A small gain, and a battery that keeps the last step off the grid.
+
+    ``idle_kw`` is the grid power of that step when the battery is idle:
+    positive is import, negative is export. In the other steps it is zero.
+    """
+    config = _make_config(threshold=0.10)
+    section_config = getattr(config, section).model_copy(update=limits)
+    quiet = ScheduleStep(t=0, grid_import_kw=0.0, grid_export_kw=0.0, devices={})
+    busy = ScheduleStep(
+        t=3,
+        grid_import_kw=0.0,
+        grid_export_kw=0.0,
+        devices={
+            "bat": DeviceSetpoint(kw=idle_kw, type="battery"),
+            "rest": DeviceSetpoint(kw=-idle_kw, type="static_load" if idle_kw > 0 else "pv"),
+        },
+    )
+    steps = [quiet.model_copy(update={"t": t}) for t in range(3)] + [busy]
+    result = _result(naive_cost=1.00, optimised_cost=0.97).model_copy(update={"schedule": steps})
+    return result, config.model_copy(update={section: section_config})
+
+
+_LIMITS = [
+    pytest.param("grid", "import_limit_kw", 1.0, id="connection-import"),
+    pytest.param("grid", "export_limit_kw", -1.0, id="connection-export"),
+    pytest.param("constraints", "max_import_kw", 1.0, id="cap-import"),
+    pytest.param("constraints", "max_export_kw", -1.0, id="cap-export"),
+]
+
+
+@pytest.mark.parametrize(("section", "field", "sign"), _LIMITS)
+def test_no_suppression_when_idling_breaks_a_grid_limit(
+    section: str, field: str, sign: float, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The solved schedule is published, and the log says which limit and why."""
+    result, config = _limited(sign * 2.5, section, {field: 2.0})
+
+    with caplog.at_level(logging.INFO, logger="mimirheim.post_process"):
+        out = apply_gain_threshold(result, _bundle(), config)
+
+    assert out is result
+    (message,) = [record.getMessage() for record in caplog.records]
+    assert f"{section}.{field}" in message
+    assert "step 3" in message
+    assert "2.5000 kW" in message
+    assert "2.0000 kW" in message
+
+
+@pytest.mark.parametrize(("section", "field", "sign"), _LIMITS)
+def test_suppression_when_idling_stays_at_the_grid_limit(section: str, field: str, sign: float) -> None:
+    """A limit is a maximum, so an idle schedule that reaches it is allowed."""
+    result, config = _limited(sign * 2.0, section, {field: 2.0})
+
+    out = apply_gain_threshold(result, _bundle(), config)
+
+    assert out.dispatch_suppressed
+
+
+def test_rounded_setpoints_do_not_block_suppression() -> None:
+    """Setpoints are rounded to 0.0001 kW, so a balanced step can seem to export that much."""
+    result, config = _limited(-0.00009, "grid", {"export_limit_kw": 0.0})
+
+    assert apply_gain_threshold(result, _bundle(), config).dispatch_suppressed

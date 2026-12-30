@@ -252,7 +252,7 @@ def test_battery_net_power_sign() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Battery optimal SOC penalty (plan 21)
+# Battery optimal SOC penalty
 # ---------------------------------------------------------------------------
 
 
@@ -385,7 +385,7 @@ def test_soc_penalty_does_not_prevent_profitable_dispatch() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Battery power derating near SOC extremes (plan 22)
+# Battery power derating near SOC extremes
 # ---------------------------------------------------------------------------
 
 
@@ -526,7 +526,7 @@ def test_derating_no_extra_constraints_when_not_configured() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Battery SOS2 piecewise-linear efficiency (plan 23)
+# Battery SOS2 piecewise-linear efficiency
 # ---------------------------------------------------------------------------
 
 from mimirheim.config.schema import EfficiencyBreakpoint  # noqa: E402
@@ -643,7 +643,7 @@ def test_sos2_model_falls_back_to_stacked_when_no_curve() -> None:
     """A BatteryConfig with charge_segments and no curve uses the stacked model.
 
     eff=1.0, 5 kW max, 4 steps of 0.25 h forced at 5 kW → soc should increase by
-    1.25 kWh per step (same as the plan 07 baseline).
+    1.25 kWh per step (5 kW for 0.25 h without losses).
     """
     ctx = _make_ctx(horizon=4)
     battery = Battery(name="bat", config=_config())  # uses charge_segments
@@ -665,7 +665,7 @@ def test_sos2_model_falls_back_to_stacked_when_no_curve() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Shared system direction binary — anti-roundtrip (Plan 38B)
+# Shared system direction binary — anti-roundtrip
 # ---------------------------------------------------------------------------
 
 
@@ -910,7 +910,7 @@ def test_a_discharge_floor_still_binds_on_a_shared_mode() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Minimum operating power constraints (Plan 38C)
+# Minimum operating power constraints
 # ---------------------------------------------------------------------------
 
 

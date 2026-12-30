@@ -1,6 +1,6 @@
 # Preservation ledger
 
-This ledger records what happened to every section of the retired plans (`plans/`) and of `IMPLEMENTATION_DETAILS/`, so that nothing of value is lost when those files are removed. It is a record for the maintainer and for the agents that remove the files, not a description of the software.
+This ledger records what happened to every section of the retired plans (`plans/`) and of `IMPLEMENTATION_DETAILS/`, so that nothing of value is lost when those files are removed. The git tag `plans-archive` marks a commit that contains every plan in its final form; read one with `git show plans-archive:plans/done/<file>`. The rows of a removed document stay here as history. It is a record for the maintainer and for the agents that remove the files, not a description of the software.
 
 Check it with `uv run python scripts/check_preservation_ledger.py`. The script fails when a section has no row, and lists the open sections of a group with `--group`. A section key is its heading with the headings above it.
 
@@ -900,10 +900,10 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Design decisions > 6. `model_builder` adds `zero_exchange_active` to hybrid setpoints | in-code | `mimirheim/core/model_builder.py::zero_exchange_active=hi_zea` |
 | Design decisions > 7. Publisher adds a hybrid inverter `exchange_mode` publishing block | in-code | `mimirheim/io/mqtt_publisher.py::def _publish_hybrid_inverter_controls` |
 | Design decisions > 8. `objective_terms()` wear cost uses AC net power | adr | `mimirheim/docs/adr/0005-storage-model-choices.md` |
-| Design decisions > 9. Config validators follow Battery's `_validate_derating` | in-code | `tests/unit/test_config_schema.py::class TestHybridInverterConfigPlan54` |
+| Design decisions > 9. Config validators follow Battery's `_validate_derating` | in-code | `tests/unit/test_config_schema.py::class TestHybridInverterConfigStorageFields` |
 | TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |
 | TDD workflow > Step 1 — write failing tests | obsolete | Heading without text of its own; its subsections have their own rows. |
-| TDD workflow > Step 1 — write failing tests > `tests/unit/test_config_schema.py` — new class `TestHybridInverterConfig` | in-code | `tests/unit/test_config_schema.py::class TestHybridInverterConfigPlan54` |
+| TDD workflow > Step 1 — write failing tests > `tests/unit/test_config_schema.py` — new class `TestHybridInverterConfig` | in-code | `tests/unit/test_config_schema.py::class TestHybridInverterConfigStorageFields` |
 | TDD workflow > Step 1 — write failing tests > `tests/unit/test_hybrid_inverter_constraints.py` — add new test functions | in-code | `tests/unit/test_hybrid_inverter_constraints.py::def test_discharge_derating_limits_power_near_min_soc` |
 | TDD workflow > Step 1 — write failing tests > `tests/unit/test_mqtt_publisher.py` — add hybrid inverter zero-exchange test | in-code | `tests/unit/test_mqtt_publisher.py::def test_hybrid_exchange_mode_not_published_when_capability_false` |
 | TDD workflow > Step 2 — implement | obsolete | Heading without text of its own; its subsections have their own rows. |
@@ -1133,7 +1133,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Critical concerns — read before implementing anything > 4. Cold start and minimum seasonal coverage | adr | `mimirheim_helpers/docs/adr/0006-pv-forecast-learned-from-own-production.md::twelve different calendar months` |
 | Critical concerns — read before implementing anything > 5. Night-hour detection via measured irradiance | adr | `mimirheim_helpers/docs/adr/0006-pv-forecast-learned-from-own-production.md::Night is decided by radiation`. The radiation now comes from Open-Meteo. |
 | Critical concerns — read before implementing anything > 6. Feature alignment between training and inference | adr | `mimirheim_helpers/docs/adr/0006-pv-forecast-learned-from-own-production.md::Units are converted when data is fetched` |
-| Critical concerns — read before implementing anything > 7. Inverter on/off and production-limiting state | ticket | 35: Leave out hours with limited production. The setting exists but fails. The reason for leaving hours out is in `mimirheim_helpers/docs/adr/0006-pv-forecast-learned-from-own-production.md`. The rest of the section, on storing the model, is in `mimirheim_helpers/pv/pv_ml_learner/pv_ml_learner/trainer.py::def train_model` |
+| Critical concerns — read before implementing anything > 7. Inverter on/off and production-limiting state | in-code | `mimirheim_helpers/pv/pv_ml_learner/pv_ml_learner/ha_actuals.py::def _limited_hours`. Only numeric sensors work, see ticket 35. The reason for leaving hours out is in `mimirheim_helpers/docs/adr/0006-pv-forecast-learned-from-own-production.md`. The rest of the section, on storing the model, is in `mimirheim_helpers/pv/pv_ml_learner/pv_ml_learner/trainer.py::def train_model` |
 | Critical concerns — read before implementing anything > 8. Model persistence and daemon restart safety | adr | This heading holds the text about confidence: `mimirheim_helpers/docs/adr/0006-pv-forecast-learned-from-own-production.md::Confidence comes from the measured error of the model` |
 | Critical concerns — read before implementing anything > 9. Confidence values | obsolete | File list for finished work. |
 | Dependencies | in-code | `pyproject.toml::pv-ml-learner = [`. numpy, matplotlib and seaborn are not listed there. |

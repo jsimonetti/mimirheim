@@ -2,17 +2,9 @@
 
 ## Motivation
 
-All MQTT topics used by mimirheim follow a predictable naming convention derived
-from `mqtt.topic_prefix`. Before Plans 49 and 50, operators had to transcribe
-these topics explicitly into every device entry in the YAML. Changing the
-prefix therefore required editing dozens of topic strings by hand and risked
-missing one.
+All MQTT topics used by mimirheim follow a predictable naming convention derived from `mqtt.topic_prefix`. Without derivation, operators would have to transcribe these topics explicitly into every device entry in the YAML. Changing the prefix would then require editing dozens of topic strings by hand and risk missing one. See [ADR-0009](../mimirheim/docs/adr/0009-topics-derived-in-the-config-model.md).
 
-After Plans 49 and 50, all topic fields default to `None` in the schema.
-`MimirheimConfig._derive_global_topics` and `MimirheimConfig._derive_device_topics` run
-as `model_validator(mode="after")` validators during config load and fill in
-`None` fields using the convention in the tables below. Explicit values supplied
-in the YAML are preserved; only `None` fields are filled in.
+Topic fields default to `None` in the schema (`inputs.prices` to an empty list). `MimirheimConfig._derive_global_topics` and `MimirheimConfig._derive_device_topics` run as `model_validator(mode="after")` validators during config load and fill in `None` fields using the convention in the tables below. Explicit values supplied in the YAML are preserved; only `None` fields are filled in.
 
 This means the `outputs:` section of the YAML, previously required, is now
 entirely optional. An operator who uses only the defaults can omit every MQTT
@@ -29,20 +21,26 @@ The two derivation validators run in definition order on `MimirheimConfig`:
 Both validators mutate the model in place. This is safe because mimirheim's Pydantic
 models are not frozen (`frozen=True` is not set in any `model_config`). Downstream
 code (the MQTT client, publisher, and readiness tracker) reads topic strings from
-the validated config and always receives a resolved non-`None` value — no `or`
-fallback is needed at any read site.
+the validated config and receives a resolved non-`None` value, so no `or`
+fallback is needed. The one exception is
+`hybrid_inverters.{name}.outputs.exchange_mode`; see below.
 
-Device output topics (e.g. `exchange_mode`, `loadbalance_cmd`) are derived for
-all devices regardless of whether the corresponding capability is enabled. A
+The device output topics listed below are derived regardless of whether the corresponding capability is enabled. A
 disabled capability means the topic is present in the config but never published.
 This is intentional: the topic path is stable so an operator can subscribe to it
 before enabling the capability without reconfiguring broker subscriptions.
+
+`hybrid_inverters.{name}.outputs.exchange_mode` is not derived. It stays `None`
+unless it is set explicitly, and nothing is published while it is `None`. The
+arbitration engine can still select the hybrid inverter as enforcer when
+`capabilities.zero_exchange` is true (section 9), in which case the inverter
+never receives the command.
 
 ## Global topic naming convention
 
 The six global topics are derived from `mqtt.topic_prefix` (`p`):
 
-| Config field | Derived topic (prefix = `mimirheim`) |
+| Config field | Derived topic (prefix = `mimir`, the default) |
 |---|---|
 | `outputs.schedule` | `mimir/strategy/schedule` |
 | `outputs.current` | `mimir/strategy/current` |
@@ -51,14 +49,7 @@ The six global topics are derived from `mqtt.topic_prefix` (`p`):
 | `inputs.prices` | `[mimir/input/prices]` (one-element list) |
 | `reporting.notify_topic` | `mimir/status/dump_available` |
 
-`inputs.prices` is the one field in this table that is list-valued rather than
-scalar (see plan 69, "Multi-source price merge"). A bare string in YAML
-coerces to a one-element list. The default-fill validator
-(`_derive_global_topics`) only substitutes the single derived topic when the
-list is empty (`not self.inputs.prices`), so an explicitly configured list —
-including a one-element list — is left untouched. Downstream consumers
-(`ReadinessState`, `MqttClient`) always iterate the list; there is no
-single-topic fallback path left in the code.
+`inputs.prices` is the one field in this table that is list-valued rather than scalar (see [ADR-0012](../mimirheim/docs/adr/0012-merge-price-sources.md)). A bare string in YAML coerces to a one-element list. The default-fill validator (`_derive_global_topics`) only substitutes the single derived topic when the list is empty (`not self.inputs.prices`), so an explicitly configured list — including a one-element list — is left untouched. Downstream consumers (`ReadinessState`, `MqttClient`) always iterate the list; there is no single-topic fallback path left in the code.
 
 Two further topics are not configurable and are always constructed directly from
 the prefix in the IO layer:
@@ -71,7 +62,9 @@ the prefix in the IO layer:
 ## Device-level topic naming convention
 
 All device topics follow `{p}/{direction}/{device-type}/{name}/{field}`. Input
-topics use `{p}/input/...`; output topics use `{p}/output/...`.
+topics use `{p}/input/...`; output topics use `{p}/output/...`, except the
+`soc_ratchet` status topic. The setpoint topic of every device is not
+configurable: `{p}/device/{name}/setpoint`.
 
 ### Input topics
 
@@ -102,11 +95,13 @@ topics use `{p}/input/...`; output topics use `{p}/output/...`.
 | Config field | Derived topic |
 |---|---|
 | `batteries.{name}.outputs.exchange_mode` | `{p}/output/battery/{name}/exchange_mode` |
+| `batteries.{name}.outputs.soc_ratchet` | `{p}/status/battery/{name}/soc_ratchet` |
 | `ev_chargers.{name}.outputs.exchange_mode` | `{p}/output/ev/{name}/exchange_mode` |
 | `ev_chargers.{name}.outputs.loadbalance_cmd` | `{p}/output/ev/{name}/loadbalance` |
 | `pv_arrays.{name}.outputs.power_limit_kw` | `{p}/output/pv/{name}/power_limit_kw` |
 | `pv_arrays.{name}.outputs.zero_export_mode` | `{p}/output/pv/{name}/zero_export_mode` |
 | `pv_arrays.{name}.outputs.on_off_mode` | `{p}/output/pv/{name}/on_off_mode` |
+| `pv_arrays.{name}.outputs.is_curtailed` | `{p}/output/pv/{name}/is_curtailed` |
 | `deferrable_loads.{name}.topic_recommended_start_time` | `{p}/output/deferrable/{name}/recommended_start` |
 
 ## Overriding a derived topic

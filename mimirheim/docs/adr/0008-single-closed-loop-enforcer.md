@@ -28,4 +28,4 @@ Some batteries, EV chargers and PV inverters can hold the grid exchange at zero 
 ## Known limitations
 
 - A hybrid inverter that is the enforcer does not switch off EV load balancing. The plan argued that the two regulate different quantities. That does not fit the reason given for batteries, and it has not been tested on hardware.
-- An EV charger that balances the load by itself still gets a power setpoint. The design was that it gets none, because the charger ignores or fights it.
+- An EV charger that balances the load by itself still gets a power setpoint. The original design was that it gets none, because the charger ignores or fights it. Publishing the setpoint is the accepted behaviour.

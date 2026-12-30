@@ -8,6 +8,8 @@ database is used.
 from __future__ import annotations
 
 import calendar
+import logging
+import sqlite3
 
 import pytest
 import sqlalchemy as sa
@@ -30,8 +32,12 @@ def _create_ha_schema(conn: sa.Connection) -> None:
         CREATE TABLE statistics (
             id          INTEGER PRIMARY KEY AUTOINCREMENT,
             metadata_id INTEGER NOT NULL,
-            start_ts    INTEGER NOT NULL,
-            sum         REAL
+            start_ts    FLOAT,
+            mean        FLOAT,
+            min         FLOAT,
+            max         FLOAT,
+            state       FLOAT,
+            sum         FLOAT
         )
     """))
     conn.commit()
@@ -56,6 +62,17 @@ def _insert_stat(
             "VALUES (:mid, :ts, :s)"
         ),
         {"mid": metadata_id, "ts": start_ts, "s": cumsum},
+    )
+    conn.commit()
+
+
+def _insert_mean(
+    conn: sa.Connection, metadata_id: int, start_ts: int, mean: float | None
+) -> None:
+    """Insert an hour of a sensor with ``state_class: measurement``: a mean, no sum."""
+    conn.execute(
+        sa.text("INSERT INTO statistics (metadata_id, start_ts, mean) VALUES (:mid, :ts, :m)"),
+        {"mid": metadata_id, "ts": start_ts, "m": mean},
     )
     conn.commit()
 
@@ -194,3 +211,128 @@ class TestDeltaComputation:
         engine = build_ha_engine("sqlite:////config/homeassistant_v2.db")
         url = str(engine.url)
         assert "sqlite" in url.lower()
+
+
+_LIMITED = "sensor.inverter_limited"
+_BASE = _ts(2024, 6, 1, 10)
+
+
+def _hour(n: int) -> int:
+    """Return the start of the n-th hour that has production."""
+    return _BASE + n * 3600
+
+
+def _add_production(conn: sa.Connection, hours: int) -> None:
+    """Create the schema and store 1 kWh of production in hours 1 up to ``hours``."""
+    _create_ha_schema(conn)
+    mid = _insert_meta(conn, "sensor.pv_energy")
+    conn.execute(
+        sa.text("INSERT INTO statistics (metadata_id, start_ts, sum) VALUES (:mid, :ts, :s)"),
+        [{"mid": mid, "ts": _hour(n), "s": float(n)} for n in range(hours + 1)],
+    )
+    conn.commit()
+
+
+def _kept_hours(conn: sa.Connection, exclude: list[str]) -> list[int]:
+    """Return the start times that remain when the given sensors are excluded."""
+    from pv_ml_learner.ha_actuals import compute_hourly_kwh
+
+    rows = compute_hourly_kwh(
+        conn,
+        entity_ids=["sensor.pv_energy"],
+        start_ts=_BASE,
+        exclude_limiting_entity_ids=exclude,
+        array_name="roof",
+    )
+    assert all(row.kwh == pytest.approx(1.0) for row in rows)
+    return [row.hour_utc for row in rows]
+
+
+class TestLimitedHours:
+    def test_limited_hour_is_left_out_and_other_hours_are_kept(self) -> None:
+        """An hour with mean 1 is left out; hours with mean 0 or no row are kept."""
+        with _ha_engine().connect() as conn:
+            _add_production(conn, hours=4)
+            mid = _insert_meta(conn, _LIMITED)
+            _insert_mean(conn, mid, _hour(1), 0.0)
+            _insert_mean(conn, mid, _hour(2), 1.0)
+            _insert_mean(conn, mid, _hour(3), 0.0)
+
+            assert _kept_hours(conn, [_LIMITED]) == [_hour(1), _hour(3), _hour(4)]
+
+    def test_hour_limited_for_a_moment_is_left_out(self) -> None:
+        """One second of limiting gives a mean of 1/3600, which counts as limited."""
+        with _ha_engine().connect() as conn:
+            _add_production(conn, hours=2)
+            mid = _insert_meta(conn, _LIMITED)
+            _insert_mean(conn, mid, _hour(1), 1 / 3600)
+            _insert_mean(conn, mid, _hour(2), 0.0)
+
+            assert _kept_hours(conn, [_LIMITED]) == [_hour(2)]
+
+    def test_hour_is_left_out_when_any_sensor_is_limited(self) -> None:
+        """With several sensors, one that is limited is enough."""
+        with _ha_engine().connect() as conn:
+            _add_production(conn, hours=4)
+            first = _insert_meta(conn, _LIMITED)
+            second = _insert_meta(conn, "sensor.export_limited")
+            for n in range(1, 5):
+                _insert_mean(conn, first, _hour(n), 1.0 if n == 1 else 0.0)
+                _insert_mean(conn, second, _hour(n), 1.0 if n == 3 else 0.0)
+
+            kept = _kept_hours(conn, [_LIMITED, "sensor.export_limited"])
+
+        assert kept == [_hour(2), _hour(4)]
+
+    def test_more_hours_than_sql_parameters_allowed(self) -> None:
+        """The number of hours is not bound by the parameter limit of a statement."""
+        with _ha_engine().connect() as conn:
+            _add_production(conn, hours=200)
+            mid = _insert_meta(conn, _LIMITED)
+            _insert_mean(conn, mid, _hour(200), 1.0)
+            # Lower the limit of this connection, so that few rows are enough.
+            conn.connection.driver_connection.setlimit(
+                sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 50
+            )
+
+            assert _kept_hours(conn, [_LIMITED]) == [_hour(n) for n in range(1, 200)]
+
+    def test_sensor_without_statistics_logs_a_warning(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """The import goes on, and the log says that the exclusion does nothing."""
+        with _ha_engine().connect() as conn:
+            _add_production(conn, hours=2)
+
+            assert _kept_hours(conn, ["binary_sensor.limited"]) == [_hour(1), _hour(2)]
+
+        (record,) = caplog.records
+        assert record.levelno == logging.WARNING
+        assert "binary_sensor.limited" in record.getMessage()
+        assert "'roof'" in record.getMessage()
+        assert "state_class" in record.getMessage()
+
+    def test_counter_without_mean_logs_a_warning(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """A counter has only a sum, so it can never mark an hour as limited."""
+        with _ha_engine().connect() as conn:
+            _add_production(conn, hours=2)
+            mid = _insert_meta(conn, "sensor.limited_minutes_total")
+            _insert_stat(conn, mid, _hour(1), 5.0)
+
+            assert _kept_hours(conn, ["sensor.limited_minutes_total"]) == [_hour(1), _hour(2)]
+
+        assert "sensor.limited_minutes_total" in caplog.text
+
+    def test_sensor_that_was_never_limited_logs_nothing(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        with _ha_engine().connect() as conn:
+            _add_production(conn, hours=2)
+            mid = _insert_meta(conn, _LIMITED)
+            _insert_mean(conn, mid, _hour(1), 0.0)
+
+            assert _kept_hours(conn, [_LIMITED]) == [_hour(1), _hour(2)]
+
+        assert caplog.records == []

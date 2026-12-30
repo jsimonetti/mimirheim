@@ -7,7 +7,7 @@ shared in-process MQTT broker fixture used by integration tests.
   ``SolveResult`` to ``golden.json`` instead of comparing against a stored one.
 - ``scenario_dir`` fixture: parameterised over all directories found under
   ``tests/scenarios/``.
-- ``mqtt_broker`` fixture: starts an in-process amqtt broker on port 11884 and
+- ``mqtt_broker`` fixture: starts an in-process amqtt broker on a free port and
   yields the broker URL. Used by integration tests to avoid depending on an
   external broker.
 
@@ -24,6 +24,8 @@ Input format:
 from pathlib import Path
 
 import asyncio
+import socket
+
 import pytest
 from amqtt.broker import Broker
 
@@ -60,29 +62,37 @@ def scenario_dir(request: pytest.FixtureRequest) -> Path:
 # Integration test fixtures
 # ---------------------------------------------------------------------------
 
-_BROKER_PORT = 11884
+
+def _free_port() -> int:
+    """Return a local TCP port that is not in use.
+
+    A fixed port would make two test runs on the same machine fail each other.
+    """
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
 
 
 @pytest.fixture
 async def mqtt_broker() -> object:
-    """Start an in-process amqtt broker on port 11884, yield its URL, stop on teardown.
+    """Start an in-process amqtt broker on a free port, yield its URL, stop on teardown.
 
-    Uses port 11884 to avoid conflicting with any locally running broker on 1883.
     The broker is configured with anonymous authentication and no persistence.
     All integration tests that require MQTT connectivity should receive this
     fixture.
 
     Yields:
-        The broker URL string, e.g. ``"mqtt://127.0.0.1:11884"``.
+        The broker URL string, e.g. ``"mqtt://127.0.0.1:40123"``.
     """
+    port = _free_port()
     config = {
         "listeners": {
-            "default": {"type": "tcp", "bind": f"127.0.0.1:{_BROKER_PORT}"},
+            "default": {"type": "tcp", "bind": f"127.0.0.1:{port}"},
         },
     }
     broker = Broker(config)
     await broker.start()
-    yield f"mqtt://127.0.0.1:{_BROKER_PORT}"
+    yield f"mqtt://127.0.0.1:{port}"
     # Best-effort shutdown. When a test fails before disconnecting its paho
     # clients, wait_closed() may not complete within the timeout window. We
     # suppress the TimeoutError because the broker is torn down along with the

@@ -74,7 +74,7 @@ def test_grid_add_constraints_accepts_none_inputs() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Simultaneous import/export binary guard (plan 19)
+# Simultaneous import/export binary guard
 # ---------------------------------------------------------------------------
 
 

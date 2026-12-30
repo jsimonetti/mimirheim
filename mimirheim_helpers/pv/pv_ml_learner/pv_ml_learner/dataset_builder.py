@@ -22,8 +22,9 @@ logger = logging.getLogger(__name__)
 
 # Hours with weather-history GHI at or below this threshold are treated as
 # night-time and excluded from training.  A model trained on night-time zeros
-# would learn a trivial pattern that dominates daytime predictions.  The
-# threshold matches Critical Concern 5 in the plan.
+# would learn a trivial pattern that dominates daytime predictions.
+# Night is decided by radiation and not by the clock, see
+# mimirheim_helpers/docs/adr/0006-pv-forecast-learned-from-own-production.md.
 _NIGHT_GHI_THRESHOLD_WM2 = 5.0
 
 

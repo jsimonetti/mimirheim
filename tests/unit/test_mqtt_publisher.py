@@ -583,7 +583,7 @@ def test_last_solve_status_error_omits_cost_fields() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Plan 42 — exchange_mode and loadbalance_cmd output topics
+# exchange_mode and loadbalance_cmd output topics
 # ---------------------------------------------------------------------------
 
 
@@ -839,10 +839,9 @@ def test_ev_setpoint_above_floor_unchanged() -> None:
 def test_pv_zero_export_mode_published_when_zero_exchange_active() -> None:
     """PV zero_export_mode topic is published from zero_exchange_active on DeviceSetpoint.
 
-    PvOutputsConfig.zero_export_mode retains its original field name. After
-    Plan 42 the per-step signal is stored in DeviceSetpoint.zero_exchange_active
-    (not the removed zero_export_mode). The publisher must route it to the PV
-    output topic using the new field name.
+    PvOutputsConfig.zero_export_mode and the per-step signal have different names:
+    the signal is DeviceSetpoint.zero_exchange_active, which all device types
+    share. The publisher must route it to the PV output topic.
     """
     from mimirheim.config.schema import PvCapabilitiesConfig, PvConfig, PvOutputsConfig
 
@@ -1144,7 +1143,7 @@ def test_deferrable_recommended_start_not_published_when_load_not_scheduled() ->
 
 
 # ---------------------------------------------------------------------------
-# Hybrid inverter exchange_mode publishing (plan 54)
+# Hybrid inverter exchange_mode publishing
 # ---------------------------------------------------------------------------
 
 

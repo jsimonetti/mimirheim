@@ -164,9 +164,11 @@ class ArrayConfig(BaseModel):
         model_path: Path where the trained XGBoost model is serialised.
         metadata_path: Path for the JSON metadata file written alongside the
             model.
-        exclude_limiting_entity_ids: Optional binary or numeric sensors that
-            indicate when this array's inverter was actively limiting
-            production. Matching training hours are excluded from the dataset.
+        exclude_limiting_entity_ids: Optional numeric sensors that are above 0
+            while this array's inverter limits production, and 0 otherwise.
+            Hours with an hourly mean above 0 are excluded from the dataset.
+            The sensors need ``state_class: measurement``. An on/off sensor has
+            no hourly statistics and needs a numeric helper sensor.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -191,8 +193,10 @@ class ArrayConfig(BaseModel):
     exclude_limiting_entity_ids: list[str] = Field(
         default_factory=list,
         description=(
-            "Binary/numeric sensors indicating active inverter limiting. "
-            "Matching training hours are excluded from the dataset."
+            "Numeric sensors that are above 0 while the inverter limits production. "
+            "Hours with a mean above 0 are excluded from training. "
+            "Each needs state_class measurement; an on/off sensor needs a "
+            "numeric helper sensor in Home Assistant."
         )
     )
 

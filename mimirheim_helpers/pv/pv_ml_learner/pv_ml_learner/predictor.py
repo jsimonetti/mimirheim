@@ -71,9 +71,10 @@ def _compute_confidence(
 ) -> float:
     """Return the calibrated confidence value for one forecast step.
 
-    The formula comes from Critical Concern 8 in the plan.  It applies a
-    decay factor based on horizon distance (0–6 h, 6–24 h, 24–48 h) and a
-    base confidence derived from the model's relative error on held-out data.
+    The value is a base confidence, derived from the model's relative error on
+    held-out data, multiplied by a decay factor that drops at 6 and at 24 hours
+    ahead.  The reasons are in
+    mimirheim_helpers/docs/adr/0006-pv-forecast-learned-from-own-production.md.
 
     Args:
         step_index: 0-based position of the step in the forecast sequence.

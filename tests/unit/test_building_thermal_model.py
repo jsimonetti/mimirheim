@@ -582,7 +582,7 @@ def test_btm_degree_days_path_unchanged_when_btm_not_set() -> None:
     """Degree-days path is unaffected when building_thermal is None.
 
     Configure SpaceHeatingConfig without BTM (default). heat_needed_kwh=6.0.
-    The solver must satisfy the heat demand as in plans 25 and 26.
+    The solver must satisfy that heat demand in full.
 
     The device must not declare any _T_indoor variables: _T_indoor should be
     an empty dict, confirming that BTM variables are only added when opt-in.

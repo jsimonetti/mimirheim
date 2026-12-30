@@ -2,7 +2,7 @@
 
 This document is the index into mimirheim's internal implementation decisions: library choices, architectural rationale, and constraints that are not visible in the public API or configuration schema. It is intended for contributors and maintainers, not end users.
 
-Each numbered section below is a one-line summary; the full prose lives in the linked file under `IMPLEMENTATION_DETAILS/`. References elsewhere in the repo (code comments, CLAUDE.md, `plans/`) use `IMPLEMENTATION_DETAILS §N` or `IMPLEMENTATION_DETAILS §N.M` — resolve them by finding `## N.` below and following its link.
+Each numbered section below is a one-line summary; the full prose lives in the linked file under `IMPLEMENTATION_DETAILS/`. References elsewhere in the repo (code comments, CLAUDE.md) use `IMPLEMENTATION_DETAILS §N` or `IMPLEMENTATION_DETAILS §N.M` — resolve them by finding `## N.` below and following its link.
 
 ---
 
@@ -26,7 +26,7 @@ Typed top-level sections instead of a discriminated device map, and why. See [`I
 
 ## 5. Debug solve dump
 
-Structured JSON input/output dump written when `config.debug.enabled` is true. See [`IMPLEMENTATION_DETAILS/05_debug_solve_dump.md`](IMPLEMENTATION_DETAILS/05_debug_solve_dump.md).
+Structured JSON input/output dump written when `config.debug.enabled` is true and `config.debug.dump_dir` is set. See [`IMPLEMENTATION_DETAILS/05_debug_solve_dump.md`](IMPLEMENTATION_DETAILS/05_debug_solve_dump.md).
 
 ## 6. Pydantic config models as device constructor arguments
 

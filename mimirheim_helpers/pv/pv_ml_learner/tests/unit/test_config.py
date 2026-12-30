@@ -102,11 +102,11 @@ class TestValidConfig:
 
         raw = _valid_config()
         raw["arrays"]["main"]["exclude_limiting_entity_ids"] = [
-            "binary_sensor.solaredge_export_limited"
+            "sensor.solaredge_export_limited"
         ]
         cfg = PvLearnerConfig.model_validate(raw)
         assert cfg.arrays["main"].exclude_limiting_entity_ids == [
-            "binary_sensor.solaredge_export_limited"
+            "sensor.solaredge_export_limited"
         ]
 
     def test_signal_mimir_with_trigger_topic_parses(self) -> None:

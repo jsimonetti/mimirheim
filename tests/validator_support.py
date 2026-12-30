@@ -5,8 +5,9 @@ they live outside its package:
 
 - ``household`` and ``bundle`` build small inputs.
 - ``schedule`` writes a schedule by hand, to show that a rule can fail.
-- ``solve`` and ``idle_version`` run the real code.
+- ``solve``, ``idle_version`` and ``arbitrated`` run the real code.
 - ``check`` and ``assert_breaks`` validate a schedule written by hand.
+- ``cost_violations`` and ``assert_costs_break`` do so for its costs only.
 
 This module holds no rules and no expected values.
 """
@@ -19,9 +20,10 @@ from typing import Any
 
 from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.bundle import DeviceSetpoint, ScheduleStep, SolveBundle, SolveResult
-from mimirheim.core.model_builder import build_and_solve
+from mimirheim.core.control_arbitration import assign_control_authority
 from mimirheim.core.post_process import apply_gain_threshold
-from tests.validator import Case, Violation, validate
+from tests.solver_internals import solve_with_internals
+from tests.validator import Case, Violation, rule_ids, validate
 
 T0 = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 
@@ -95,7 +97,8 @@ def schedule(
 
 def solve(config: MimirheimConfig, inputs: SolveBundle) -> Case:
     """Solve a household and return it ready for ``validate``."""
-    return Case(config=config, bundle=inputs, result=build_and_solve(inputs, config))
+    result, internals = solve_with_internals(inputs, config)
+    return Case(config=config, bundle=inputs, result=result, internals=internals)
 
 
 def idle_version(case: Case) -> Case:
@@ -105,6 +108,8 @@ def idle_version(case: Case) -> Case:
     depend on the prices of the household. ``apply_gain_threshold`` returns the
     schedule unchanged when a deadline or a limit rules out idling. In that case
     the solved schedule is what is published, and what is validated.
+
+    The reported naive cost is put back afterwards, as idling keeps it.
     """
     config = case.config.model_copy(
         update={
@@ -112,11 +117,24 @@ def idle_version(case: Case) -> Case:
         }
     )
     no_gain = case.result.model_copy(update={"naive_cost_eur": case.result.optimised_cost_eur})
+    idled = apply_gain_threshold(no_gain, case.bundle, config)
     return Case(
         config=case.config,
         bundle=case.bundle,
-        result=apply_gain_threshold(no_gain, case.bundle, config),
+        result=idled.model_copy(update={"naive_cost_eur": case.result.naive_cost_eur}),
         internals=case.internals,
+        solved=case.result,
+    )
+
+
+def arbitrated(case: Case) -> Case:
+    """Return ``case`` with control authority assigned, as it is published."""
+    return Case(
+        config=case.config,
+        bundle=case.bundle,
+        result=assign_control_authority(case.result, case.bundle, case.config),
+        internals=case.internals,
+        solved=case.solved,
     )
 
 
@@ -133,3 +151,15 @@ def assert_breaks(case: Case, rule: str, *, step: int | None, device: str | None
     violations = check(case)
     assert {v.rule for v in violations} == {rule}, "\n".join(map(str, violations))
     assert (violations[0].step, violations[0].device) == (step, device)
+
+
+def cost_violations(case: Case) -> list[Violation]:
+    """Validate only the reported costs. The other rules do not look at them."""
+    return validate(case, skip={rule_id.split("-")[0] for rule_id in rule_ids()} - {"ACC"})
+
+
+def assert_costs_break(case: Case, rule: str, *, step: int | None, field: str) -> None:
+    """Assert that ``case`` breaks ``rule`` once, for the reported value ``field``."""
+    violations = cost_violations(case)
+    assert [(v.rule, v.step) for v in violations] == [(rule, step)], violations
+    assert violations[0].message.startswith(field)

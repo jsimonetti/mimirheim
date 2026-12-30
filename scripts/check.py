@@ -6,7 +6,8 @@ Usage::
     uv run python scripts/check.py        # full tier, before every commit
 
 Both tiers run lint, import boundaries, type checks and tests. The core tier
-leaves out the tests of ``mimirheim_helpers``. CI runs the full tier.
+leaves out the tests of ``mimirheim_helpers`` and the integration tests. CI runs
+the full tier.
 
 The output is one line per step, followed by a shortened report for each step
 that failed. The complete output of a failed step is in ``.check-logs/``.
@@ -43,14 +44,17 @@ BIN = Path(sys.executable).parent
 MAX_PARALLEL = 6
 
 # These test directories run as several steps, so that no single step uses up the
-# time limit of the core tier.
-TEST_PARTS = {"tests": 4, "scripts/tests": 3}
+# time limit of the core tier, or most of that of the full tier.
+TEST_PARTS = {"tests": 4, "scripts/tests": 3, "tests/integration": 3}
 
 # A failure report longer than this loses its middle part. The end is kept
 # because pytest puts its list of failed tests and its totals there.
 REPORT_HEAD_LINES = 25
 REPORT_TAIL_LINES = 12
 REPORT_LINE_WIDTH = 200
+
+# These tests start their own MQTT broker on a free port, so they can run in parallel.
+INTEGRATION_TESTS = "tests/integration"
 
 
 @dataclass(frozen=True)
@@ -83,14 +87,25 @@ def _test_files(directory: str) -> list[str]:
 
 
 def _test_steps(pytest: list[str], path: str) -> list[Step]:
-    """Return the steps that together run all tests in one test directory."""
+    """Return the steps that together run one test directory.
+
+    The integration tests have a step of their own.
+    """
     core = not path.startswith("mimirheim_helpers/")
-    files = _test_files(path)
+    # A part with only integration tests would fail, because none are selected.
+    files = [
+        file for file in _test_files(path) if not Path(file).is_relative_to(INTEGRATION_TESTS)
+    ]
+    return _split(f"tests:{path}", pytest, path, files, core)
+
+
+def _split(name: str, pytest: list[str], path: str, files: list[str], core: bool) -> list[Step]:
+    """Return the steps that divide the files of a directory over ``TEST_PARTS``."""
     parts = min(TEST_PARTS.get(path, 1), len(files))
     if parts < 2:
-        return [Step(f"tests:{path}", [*pytest, path], core)]
+        return [Step(name, [*pytest, path], core)]
     return [
-        Step(f"tests:{path}:{part + 1}/{parts}", [*pytest, *files[part::parts]], core)
+        Step(f"{name}:{part + 1}/{parts}", [*pytest, *files[part::parts]], core)
         for part in range(parts)
     ]
 
@@ -108,6 +123,15 @@ def build_steps() -> list[Step]:
         Step("lint", [str(BIN / "ruff"), "check", "--quiet", "--output-format=concise", "."]),
         Step("imports", [sys.executable, "scripts/import_boundaries.py"]),
         Step("types", [sys.executable, "scripts/type_check.py"]),
+        # First of the tests, because they take longest and mostly wait. The
+        # empty -m undoes the deselection of integration tests in addopts.
+        *_split(
+            "integration",
+            [*pytest, "-m", ""],
+            INTEGRATION_TESTS,
+            _test_files(INTEGRATION_TESTS),
+            core=False,
+        ),
         *(step for path in _testpaths() for step in _test_steps(pytest, path)),
     ]
 
@@ -178,7 +202,8 @@ def main() -> int:
             + "\n".join(unlisted)
         )
 
-    workers = min(MAX_PARALLEL, os.process_cpu_count() or 1)
+    # One more than the cores, because the integration step mostly waits.
+    workers = min(MAX_PARALLEL, (os.process_cpu_count() or 1) + 1)
     with ThreadPoolExecutor(workers) as pool:
         for future in as_completed([pool.submit(_run, step) for step in steps]):
             step, code, output, seconds = future.result()
