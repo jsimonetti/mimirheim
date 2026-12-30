@@ -179,6 +179,10 @@ class EvDevice:
         # derated zone that the ceiling is below min_charge_kw. See
         # _needs_derate_floor_relaxation and add_constraints.
         self._derate_floor_relaxed: dict[int, Any] = {}
+        # True when build_and_solve handed this charger the direction binary
+        # that all chargers share. Set by set_external_mode, which runs before
+        # add_variables.
+        self._mode_is_shared: bool = False
         self._dt: float = 0.25
         # Set to True by add_constraints when the vehicle is plugged in.
         # Used by terminal_soc_var to determine whether the SOC variable
@@ -273,10 +277,13 @@ class EvDevice:
     def _needs_active_binary(self) -> bool:
         """Return True when a minimum power floor requires an explicit idle state.
 
-        Two configurations need one:
+        Three configurations need one:
 
         - A V2H charger with both ``min_charge_kw`` and ``min_discharge_kw``
           set. The direction binary cannot also encode "neither direction".
+        - A V2H charger with either of them set that shares its direction with
+          other chargers. A neighbour can then choose the direction that has
+          the floor, also when this vehicle is full, empty or gone.
         - A charge-only charger with ``min_charge_kw`` set. There is no
           direction binary at all, so the floor would otherwise apply
           unconditionally and force the vehicle to charge on every step.
@@ -286,10 +293,11 @@ class EvDevice:
         """
         has_v2h = len(self.config.discharge_segments) > 0
         if has_v2h:
-            return (
-                self.config.min_charge_kw is not None
-                and self.config.min_discharge_kw is not None
+            floors = (
+                self.config.min_charge_kw is not None,
+                self.config.min_discharge_kw is not None,
             )
+            return all(floors) or (self._mode_is_shared and any(floors))
         return self.config.min_charge_kw is not None
 
     def _needs_derate_floor_relaxation(self) -> bool:
@@ -480,16 +488,20 @@ class EvDevice:
                     ctx.solver.add_constraint(
                         total_discharge <= max_discharge_kw * self._active[t]
                     )
-                    ctx.solver.add_constraint(
-                        total_charge
-                        >= self.config.min_charge_kw
-                        * (self.mode[t] + self._active[t] - 1 - relaxed)
-                    )
-                    ctx.solver.add_constraint(
-                        total_discharge
-                        >= self.config.min_discharge_kw
-                        * (self._active[t] - self.mode[t])
-                    )
+                    # With a shared direction, one of the two floors can be
+                    # missing here (see _needs_active_binary).
+                    if self.config.min_charge_kw is not None:
+                        ctx.solver.add_constraint(
+                            total_charge
+                            >= self.config.min_charge_kw
+                            * (self.mode[t] + self._active[t] - 1 - relaxed)
+                        )
+                    if self.config.min_discharge_kw is not None:
+                        ctx.solver.add_constraint(
+                            total_discharge
+                            >= self.config.min_discharge_kw
+                            * (self._active[t] - self.mode[t])
+                        )
                 else:
                     ctx.solver.add_constraint(
                         total_charge <= max_charge_kw * self._active[t]
@@ -613,6 +625,7 @@ class EvDevice:
                 solver variable for that step.
         """
         self.mode = dict(mode_vars)
+        self._mode_is_shared = True
 
     def net_power(self, t: int) -> Any:
         """Return the net power expression at step ``t``.

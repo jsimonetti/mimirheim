@@ -414,15 +414,10 @@ def test_solved_target_just_above_the_charge_is_valid() -> None:
     assert_valid(case, known_faults={"BAL-02"})
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownFault,
-    reason="Two V2H cars, one with a single minimum power: it cannot rest (ticket 45)",
-)
 @pytest.mark.parametrize(
     ("other", "state"),
     [
-        ({}, _leaves(12.0, 30)),  # must charge, which makes the full car charge too
+        ({}, _leaves(11.5, 30)),  # must charge, which makes the full car charge too
         ({"min_discharge_kw": 1.0}, {"soc_kwh": 2.0}),  # empty, so neither can move
     ],
     ids=["charging", "empty"],
@@ -432,7 +427,33 @@ def test_solved_full_car_with_one_minimum_can_rest_beside_another(
 ) -> None:
     cars = {"full": _car(**_BOTH_WAYS, min_charge_kw=1.5), "other": _car(**_BOTH_WAYS, **other)}
     case = _solved(cars, {"full": {"soc_kwh": 20.0}, "other": state})
-    assert_valid(case, known_faults={"BAL-02"})
+    assert_valid(case)
+
+
+@pytest.mark.parametrize(
+    ("minimum", "other", "prices", "direction"),
+    [
+        # The other car must charge while energy is dear.
+        ("min_charge_kw", _leaves(11.5, 30), [0.60, 0.60, 0.05, 0.05], -1.0),
+        # The other car sells while energy is dear. For the first one the wear
+        # costs more than that gives.
+        ("min_discharge_kw", {"soc_kwh": 15.0}, [0.60, 0.60, 0.05, 0.05], 1.0),
+    ],
+    ids=["charging", "discharging"],
+)
+def test_solved_car_with_one_minimum_is_not_forced_to_run(
+    minimum: str, other: dict[str, Any], prices: list[float], direction: float
+) -> None:
+    """It has room to follow the direction of the other car, but nothing to gain."""
+    cars = {
+        "car": _car(**_BOTH_WAYS, wear_cost_eur_per_kwh=2.0) | {minimum: 1.5},
+        "other": _car(**_BOTH_WAYS),
+    }
+    case = _solved(cars, {"car": {}, "other": other}, prices=prices)
+    moves = [sp.kw * direction for _, sp in case.setpoints("other")]
+    assert max(moves) > 0.5
+    assert all(abs(sp.kw) < 1e-6 for _, sp in case.setpoints("car"))
+    assert_valid(case)
 
 
 @pytest.mark.xfail(
