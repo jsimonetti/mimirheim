@@ -54,6 +54,12 @@ _RANGE_TOLERANCE_KWH: float = 1e-4
 # balanced step could seem to export at a limit of zero.
 _LIMIT_TOLERANCE_KW: float = 1e-4
 
+# The solver may stop at a plan that is this much worse than the best one, as a
+# share of the objective. Without this a plan that saves nothing would be
+# carried out whenever its gain comes out just below zero.
+_SOLVER_GAP: float = 5e-3
+_STEP_HOURS: float = 0.25
+
 
 def apply_gain_threshold(
     result: SolveResult, bundle: SolveBundle, config: MimirheimConfig
@@ -93,7 +99,7 @@ def apply_gain_threshold(
       requires nothing.
     - A battery, a hybrid inverter or a connected EV starts outside its range of
       charge and can return to it. Idle storage would stay outside.
-    - The gain is negative. The baseline knows no limits, so it can be out of
+    - The gain is negative by more than the solver gap. The baseline knows no limits, so it can be out of
       reach: it heats a tank before there is room for the heat, or passes a grid
       limit. The idle schedule has to do that work too, and can cost more than
       the plan. A plan can also cost money on purpose, for self-sufficiency or
@@ -140,7 +146,9 @@ def apply_gain_threshold(
     # A negative gain says that the baseline is out of reach or that the plan
     # costs money on purpose, not that idling is cheaper. See the docstring.
     # Gain equal to or above the threshold means dispatch is worthwhile.
-    if gain < 0.0 or gain >= threshold:
+    # The objective is in EUR/h, so the step length converts it to EUR.
+    solver_gap_eur = _SOLVER_GAP * abs(result.objective_value) * _STEP_HOURS + 1e-6
+    if gain < -solver_gap_eur or gain >= threshold:
         return result
 
     idle = _build_idle_result(result, bundle, config)

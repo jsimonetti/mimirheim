@@ -186,6 +186,21 @@ def test_no_suppression_for_minimize_consumption_strategy() -> None:
     assert not out.dispatch_suppressed
 
 
+@pytest.mark.parametrize(("gain", "suppressed"), [(-1e-9, True), (-0.004, True), (-0.02, False)])
+def test_a_gain_just_below_zero_counts_as_none(gain: float, suppressed: bool) -> None:
+    """The solver may stop 0.5 percent short of the best plan.
+
+    An objective of 4 EUR/h is 1 EUR in steps of a quarter hour, so 0.005 EUR.
+    """
+    result = _result(naive_cost=1.0, optimised_cost=1.0 - gain).model_copy(
+        update={"objective_value": 4.0}
+    )
+
+    out = apply_gain_threshold(result, _bundle(), _make_config(threshold=0.10))
+
+    assert out.dispatch_suppressed is suppressed
+
+
 # ---------------------------------------------------------------------------
 # The gain counts stored energy: solved examples of an hour
 # ---------------------------------------------------------------------------
