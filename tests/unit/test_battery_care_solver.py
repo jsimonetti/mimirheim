@@ -17,7 +17,7 @@ from unittest.mock import patch
 import pytest
 
 from mimirheim.config.schema import MimirheimConfig
-from mimirheim.core.bundle import SolveBundle
+from mimirheim.core.bundle import SolveBundle, SolveResult
 from mimirheim.core.model_builder import build_and_solve
 from mimirheim.core.solver_backend import CBCSolverBackend
 
@@ -772,6 +772,67 @@ def test_a_probe_that_cannot_settle_the_limit_enforces_nothing() -> None:
         "an unproven probe was treated as proof of the hardware limit"
     )
     assert status.enforced_step is None
+
+
+def _solve_without_import(
+    *, soc_kwh: float, min_soc_kwh: float, probe_status: str | None = None
+) -> SolveResult:
+    """Solve a house whose battery has an overdue full charge and no energy source.
+
+    Args:
+        soc_kwh: Charge at the start.
+        min_soc_kwh: Configured minimum charge.
+        probe_status: Status to report for the probe, the first solve, instead
+            of its own.
+    """
+    config = _config(enabled=True)
+    config.grid.import_limit_kw = 0.0
+    config.batteries["home"].min_soc_kwh = min_soc_kwh
+    bundle = _bundle(
+        soc_kwh=soc_kwh, last_full_utc=_T0 - timedelta(days=8), prices=[0.20] * 4
+    )
+    original = CBCSolverBackend.solve
+    calls: list[int] = []
+
+    def _solve(self, time_limit_seconds):
+        calls.append(1)
+        status = original(self, time_limit_seconds=time_limit_seconds)
+        return probe_status if probe_status and len(calls) == 1 else status
+
+    with patch.object(CBCSolverBackend, "solve", _solve):
+        return build_and_solve(bundle, config)
+
+
+def test_a_charge_proven_impossible_is_reported_as_a_target_of_zero() -> None:
+    """An empty target means that the solver ran out of time, which it did not."""
+    result = _solve_without_import(soc_kwh=0.0, min_soc_kwh=0.0)
+
+    status = result.battery_care["home"]
+    assert result.solve_status == "optimal"
+    assert status.full_target_kwh == pytest.approx(9.7)
+    assert status.enforced_target_kwh == 0.0
+    assert status.enforced_step == 0
+    assert status.enforced_hold_steps == 0
+
+
+def test_an_impossible_charge_that_is_not_proven_stays_empty() -> None:
+    result = _solve_without_import(soc_kwh=0.0, min_soc_kwh=0.0, probe_status="feasible")
+
+    status = result.battery_care["home"]
+    assert status.full_target_kwh == pytest.approx(9.7)
+    assert status.enforced_target_kwh is None
+    assert status.enforced_step is None
+    assert status.enforced_hold_steps is None
+
+
+def test_a_battery_at_its_minimum_that_cannot_charge_reports_its_charge() -> None:
+    """The best charge is then the minimum, not zero."""
+    result = _solve_without_import(soc_kwh=1.0, min_soc_kwh=1.0)
+
+    status = result.battery_care["home"]
+    assert status.enforced_target_kwh == pytest.approx(1.0, abs=1e-5)
+    assert status.enforced_step == 0
+    assert status.enforced_hold_steps == 0
 
 
 def test_a_lossy_battery_is_not_skipped_for_an_efficient_one() -> None:

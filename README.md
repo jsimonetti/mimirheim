@@ -819,6 +819,8 @@ outcomes are visible on the status topic - `enforced_target_kwh` below
 absent while `full_target_kwh` is set means the probe could not settle it at
 all.
 
+An `enforced_target_kwh` of 0 is the lowest such floor. The probe finished, but found no charge for the battery: it is empty, and for example nothing may be imported and there is no sun. A target of 0 requires nothing, so `min_dispatch_gain_eur` and the choice of the closed-loop enforcer ignore it.
+
 Pinning to the first reachable step at or after the deadline is what handles
 an overdue battery, or one whose charge falls due before the first step ends:
 its deadline is step 0, and the target lands on an early
