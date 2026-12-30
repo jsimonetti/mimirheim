@@ -22,6 +22,7 @@ The tests cover:
   carry-forward of the last known SoC.
 """
 
+import itertools
 from datetime import datetime, timezone
 
 import pytest
@@ -1760,3 +1761,120 @@ def test_a_state_of_charge_on_the_edge_of_full_or_empty(
 
     assert _flags(battery.schedule[0]) == _PV_ENFORCES
     assert _flags(hybrid.schedule[0]) == _PV_OVER_HI
+
+
+# ---------------------------------------------------------------------------
+# Equal devices: solver rounding must not decide which one enforces
+# ---------------------------------------------------------------------------
+
+_SEGMENT = [{"power_max_kw": 5.0, "efficiency": 0.95}]
+
+
+def _enforcer_of(
+    steps: list[dict[str, float]],
+    exchange_kw: float = 0.0,
+    curves: dict[str, list[tuple[float, float]]] | None = None,
+    control: dict | None = None,
+) -> list[str]:
+    """Return the enforcer per step in a house with batteries only.
+
+    Args:
+        steps: Planned power in kW per battery, per step, in the order in which
+            the schedule lists the batteries.
+        exchange_kw: Planned import in every step.
+        curves: Efficiency curve as (kW, efficiency) points of the batteries
+            that differ from the default of 95 % up to 5 kW.
+        control: Raw ``control`` block.
+    """
+    raw = _minimal_config_dict()
+    raw["control"] = control or {}
+    raw["batteries"] = {}
+    for name in steps[0]:
+        model: dict = {"charge_segments": _SEGMENT, "discharge_segments": _SEGMENT}
+        if curves and name in curves:
+            points = [{"power_kw": kw, "efficiency": eff} for kw, eff in curves[name]]
+            model = {"charge_efficiency_curve": points, "discharge_efficiency_curve": points}
+        raw["batteries"][name] = model | {
+            "capacity_kwh": 10.0,
+            "capabilities": {"zero_exchange": True},
+            "outputs": {"exchange_mode": f"mimir/{name}/exchange_mode"},
+        }
+    schedule = [
+        _step(t, exchange_kw, 0.0, {n: DeviceSetpoint(kw=kw, type="battery") for n, kw in powers.items()})
+        for t, powers in enumerate(steps)
+    ]
+    out = assign_control_authority(_result(schedule), _minimal_bundle_no_ev(), MimirheimConfig.model_validate(raw))
+    enforcers = [[n for n, sp in step.devices.items() if sp.zero_exchange_active] for step in out.schedule]
+    assert all(len(names) == 1 for names in enforcers)
+    return [names[0] for names in enforcers]
+
+
+@pytest.mark.parametrize("deviation", _ROUNDING)
+def test_two_equal_batteries_keep_the_same_enforcer(deviation: float) -> None:
+    """The name decides, whichever battery the solver gives the last bit more."""
+    assert _enforcer_of([{"bat1": -1.0 + deviation, "bat2": -1.0}]) == ["bat2"]
+    assert _enforcer_of([{"bat1": -1.0, "bat2": -1.0 + deviation}]) == ["bat2"]
+
+
+def test_a_real_difference_in_headroom_still_decides() -> None:
+    """One watt more room wins from the name."""
+    assert _enforcer_of([{"bat1": -0.999, "bat2": -1.0}]) == ["bat1"]
+
+
+def test_the_enforcer_does_not_depend_on_the_order_of_the_devices() -> None:
+    """Each neighbour is equal within the tolerance of 1e-4 kW, the outer two are not."""
+    powers = {"bat1": -1.0, "bat2": -1.00007, "bat3": -1.00014}
+    winners = {_enforcer_of([dict(order)])[0] for order in itertools.permutations(powers.items())}
+    assert len(winners) == 1
+
+
+@pytest.mark.parametrize("first,second", list(itertools.product(_ROUNDING, repeat=2)))
+def test_a_third_device_does_not_separate_two_equal_ones(first: float, second: float) -> None:
+    """The third has more room by exactly the tolerance, so rounding decides whether it is equal.
+
+    It may win or lose, but bat1 may not win from its equal bat2.
+    """
+    powers = {"bat0": -1.0 + 1e-4, "bat1": -1.0 + first, "bat2": -1.0 + second}
+    assert _enforcer_of([powers])[0] != "bat1"
+
+
+# Efficiency 0.95 at 0.04 kW, equal to that of a battery with the default segment.
+_RISING = [(0.0, 0.90), (0.08, 1.0), (5.0, 1.0)]
+
+
+@pytest.mark.parametrize("deviation", _ROUNDING)
+def test_equal_efficiency_leaves_the_choice_to_headroom(deviation: float) -> None:
+    """The planned exchange sets the efficiency on a curve, so rounding reaches the first level."""
+    powers = {"curve": -2.0, "flat": -1.0}
+    assert _enforcer_of([powers], 0.04 + deviation, {"curve": _RISING}) == ["flat"]
+    powers = {"curve": -1.0, "flat": -2.0}
+    assert _enforcer_of([powers], 0.04 + deviation, {"curve": _RISING}) == ["curve"]
+
+
+@pytest.mark.parametrize("deviation", _ROUNDING)
+@pytest.mark.parametrize("switch_delta,flat_efficiency", [(0.0, 0.95), (0.05, 0.90)])
+def test_a_challenger_better_by_exactly_switch_delta_does_not_take_over(
+    switch_delta: float, flat_efficiency: float, deviation: float
+) -> None:
+    """In step 0 the challenger charges at full power and has no room, so the other enforces."""
+    steps = [{"curve": -5.0, "flat": -1.0}, {"curve": 0.0, "flat": -1.0}]
+    curves = {"curve": _RISING, "flat": [(0.0, flat_efficiency), (5.0, flat_efficiency)]}
+    control = {"switch_delta": switch_delta, "min_enforcer_dwell_steps": 1}
+    assert _enforcer_of(steps, 0.04 + deviation, curves, control) == ["flat", "flat"]
+
+
+def test_a_challenger_better_by_more_than_switch_delta_takes_over() -> None:
+    steps = [{"curve": -5.0, "flat": -1.0}, {"curve": 0.0, "flat": -1.0}]
+    curves = {"curve": _RISING, "flat": [(0.0, 0.899), (5.0, 0.899)]}
+    control = {"switch_delta": 0.05, "min_enforcer_dwell_steps": 1}
+    assert _enforcer_of(steps, 0.04, curves, control) == ["flat", "curve"]
+
+
+def test_a_small_difference_in_wear_cost_still_decides() -> None:
+    """Wear cost comes from the configuration, so no difference in it is rounding."""
+    raw = _config_with_two_batteries(0.95, 0.95).model_dump(exclude_none=True)
+    raw["batteries"]["bat1"]["wear_cost_eur_per_kwh"] = 0.05
+    raw["batteries"]["bat2"]["wear_cost_eur_per_kwh"] = 0.05005
+    step = _step(0, 0.0, 0.0, {n: DeviceSetpoint(kw=0.0, type="battery") for n in ("bat1", "bat2")})
+    out = assign_control_authority(_result([step]), _minimal_bundle_no_ev(), MimirheimConfig.model_validate(raw))
+    assert out.schedule[0].devices["bat1"].zero_exchange_active is True

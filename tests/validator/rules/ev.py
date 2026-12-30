@@ -189,61 +189,30 @@ def _reachable_kwh(charger: _Charger, last_step: int) -> float:
     limit of the next step by less than it adds, unless the car is full anyway.
 
     A step at the minimum charge power that would pass the capacity cannot be
-    made. So the last bit before full can be unreachable, and so can an amount
-    between what one number of steps and the next can give. Where the taper lies
-    below the minimum, the minimum does not apply.
+    made, so the last bit before full can be unreachable. A number of steps fits
+    if it does so with each step at the least, and then the steps can also be
+    made larger until the car is full. Where the taper lies below the minimum,
+    the minimum does not apply.
 
-    A given number of charging steps reaches one unbroken range, from all steps
-    at the least to all at the most. This tries every number of them, and for a
-    V2H car also every number of discharging steps before that. A car that can
-    only do better by charging first is judged too mildly, never too strictly.
+    A V2H car could make room by discharging first, but that is not required.
     """
     config = charger.config
     start, capacity = charger.inputs.soc_kwh, config.capacity_kwh
     minimum = config.min_charge_kw or 0.0
-    full = _max_charge_kw(config)
-    if minimum > full:
+    if minimum > _max_charge_kw(config):
         return start
-    least = cell_power_range_kw(minimum, config.charge_segments, None, charging=True)[0]
-    least *= STEP_HOURS
+    least, _ = cell_power_range_kw(minimum, config.charge_segments, None, charging=True)
+    room = capacity - start + _ROUNDING_KWH
 
-    def minimum_applies(soc: float) -> bool:
-        return _charge_limit_kw(config, soc) >= minimum
-
-    def most_after_a_step(soc: float) -> float:
-        # The highest of the range fills the most efficient segments first.
+    soc = start
+    for made in range(last_step + 1 - charger.first_charge_step):
         limit = _charge_limit_kw(config, soc)
-        stored = cell_power_range_kw(limit, config.charge_segments, None, charging=True)[1]
-        return min(capacity, soc + stored * STEP_HOURS)
-
-    drawn_least = drawn_most = 0.0
-    given_kw = max_power_kw(config.discharge_segments, None)
-    if given_kw > 0.0 and given_kw >= (config.min_discharge_kw or 0.0):
-        segments = config.discharge_segments
-        lowest = cell_power_range_kw(config.min_discharge_kw or 0.0, segments, None, charging=False)
-        highest = cell_power_range_kw(given_kw, segments, None, charging=False)
-        drawn_least, drawn_most = lowest[0] * STEP_HOURS, highest[1] * STEP_HOURS
-
-    best = start
-    steps = last_step + 1
-    for discharging in range(steps + 1 if drawn_most > 0.0 else 1):
-        low = high = start
-        if discharging:
-            low = max(config.min_soc_kwh, start - discharging * drawn_most)
-            high = start - discharging * drawn_least
-            if high < low:
-                break
-        for _ in range(min(steps - discharging, steps - charger.first_charge_step)):
-            if minimum_applies(high):
-                # Only from here does a step at the minimum still fit.
-                high = min(high, capacity - least + _ROUNDING_KWH)
-            if high < low:
-                break
-            if minimum_applies(low):
-                low += least
-            high = most_after_a_step(high)
-            best = max(best, high)
-    return best
+        if limit >= minimum and (made + 1) * least * STEP_HOURS > room:
+            break
+        # The highest of the range fills the most efficient segments first.
+        _, stored = cell_power_range_kw(limit, config.charge_segments, None, charging=True)
+        soc = min(capacity, soc + stored * STEP_HOURS)
+    return soc
 
 
 @rule("EV-04")
