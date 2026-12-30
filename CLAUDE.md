@@ -190,7 +190,7 @@ uv run pytest path/to/tests           # run one part of the tests
 uv run python -m mimirheim --config config.yaml   # run the application
 ```
 
-`scripts/check.py` decides whether a change is acceptable. It runs lint, import boundaries, type checks and tests, and prints one line per step plus a short report for each failure. The full output of a failed step is in `.check-logs/`. CI and the release build run the full tier. The core tier leaves out the tests of `mimirheim_helpers/` and the integration tests, so after editing a helper also run `uv run pytest` on its `tests` directory. The full tier runs the integration tests in `tests/integration/`, so put new ones there. Benchmarks are not part of either tier.
+`scripts/check.py` decides whether a change is acceptable. It runs lint, import boundaries, type checks and tests, and prints one line per step plus a short report for each failure. The full output of a failed step is in `.check-logs/`. CI and the release build run the full tier. The core tier leaves out the tests of `mimirheim_helpers/`, the integration tests and the generated households, so after editing a helper also run `uv run pytest` on its `tests` directory. The full tier runs the integration tests in `tests/integration/`, so put new ones there. It also solves random households from `tests/generated/`; after a change to the solver model, run more of them with `uv run pytest tests/generated --seeds 1000:2000`. Benchmarks are not part of either tier.
 
 Import boundaries and their known exceptions are listed in `scripts/import_boundaries.py`. Do not add an exception without asking the maintainer.
 
@@ -328,6 +328,7 @@ tests/
   unit/            # one module per unit under test; see the directory listing
   scenarios/       # one directory per golden-file scenario
   validator/       # independent rules for a solved schedule; shares no code with the solver
+  generated/       # random households that are valid by construction, and known faults
   benchmarks/      # pytest-benchmark performance scenarios
   integration/     # use an in-process MQTT broker; run with -m integration
   conftest.py

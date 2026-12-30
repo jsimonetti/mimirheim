@@ -69,6 +69,8 @@ This flag causes the test to overwrite `golden.json` with the current output ins
 
 A second test per scenario checks that the schedule consumes the base load given in `input.json`.
 
+**Generated households** (`tests/generated/`) complement the scenarios. Each seed gives a small random household together with a plan that it can carry out, so it is valid without asking the solver. The solver must give it a schedule that obeys every rule in `tests/validator`. Two relation checks compare the optima of two related households. `households.py` explains how a household is made, and `known_faults.py` lists the faults that are accepted for now. The full tier runs a small fixed set; `uv run pytest tests/generated --seeds 1000:2000` runs others.
+
 ### Layer 3 — MQTT integration tests (in-process broker)
 
 Scope: the full loop — MQTT message arrives → parsed → readiness state updates → solve triggered → strategy published to MQTT.
@@ -133,6 +135,7 @@ tests/
   scenarios/
     test_scenarios.py
     <scenario_name>/               # input.json, config.yaml, golden.json
+  generated/                       # random households, see households.py and known_faults.py
   benchmarks/                      # pytest-benchmark performance scenarios
   integration/                     # amqtt in-process broker
 ```
@@ -147,6 +150,7 @@ The scenarios are `ev_not_plugged`, `flat_price`, `high_price_spread`, `pv_stage
 |---|---|---|---|
 | Unit | No | Partly (small models) | Every pull request, through `scripts/check.py` |
 | Scenario / golden | No | Yes (full MILP) | Every pull request, through `scripts/check.py` |
+| Generated households | No | Yes (small models) | Every pull request, in the full tier of `scripts/check.py` |
 | Integration | In-process (`amqtt`) | Yes | Every pull request, in the full tier of `scripts/check.py` |
 
-All three layers run after `uv sync --all-extras`, with no system dependencies beyond Python 3.14.
+All layers run after `uv sync --all-extras`, with no system dependencies beyond Python 3.14.

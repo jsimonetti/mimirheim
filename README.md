@@ -1405,6 +1405,8 @@ uv run pytest --update-golden  # regenerate golden files after solver changes
 | `pv_staged_negative_export_near_full_zex` | No export at any step when export is forbidden |
 | `pv_staged_positive_export` | Staged PV picks the highest stage and exports the surplus |
 
+**Generated households** (`tests/generated/`) — random small households, solved and checked against the rules in `tests/validator/`. A failure names the seed. Run other households than the fixed set with `uv run pytest tests/generated --seeds 1000:2000`.
+
 **Integration tests** (`tests/integration/`) — full MQTT round-trip against an `amqtt` in-process broker. Marked `@pytest.mark.integration` and excluded from the default test run. Covers retained message delivery on connect, the happy-path schedule publish, the infeasible-solve status path, and the config service.
 
 

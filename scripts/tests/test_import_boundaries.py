@@ -40,7 +40,9 @@ def test_forbidden_imports_are_reported_with_file_and_rule(tree: Path) -> None:
         ("tests/validator/x4.py", "from ..validator_support import solve", "validator-independent"),
         ("tests/validator/x5.py", "import mip", "validator-independent"),
         ("tests/validator/x6.py", "import importlib", "validator-independent"),
+        ("tests/generated/households.py", "from mimirheim.devices import ev", "generator-independent"),
     ]
+    (tree / "tests" / "generated").mkdir()
     for path, statement, _ in planted:
         # The leading comment puts the import on line 2.
         (tree / path).write_text(f"# planted\n{statement}\n")
