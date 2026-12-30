@@ -10,21 +10,13 @@ of the rules any more, ``test_known_fault_is_still_there`` fails. Then:
 - If the fault is fixed, remove the entry. Nothing else refers to it.
 - If the generator changed, the seed gives another household. Take a seed that
   shows the fault from ``uv run pytest tests/generated -k show --seeds 0:3000``.
-
-``without_cbc_fault`` is the workaround for ticket 39, which can hit any
-household and break any rule. It has a test of the same kind.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import timedelta
-from typing import Any
-from unittest.mock import patch
 
-from mimirheim.core.solver_backend import CBCSolverBackend
 from tests.generated.households import Household
 
 
@@ -95,39 +87,6 @@ def _heat_pump_that_starts_late(household: Household) -> bool:
     return False
 
 
-def _window_opens_within_a_step(household: Household) -> bool:
-    now = household.bundle.solve_time_utc
-    return any(
-        window.earliest > now and (window.earliest - now) % timedelta(minutes=15)
-        for window in household.bundle.deferrable_windows.values()
-    )
-
-
-def _car_almost_full_with_minimum(household: Household) -> bool:
-    """Return whether a car must fill up, and lacks less than one step at minimum power."""
-    for name, car in household.config.ev_chargers.items():
-        state = household.bundle.ev_inputs[name]
-        if state.target_soc_kwh is None or car.min_charge_kw is None:
-            continue
-        missing_kwh = car.capacity_kwh - state.soc_kwh
-        if state.target_soc_kwh == car.capacity_kwh and 0 < missing_kwh < car.min_charge_kw / 4:
-            return True
-    return False
-
-
-def _two_cars_one_with_a_single_minimum(household: Household) -> bool:
-    cars = household.config.ev_chargers.values()
-    return len(cars) > 1 and any(
-        car.discharge_segments and (car.min_charge_kw is None) != (car.min_discharge_kw is None)
-        for car in cars
-    )
-
-
-def _two_cars_one_without_v2h(household: Household) -> bool:
-    v2h = [bool(car.discharge_segments) for car in household.config.ev_chargers.values()]
-    return any(v2h) and not all(v2h)
-
-
 KNOWN_FAULTS = (
     KnownFault(
         ticket=9,
@@ -155,14 +114,7 @@ KNOWN_FAULTS = (
         what="a heat pump may not start in the last steps, which can leave no schedule",
         rules=frozenset({"BAL-02"}),
         applies=_heat_pump_that_starts_late,
-        seed=931,
-    ),
-    KnownFault(
-        ticket=42,
-        what="an appliance starts before its window, if that opens within a step",
-        rules=frozenset({"DL-02"}),
-        applies=_window_opens_within_a_step,
-        seed=137,
+        seed=2439,
     ),
     KnownFault(
         ticket=43,
@@ -171,43 +123,4 @@ KNOWN_FAULTS = (
         applies=_combi_without_demand,
         seed=101,
     ),
-    KnownFault(
-        ticket=44,
-        what="no schedule for a car that lacks less than one step at minimum power",
-        # EV-04 too, because that rule asks for the impossible until the ticket
-        # is done. The plan of such a household breaks it.
-        rules=frozenset({"BAL-02", "EV-04"}),
-        applies=_car_almost_full_with_minimum,
-        seed=982,
-    ),
-    KnownFault(
-        ticket=45,
-        what="a V2H car with one minimum power cannot rest beside another car",
-        rules=frozenset({"BAL-02"}),
-        applies=_two_cars_one_with_a_single_minimum,
-        seed=0,
-    ),
-    KnownFault(
-        ticket=46,
-        what="a car without V2H charges while another car discharges",
-        rules=frozenset({"EV-06"}),
-        applies=_two_cars_one_without_v2h,
-        seed=321,
-    ),
 )
-
-
-@contextmanager
-def without_cbc_fault() -> Iterator[None]:
-    """Turn off CBC's preprocessing, which returns impossible or expensive answers.
-
-    Remove this once ticket 39 is done.
-    """
-    original = CBCSolverBackend.__init__
-
-    def without_preprocessing(self: Any, *args: Any, **kwargs: Any) -> None:
-        original(self, *args, **kwargs)
-        self._m.preprocess = 0
-
-    with patch.object(CBCSolverBackend, "__init__", without_preprocessing):
-        yield

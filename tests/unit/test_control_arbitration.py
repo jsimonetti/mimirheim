@@ -1684,3 +1684,79 @@ def test_an_idle_hybrid_inverter_in_arbitration(soc_kwh: float, house_kw: float,
     assert [s.devices["hi"].kw for s in out.schedule] == pytest.approx([1.94, 1.94])
     for step in out.schedule:
         assert {name: _flags(step)[name] for name in flags} == flags
+
+
+# ---------------------------------------------------------------------------
+# Plans exactly on a limit: solver rounding must not decide the outcome
+# ---------------------------------------------------------------------------
+
+# Deviations around a planned value of the size that solver rounding causes.
+_ROUNDING = [-1e-6, -1e-9, 0.0, 1e-9, 1e-6]
+
+
+@pytest.mark.parametrize("deviation", _ROUNDING)
+@pytest.mark.parametrize("direction", ["import", "export"])
+def test_an_exchange_on_the_threshold_counts_as_near_zero(direction: str, deviation: float) -> None:
+    """A house that draws a constant 50 W is exactly on the default threshold."""
+
+    def enforces(exchange_kw: float) -> bool | None:
+        grid = {"import": 0.0, "export": 0.0} | {direction: exchange_kw}
+        step = _step(0, grid["import"], grid["export"], {"bat": DeviceSetpoint(kw=0.0, type="battery")})
+        out = assign_control_authority(_result([step]), _minimal_bundle_no_ev(), _config_with_battery_zex())
+        return out.schedule[0].devices["bat"].zero_exchange_active
+
+    assert enforces(0.05 + deviation) is True
+    assert enforces(0.051) is False
+
+
+@pytest.mark.parametrize("deviation", _ROUNDING)
+@pytest.mark.parametrize(
+    "margin_kw,soc_kwh,bat_kw,expected",
+    [
+        (0.1, 10.0, 0.1, _BAT_ENFORCES),  # full, room to absorb equals the margin
+        (0.1, 1.0, -0.1, _BAT_ENFORCES),  # empty, room to supply equals the margin
+        (0.1, 5.0, -4.9, _BAT_ENFORCES),  # room to charge more equals the margin
+        (0.0, 5.0, -5.0, _PV_ENFORCES),  # charges at full power: no room left
+        (0.0, 5.0, 5.0, _PV_ENFORCES),  # discharges at full power: no room left
+        (0.0, 10.0, 0.05, _PV_ENFORCES),  # full, at the power that counts as idle
+        (0.0, 1.0, -0.05, _PV_ENFORCES),  # empty, at the power that counts as idle
+    ],
+)
+def test_a_battery_power_on_a_limit(
+    margin_kw: float, soc_kwh: float, bat_kw: float, expected: dict, deviation: float
+) -> None:
+    config = _config_soc_aware(control={"headroom_margin_kw": margin_kw})
+    step = _zex_step(0, bat_kw + deviation, soc_kwh - bat_kw * 0.25)
+    out = assign_control_authority(_result([step]), _bundle_with_battery_soc(soc_kwh), config)
+    assert _flags(out.schedule[0]) == expected
+
+
+@pytest.mark.parametrize("deviation", _ROUNDING)
+def test_a_pv_production_equal_to_the_margin(deviation: float) -> None:
+    """The array can absorb exactly the default margin of 0.1 kW by producing nothing."""
+    step = _zex_step(0, 0.0, 10.0)
+    step.devices["pv"] = DeviceSetpoint(kw=0.1 + deviation, type="pv")
+    out = assign_control_authority(_result([step]), _bundle_with_battery_soc(10.0), _config_soc_aware())
+    assert _flags(out.schedule[0]) == _PV_ENFORCES
+
+
+@pytest.mark.parametrize("deviation", _ROUNDING)
+@pytest.mark.parametrize("margin_kw,distance_kwh", [(0.1, 0.025), (0.0, 0.01)])
+@pytest.mark.parametrize("near", ["full", "empty"])
+def test_a_state_of_charge_on_the_edge_of_full_or_empty(
+    near: str, margin_kw: float, distance_kwh: float, deviation: float
+) -> None:
+    """A battery resting at 99.9 % is on the edge when the margin is 0. It counts as full."""
+    control = {"headroom_margin_kw": margin_kw}
+    soc_kwh = (10.0 - distance_kwh if near == "full" else 1.0 + distance_kwh) + deviation
+
+    battery = assign_control_authority(
+        _result([_zex_step(0, 0.0, soc_kwh)]), _bundle_with_battery_soc(soc_kwh), _config_soc_aware(control=control)
+    )
+    hybrid_config = _config_hybrid_soc().model_copy(update={"control": _config_soc_aware(control=control).control})
+    hybrid = assign_control_authority(
+        _result([_hybrid_step(0, 0.0, soc_kwh)]), _bundle_with_hybrid_soc(soc_kwh), hybrid_config
+    )
+
+    assert _flags(battery.schedule[0]) == _PV_ENFORCES
+    assert _flags(hybrid.schedule[0]) == _PV_OVER_HI

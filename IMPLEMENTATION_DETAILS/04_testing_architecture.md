@@ -40,7 +40,7 @@ def test_publish_battery_device_topic(mock_paho_client):
 
 ### Layer 2 — Solver regression tests with golden files
 
-Scope: `build_and_solve()` end-to-end, no MQTT involved.
+Scope: the solve steps of the real solve loop, without MQTT. `solve_steps` in `mimirheim/__main__.py` clips the horizon, solves, applies the gain threshold and assigns control authority. The solve loop and the scenarios both call it.
 
 Each scenario is a directory under `tests/scenarios/<scenario_name>/`:
 
@@ -48,26 +48,24 @@ Each scenario is a directory under `tests/scenarios/<scenario_name>/`:
 tests/scenarios/high_price_spread/
   input.json       # SolveBundle serialised to JSON
   config.yaml      # MimirheimConfig for this scenario
-  golden.json      # expected SolveResult serialised to JSON
+  golden.json      # what the schedule must achieve
 ```
 
-The test runner:
-1. Loads `input.json` → `SolveBundle`
-2. Loads `config.yaml` → `MimirheimConfig`
-3. Calls `build_and_solve(bundle, config)` → `SolveResult`
-4. Compares result to `golden.json` field-by-field with tolerance on floats (`pytest.approx`)
+The tests find new directories by themselves. For each scenario they check that:
 
-**Updating golden files** is an explicit workflow, not automatic:
+1. The outcome matches `golden.json`, see "Golden file format" below.
+2. The outcome still matches when CBC runs with other settings, so the golden does not depend on which of several equal schedules CBC happens to return.
+3. The published schedule and its idle version obey every rule in `tests/validator`.
+4. The schedule consumes the base load given in `input.json`.
 
-```bash
-uv run pytest tests/scenarios/ --update-golden
-```
+**Adding a scenario:**
 
-This flag causes the test to overwrite `golden.json` with the current output instead of asserting against it. The diff is then reviewed in code review like any other change. Golden files are committed to the repository.
+1. Write `config.yaml` and `input.json`. A debug dump can serve as input, see section 5.
+2. Run `uv run pytest tests/scenarios/ --update-golden`. It writes `golden.json`, but not for a schedule that breaks a validator rule.
+3. Work out from the inputs what the costs and flags should be, and compare. The file is only a record of what the code does; this step is what makes it a test.
+4. Run `uv run pytest tests/scenarios/`. If only `test_other_solver_settings_give_the_same_outcome` fails, the scenario is on an edge. Move its inputs or config away from the edge.
 
-**Compared fields and float tolerance**: `strategy`, `solve_status`, step indices, device names and device types are compared exactly. Grid import, grid export, device `kw` and device `soc_kwh` are compared with `abs=1e-4` (0.1 W), as is the objective value. The three cost figures (`naive_cost_eur`, `optimised_cost_eur`, `soc_credit_eur`) are compared with `abs=1e-6`. Other fields, such as the control flags and `solve_time_utc`, are not compared.
-
-A second test per scenario checks that the schedule consumes the base load given in `input.json`.
+**Updating a golden** after an intended change in behaviour uses the same command. It leaves every golden that is still within tolerance as it is, so the diff shows only real changes and small deviations do not add up. Explain each changed value in the pull request. A reordered schedule needs no update. A failure after a change that should not affect behaviour is a fault, not a reason to update.
 
 **Generated households** (`tests/generated/`) complement the scenarios. Each seed gives a small random household together with a plan that it can carry out, so it is valid without asking the solver. The solver must give it a schedule that obeys every rule in `tests/validator`. Two relation checks compare the optima of two related households. `households.py` explains how a household is made, and `known_faults.py` lists the faults that are accepted for now. The full tier runs a small fixed set; `uv run pytest tests/generated --seeds 1000:2000` runs others.
 
@@ -120,7 +118,24 @@ Containers require Docker or Podman in the developer and CI environment. This is
 }
 ```
 
-`golden.json` is `SolveResult.model_dump_json(indent=2)`: the full schedule plus the solve metadata. See section 7 for the fields.
+`golden.json` holds the outcome, not the schedule, because different schedules can be equally good. `Outcome` in `tests/golden.py` defines it:
+
+| Field | Compared |
+|---|---|
+| `strategy`, `strategy_degraded`, `solve_status`, `dispatch_suppressed` | Exactly |
+| `objective_value` | Within 0.5 % |
+| `naive_cost_eur`, `net_cost_eur` | Within twice 0.5 % of the objective, converted to EUR |
+| `flags` | Exactly: the values that each device flag takes in any step |
+
+The costs are recomputed from the inputs and the schedule by the validator. Rule ACC-01 checks that the reported costs equal them to 1e-6 EUR.
+
+**Net cost** is the grid cost minus the credit for stored energy. The grid cost alone is not usable: energy can be stored or sold at almost the same objective. Within the solver gap, the grid cost of `pv_staged_negative_export_medium_battery` can be anything from 0.000 to 0.044 EUR.
+
+**Tolerance.** CBC stops within 0.5 % of the best objective, so two correct solves can differ by that much. The objective is in EUR/h (section 8, "Units of the objective"), so 0.5 % of it times 0.25 h is the gap in EUR. The net cost can move further than the gap, because the objective also counts wear, and values stored energy before losses. The largest deviation within the gap over the seven scenarios was 1.14 times the gap. The factor 2 also leaves room for the `balanced` strategy, which by default counts costs for half. The smallest tolerance is 1e-4.
+
+**What a golden can detect.** An error in the objective of more than 0.5 %. An error in the costs of more than 0.25 % of the objective's value, read as EUR. That is 0.2 cent in `high_price_spread` and 0.4 to 1.8 cent in the others. The objective includes the value of all stored energy, so a scenario with a full battery and few steps has a wide tolerance for its small costs. To protect a small cost term, such as wear, make a scenario in which it decides what the battery does. Smaller errors in the reported costs are found by ACC-01, and in the physics by the other validator rules.
+
+**Flags** are the boolean fields of a setpoint, such as `zero_exchange_active`. They follow the schedule per step, so they are compared as the set of values that occur: `[false]` is never on, `[true]` always, `[false, true]` sometimes. This finds a flag that is stuck, missing, or never set. A count of steps would be stricter, but it is not stable: equally good schedules of `pv_staged_negative_export_near_full_zex` have an enforcer in two or in three of the four steps. A flag that is on in the wrong step is therefore not found by the golden. The ARB and PV rules of the validator check enforcers, load balancing, and on/off commands per step; `pv_is_curtailed` has only its unit tests for that.
 
 `input.json` uses the flat-array `SolveBundle` format (already resampled to the 15-minute grid). The wire-format step models (`PriceStep`, `PowerForecastStep`) do not appear in golden files; they are internal to `ReadinessState`.
 
@@ -131,9 +146,11 @@ Containers require Docker or Podman in the developer and CI environment. This is
 ```
 tests/
   conftest.py                      # --update-golden, scenario_dir and mqtt_broker fixtures
+  golden.py                        # runs scenarios, defines and compares outcomes
   unit/                            # one module per unit under test
   scenarios/
-    test_scenarios.py
+    test_scenarios.py              # compares outcomes with golden.json
+    test_validator.py              # checks the schedules against tests/validator
     <scenario_name>/               # input.json, config.yaml, golden.json
   generated/                       # random households, see households.py and known_faults.py
   benchmarks/                      # pytest-benchmark performance scenarios

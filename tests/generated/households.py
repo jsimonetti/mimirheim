@@ -545,12 +545,13 @@ def _add_ev(draft: _Draft, name: str, directions: Sequence[int]) -> None:
         moments = [t for t in range(opens, min(leaves, draft.steps)) if directions[t] > 0]
         if start == round(capacity - 0.1, 2) and moments and draft.chance(0.5):
             # The end of a charging session: the user asks for a full car. One
-            # step can store more than is missing, so any charger can do it,
-            # unless its minimum power is too high for that (ticket 44).
-            inputs["target_soc_kwh"] = capacity
+            # step can store more than is missing. A charger whose minimum power
+            # is too high for that cannot charge at all, and mimirheim lowers
+            # the target to that before the solve.
             step_kw = _top_up_kw(config, start, capacity)
-            power = [-step_kw if t == moments[0] else 0.0 for t in range(draft.steps)]
             full = start if step_kw == 0.0 else capacity
+            inputs["target_soc_kwh"] = full
+            power = [-step_kw if t == moments[0] else 0.0 for t in range(draft.steps)]
             charge = [start if t < moments[0] else full for t in range(draft.steps)]
     draft.add("ev_chargers", name, settings, "ev_charger", power, [{"soc_kwh": c} for c in charge])
     draft.inputs.setdefault("ev_inputs", {})[name] = inputs

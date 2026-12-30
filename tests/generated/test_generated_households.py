@@ -24,7 +24,6 @@ from tests.generated.known_faults import (
     KNOWN_FAULTS,
     KnownFault,
     excused_rules,
-    without_cbc_fault,
 )
 from tests.generated.variants import (
     Variant,
@@ -105,8 +104,7 @@ def test_the_plan_proves_that_the_household_is_valid() -> None:
 def test_a_valid_household_gets_a_valid_schedule(seed: int) -> None:
     household = generate(seed)
     excused = excused_rules(household)
-    with without_cbc_fault():
-        problems = [v for v in _violations(household) if v.rule not in excused]
+    problems = [v for v in _violations(household) if v.rule not in excused]
     assert not problems, _report(seed, list(map(str, problems)))
 
 
@@ -121,8 +119,7 @@ def test_a_failure_names_the_seed(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_known_fault_is_still_there(fault: KnownFault) -> None:
     """Fails once a fault is gone, so that its entry does not stay behind."""
     household = generate(fault.seed)
-    with without_cbc_fault():
-        broken = {v.rule for v in _violations(household)}
+    broken = {v.rule for v in _violations(household)}
     assert fault.applies(household) and broken & fault.rules, (
         f"Seed {fault.seed} no longer shows this fault: {fault.what}. If ticket {fault.ticket} "
         "is done, remove the entry from KNOWN_FAULTS. Otherwise see tests/generated/known_faults.py."
@@ -133,8 +130,7 @@ def test_known_fault_is_still_there(fault: KnownFault) -> None:
 
 
 def _solve(variant: Variant) -> SolveResult:
-    with without_cbc_fault():
-        return solve(variant.config, variant.bundle).result
+    return solve(variant.config, variant.bundle).result
 
 
 def _score(result: SolveResult, bundle: SolveBundle) -> float:

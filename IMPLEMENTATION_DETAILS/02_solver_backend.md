@@ -81,7 +81,7 @@ class SolverBackend(Protocol):
 | `add_constraint(expr)` | `model += expr` |
 | `set_objective_minimize(expr)` | `model.objective = mip.minimize(expr)` |
 | `set_objective_maximize(expr)` | `model.objective = mip.maximize(expr)` |
-| `solve(t)` | `model.optimize(max_seconds=t)`, then map `OptimizationStatus` |
+| `solve(t)` | `model.optimize`, once or twice within `t`, then check the values and map `OptimizationStatus` |
 | `var_value(var)` | `var.x` |
 | `objective_value()` | `model.objective_value` |
 | `add_sos2(vars, weights)` | Binary emulation (see below) |
@@ -108,6 +108,7 @@ single segment at a time.
 
 `CBCSolverBackend.__init__` (`mimirheim/core/solver_backend.py`) sets several CBC parameters beyond the defaults, each justified by a specific benchmark observation:
 
+- **`preprocess`** is off in the first attempt of every solve and on in the second, which runs only when the first finds nothing usable. With preprocessing, CBC can report `optimal` for values that break the model, or for a plan that is needlessly expensive. `solve` sets it, not `__init__`. The reasons and measurements are in `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md`.
 - **`max_mip_gap = 5e-3`** (accept a solution within 0.5% of the true optimum). For a residential energy schedule this is imperceptible in practice — on a EUR 50/day schedule the error is at most 25 cents. The threshold must be at least as large as the model's natural integrality gap, the gap that branch-and-bound cannot close within the 59-second wall-clock limit: the `prosumer_ev_48h` benchmark (192 steps, 768 binary variables) has an integrality gap of approximately 0.18%. 0.5% gives comfortable margin above the observed gap across all benchmark scenarios, so CBC exits as soon as it has a good solution rather than spending the remaining budget proving negligible improvements.
 - **`emphasis = mip.SearchEmphasis.FEASIBILITY`** (prioritise finding a first feasible integer solution). On the 672-step `worst_case_7d` scenario, the default heuristic budget is too small to find any feasible solution within 59 seconds. This setting runs 50 feasibility pump passes and enables proximity search before branching, bringing time-to-first-feasible from over 59 seconds to a few seconds on that scenario. It has no effect on the gap acceptance threshold above.
 - **`threads = -1`** by default (use all available CPU cores) — appropriate for a dedicated home server otherwise idle between solve cycles.

@@ -15,7 +15,7 @@ import pytest
 
 from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.bundle import SolveBundle
-from tests.validator import Case, KnownFault, assert_valid
+from tests.validator import Case, assert_valid
 from tests.validator_support import (
     T0,
     assert_breaks,
@@ -183,12 +183,33 @@ def test_solved_running_load_is_valid(start: float) -> None:
     assert_valid(case)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=KnownFault,
-    reason="A run can start before a window that opens within a step (ticket 42)",
+@pytest.mark.parametrize(
+    ("opens", "first_step"),
+    # The run lasts three steps, so step 4 is the last start that ends by step 7.
+    [
+        (-0.1, 0),  # opened before the solve
+        (0.0, 0),
+        (1.9, 2),  # just before step 2 starts
+        (2.0, 2),
+        (2.1, 3),  # just after it started
+        (2.5, 3),
+        (4.0, 4),
+        (4.1, None),  # no start is left that also ends in time
+    ],
 )
+def test_solved_load_starts_when_its_window_has_opened(opens: float, first_step: int | None) -> None:
+    """Prices rise, so the load starts as early as it may."""
+    prices = [0.10, 0.12, 0.14, 0.16, 0.18, 0.20, 0.22, 0.24]
+    case = solve(*_inputs(8, (opens, 7), None, prices=prices))
+    running = [t for t, setpoint in case.setpoints("dishwasher") if setpoint.kw < -0.1]
+    assert running[:1] == ([] if first_step is None else [first_step])
+    if first_step is not None:
+        # The run cannot be cheaper, so the baseline must place it there as well.
+        assert case.result.naive_cost_eur == pytest.approx(case.result.optimised_cost_eur)
+    assert_valid(case)
+
+
 def test_solved_load_with_a_window_that_opens_within_a_step_is_valid() -> None:
     """The cheapest step is 2, but the window opens halfway that step."""
     prices = [0.40, 0.40, 0.10, 0.20, 0.20, 0.20, 0.40, 0.40]
-    assert_valid(solve(*_inputs(8, (2.5, 8), None, prices=prices)), known_faults={"DL-02"})
+    assert_valid(solve(*_inputs(8, (2.5, 8), None, prices=prices)))

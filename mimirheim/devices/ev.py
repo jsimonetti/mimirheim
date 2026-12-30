@@ -134,6 +134,115 @@ def max_charge_energy_kwh(config: EvConfig, soc_start_kwh: float, dt_hours: floa
     return stored_kwh
 
 
+# More separate ranges than this are not followed by reachable_soc_kwh.
+_MAX_RANGES = 50
+
+# Two amounts of energy closer than this are the same, in kWh. It absorbs float
+# error and lies below the tolerance of the solver.
+_SAME_KWH = 1e-9
+
+
+def reachable_soc_kwh(
+    config: EvConfig,
+    soc_kwh: float,
+    target_kwh: float,
+    first_charge_step: int,
+    last_step: int,
+    dt_hours: float,
+) -> float:
+    """Return the highest SOC that whole steps can reach, up to the target.
+
+    A charger with ``min_charge_kw`` cannot store less than one step at that
+    power, so a vehicle that is almost full cannot be filled completely. This
+    follows every SOC the vehicle can have after each step, as a list of
+    ranges. See IMPLEMENTATION_DETAILS.md §8, subsection "Departure target and
+    minimum charge power".
+
+    Only the charger and the vehicle limit the result. The grid connection and
+    other devices are not considered.
+
+    Args:
+        config: The charger. Without ``min_charge_kw`` this gives the same as
+            charging at full power in every step.
+        soc_kwh: SOC at the start of step 0.
+        target_kwh: The search stops at the first SOC at or above this value.
+        first_charge_step: First step that may charge. V2H discharge may
+            happen earlier.
+        last_step: Last step before the departure. Negative when there is none.
+        dt_hours: Duration of each step in hours.
+
+    Returns:
+        An SOC in kWh. When it is at or above ``target_kwh``, the target can be
+        met. Otherwise it is the highest SOC that can be reached.
+    """
+    capacity = config.capacity_kwh
+    min_charge_kw = config.min_charge_kw or 0.0
+    max_charge_kw = sum(s.power_max_kw for s in config.charge_segments)
+    # The least a charging step stores: minimum power, least efficient segments.
+    least_kwh = 0.0
+    remaining_kw = min_charge_kw
+    for seg in sorted(config.charge_segments, key=lambda s: s.efficiency):
+        kw = min(seg.power_max_kw, remaining_kw)
+        least_kwh += kw * seg.efficiency * dt_hours
+        remaining_kw -= kw
+    # Up to this SOC a step at minimum power fits below capacity.
+    normal_until = capacity - least_kwh + _SAME_KWH
+    # From this SOC the taper is below the minimum power, which is then relaxed.
+    relaxed_from = math.inf
+    line = charge_derate_line(config)
+    if line is not None and min_charge_kw > (config.reduce_charge_min_kw or 0.0):
+        relaxed_from = (min_charge_kw - line[1]) / line[0]
+    if min_charge_kw > max_charge_kw:
+        normal_until = -math.inf
+
+    # The least and most a V2H step draws from the cells.
+    least_drawn_kwh = most_drawn_kwh = 0.0
+    max_discharge_kw = sum(s.power_max_kw for s in config.discharge_segments)
+    min_discharge_kw = config.min_discharge_kw or 0.0
+    remaining_kw = min_discharge_kw
+    for seg in sorted(config.discharge_segments, key=lambda s: s.efficiency, reverse=True):
+        kw = min(seg.power_max_kw, remaining_kw)
+        least_drawn_kwh += kw / seg.efficiency * dt_hours
+        remaining_kw -= kw
+        most_drawn_kwh += seg.power_max_kw / seg.efficiency * dt_hours
+    can_discharge = 0.0 < max_discharge_kw >= min_discharge_kw
+
+    def fullest(soc: float) -> float:
+        return min(capacity, soc + max_charge_energy_kwh(config, soc, dt_hours))
+
+    ranges = [(soc_kwh, soc_kwh)]
+    for t in range(last_step + 1):
+        if ranges[-1][1] >= target_kwh:
+            break
+        # At rest the SOC stays the same.
+        after = list(ranges)
+        for low, high in ranges:
+            if t >= first_charge_step:
+                end = min(high, normal_until, relaxed_from)
+                if low <= end:
+                    after.append((min(capacity, low + least_kwh), fullest(end)))
+                if high >= relaxed_from:
+                    after.append((max(low, relaxed_from), fullest(high)))
+            if can_discharge and high - least_drawn_kwh >= config.min_soc_kwh:
+                after.append(
+                    (max(config.min_soc_kwh, low - most_drawn_kwh), high - least_drawn_kwh)
+                )
+        merged: list[tuple[float, float]] = []
+        for low, high in sorted(after):
+            if merged and low <= merged[-1][1] + _SAME_KWH:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], high))
+            else:
+                merged.append((low, high))
+        # With both powers fixed the ranges stay points and can multiply. The
+        # highest ones matter most. Leaving others out can only make the result
+        # lower, so it always remains reachable.
+        merged = merged[-_MAX_RANGES:]
+        if merged == ranges and t >= first_charge_step:
+            break
+        ranges = merged
+    return ranges[-1][1]
+
+
 class EvDevice:
     """Models an EV charger with optional V2H discharge as a MILP sub-problem.
 
@@ -179,6 +288,10 @@ class EvDevice:
         # derated zone that the ceiling is below min_charge_kw. See
         # _needs_derate_floor_relaxation and add_constraints.
         self._derate_floor_relaxed: dict[int, Any] = {}
+        # True when build_and_solve handed this charger the direction binary
+        # that all chargers share. Set by set_external_mode, which runs before
+        # add_variables.
+        self._mode_is_shared: bool = False
         self._dt: float = 0.25
         # Set to True by add_constraints when the vehicle is plugged in.
         # Used by terminal_soc_var to determine whether the SOC variable
@@ -273,10 +386,13 @@ class EvDevice:
     def _needs_active_binary(self) -> bool:
         """Return True when a minimum power floor requires an explicit idle state.
 
-        Two configurations need one:
+        Three configurations need one:
 
         - A V2H charger with both ``min_charge_kw`` and ``min_discharge_kw``
           set. The direction binary cannot also encode "neither direction".
+        - A V2H charger with either of them set that shares its direction with
+          other chargers. A neighbour can then choose the direction that has
+          the floor, also when this vehicle is full, empty or gone.
         - A charge-only charger with ``min_charge_kw`` set. There is no
           direction binary at all, so the floor would otherwise apply
           unconditionally and force the vehicle to charge on every step.
@@ -286,10 +402,11 @@ class EvDevice:
         """
         has_v2h = len(self.config.discharge_segments) > 0
         if has_v2h:
-            return (
-                self.config.min_charge_kw is not None
-                and self.config.min_discharge_kw is not None
+            floors = (
+                self.config.min_charge_kw is not None,
+                self.config.min_discharge_kw is not None,
             )
+            return all(floors) or (self._mode_is_shared and any(floors))
         return self.config.min_charge_kw is not None
 
     def _needs_derate_floor_relaxation(self) -> bool:
@@ -480,16 +597,20 @@ class EvDevice:
                     ctx.solver.add_constraint(
                         total_discharge <= max_discharge_kw * self._active[t]
                     )
-                    ctx.solver.add_constraint(
-                        total_charge
-                        >= self.config.min_charge_kw
-                        * (self.mode[t] + self._active[t] - 1 - relaxed)
-                    )
-                    ctx.solver.add_constraint(
-                        total_discharge
-                        >= self.config.min_discharge_kw
-                        * (self._active[t] - self.mode[t])
-                    )
+                    # With a shared direction, one of the two floors can be
+                    # missing here (see _needs_active_binary).
+                    if self.config.min_charge_kw is not None:
+                        ctx.solver.add_constraint(
+                            total_charge
+                            >= self.config.min_charge_kw
+                            * (self.mode[t] + self._active[t] - 1 - relaxed)
+                        )
+                    if self.config.min_discharge_kw is not None:
+                        ctx.solver.add_constraint(
+                            total_discharge
+                            >= self.config.min_discharge_kw
+                            * (self._active[t] - self.mode[t])
+                        )
                 else:
                     ctx.solver.add_constraint(
                         total_charge <= max_charge_kw * self._active[t]
@@ -600,10 +721,10 @@ class EvDevice:
         """Replace per-step mode variables with externally-supplied shared ones.
 
         Called by ``build_and_solve`` when two or more EV chargers are present,
-        to prevent an anti-roundtrip loss by forcing all EVs to share one
-        charge/discharge direction binary. See IMPLEMENTATION_DETAILS.md §8,
-        subsection "Anti-roundtrip direction binary" — including why this is
-        also called, harmlessly, for charge-only EVs.
+        to prevent an anti-roundtrip loss by forcing all EVs with V2H to share
+        one charge/discharge direction binary. A charge-only EV ignores it and
+        may charge while another EV discharges. See IMPLEMENTATION_DETAILS.md
+        §8, subsection "Anti-roundtrip direction binary".
 
         Must be called before ``add_variables``, which skips creating a
         per-device binary for any step already present in ``self.mode``.
@@ -613,6 +734,7 @@ class EvDevice:
                 solver variable for that step.
         """
         self.mode = dict(mode_vars)
+        self._mode_is_shared = True
 
     def net_power(self, t: int) -> Any:
         """Return the net power expression at step ``t``.

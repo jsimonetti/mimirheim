@@ -35,6 +35,8 @@ def repo(tree: Path) -> Path:
     shutil.copytree(_SCRIPTS, tree / "scripts", ignore=shutil.ignore_patterns("__pycache__", "tests"))
     (tree / "pyproject.toml").write_text(_PYPROJECT)
     (tree / "scripts" / "type_baseline.txt").write_text("")
+    # The real one runs mimirheim, which the stub sources do not contain.
+    (tree / "scripts" / "contract_snapshot.py").write_text("")
     for tests in ("tests", "mimirheim_helpers/reporter/tests"):
         (tree / tests).mkdir(exist_ok=True)
         (tree / tests / "test_ok.py").write_text("def test_ok():\n    assert True\n")
@@ -65,6 +67,7 @@ def test_a_clean_repository_prints_one_line_per_step(repo: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
     lines = result.stdout.splitlines()
     assert sorted(line.split()[1] for line in lines[:-1]) == [
+        "contract",
         "imports",
         "integration",
         "lint",
