@@ -23,7 +23,7 @@ Every rule was broken in the code, in 58 ways in total. For each of them, a test
 
 ## Effort
 
-One agent needed about half an hour for the script, the spec, 14 new test functions and all the breaks. The script took a small part of that and is not needed again. One round of all 58 breaks takes about 4 minutes with 6 processes. For the maintainer it is a spec of 46 lines to read, with seven rules to decide on.
+One agent needed about half an hour for the script, the spec, 21 new test functions and all the breaks. The script took a small part of that and is not needed again. One round of all 58 breaks takes about 4 minutes with 6 processes. For the maintainer it is a spec of 46 lines to read, with seven rules to decide on.
 
 ## Proposal
 
@@ -36,7 +36,7 @@ One agent needed about half an hour for the script, the spec, 14 new test functi
 ## Consequences
 
 - A change of behaviour also changes the spec. That is where the maintainer sees it.
-- A rule can still be wrong in the spec, the code and the test at once. Reading the spec is the only safeguard against that.
+- A rule can still be wrong in the spec, the code and the test at once. Reading the spec is the main safeguard against that.
 - One marked test is enough for the script, also when a rule holds for two devices or two modes. Whoever writes the spec has to break the rule for each of them.
 
 ## Alternatives
