@@ -293,7 +293,7 @@ on[t+τ]  >= start[t]   for τ in 1..min_run_steps-1, where t+τ < horizon
 `SpaceHeatingDevice` supports two modes. `SpaceHeatingConfig` has no mode field: exactly one of `stages`, or `elec_power_kw` with `cop`, must be configured, and that selects the mode.
 
 - **On/off** (`elec_power_kw` and `cop`): `hp_on[t] ∈ {0, 1}`. Heat output at step $t$ is `hp_on[t] * elec_power_kw * cop`.
-- **Power stages** (`stages`, SOS2): each stage is an operating point with `elec_kw` and `cop`; the first is the off point with `elec_kw: 0.0`. One weight variable per stage and step, with the weights summing to 1 and at most two adjacent weights non-zero, places the operating point on the line between two adjacent stages. The binary emulation of SOS2 is described in section 2. `hp_on[t]` is linked to the weights for the minimum run length.
+- **Power stages** (`stages`, SOS2): each stage is an operating point with `elec_kw` and `cop`; the first is the off point with `elec_kw: 0.0`. One weight variable per stage and step, with the weights summing to 1 and at most two adjacent weights non-zero, places the operating point on the line between two adjacent stages. The binary emulation of SOS2 is described in section 2. `hp_on[t]` equals the sum of the weights above the off stage. Because it is binary, the heat pump cannot run between off and its lowest stage, and the minimum run length acts on it. These constraints apply with and without a building thermal model.
 
 `min_run_steps` applies in both modes.
 
@@ -305,9 +305,9 @@ on[t+τ]  >= start[t]   for τ in 1..min_run_steps-1, where t+τ < horizon
 
 The solver chooses when to heat, not whether to. A demand above what the heat pump can deliver within the horizon makes the solve infeasible.
 
-When `heat_needed_kwh == 0.0` and no BTM is configured, `add_constraints` returns without adding anything. The variables declared in `add_variables` stay free: nothing pins them to zero, and in power-stage mode the weight sum is not enforced either. The heat pump stays off only because running it costs money, which does not hold at negative prices.
+When `heat_needed_kwh == 0.0` and no BTM is configured, `hp_on[t] == 0` holds the heat pump off at every step. Cost alone would not do that: at a negative price, running earns money.
 
-**BTM path:** See the Building thermal model section below. With `stages` configured, this path currently omits the weight sum and the link between the weights and `hp_on[t]`, so neither the highest stage nor the minimum run length is enforced.
+**BTM path:** See the Building thermal model section below. `heat_needed_kwh` is ignored, also when it is zero.
 
 ## Combi heat pump model
 

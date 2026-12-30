@@ -200,7 +200,7 @@ def test_space_heating_net_power_negative_when_on() -> None:
     cfg = _config_on_off(min_run_steps=0)
     device = SpaceHeatingDevice(name="hp", config=cfg)
     device.add_variables(ctx)
-    device.add_constraints(ctx, inputs=_inputs(heat_needed_kwh=0.0))
+    device.add_constraints(ctx, inputs=_inputs(heat_needed_kwh=1.0))
 
     ctx.solver.add_constraint(device._hp_on[0] == 1)
     ctx.solver.set_objective_minimize(device._hp_on[0])

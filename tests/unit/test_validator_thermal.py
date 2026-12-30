@@ -385,6 +385,8 @@ _SOLVED: dict[str, tuple[str, dict[str, Any], dict[str, Any]]] = {
     "on-off": ("space_heating_hp", _ON_OFF | {"min_run_steps": 3}, {"heat_needed_kwh": 9.0}),
     "staged": ("space_heating_hp", _STAGED | {"min_run_steps": 3}, {"heat_needed_kwh": 9.0}),
     "on-off-building": ("space_heating_hp", _ON_OFF | {"min_run_steps": 2} | _MODELLED, _INDOOR),
+    # The room loses about 3 kW, and the lowest stage gives 8 kW of heat.
+    "staged-building": ("space_heating_hp", _STAGED | {"min_run_steps": 2} | _MODELLED, _INDOOR),
     "combi": (
         "combi_heat_pump",
         _REAL_TANK | {"cop_dhw": 2.5, "cop_sh": 4.0, "min_run_steps": 2},
@@ -435,45 +437,41 @@ def test_reading_unpublished_values_does_not_change_the_result() -> None:
     assert build_and_solve(case.bundle, case.config) == case.result
 
 
+# The house can take all the heat, so only the heat pump's own limits count.
+_ROOMY = {"building_thermal": _BIG_HOUSE | {"comfort_min_c": 5.0, "comfort_max_c": 40.0}}
+
+
+def test_a_staged_heat_pump_stays_within_its_top_stage() -> None:
+    config = _STAGED | _ROOMY
+    case = _solved("space_heating_hp", config, _INDOOR, [-0.30] * 8)
+    assert_valid(case)
+
+
+def test_a_staged_heat_pump_honours_its_minimum_run() -> None:
+    # With a single stage above zero, only the minimum run is tested.
+    stages = [_STAGES[0], _STAGES[2]]
+    config = {"stages": stages, "min_run_steps": 4} | _ROOMY
+    prices = [0.30, -0.10, 0.30, 0.30, -0.10, 0.30, 0.30, 0.30]
+    case = _solved("space_heating_hp", config, _INDOOR, prices)
+    assert_valid(case)
+
+
+def test_a_staged_heat_pump_stays_off_without_heat_demand() -> None:
+    case = _solved("space_heating_hp", _STAGED, {"heat_needed_kwh": 0.0}, [-0.30] * 8)
+    assert_valid(case)
+
+
+def test_an_on_off_heat_pump_stays_off_without_heat_demand() -> None:
+    case = _solved("space_heating_hp", _ON_OFF, {"heat_needed_kwh": 0.0}, [-0.30] * 8)
+    assert_valid(case)
+
+
 # --- Known faults -----------------------------------------------------------
 # Each test shows one fault only, so that fixing it turns that test red.
 
 
 def _fault(reason: str) -> pytest.MarkDecorator:
     return pytest.mark.xfail(strict=True, raises=KnownFault, reason=reason)
-
-
-# The house can take all the heat, so only the heat pump's own limits count.
-_ROOMY = {"building_thermal": _BIG_HOUSE | {"comfort_min_c": 5.0, "comfort_max_c": 40.0}}
-
-
-@_fault("F1: a staged heat pump exceeds its top stage with a building model (ticket 09)")
-def test_f1_a_staged_heat_pump_stays_within_its_top_stage() -> None:
-    config = _STAGED | _ROOMY
-    case = _solved("space_heating_hp", config, _INDOOR, [-0.30] * 8)
-    assert_valid(case, known_faults={"SH-02"})
-
-
-@_fault("F2: a staged heat pump ignores its minimum run with a building model (ticket 09)")
-def test_f2_a_staged_heat_pump_honours_its_minimum_run() -> None:
-    # With a single stage above zero, F1 cannot occur.
-    stages = [_STAGES[0], _STAGES[2]]
-    config = {"stages": stages, "min_run_steps": 4} | _ROOMY
-    prices = [0.30, -0.10, 0.30, 0.30, -0.10, 0.30, 0.30, 0.30]
-    case = _solved("space_heating_hp", config, _INDOOR, prices)
-    assert_valid(case, known_faults={"SH-03"})
-
-
-@_fault("F3: a heat pump without heat demand runs at negative prices (ticket 09)")
-def test_f3_a_staged_heat_pump_stays_off_without_heat_demand() -> None:
-    case = _solved("space_heating_hp", _STAGED, {"heat_needed_kwh": 0.0}, [-0.30] * 8)
-    assert_valid(case, known_faults={"SH-01", "SH-02"})
-
-
-@_fault("F3: a heat pump without heat demand runs at negative prices (ticket 09)")
-def test_f3_an_on_off_heat_pump_stays_off_without_heat_demand() -> None:
-    case = _solved("space_heating_hp", _ON_OFF, {"heat_needed_kwh": 0.0}, [-0.30] * 8)
-    assert_valid(case, known_faults={"SH-01"})
 
 
 @_fault("F4: a boiler that starts at step 0 can stop too early (ticket 10)")

@@ -18,14 +18,13 @@ runs shorter than the compressor's minimum on-time (typically 4 steps = 1 hour).
 By default the module uses a **degree-days demand** model: ``heat_needed_kwh``
 provides the total thermal energy the HP must deliver over the horizon, and the
 solver schedules runs to satisfy that total at minimum cost. When
-``heat_needed_kwh`` is zero, no constraints are added. The variables stay free,
-and the heat pump stays off only because running it costs money.
+``heat_needed_kwh`` is zero, the heat pump stays off at every step, also when
+prices are negative.
 
 When ``config.building_thermal`` is set, the **building thermal model (BTM)** is
 used instead. The solver tracks indoor temperature as a per-step state variable
 enforced by a first-order difference equation, and maintains a comfort band
-[comfort_min_c, comfort_max_c]. The degree-days guard is bypassed: ``heat_needed_kwh``
-is ignored.
+[comfort_min_c, comfort_max_c]. ``heat_needed_kwh`` is ignored, also when it is zero.
 
 The module does not import from ``mimirheim.io``. The demand value is passed as a
 ``SpaceHeatingInputs`` argument to ``add_constraints``. All solver interactions go
@@ -34,7 +33,7 @@ through ``ModelContext.solver``.
 
 from typing import Any
 
-from mimirheim.config.schema import SpaceHeatingConfig
+from mimirheim.config.schema import HeatingStage, SpaceHeatingConfig
 from mimirheim.core.bundle import SpaceHeatingInputs
 from mimirheim.core.building_thermal import add_building_thermal_constraints
 from mimirheim.core.context import ModelContext
@@ -139,7 +138,7 @@ class SpaceHeatingDevice:
                 self._w[t] = weights
 
                 # Binary "on" indicator: 1 when the HP is at any non-zero stage.
-                # Derived from the SOS2 weights in add_constraints.
+                # Linked to the SOS2 weights in _add_operating_point_constraints.
                 self._hp_on[t] = ctx.solver.add_var(lb=0.0, ub=1.0, integer=True)
         else:
             # On/off mode: single binary per step.
@@ -167,8 +166,12 @@ class SpaceHeatingDevice:
     def add_constraints(self, ctx: ModelContext, inputs: SpaceHeatingInputs) -> None:
         """Add all MILP constraints for this space heating heat pump.
 
-        When ``inputs.heat_needed_kwh == 0.0`` and no BTM is configured, no
-        constraints are added and the variables stay free.
+        In power-stage mode, ``_add_operating_point_constraints`` always comes
+        first, because the limits of the heat pump do not depend on what asks
+        for heat.
+
+        When ``inputs.heat_needed_kwh == 0.0`` and no BTM is configured, the
+        heat pump is then held off at every step and nothing else is added.
         Otherwise, delegates to ``_add_btm_constraints``,
         ``_add_constraints_staged``, or ``_add_constraints_on_off`` depending
         on configuration, then applies the minimum run length constraint via
@@ -183,11 +186,15 @@ class SpaceHeatingDevice:
         """
         cfg = self.config
 
+        if cfg.stages is not None:
+            self._add_operating_point_constraints(ctx, cfg.stages)
+
         if inputs.heat_needed_kwh == 0.0 and cfg.building_thermal is None:
-            # No heat needed and no BTM — skip all constraints.
-            # The HP variables remain free so the solver can still respect
-            # the power balance; the minimum objective cost will naturally
-            # keep the HP off. No obligation to produce heat is added.
+            # No heat needed: hold the HP off. Cost alone would not do that,
+            # because at a negative price running earns money. In power-stage
+            # mode hp_on[t] = 0 also puts all weight on the off stage.
+            for t in ctx.T:
+                ctx.solver.add_constraint(self._hp_on[t] == 0)
             return
 
         if cfg.building_thermal is not None:
@@ -195,11 +202,35 @@ class SpaceHeatingDevice:
             # degree-days total. heat_needed_kwh is intentionally ignored.
             self._add_btm_constraints(ctx, inputs)
         elif cfg.stages is not None:
-            self._add_constraints_staged(ctx, inputs)
+            self._add_constraints_staged(ctx, inputs, cfg.stages)
         else:
             self._add_constraints_on_off(ctx, inputs)
 
         self._add_min_run_constraints(ctx)
+
+    def _add_operating_point_constraints(
+        self, ctx: ModelContext, stages: list[HeatingStage]
+    ) -> None:
+        """Tie the SOS2 weights to one operating point per step.
+
+        Args:
+            ctx: The current solve context.
+            stages: The configured operating points; the first is off.
+        """
+        for t in ctx.T:
+            # Convex combination: weights sum to 1, selecting one operating
+            # point or a blend of two adjacent ones (SOS2 limits which pairs
+            # can be jointly non-zero). Without it the weights could add up to
+            # more than the top stage.
+            ctx.solver.add_constraint(sum(self._w[t]) == 1)
+
+            # hp_on[t] = sum of the weights above the off stage. As hp_on is
+            # binary, all weight is on the off stage or none of it is: the HP
+            # cannot run between off and its lowest stage. The minimum run
+            # constraints act on hp_on, so they also depend on this link.
+            ctx.solver.add_constraint(
+                self._hp_on[t] == sum(self._w[t][s] for s in range(1, len(stages)))
+            )
 
     def _add_btm_constraints(
         self, ctx: ModelContext, inputs: SpaceHeatingInputs
@@ -281,45 +312,26 @@ class SpaceHeatingDevice:
         )
 
     def _add_constraints_staged(
-        self, ctx: ModelContext, inputs: SpaceHeatingInputs
+        self, ctx: ModelContext, inputs: SpaceHeatingInputs, stages: list[HeatingStage]
     ) -> None:
-        """Add SOS2 convex-combination, on-indicator, and total-heat constraints.
+        """Add total-heat constraint for power-stage (SOS2) mode.
 
         Args:
             ctx: The current solve context.
             inputs: Live heat demand.
+            stages: The configured operating points; the first is off.
         """
-        cfg = self.config
-        stages = cfg.stages  # type: ignore[assignment]
-        n_stages = len(stages)
-
-        total_heat_terms: list[Any] = []
-
-        for t in ctx.T:
-            # Convex combination: weights sum to 1, selecting one operating
-            # point or a blend of two adjacent ones (SOS2 limits which pairs
-            # can be jointly non-zero).
-            ctx.solver.add_constraint(
-                sum(self._w[t][s] for s in range(n_stages)) == 1
-            )
-
-            # hp_on[t] = sum of non-sentinel weights (stage >= 1). Valid as a
-            # binary because SOS2 guarantees the zero-sentinel weight w[t][0]
-            # and any non-zero-stage weight are only ever adjacent, never both
-            # partially nonzero alongside a third.
-            non_sentinel_sum = sum(self._w[t][s] for s in range(1, n_stages))
-            ctx.solver.add_constraint(self._hp_on[t] == non_sentinel_sum)
-
-            # Each non-sentinel stage contributes w[t][s] * elec_kw[s] *
-            # cop[s] * dt kWh; stage 0 (elec_kw=0, cop=0) contributes nothing.
-            for s in range(1, n_stages):
-                total_heat_terms.append(
-                    self._w[t][s] * stages[s].elec_kw * stages[s].cop * ctx.dt
-                )
-
         # Total heat lower-bound: the solver must produce at least heat_needed_kwh
-        # across all steps.
-        ctx.solver.add_constraint(sum(total_heat_terms) >= inputs.heat_needed_kwh)
+        # across all steps. Each stage contributes w[t][s] * elec_kw[s] * cop[s] *
+        # dt kWh; the off stage (elec_kw=0, cop=0) contributes nothing.
+        ctx.solver.add_constraint(
+            sum(
+                self._w[t][s] * stages[s].elec_kw * stages[s].cop * ctx.dt
+                for t in ctx.T
+                for s in range(1, len(stages))
+            )
+            >= inputs.heat_needed_kwh
+        )
 
     def _add_min_run_constraints(self, ctx: ModelContext) -> None:
         """Add minimum consecutive run length constraints.
@@ -391,7 +403,7 @@ class SpaceHeatingDevice:
                 self._w[t][s] * cfg.stages[s].elec_kw
                 for s in range(len(cfg.stages))
             )
-        return -(cfg.elec_power_kw * self._hp_on[t])  # type: ignore[operator]
+        return -(cfg.elec_power_kw * self._hp_on[t])
 
     def objective_terms(self, t: int) -> list[Any]:
         """Return objective cost terms for time step t.

@@ -174,9 +174,9 @@ class SpaceHeatingInputs(BaseModel):
         heat_needed_kwh: Total thermal energy in kWh that the heat pump must
             produce this horizon. Computed externally (e.g. from degree-days)
             and published to MQTT by the home automation system. Zero means no
-            heating is currently needed: no constraints are added, and the
-            device runs only if that lowers the cost. Ignored when building_thermal is configured on the
-            device; the comfort envelope takes over then.
+            heating is currently needed, and the device stays off at any price.
+            Ignored when building_thermal is configured on the device; the
+            comfort envelope takes over then.
         current_indoor_temp_c: Current mean indoor temperature in degrees
             Celsius. Required when the device has building_thermal configured.
             Provides the initial condition for the BTM dynamics equation at

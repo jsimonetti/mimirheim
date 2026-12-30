@@ -194,7 +194,7 @@ A heat pump that delivers space heating only (no DHW). The configured fields sel
 - **On/off** (`elec_power_kw` and `cop`): a binary `hp_on[t]` variable; full power and full heat output when on.
 - **Power stages** (`stages`): a list of operating points, for inverter-driven compressors. The heat pump is off, or runs at a stage or at any point between two adjacent stages. This uses a Special Ordered Set of Type 2 (SOS2).
 
-With `stages` and `building_thermal` together, the solver currently does not enforce the highest stage or the minimum run length. When the published heat demand is zero and `building_thermal` is not configured, no constraints are added: the heat pump normally stays off because running costs money, but negative prices can make it run.
+When the published heat demand is zero and `building_thermal` is not configured, the heat pump stays off, also at negative prices.
 
 If `building_thermal` is configured, indoor temperature is tracked as a decision variable and the degree-days heat demand constraint is replaced by the BTM thermal dynamics model (see [§2](#2-mathematical-model)).
 
@@ -1046,7 +1046,7 @@ Several static loads may be configured, for example the heat pump forecast from 
 | `elec_power_kw` | float > 0 or null | null | Electrical input power in on/off mode (kW). Set together with `cop`. |
 | `cop` | float > 0 or null | null | Coefficient of performance in on/off mode. |
 | `stages` | list (min 2) or null | null | Operating points for power-stage mode. Set either this or `elec_power_kw` with `cop`. |
-| `min_run_steps` | int ≥ 0 | 4 | Minimum consecutive running steps. Currently not enforced with `stages` and `building_thermal` together. |
+| `min_run_steps` | int ≥ 0 | 4 | Minimum consecutive running steps. |
 | `wear_cost_eur_per_kwh` | float ≥ 0 | 0.0 | Cost per kWh of electricity used, to discourage needless cycling. |
 | `inputs.topic_heat_needed_kwh` | string or null | derived | MQTT topic for the heat demand over the horizon (plain float, kWh). A value must have been received before mimirheim solves; it is ignored when `building_thermal` is configured. Derived as `{prefix}/input/space_heating/{name}/heat_needed_kwh`. |
 | `inputs.topic_heat_produced_today_kwh` | string or null | derived | MQTT topic for the cumulative heat produced today (plain float, kWh). Informational only; the solver does not read this topic. Derived as `{prefix}/input/space_heating/{name}/heat_produced_today_kwh`. |
