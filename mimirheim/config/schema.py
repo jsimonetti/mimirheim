@@ -1210,15 +1210,18 @@ class BatteryConfig(BaseModel):
         default=0.0,
         description=(
             "Battery degradation cost per kWh of energy throughput (charge + discharge), "
-            "in EUR. The solver subtracts this cost from every kWh cycled, so it will not "
-            "dispatch the battery for a price spread smaller than this value. "
+            "in EUR. The solver counts this cost when charging and again when discharging, so it "
+            "will not cycle the battery for a price spread smaller than twice this value. "
             "Set to 0.0 (default) to optimise purely on energy prices without modelling "
             "wear. Setting a value is recommended: without one, the solver may use the battery "
-            "at a constant price for almost no gain. To estimate a representative value: divide the battery replacement cost "
-            "by the expected lifetime throughput. "
+            "at a constant price for almost no gain. To estimate a value, divide the battery "
+            "replacement cost by twice the expected number of full cycles times the capacity. "
             "Example: a 10 kWh battery costing \u20ac3,000 with 3,000 expected full cycles "
-            "has \u20ac3,000 / (3,000 \u00d7 10 kWh) = \u20ac0.10/kWh of throughput. "
-            "Typical residential LFP values fall in the \u20ac0.03\u2013\u20ac0.12/kWh range."
+            "gives \u20ac3,000 / (2 \u00d7 3,000 \u00d7 10 kWh) = \u20ac0.05/kWh. "
+            "Typical range: 0.02-0.05 EUR/kWh. The calculated value is an upper limit: a "
+            "battery also ages when it is not used, and that cost does not depend on the "
+            "schedule. If you expect the battery to reach the end of its life through age "
+            "before it reaches its number of cycles, choose a lower value."
         ),
     )
     optimal_lower_soc_kwh: float = Field(
@@ -1636,15 +1639,19 @@ class EvConfig(BaseModel):
         default=0.0,
         description=(
             "Vehicle battery degradation cost per kWh of energy throughput, in EUR. "
-            "The solver subtracts this cost from every kWh charged or discharged (V2H), "
+            "The solver counts this cost when charging and again when discharging (V2H), "
             "so it will not cycle the vehicle battery for a price spread smaller than "
-            "this value. Set to 0.0 (default) to optimise purely on energy prices. "
+            "twice this value. Set to 0.0 (default) to optimise purely on energy prices. "
             "Setting a value is recommended for V2H: without one, the solver may use the "
             "vehicle battery at a constant price for almost no gain. "
-            "To estimate: divide the expected battery replacement cost by the expected "
-            "lifetime throughput. "
+            "To estimate a value, divide the expected battery replacement cost by twice the "
+            "expected number of full cycles times the capacity. "
             "Example: a 60 kWh vehicle battery with a \u20ac8,000 pack and 1,500 full "
-            "cycles gives \u20ac8,000 / (1,500 \u00d7 60 kWh) = \u20ac0.089/kWh."
+            "cycles gives \u20ac8,000 / (2 \u00d7 1,500 \u00d7 60 kWh) = \u20ac0.044/kWh. "
+            "Typical range: 0.02-0.05 EUR/kWh. The calculated value is an upper limit: a "
+            "battery also ages when it is not used, and that cost does not depend on the "
+            "schedule. If you expect the battery to reach the end of its life through age "
+            "before it reaches its number of cycles, choose a lower value."
         ),
     )
     capabilities: EvCapabilitiesConfig = Field(
@@ -2228,10 +2235,14 @@ class HybridInverterConfig(BaseModel):
             "Set to 0.0 (default) to optimise purely on energy prices. "
             "Setting a value is recommended: without one, the solver may use the battery at a "
             "constant price for almost no gain. "
-            "To estimate: divide the battery replacement cost by the expected lifetime "
-            "DC throughput. "
+            "To estimate a value, divide the battery replacement cost by twice the expected "
+            "number of full cycles times the capacity. "
             "Example: a 10 kWh battery costing \u20ac3,000 with 3,000 full cycles "
-            "gives \u20ac3,000 / (3,000 \u00d7 10 kWh) = \u20ac0.10/kWh."
+            "gives \u20ac3,000 / (2 \u00d7 3,000 \u00d7 10 kWh) = \u20ac0.05/kWh. "
+            "Typical range: 0.02-0.05 EUR/kWh. The calculated value is an upper limit: a "
+            "battery also ages when it is not used, and that cost does not depend on the "
+            "schedule. If you expect the battery to reach the end of its life through age "
+            "before it reaches its number of cycles, choose a lower value."
         ),
     )
     topic_pv_forecast: str | None = Field(
