@@ -5,8 +5,9 @@ Usage::
     uv run python scripts/check.py core   # after every edit
     uv run python scripts/check.py        # full tier, before every commit
 
-Both tiers run lint, import boundaries and tests. The core tier leaves out the
-tests of ``mimirheim_helpers`` and the integration tests. CI runs the full tier.
+Both tiers run lint, import boundaries, type checks and tests. The core tier
+leaves out the tests of ``mimirheim_helpers`` and the integration tests. CI runs
+the full tier.
 
 The output is one line per step, followed by a shortened report for each step
 that failed. The complete output of a failed step is in ``.check-logs/``.
@@ -42,11 +43,18 @@ BIN = Path(sys.executable).parent
 # Several agents can share one machine, so a run does not claim every core.
 MAX_PARALLEL = 6
 
+# These test directories run as several steps, so that no single step uses up the
+# time limit of the core tier.
+TEST_PARTS = {"tests": 4, "scripts/tests": 3}
+
 # A failure report longer than this loses its middle part. The end is kept
 # because pytest puts its list of failed tests and its totals there.
 REPORT_HEAD_LINES = 25
 REPORT_TAIL_LINES = 12
 REPORT_LINE_WIDTH = 200
+
+# These tests start their own MQTT broker.
+INTEGRATION_TESTS = "tests/integration"
 
 
 @dataclass(frozen=True)
@@ -70,10 +78,37 @@ def _testpaths() -> list[str]:
         return tomllib.load(file)["tool"]["pytest"]["ini_options"]["testpaths"]
 
 
+def _test_files(directory: str) -> list[str]:
+    """Return the files in a directory that pytest collects tests from."""
+    files = {
+        file for pattern in ("test_*.py", "*_test.py") for file in (ROOT / directory).rglob(pattern)
+    }
+    return sorted(file.relative_to(ROOT).as_posix() for file in files)
+
+
+def _test_steps(pytest: list[str], path: str) -> list[Step]:
+    """Return the steps that together run one test directory.
+
+    The integration tests have a step of their own.
+    """
+    core = not path.startswith("mimirheim_helpers/")
+    # A part with only integration tests would fail, because none are selected.
+    files = [
+        file for file in _test_files(path) if not Path(file).is_relative_to(INTEGRATION_TESTS)
+    ]
+    parts = min(TEST_PARTS.get(path, 1), len(files))
+    if parts < 2:
+        return [Step(f"tests:{path}", [*pytest, path], core)]
+    return [
+        Step(f"tests:{path}:{part + 1}/{parts}", [*pytest, *files[part::parts]], core)
+        for part in range(parts)
+    ]
+
+
 def build_steps() -> list[Step]:
     """Return the steps of the full tier.
 
-    Each test directory is a step of its own. That lets them run in parallel,
+    Each test directory has steps of its own. That lets them run in parallel,
     and it keeps equally named test modules of different packages apart.
     """
     pytest = [str(BIN / "pytest"), "-q", "--tb=short", "--no-header", "--disable-warnings"]
@@ -82,12 +117,11 @@ def build_steps() -> list[Step]:
     return [
         Step("lint", [str(BIN / "ruff"), "check", "--quiet", "--output-format=concise", "."]),
         Step("imports", [sys.executable, "scripts/import_boundaries.py"]),
-        *(
-            Step(f"tests:{path}", [*pytest, path], core=not path.startswith("mimirheim_helpers/"))
-            for path in _testpaths()
-        ),
-        # The configured addopts deselect these tests; this -m replaces that.
-        Step("integration", [*pytest, "-m", "integration", "tests/integration"], core=False),
+        Step("types", [sys.executable, "scripts/type_check.py"]),
+        # First of the tests, because it takes longest and mostly waits. The
+        # empty -m undoes the deselection of integration tests in addopts.
+        Step("integration", [*pytest, "-m", "", INTEGRATION_TESTS], core=False),
+        *(step for path in _testpaths() for step in _test_steps(pytest, path)),
     ]
 
 
@@ -96,12 +130,12 @@ def _find_unlisted_tests() -> list[str]:
 
     Without this, the tests of a new package would silently never run.
     """
-    listed = [ROOT / path for path in _testpaths()]
+    listed = _testpaths()
     return [
-        file.relative_to(ROOT).as_posix()
+        file
         for top in ("mimirheim", "mimirheim_helpers", "mimirheim_shared", "scripts", "tests")
-        for file in sorted((ROOT / top).rglob("test_*.py"))
-        if not any(file.is_relative_to(path) for path in listed)
+        for file in _test_files(top)
+        if not any(Path(file).is_relative_to(path) for path in listed)
     ]
 
 

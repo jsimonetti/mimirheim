@@ -190,9 +190,11 @@ uv run pytest path/to/tests           # run one part of the tests
 uv run python -m mimirheim --config config.yaml   # run the application
 ```
 
-`scripts/check.py` decides whether a change is acceptable. It runs lint, import boundaries and tests, and prints one line per step plus a short report for each failure. The full output of a failed step is in `.check-logs/`. CI and the release build run the full tier. The core tier leaves out the tests of `mimirheim_helpers/` and the integration tests, so after editing a helper also run `uv run pytest` on its `tests` directory. The full tier runs the integration tests in `tests/integration/`, so put new ones there. Benchmarks are not part of either tier.
+`scripts/check.py` decides whether a change is acceptable. It runs lint, import boundaries, type checks and tests, and prints one line per step plus a short report for each failure. The full output of a failed step is in `.check-logs/`. CI and the release build run the full tier. The core tier leaves out the tests of `mimirheim_helpers/` and the integration tests, so after editing a helper also run `uv run pytest` on its `tests` directory. The full tier runs the integration tests in `tests/integration/`, so put new ones there. Benchmarks are not part of either tier.
 
 Import boundaries and their known exceptions are listed in `scripts/import_boundaries.py`. Do not add an exception without asking the maintainer.
+
+`scripts/type_check.py` runs mypy over `mimirheim/` and `mimirheim_shared/`. Type errors that already existed are listed in `scripts/type_baseline.txt`; every other error fails, including a function without annotations. Fix a new error. Do not add it to the list or hide it with `# type: ignore` without asking the maintainer. An error counts as new when its source line, its function name or its file changes; fix it then, or, if the code only moved, edit its existing entry. After fixing a listed error, run `uv run python scripts/type_check.py --prune`. Solver expressions are typed `Any`, so this does not verify the solver model.
 
 The enabled ruff rule set is deliberately narrow (`F`, `E9`, `B`; see
 `[tool.ruff.lint]` in `pyproject.toml`). It targets defects, not formatting:
@@ -313,7 +315,9 @@ tests/
 scripts/
   check.py              # the check command
   import_boundaries.py  # import rules and their known exceptions
-  tests/                # tests of the two scripts above
+  type_check.py         # mypy, compared with the recorded errors
+  type_baseline.txt     # type errors that existed before type checking
+  tests/                # tests of the scripts above
 pyproject.toml
 README.md
 IMPLEMENTATION_DETAILS.md
