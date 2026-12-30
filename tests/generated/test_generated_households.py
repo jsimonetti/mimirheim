@@ -47,8 +47,8 @@ _SLOW = {3, 4, 5, 7, 12, 13, 31, 38, 43, 44, 48, 52, 58}
 SEEDS = [seed for seed in range(60) if seed not in _SLOW] + [216]
 RELATION_SEEDS = SEEDS[:8]
 # CBC first stops at a plan that is 1 percent too expensive for this household,
-# with a hybrid inverter. Only going on gives both variants the same objective.
-GAP_SEEDS = [401]
+# with a battery and panels. Only going on gives both variants the same objective.
+GAP_SEEDS = [1994]
 
 # The solver stops within 0.5 percent of the best objective (``max_mip_gap``).
 _GAP = 0.005
