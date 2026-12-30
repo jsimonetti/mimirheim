@@ -34,15 +34,16 @@ through ``ModelContext.solver``.
 """
 
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any, ClassVar
 
 from mimirheim.config.schema import CombiHeatPumpConfig
-from mimirheim.core.bundle import CombiHeatPumpInputs, DeviceType
 from mimirheim.core.building_thermal import add_building_thermal_constraints, allow_room_recovery
+from mimirheim.core.bundle import CombiHeatPumpInputs, DeviceSetpoint, DeviceType, SolveBundle
 from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import reachable_demand
-from mimirheim.devices.contract import StoredEnergy
+from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
+from mimirheim.devices.inputs import require_inputs
 from mimirheim.devices.thermal_boiler import (
     TEMP_SLACK_K,
     StopCondition,
@@ -80,6 +81,7 @@ class CombiHeatPumpDevice:
     """
 
     setpoint_type: ClassVar[DeviceType] = "combi_heat_pump"
+    baseline_total: ClassVar[HouseholdTotal | None] = None
 
     def __init__(self, name: str, config: CombiHeatPumpConfig) -> None:
         """Initialise the CombiHeatPumpDevice.
@@ -504,3 +506,16 @@ class CombiHeatPumpDevice:
     def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
         """Return zero power: the baseline leaves the electricity for heat out."""
         return [0.0] * len(ctx.T)
+
+    @classmethod
+    def check_inputs(cls, bundle: SolveBundle, names: Collection[str]) -> None:
+        """Require an entry in ``bundle.combi_hp_inputs`` for each device."""
+        require_inputs(bundle, "combi_hp_inputs", "Combi heat pump", names)
+
+    def add_constraints_from(self, ctx: ModelContext, bundle: SolveBundle) -> None:
+        """Add the constraints with the inputs of this device in the bundle."""
+        self.add_constraints(ctx, bundle.combi_hp_inputs[self.name])
+
+    def read_setpoint(self, ctx: ModelContext, t: int, power_kw: float) -> DeviceSetpoint:
+        """Return the solved setpoint for step ``t``."""
+        return DeviceSetpoint(kw=power_kw, type=self.setpoint_type)

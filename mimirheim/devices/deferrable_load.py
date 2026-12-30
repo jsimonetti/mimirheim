@@ -43,13 +43,14 @@ indices here, not in the IO layer.
 """
 
 import math
+from collections.abc import Collection
 from datetime import datetime
 from typing import Any, ClassVar
 
 from mimirheim.config.schema import DeferrableLoadConfig
-from mimirheim.core.bundle import DeferrableWindow, DeviceType
+from mimirheim.core.bundle import DeferrableWindow, DeviceSetpoint, DeviceType, SolveBundle
 from mimirheim.core.context import ModelContext
-from mimirheim.devices.contract import StoredEnergy
+from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 
 
 def _datetime_to_step(dt_value: datetime, solve_time: datetime, dt_hours: float) -> int:
@@ -71,8 +72,7 @@ def first_start_step(earliest: datetime, solve_time: datetime, dt_hours: float) 
     """Return the first step in which a load may start, given its window opening.
 
     That is the first step that begins at or after ``earliest``, so a time
-    within a step rounds up. The naive cost baseline in ``model_builder`` uses
-    this function too, so that both place the run by the same rule.
+    within a step rounds up. The naive baseline starts the run in this step.
 
     Args:
         earliest: The earliest permitted start.
@@ -123,6 +123,7 @@ class DeferrableLoad:
     """
 
     setpoint_type: ClassVar[DeviceType] = "deferrable_load"
+    baseline_total: ClassVar[HouseholdTotal | None] = None
 
     def __init__(self, name: str, config: DeferrableLoadConfig) -> None:
         """Initialise the deferrable load device.
@@ -328,3 +329,31 @@ class DeferrableLoad:
         for offset, kw in enumerate(self.config.power_profile):
             power[first + offset] = -kw
         return power
+
+    @classmethod
+    def check_inputs(cls, bundle: SolveBundle, names: Collection[str]) -> None:
+        """Accept any bundle: a load without a window need not run."""
+
+    def add_constraints_from(self, ctx: ModelContext, bundle: SolveBundle) -> None:
+        """Add the constraints with the inputs of this device in the bundle."""
+        self.add_constraints(
+            ctx,
+            window=bundle.deferrable_windows.get(self.name),
+            solve_time_utc=bundle.solve_time_utc,
+            start_time=bundle.deferrable_start_times.get(self.name),
+        )
+
+    def read_setpoint(self, ctx: ModelContext, t: int, power_kw: float) -> DeviceSetpoint:
+        """Return the solved setpoint for step ``t``."""
+        return DeviceSetpoint(kw=power_kw, type=self.setpoint_type)
+
+    def chosen_start_step(self, ctx: ModelContext) -> int | None:
+        """Return the first step of the planned run in which the load draws power."""
+        if not self.start:
+            return None
+        for t in ctx.T:
+            power = self.net_power(t)
+            kw = power if isinstance(power, (int, float)) else ctx.solver.var_value(power)
+            if abs(kw) > 1e-9:
+                return t
+        return None

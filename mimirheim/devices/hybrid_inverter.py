@@ -12,14 +12,16 @@ per-step PV forecast) are passed as a ``HybridInverterInputs`` argument to
 ``add_constraints``. All solver interactions go through ``ModelContext.solver``.
 """
 
+from collections.abc import Collection
 from typing import Any, ClassVar
 
 from mimirheim.config.schema import HybridInverterConfig
-from mimirheim.core.bundle import DeviceType, HybridInverterInputs
+from mimirheim.core.bundle import DeviceSetpoint, DeviceType, HybridInverterInputs, SolveBundle
 from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import allow_recovery
-from mimirheim.devices.contract import StoredEnergy
+from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.derating import charge_ceiling_line, discharge_ceiling_line
+from mimirheim.devices.inputs import require_inputs
 from mimirheim.devices.pv import clip_forecast
 
 
@@ -52,6 +54,7 @@ class HybridInverterDevice:
     """
 
     setpoint_type: ClassVar[DeviceType] = "hybrid_inverter"
+    baseline_total: ClassVar[HouseholdTotal | None] = "pv_forecast"
 
     def __init__(self, name: str, config: HybridInverterConfig) -> None:
         """Initialise the HybridInverterDevice.
@@ -485,3 +488,22 @@ class HybridInverterDevice:
     def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
         """Return what the panels deliver through the inverter while the battery is idle."""
         return self._panel_ac_kw[: len(ctx.T)]
+
+    @classmethod
+    def check_inputs(cls, bundle: SolveBundle, names: Collection[str]) -> None:
+        """Require an entry in ``bundle.hybrid_inverter_inputs`` for each device."""
+        require_inputs(bundle, "hybrid_inverter_inputs", "Hybrid inverter", names)
+
+    def add_constraints_from(self, ctx: ModelContext, bundle: SolveBundle) -> None:
+        """Add the constraints with the inputs of this device in the bundle."""
+        self.add_constraints(ctx, bundle.hybrid_inverter_inputs[self.name])
+
+    def read_setpoint(self, ctx: ModelContext, t: int, power_kw: float) -> DeviceSetpoint:
+        """Return the solved setpoint for step ``t``."""
+        # Arbitration sets the flag later. None means no such capability.
+        return DeviceSetpoint(
+            kw=power_kw,
+            type=self.setpoint_type,
+            zero_exchange_active=False if self.config.capabilities.zero_exchange else None,
+            soc_kwh=ctx.solver.var_value(self.soc[t]),
+        )

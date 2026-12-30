@@ -19,10 +19,10 @@ Devices are instantiated in the build pipeline by iterating over the typed confi
 
 ```python
 # mimirheim/core/model_builder.py
-batteries = [
-    Battery(name=name, config=cfg)
-    for name, cfg in config.batteries.items()
-]
+for section, device_class in DEVICE_CLASSES.items():
+    configured = getattr(config, section)
+    device_class.check_inputs(bundle, configured)
+    groups.append([device_class(name, cfg) for name, cfg in configured.items()])
 ```
 
 ## Rationale

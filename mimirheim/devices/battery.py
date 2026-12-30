@@ -11,17 +11,25 @@ its static parameters from ``BatteryConfig``. All solver interactions go through
 ``ModelContext.solver`` (a ``SolverBackend``); ``python-mip`` is never imported here.
 """
 
+from collections.abc import Collection
 from datetime import datetime
 from typing import Any, ClassVar
 
 from mimirheim.config.schema import BatteryConfig
 from mimirheim.core.battery_care import CarePlan, care_plan
-from mimirheim.core.bundle import BatteryInputs, DeviceType
+from mimirheim.core.bundle import (
+    BatteryCareStatus,
+    BatteryInputs,
+    DeviceSetpoint,
+    DeviceType,
+    SolveBundle,
+)
 from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import allow_recovery
-from mimirheim.devices.contract import StoredEnergy
+from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.derating import charge_ceiling_line, discharge_ceiling_line
 from mimirheim.devices.efficiency import average_discharge_efficiency
+from mimirheim.devices.inputs import require_inputs
 
 
 class Battery:
@@ -49,6 +57,7 @@ class Battery:
     """
 
     setpoint_type: ClassVar[DeviceType] = "battery"
+    baseline_total: ClassVar[HouseholdTotal | None] = None
 
     def __init__(self, name: str, config: BatteryConfig) -> None:
         """Initialise the Battery device.
@@ -105,6 +114,8 @@ class Battery:
         # state is a boundary like any soc[t], and a hold that begins there
         # needs one fewer constrained step.
         self.initial_soc_kwh: float | None = None
+        self._last_full_utc: datetime | None = None
+        self._care_since_utc: datetime | None = None
         self._charge_ac_expr: dict[int, Any] = {}
         self._charge_dc_expr: dict[int, Any] = {}
         self._discharge_ac_expr: dict[int, Any] = {}
@@ -575,6 +586,8 @@ class Battery:
                 policy entirely.
         """
         self.initial_soc_kwh = inputs.soc_kwh
+        self._last_full_utc = inputs.last_full_utc
+        self._care_since_utc = inputs.care_since_utc
         if not self.config.soc_ratchet.enabled or solve_time_utc is None:
             self.care = None
             return
@@ -828,3 +841,45 @@ class Battery:
     def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
         """Return zero power: without optimisation the battery stays idle."""
         return [0.0] * len(ctx.T)
+
+    @classmethod
+    def check_inputs(cls, bundle: SolveBundle, names: Collection[str]) -> None:
+        """Require an entry in ``bundle.battery_inputs`` for each device."""
+        require_inputs(bundle, "battery_inputs", "Battery", names)
+
+    def add_constraints_from(self, ctx: ModelContext, bundle: SolveBundle) -> None:
+        """Add the constraints with the inputs of this device in the bundle."""
+        self.add_constraints(
+            ctx, bundle.battery_inputs[self.name], solve_time_utc=bundle.solve_time_utc
+        )
+
+    def read_setpoint(self, ctx: ModelContext, t: int, power_kw: float) -> DeviceSetpoint:
+        """Return the solved setpoint for step ``t``."""
+        return DeviceSetpoint(
+            kw=power_kw, type=self.setpoint_type, soc_kwh=ctx.solver.var_value(self.soc[t])
+        )
+
+    def care_status(self) -> BatteryCareStatus | None:
+        """Return where the full-charge policy stands, or None if it is disabled.
+
+        The publisher puts this on a retained topic, from which the timestamps
+        are read back after a restart. So they are passed on here unchanged.
+        ``care_since_utc`` matters for a battery that was never seen full: its
+        first interval counts from that moment, and losing it at each restart
+        would postpone the first full charge forever.
+        """
+        if self.care is None:
+            return None
+        step, target_kwh, held_steps = self.care_target or (None, None, None)
+        return BatteryCareStatus(
+            last_full_utc=self._last_full_utc,
+            care_since_utc=self._care_since_utc,
+            floor_kwh=self.care.floor_kwh,
+            hours_since_full=self.care.hours_since_full,
+            full_target_kwh=self.care.full_target_kwh,
+            deadline_step=self.care.deadline_step,
+            enforced_target_kwh=target_kwh,
+            enforced_step=step,
+            hold_steps=self.care.hold_steps,
+            enforced_hold_steps=held_steps,
+        )

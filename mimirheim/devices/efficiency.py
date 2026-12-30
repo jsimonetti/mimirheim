@@ -1,8 +1,8 @@
 """Average discharge efficiency of a storage device.
 
 Batteries and EV chargers describe their losses with segments or a curve. This
-module reduces either to the one number that values stored energy. It is shared
-by the devices and the cost calculation in ``model_builder``.
+module reduces either to the one number that values stored energy, for the
+``stored_energy`` method of the devices.
 
 It does not build solver constraints. Those use the full segments or curve.
 """

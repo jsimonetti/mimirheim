@@ -1,7 +1,8 @@
 """The solver's naive baseline for flexible loads, read from dump pairs.
 
 The solver's ``naive_cost_eur`` runs flexible loads the way they would run
-without mimirheim (``mimirheim.core.model_builder._naive_flexible_load_kw``):
+without mimirheim (``baseline_power_kw`` in ``mimirheim/devices/ev.py`` and
+``deferrable_load.py``):
 a plugged-in charge-only EV charges at full power (derated if configured) from
 the first step until it holds the energy the plan gives it, and a deferrable load the solver scheduled
 runs from the first step of its window. This module computes the same load per

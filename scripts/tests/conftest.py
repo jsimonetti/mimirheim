@@ -17,7 +17,8 @@ _ACCEPTED = {
     "mimirheim/config/schema.py": "import helper_common.topics as topics\n",
     "mimirheim/core/control_arbitration.py": "from mimirheim.devices.derating import line\n",
     "mimirheim/core/model_builder.py": (
-        "from mimirheim.devices.battery import Battery\nfrom mimirheim.devices.pv import PvDevice\n"
+        "from mimirheim.devices.contract import Device\nfrom mimirheim.devices.grid import Grid\n"
+        "from mimirheim.devices.registry import DEVICE_CLASSES\n"
     ),
     "mimirheim/core/objective.py": "from mimirheim.devices.grid import Grid\n",
     "mimirheim/core/readiness.py": "from mimirheim.devices.ev import limit\n",
