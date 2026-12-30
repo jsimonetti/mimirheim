@@ -18,6 +18,8 @@ PLUGINS=(
 
 uv sync --all-extras
 
+scripts/install_hooks.sh
+
 for plugin in "${PLUGINS[@]}"; do
     claude plugin install "${plugin}" --scope user
 done
