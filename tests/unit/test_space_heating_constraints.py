@@ -132,46 +132,24 @@ def test_space_heating_schedules_at_cheap_steps() -> None:
 
 
 def test_space_heating_min_run_steps_respected() -> None:
-    """With min_run_steps=4, the HP runs in consecutive blocks of ≥4 steps.
+    """With min_run_steps=4, the HP runs for four steps where one would do.
 
-    heat_needed_kwh is small (2.0 kWh) — easily met by one step. Without
-    min_run_steps, the solver would run 1 step. With min_run_steps=4, if it
-    runs at all, it runs at least 4 consecutive steps.
-
-    The total active steps must equal 0 or be a run of ≥4 consecutive steps.
+    One step gives 4.375 kWh and 2.0 kWh is needed. Step 2 is cheap. The last
+    three steps are too expensive for a run that the horizon cuts short.
     """
     ctx = _make_ctx(horizon=8)
-    cfg = _config_on_off(min_run_steps=4)
-    device = SpaceHeatingDevice(name="hp", config=cfg)
+    device = SpaceHeatingDevice(name="hp", config=_config_on_off(min_run_steps=4))
     device.add_variables(ctx)
     device.add_constraints(ctx, inputs=_inputs(heat_needed_kwh=2.0))
 
-    # Uniform cost: solver minimises runs broadly.
-    total_on = sum(device._hp_on[t] for t in ctx.T)
-    ctx.solver.set_objective_minimize(total_on)
+    prices = [1.0, 1.0, 0.01, 1.0, 1.0, 10.0, 10.0, 10.0]
+    ctx.solver.set_objective_minimize(sum(prices[t] * device._hp_on[t] for t in ctx.T))
     ctx.solver.solve()
 
     on = [round(ctx.solver.var_value(device._hp_on[t])) for t in ctx.T]
-    total = sum(on)
-
-    if total > 0:
-        # Check there are no isolated runs shorter than min_run_steps.
-        # Verify all runs are consecutive >= 4 steps.
-        run_lengths = []
-        i, n = 0, len(on)
-        while i < n:
-            if on[i] == 1:
-                j = i
-                while j < n and on[j] == 1:
-                    j += 1
-                run_lengths.append(j - i)
-                i = j
-            else:
-                i += 1
-        for length in run_lengths:
-            assert length >= 4, (
-                f"Found a run of length {length} < min_run_steps=4. Schedule: {on}"
-            )
+    assert on[2] == 1, f"The HP must run in the cheap step. Schedule: {on}"
+    start = on.index(1)
+    assert on == [0] * start + [1] * 4 + [0] * (4 - start), f"Not one run of 4: {on}"
 
 
 def test_space_heating_zero_demand_produces_no_heat() -> None:

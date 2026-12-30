@@ -23,8 +23,9 @@ at every step.
 
 **Minimum run length**: Applied to the shared ``hp_on[t]`` binary, which equals the
 sum of the two mode binaries. Once the compressor starts (in any mode), it must run
-for at least ``min_run_steps`` consecutive steps. Mode switches within a running block
-are allowed; only the overall on/off transition is constrained.
+for at least ``min_run_steps`` consecutive steps, or until the end of the horizon.
+Mode switches within a running block are allowed; only the overall on/off transition
+is constrained.
 
 The module does not import from ``mimirheim.io``. All runtime inputs are passed as a
 ``CombiHeatPumpInputs`` argument to ``add_constraints``. Solver interactions go
@@ -266,10 +267,10 @@ class CombiHeatPumpDevice:
 
         Prevents the compressor from being cycled on for fewer than
         ``min_run_steps`` consecutive steps. A mode switch (DHW→SH or SH→DHW)
-        within a running block counts as continuous operation. See
-        IMPLEMENTATION_DETAILS.md §8, subsection "Thermal boiler and DHW tank
-        dynamics" (the start-sentinel mechanism and this method's two
-        refinements over it), for the full reasoning; identical to
+        within a running block counts as continuous operation. The end of the
+        horizon may cut a run short, because that part of the plan is never
+        executed. See IMPLEMENTATION_DETAILS.md §8, subsection "Thermal boiler
+        and DHW tank dynamics", for the start-sentinel mechanism. Identical to
         ``SpaceHeatingDevice._add_min_run_constraints``.
 
         Args:
@@ -281,15 +282,8 @@ class CombiHeatPumpDevice:
 
         n = len(ctx.T)
 
-        for t in range(n):
-            if t + cfg.min_run_steps > n:
-                if t == 0:
-                    ctx.solver.add_constraint(self._hp_on[0] == 0)
-                else:
-                    ctx.solver.add_constraint(
-                        self._hp_on[t] <= self._hp_on[t - 1]
-                    )
-
+        # A run that starts at step 0 has no start[t] variable, because there is
+        # no earlier step to compare with. Its minimum is set directly.
         for tau in range(1, cfg.min_run_steps):
             if tau < n:
                 ctx.solver.add_constraint(self._hp_on[tau] >= self._hp_on[0])

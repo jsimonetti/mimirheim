@@ -185,7 +185,7 @@ A hybrid inverter combines battery storage with a directly coupled PV input. The
 
 ### Thermal boiler
 
-A hot-water tank heated by a resistive element (`cop: 1.0`) or a hot water heat pump (`cop` above 1). Tank temperature is tracked as a decision variable across the horizon. The solver may heat at any step (`heater_on[t] = 1`) as long as the tank stays between `min_temp_c` and `setpoint_c`. An optional minimum run length avoids short cycling. It applies to runs that start after the first step of the horizon; a run that starts at the first step may be shorter.
+A hot-water tank heated by a resistive element (`cop: 1.0`) or a hot water heat pump (`cop` above 1). Tank temperature is tracked as a decision variable across the horizon. The solver may heat at any step (`heater_on[t] = 1`) as long as the tank stays between `min_temp_c` and `setpoint_c`. An optional minimum run length avoids short cycling. See [Minimum run length](#minimum-run-length).
 
 ### Space heating heat pump
 
@@ -203,6 +203,12 @@ If `building_thermal` is configured, indoor temperature is tracked as a decision
 A heat pump that covers both domestic hot water (DHW) and space heating (SH) using a single compressor. DHW and SH are mutually exclusive at each time step — the heat pump can operate in exactly one mode per step (or be idle). The DHW mode maintains the hot-water tank temperature; the SH mode delivers space heating.
 
 If `building_thermal` is configured, indoor temperature tracking follows the same BTM model as the space heating HP. The DHW tank dynamics are unaffected by the BTM configuration.
+
+### Minimum run length
+
+Thermal boilers, space heating heat pumps and combi heat pumps have `min_run_steps`. Once such a device starts, the plan keeps it on for at least that many steps. Only the end of the horizon may cut a run short, because that part of the plan is never executed.
+
+Known limitation: mimirheim does not know whether a device is already running, so each solve plans as if the device was off before the first step. A new solve can stop a run that an earlier solve started, before it reaches the minimum. If a compressor must not make short cycles, make sure that the device or your automation prevents them too.
 
 ---
 
@@ -1035,7 +1041,7 @@ Several static loads may be configured, for example the heat pump forecast from 
 | `cooling_rate_k_per_hour` | float ≥ 0 | - | Temperature drop per hour when not heating (K/h), including typical hot water use. |
 | `elec_power_kw` | float > 0 | - | Electrical power of the heating element or heat pump (kW). |
 | `cop` | float > 0 | 1.0 | Coefficient of performance: 1.0 for a resistive element, higher for a heat pump. |
-| `min_run_steps` | int ≥ 0 | 0 | Minimum consecutive steps the element must run once switched on (avoids short cycling). Not enforced for a run that starts at the first step of the horizon. |
+| `min_run_steps` | int ≥ 0 | 0 | Minimum consecutive steps the element must run once switched on (avoids short cycling). See [Minimum run length](#minimum-run-length). |
 | `wear_cost_eur_per_kwh` | float ≥ 0 | 0.0 | Cost per kWh of electricity used, to discourage needless cycling. |
 | `inputs.topic_current_temp` | string or null | derived | MQTT topic for the current tank temperature (plain float, °C). Derived as `{prefix}/input/thermal_boiler/{name}/temp_c`. |
 
@@ -1046,7 +1052,7 @@ Several static loads may be configured, for example the heat pump forecast from 
 | `elec_power_kw` | float > 0 or null | null | Electrical input power in on/off mode (kW). Set together with `cop`. |
 | `cop` | float > 0 or null | null | Coefficient of performance in on/off mode. |
 | `stages` | list (min 2) or null | null | Operating points for power-stage mode. Set either this or `elec_power_kw` with `cop`. |
-| `min_run_steps` | int ≥ 0 | 4 | Minimum consecutive running steps. |
+| `min_run_steps` | int ≥ 0 | 4 | Minimum consecutive running steps. See [Minimum run length](#minimum-run-length). |
 | `wear_cost_eur_per_kwh` | float ≥ 0 | 0.0 | Cost per kWh of electricity used, to discourage needless cycling. |
 | `inputs.topic_heat_needed_kwh` | string or null | derived | MQTT topic for the heat demand over the horizon (plain float, kWh). A value must have been received before mimirheim solves; it is ignored when `building_thermal` is configured. Derived as `{prefix}/input/space_heating/{name}/heat_needed_kwh`. |
 | `inputs.topic_heat_produced_today_kwh` | string or null | derived | MQTT topic for the cumulative heat produced today (plain float, kWh). Informational only; the solver does not read this topic. Derived as `{prefix}/input/space_heating/{name}/heat_produced_today_kwh`. |
@@ -1081,7 +1087,7 @@ Several static loads may be configured, for example the heat pump forecast from 
 | `elec_power_kw` | float > 0 | — | Electrical input power at full operation (kW). |
 | `cop_dhw` | float > 0 | — | COP when operating in DHW mode. |
 | `cop_sh` | float > 0 | — | COP when operating in SH mode. |
-| `min_run_steps` | int ≥ 0 | 4 | Minimum consecutive running steps. A switch between DHW and SH counts as one continuous run. |
+| `min_run_steps` | int ≥ 0 | 4 | Minimum consecutive running steps. A switch between DHW and SH counts as one continuous run. See [Minimum run length](#minimum-run-length). |
 | `wear_cost_eur_per_kwh` | float ≥ 0 | 0.0 | Cost per kWh of electricity used, to discourage needless cycling. |
 | `inputs.topic_current_temp` | string or null | derived | MQTT topic for the current DHW tank temperature (plain float, °C). Derived as `{prefix}/input/combi_hp/{name}/temp_c`. |
 | `inputs.topic_heat_needed_kwh` | string or null | derived | MQTT topic for the SH heat demand over the horizon (plain float, kWh). A value must have been received before mimirheim solves; it is ignored when `building_thermal` is configured. Derived as `{prefix}/input/combi_hp/{name}/sh_heat_needed_kwh`. |

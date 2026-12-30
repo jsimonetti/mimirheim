@@ -238,10 +238,11 @@ def test_combi_dhw_and_sh_both_needed_within_horizon() -> None:
 
 
 def test_combi_min_run_steps_respected() -> None:
-    """HP runs in consecutive blocks of at least min_run_steps once started.
+    """With min_run_steps=4, the HP runs for four steps where one would do.
 
-    Small heat_needed_kwh (achievable in 1 step) with min_run_steps=4. The
-    solver must run a block of at least 4 steps if it runs at all.
+    The tank needs no heat, and one step covers the space heating. Step 2 is
+    cheap. The last three steps are too expensive for a run that the horizon
+    cuts short.
     """
     cfg = _config(
         cooling_rate_k_per_hour=0.0,  # ignore DHW cooling so tank is stable
@@ -255,28 +256,14 @@ def test_combi_min_run_steps_respected() -> None:
     device.add_variables(ctx)
     device.add_constraints(ctx, inputs=_inputs(current_temp_c=55.0, heat_needed_kwh=2.0))
 
-    total_on = sum(device._hp_on[t] for t in ctx.T)
-    ctx.solver.set_objective_minimize(total_on)
+    prices = [1.0, 1.0, 0.01, 1.0, 1.0, 10.0, 10.0, 10.0]
+    ctx.solver.set_objective_minimize(sum(prices[t] * device._hp_on[t] for t in ctx.T))
     ctx.solver.solve()
 
     on = [round(ctx.solver.var_value(device._hp_on[t])) for t in ctx.T]
-    total = sum(on)
-    if total > 0:
-        run_lengths = []
-        i, n = 0, len(on)
-        while i < n:
-            if on[i] == 1:
-                j = i
-                while j < n and on[j] == 1:
-                    j += 1
-                run_lengths.append(j - i)
-                i = j
-            else:
-                i += 1
-        for length in run_lengths:
-            assert length >= 4, (
-                f"Run of length {length} < min_run_steps=4. Schedule: {on}"
-            )
+    assert on[2] == 1, f"The HP must run in the cheap step. Schedule: {on}"
+    start = on.index(1)
+    assert on == [0] * start + [1] * 4 + [0] * (4 - start), f"Not one run of 4: {on}"
 
 
 # ---------------------------------------------------------------------------

@@ -14,6 +14,7 @@ compressors that can modulate power continuously.
 
 In both modes, a minimum run length constraint prevents the solver from scheduling
 runs shorter than the compressor's minimum on-time (typically 4 steps = 1 hour).
+Only the end of the horizon may cut a run short.
 
 By default the module uses a **degree-days demand** model: ``heat_needed_kwh``
 provides the total thermal energy the HP must deliver over the horizon, and the
@@ -336,10 +337,10 @@ class SpaceHeatingDevice:
     def _add_min_run_constraints(self, ctx: ModelContext) -> None:
         """Add minimum consecutive run length constraints.
 
-        See IMPLEMENTATION_DETAILS.md §8, subsection "Thermal boiler and DHW
-        tank dynamics", for the start-sentinel mechanism and this method's two
-        refinements over it (identical to
-        ``CombiHeatPumpDevice._add_min_run_constraints``).
+        The end of the horizon may cut a run short, because that part of the
+        plan is never executed. See IMPLEMENTATION_DETAILS.md §8, subsection
+        "Thermal boiler and DHW tank dynamics", for the start-sentinel
+        mechanism. Identical to ``CombiHeatPumpDevice._add_min_run_constraints``.
 
         Args:
             ctx: The current solve context.
@@ -350,15 +351,8 @@ class SpaceHeatingDevice:
 
         n = len(ctx.T)
 
-        for t in range(n):
-            if t + cfg.min_run_steps > n:
-                if t == 0:
-                    ctx.solver.add_constraint(self._hp_on[0] == 0)
-                else:
-                    ctx.solver.add_constraint(
-                        self._hp_on[t] <= self._hp_on[t - 1]
-                    )
-
+        # A run that starts at step 0 has no start[t] variable, because there is
+        # no earlier step to compare with. Its minimum is set directly.
         for tau in range(1, cfg.min_run_steps):
             if tau < n:
                 ctx.solver.add_constraint(self._hp_on[tau] >= self._hp_on[0])

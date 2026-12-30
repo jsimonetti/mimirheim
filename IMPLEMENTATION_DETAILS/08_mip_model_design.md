@@ -270,7 +270,7 @@ $$T_{tank}[t] = T_{tank}[t-1] - r \cdot \Delta t + \frac{P_{elec} \cdot cop \cdo
 
 Cooling is a constant rate. It covers standing losses and typical hot water use, and does not depend on the tank or ambient temperature. The initial condition uses `current_temp_c` from the MQTT sensor reading.
 
-The binary `on[t]` is `heater_on[t]` in the boiler, with `cop` 1.0 for a resistive element or higher for a hot water heat pump. In the combi heat pump it is `dhw_mode[t]`, with `cop_dhw`. When `min_run_steps > 1`, a minimum run-time constraint requires at least that many consecutive steps once switched on, which prevents short cycling.
+The binary `on[t]` is `heater_on[t]` in the boiler, with `cop` 1.0 for a resistive element or higher for a hot water heat pump. In the combi heat pump it is `dhw_mode[t]`, with `cop_dhw`. When `min_run_steps > 1`, a minimum run-time constraint requires at least that many consecutive steps once switched on, which prevents short cycling within one plan.
 
 **Minimum run-time via a start sentinel** (used by the boiler, space heating and combi devices whenever `min_run_steps > 1`). A binary `start[t]` detects the off-to-on transition and propagates the run length forward:
 
@@ -282,11 +282,11 @@ on[t+τ]  >= start[t]   for τ in 1..min_run_steps-1, where t+τ < horizon
 
 `start[t]` is constrained only from one side (`>=` on transition, `<=` while on), not pinned by equality, so the solver is free to leave it at 0 even while the device runs continuously — a spurious `start=1` would only tighten the run-length constraint further, which a cost-minimising objective never has a reason to do, so the solver naturally drives it to the correct value without an explicit equality. `start[t]` is not created for `t=0` (no prior step to compare against) or when `min_run_steps <= 1` (nothing to enforce).
 
-**Additional refinements in `CombiHeatPumpDevice._add_min_run_constraints` and `SpaceHeatingDevice._add_min_run_constraints`** (both apply the sentinel mechanism to a single on/off indicator, `hp_on[t]`). `ThermalBoilerDevice` has neither refinement: a boiler run that starts at `t=0`, or too close to the end of the horizon, may be shorter than `min_run_steps`.
+**A run that starts at step 0.** `start[t]` compares with `t-1`, so it does not exist for `t=0`. The constraint `on[tau] >= on[0]` for `tau` in `1 .. min_run_steps-1`, within the horizon, sets the minimum for a run that starts there. This matters most of all, because step 0 is the step that is executed.
 
-- *Preventing fresh starts too close to the horizon end.* Without an extra guard, the solver could start a fresh run in the last step or two of the horizon: with no future steps left to constrain, the sentinel inequalities are trivially satisfied by a single-step run, defeating the minimum-run-length guarantee. For every step `t` where `t + min_run_steps > horizon` (a start here could not complete the required run inside the horizon), the constraint set adds `on[t] <= on[t-1]` (no fresh start allowed — the device may still continue a run already in progress) or, at `t=0` specifically, `on[0] == 0` (there is no prior step to continue from, so a run cannot even be in progress).
+**The end of the horizon may cut a run short.** A run may start in the last steps, where fewer than `min_run_steps` remain. That part of the plan is never executed: a later solve, with a longer view, plans it again. Forbidding late starts would only take choices away, and could make a demand that needs those last steps infeasible.
 
-- *Propagating a `t=0` start explicitly.* `start[t]` is only defined for `t >= 1` (it compares against `t-1`), so the sentinel loop alone does not constrain what happens if the device is already on at `t=0` (e.g. still running from the previous solve cycle, short of the minimum run length). A direct constraint `on[tau] >= on[0]` for `tau` in `1 .. min_run_steps-1` propagates a `t=0` start forward, mirroring what the sentinel enforces for a start at any other step.
+**Known limitation: a run in progress is not protected.** mimirheim has no input that says a device is already running. Every solve treats step 0 as if the device was off before it. A solve can therefore stop a device that started in an earlier solve and has not reached its minimum, and a device that keeps running must again be planned for the full minimum from step 0. Protecting a run in progress would need a new input, which changes the MQTT contract. Until then, a compressor needs its own protection against short cycles.
 
 ## Space heating heat pump model
 

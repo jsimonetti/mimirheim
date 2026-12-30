@@ -422,12 +422,43 @@ def test_solved_thermal_schedules_are_valid(
     assert_valid(idle_version(case))
 
 
-def test_a_solved_run_may_be_cut_short_by_the_end_of_the_horizon() -> None:
-    """Only the last step is cheap, and what the tank holds then has a value."""
-    config = _REAL_TANK | {"min_run_steps": 4}
-    prices = [0.50] * 7 + [0.01]
-    case = _solved("thermal_boiler", config, {"current_temp_c": 58.0}, prices)
-    assert [t for t, setpoint in case.setpoints("dev") if setpoint.kw < -0.1] == [7]
+def _on(case: Case) -> list[int]:
+    """Return the steps in which the device runs."""
+    return [t for t, setpoint in case.setpoints("dev") if setpoint.kw < -0.1]
+
+
+# Each device could do with one step of heat, and has a minimum run of four steps.
+_ONE_STEP: dict[str, tuple[str, dict[str, Any], dict[str, Any]]] = {
+    "boiler": ("thermal_boiler", _REAL_TANK, {"current_temp_c": 58.0}),
+    "on-off": ("space_heating_hp", _ON_OFF, {"heat_needed_kwh": 1.0}),
+    "staged": ("space_heating_hp", _STAGED, {"heat_needed_kwh": 1.0}),
+    "combi": (
+        "combi_heat_pump",
+        _REAL_TANK | {"cop_dhw": 1.0, "cop_sh": 4.0},
+        {"current_temp_c": 58.0, "heat_needed_kwh": 1.0},
+    ),
+}
+
+
+@pytest.mark.parametrize(("kind", "config", "state"), _ONE_STEP.values(), ids=_ONE_STEP)
+def test_a_solved_run_may_be_cut_short_by_the_end_of_the_horizon(
+    kind: str, config: dict[str, Any], state: dict[str, Any]
+) -> None:
+    """Only the last step is cheap. What a tank holds then has a value."""
+    case = _solved(kind, config | {"min_run_steps": 4}, state, [0.50] * 7 + [0.01])
+    assert _on(case) == [7]
+    assert_valid(case)
+
+
+@pytest.mark.parametrize(("kind", "config", "state"), _ONE_STEP.values(), ids=_ONE_STEP)
+def test_a_solved_run_from_step_0_honours_its_minimum(
+    kind: str, config: dict[str, Any], state: dict[str, Any]
+) -> None:
+    """Step 0 earns more than the three steps after it cost."""
+    if "current_temp_c" in state:
+        state = state | {"current_temp_c": 52.0}  # leaves room for four steps of heat
+    case = _solved(kind, config | {"min_run_steps": 4}, state, [-0.90] + [0.10] * 7)
+    assert _on(case)[:4] == [0, 1, 2, 3]
     assert_valid(case)
 
 
@@ -472,13 +503,6 @@ def test_an_on_off_heat_pump_stays_off_without_heat_demand() -> None:
 
 def _fault(reason: str) -> pytest.MarkDecorator:
     return pytest.mark.xfail(strict=True, raises=KnownFault, reason=reason)
-
-
-@_fault("F4: a boiler that starts at step 0 can stop too early (ticket 10)")
-def test_f4_a_boiler_that_starts_at_step_0_honours_its_minimum_run() -> None:
-    config = _REAL_TANK | {"min_run_steps": 4}
-    case = _solved("thermal_boiler", config, {"current_temp_c": 55.0}, [0.01] + [0.50] * 11)
-    assert_valid(case, known_faults={"TB-03"})
 
 
 @_fault("A combi heats the house without heat demand at negative prices (ticket 43)")
