@@ -71,3 +71,31 @@ def discharge_ceiling_line(
         return None
     slope = (max_kw - min_kw) / (below_kwh - min_soc_kwh)
     return slope, max_kw - slope * below_kwh
+
+
+def ceiling_kw(
+    line: tuple[float, float] | None,
+    max_kw: float,
+    low_kw: float,
+    soc_kwh: float,
+) -> float:
+    """Evaluate a derating line at a start-of-step SoC, clamped to ``[low_kw, max_kw]``.
+
+    Outside the derating band the line exceeds ``max_kw`` and the ceiling is
+    ``max_kw``.
+
+    Args:
+        line: ``(slope, intercept)``, or None when derating is not configured.
+        max_kw: Maximum power in kW.
+        low_kw: Lowest ceiling in kW. A battery passes its derating end point
+            (its schema keeps it below ``max_kw``), so the ceiling stays there
+            beyond capacity; a hybrid inverter passes 0, matching its solver
+            constraint, whose end point may lie above ``max_kw``.
+        soc_kwh: Start-of-step state of charge in kWh.
+
+    Returns:
+        Power limit in kW. Non-negative.
+    """
+    if line is None:
+        return max_kw
+    return max(0.0, min(max_kw, max(low_kw, line[0] * soc_kwh + line[1])))

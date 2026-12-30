@@ -41,7 +41,7 @@ from typing import Any, ClassVar
 from pydantic import BaseModel, ConfigDict, Field
 
 from mimirheim.config.schema import PvConfig
-from mimirheim.core.bundle import DeviceSetpoint, DeviceType, SolveBundle
+from mimirheim.core.bundle import DeviceSetpoint, DeviceType, SolveBundle, SolveResult
 from mimirheim.core.context import ModelContext
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.inputs import require_forecasts
@@ -109,6 +109,9 @@ class PvDevice:
 
     setpoint_type: ClassVar[DeviceType] = "pv"
     baseline_total: ClassVar[HouseholdTotal | None] = "pv_forecast"
+    is_load: ClassVar[bool] = False
+    enforcer_priority: ClassVar[int] = 1
+    stops_load_balancing: ClassVar[bool] = False
 
     def __init__(self, name: str, config: PvConfig) -> None:
         """Initialise the PV device.
@@ -438,6 +441,35 @@ class PvDevice:
     def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
         """Return all power that the array can deliver."""
         return clip_forecast(self._forecast[: len(ctx.T)], self.max_deliverable_kw)
+
+    def idle_power_kw(self, bundle: SolveBundle) -> list[float] | None:
+        """Return None: it follows its forecast."""
+        return None
+
+    def must_act(self, bundle: SolveBundle) -> bool:
+        """Return False: idling does not change this device."""
+        return False
+
+    @property
+    def can_enforce(self) -> bool:
+        """Whether the inverter has a zero-export mode."""
+        return self.config.capabilities.zero_export
+
+    @property
+    def enforcer_wear_eur_per_kwh(self) -> float:
+        """Zero: panels have no wear cost."""
+        return 0.0
+
+    def enforcer_headroom_kw(
+        self, result: SolveResult, bundle: SolveBundle, margin_kw: float
+    ) -> list[float | None]:
+        """Return the production per step, all of which the inverter can curtail."""
+        setpoints = [step.devices.get(self.name) for step in result.schedule]
+        return [None if sp is None else max(0.0, sp.kw) for sp in setpoints]
+
+    def enforcer_efficiency(self, power_kw: float) -> float:
+        """Return 0: curtailing forfeits free energy, so panels are the last resort."""
+        return 0.0
 
     @classmethod
     def check_inputs(cls, bundle: SolveBundle, names: Collection[str]) -> None:

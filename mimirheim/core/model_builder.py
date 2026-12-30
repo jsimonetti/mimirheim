@@ -252,6 +252,27 @@ def _eval_net_power(ctx: ModelContext, expr: Any) -> float:
     return ctx.solver.var_value(expr)
 
 
+def create_devices(config: MimirheimConfig) -> list[Device]:
+    """Create a device for each entry in the device sections of the configuration.
+
+    Devices hold the solver variables of one solve, so each solve needs new ones.
+    What runs after the solve also creates its own, and may only call the members
+    that work without a solve; see ``mimirheim.devices.contract``.
+
+    Args:
+        config: Validated static system configuration.
+
+    Returns:
+        The devices in the order of ``DEVICE_CLASSES``. That is also the order of
+        their variables and constraints in the model.
+    """
+    return [
+        device_class(name, device_config)
+        for section, device_class in DEVICE_CLASSES.items()
+        for name, device_config in getattr(config, section).items()
+    ]
+
+
 def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult:
     """Build and solve the MILP optimisation model for the current time horizon.
 
@@ -311,21 +332,21 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     # --- Instantiate all devices ---
     grid = Grid(config=config.grid)
 
-    # The order of DEVICE_CLASSES is the order of the variables and constraints.
-    groups: list[Sequence[Device]] = []
     for section, device_class in DEVICE_CLASSES.items():
-        configured = getattr(config, section)
-        device_class.check_inputs(bundle, configured)
-        groups.append([device_class(name, cfg) for name, cfg in configured.items()])
-    all_devices = [device for group in groups for device in group]
+        device_class.check_inputs(bundle, getattr(config, section))
+    all_devices = create_devices(config)
 
     # shared_mode[t]: direction of all devices of one type in step t, 1 for
     # charging and 0 for discharging. It prevents the loss of one device
     # charging while another discharges. Runs before add_variables, so that a
     # device given a shared binary does not also create its own. See
     # IMPLEMENTATION_DETAILS.md §8, subsection "Anti-roundtrip direction binary".
-    for group in groups:
-        sharing = [device for device in group if isinstance(device, SharesDirection)]
+    for device_class in DEVICE_CLASSES.values():
+        sharing = [
+            device
+            for device in all_devices
+            if type(device) is device_class and isinstance(device, SharesDirection)
+        ]
         if len(sharing) < 2:
             continue
         shared_mode = {t: ctx.solver.add_var(lb=0.0, ub=1.0, integer=True) for t in ctx.T}
