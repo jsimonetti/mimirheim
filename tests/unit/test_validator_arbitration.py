@@ -105,6 +105,8 @@ def test_arb_01_a_car_that_is_not_there() -> None:
 def test_arb_01_an_enforcer_undoes_a_planned_exchange(sign: float) -> None:
     """Up to ``exchange_epsilon_kw``, 0.05 by default, counts as no exchange."""
     assert check(_case([{"bat"}, set()], grid=[sign * 0.05, sign])) == []
+    assert check(_case([{"bat"}, {"bat"}], grid=[sign * 0.049999, sign * 0.050001])) == []
+    assert_breaks(_case([{"bat"}, {"bat"}], grid=[0.0, sign * 0.051]), "ARB-01", step=1, device="bat")
     assert_breaks(_case([{"bat"}, {"bat"}], grid=[0.0, sign]), "ARB-01", step=1, device="bat")
 
 

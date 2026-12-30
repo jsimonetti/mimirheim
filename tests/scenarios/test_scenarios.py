@@ -36,8 +36,9 @@ def test_other_solver_settings_give_the_same_outcome(
     """A golden must not depend on which of several equal schedules CBC returns.
 
     When this fails and ``test_golden_scenario`` passes, the scenario is on an
-    edge, for example a planned exchange that equals the enforcer threshold.
-    Change its inputs or its config, not the golden.
+    edge: rounding in the solver decides the outcome. If a comparison in the
+    product code lacks a tolerance, fix that. Otherwise change the scenario's
+    inputs or its config, not the golden.
     """
 
     class OtherSettings(CBCSolverBackend):

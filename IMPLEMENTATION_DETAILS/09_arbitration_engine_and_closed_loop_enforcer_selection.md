@@ -47,6 +47,20 @@ Candidates are scored by a four-level cascade (descending; later levels break ti
 3. Wear proxy: lower `wear_cost_eur_per_kwh` wins.
 4. Type priority (battery=3, EV=2, PV=1), then device name (lexicographic).
 
+### Plans exactly on a limit
+
+A plan often lies exactly on a limit. A house that draws a constant 50 W with an idle battery imports exactly the default `exchange_epsilon_kw`, and the solver returns 0.05 or 0.05000000000000001. Without a tolerance that last bit decides whether a device enforces, so the published mode can change between two solves of the same plan. The comparisons in this table therefore allow 1e-4 kW (0.1 W) or 1e-4 kWh for rounding. The formulas in this section leave it out.
+
+| Value exactly on the limit | Counts as |
+|---|---|
+| Exchange at `exchange_epsilon_kw` | near zero |
+| Headroom at `headroom_margin_kw` | enough |
+| Battery headroom of 0, with a margin of 0 | none, not eligible |
+| Battery power at 0.05 kW | idle |
+| SoC at `margin_kwh` from full or empty | full or empty |
+
+The tolerance applies to the comparison only. It does not change the configured values.
+
 ### Battery eligibility
 
 The forecast error an enforcer corrects has no known sign, so a battery must be able to move at least `headroom_margin_kw` both ways around its planned setpoint:
@@ -64,7 +78,7 @@ floor_kwh  = max(min_soc_kwh, min(battery_care.floor_kwh, measured SoC))
 
 `soc` is the start-of-step state of charge: the previous step's `soc_kwh` (which is an end-of-step value), or `bundle.battery_inputs[name].soc_kwh` for the first step. `charge_limit` and `discharge_limit` apply the linear derating of `reduce_charge_above_soc_kwh` / `reduce_discharge_below_soc_kwh`, the same lines the battery device imposes on the solver, computed by the shared `mimirheim/devices/derating.py` (§8, "Power derating near SOC extremes"). `margin_kwh` is the energy needed to sustain the margin for one step, with a floor of 0.1 % of capacity, so that solver or measurement rounding does not make a full or empty battery eligible when `headroom_margin_kw` is 0. The end-of-step SoC is checked too: a planned discharge that reaches the floor by the end of the step has already used the room a further deficit would need, and likewise for a charge that reaches the top.
 
-`charge_kw` and `discharge_kw` are the planned power, with power at or below 0.05 kW counted as zero: solver noise must not lend a full or empty battery headroom (`kw = +0.003` at 100 % is idle, not a discharge). The threshold is a constant in `control_arbitration.py`, not a configuration field. `margin_kwh` is the only SoC tolerance in the arbitration.
+`charge_kw` and `discharge_kw` are the planned power, with power at or below 0.05 kW counted as zero: solver noise must not lend a full or empty battery headroom (`kw = +0.003` at 100 % is idle, not a discharge). The threshold is a constant in `control_arbitration.py`, not a configuration field. The only other SoC tolerance is the one for solver rounding, see "Plans exactly on a limit".
 
 `floor_kwh` is the lowest SoC the plan lets the battery reach. The battery-care ratchet raises it above `min_soc_kwh`; the solver applies it as `soc >= min(floor_kwh, measured SoC)`, so a battery that starts below the ratchet floor is held where it is. A closed-loop controller covering house load would discharge below that level and undo the ratchet.
 

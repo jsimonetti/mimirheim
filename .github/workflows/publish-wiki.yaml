@@ -1,0 +1,90 @@
+name: Publish reference pages to the wiki
+
+# Generates the config and topic reference from the code and pushes it to the
+# wiki, which is a separate repository. Only generated pages in Reference/ are
+# written; handwritten pages stay as they are.
+#
+# This needs a deploy key with write access, stored as the secret
+# WIKI_DEPLOY_KEY of the environment "wiki". That environment must only allow the
+# branch main, so that a workflow on another branch cannot read the key. Without
+# the secret the job says so and publishes nothing.
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "hassio-repository/**"
+
+permissions:
+  contents: read
+
+# Runs wait for each other, so that an older run cannot overwrite a newer one.
+concurrency:
+  group: publish-wiki
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish reference pages
+    runs-on: ubuntu-latest
+    environment: wiki
+    steps:
+      - name: Look for the deploy key
+        id: key
+        env:
+          WIKI_DEPLOY_KEY: ${{ secrets.WIKI_DEPLOY_KEY }}
+        run: |
+          if [ -n "$WIKI_DEPLOY_KEY" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::The wiki was not updated: secret WIKI_DEPLOY_KEY is missing in environment wiki."
+            echo "The wiki was not updated: secret WIKI_DEPLOY_KEY is missing in environment wiki." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Checkout
+        if: steps.key.outputs.available == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        if: steps.key.outputs.available == 'true'
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          python-version: "3.14"
+
+      - name: Install dependencies
+        if: steps.key.outputs.available == 'true'
+        run: uv sync --all-extras
+
+      - name: Generate the pages
+        if: steps.key.outputs.available == 'true'
+        run: uv run python scripts/extract_config_docs.py --output "$RUNNER_TEMP/pages"
+
+      # Only now does the key come to the runner's disk, after all code from the
+      # dependencies has run.
+      - name: Checkout the wiki
+        if: steps.key.outputs.available == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository }}.wiki
+          ssh-key: ${{ secrets.WIKI_DEPLOY_KEY }}
+          path: wiki-checkout
+
+      - name: Publish the pages
+        if: steps.key.outputs.available == 'true'
+        working-directory: wiki-checkout
+        run: |
+          mkdir -p Reference
+          cp "$RUNNER_TEMP"/pages/Reference/*.md Reference/
+          git add Reference
+          if git diff --cached --quiet; then
+            echo "The reference pages are up to date." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git commit --signoff --message "Update reference pages to $GITHUB_SHA"
+          git push
+          echo "The reference pages were updated." >> "$GITHUB_STEP_SUMMARY"
