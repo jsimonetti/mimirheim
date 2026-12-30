@@ -22,6 +22,7 @@ What this module does not do:
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -273,9 +274,10 @@ def parse_utc(value: Any) -> datetime | None:
 
 
 def _first_step(earliest: datetime, solve: datetime, step_h: float) -> int:
-    """The step a window's earliest moment falls in, never before the first,
-    with the solver's rule (``DeferrableLoad``'s ``_datetime_to_step``)."""
-    return max(0, int((earliest - solve).total_seconds() / 3600.0 / step_h))
+    """The first step that begins at or after a window's earliest moment, never
+    before the first, with the solver's rule (``first_start_step`` in
+    ``mimirheim/devices/deferrable_load.py``)."""
+    return max(0, math.ceil((earliest - solve).total_seconds() / 3600.0 / step_h - 1e-9))
 
 
 def _deferrable_names(schedule: list[dict[str, Any]]) -> set[str]:
