@@ -126,7 +126,7 @@ A step without `soc_kwh` carries the last known SoC forward unchanged. Net AC po
 
 A closed-loop controller regulates grid exchange and drops the planned battery target. On a step where the plan holds the battery at a level, that lets the house load drain the hold. Such steps must not carry the flag, and a consumer that protects held steps would decline it anyway, leaving the step with no enforcer and EV load balancing suppressed. A battery is therefore excluded on:
 
-- **Battery-care hold:** `battery_care.<name>.enforced_target_kwh` is set and the step's horizon index `t` satisfies `enforced_step <= t <= enforced_step + enforced_hold_steps`. The range is inclusive and keyed on `t`, not on list position.
+- **Battery-care hold:** `battery_care.<name>.enforced_target_kwh` is above 0 and the step's horizon index `t` satisfies `enforced_step <= t <= enforced_step + enforced_hold_steps`. The range is inclusive and keyed on `t`, not on list position.
   The window includes `enforced_step + enforced_hold_steps` even when the battery was already at the target as the horizon began, in which case the model pinned one step less. The published fields do not distinguish the two cases, and a consumer that protects the hold reads the same window; excluding one step too many costs at most one step without the battery as enforcer, while a narrower window would flag a step that consumer declines.
 - **Hold at the top:** a battery idle or charging at the top of its range. The headroom rule above already excludes it (no absorb headroom), so it has no rule of its own. A consumer that protects held steps should classify idle with the same 0.05 kW threshold, otherwise it declines steps mimirheim flagged or the other way round.
 

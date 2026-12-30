@@ -640,7 +640,10 @@ class BatteryCareStatus(BaseModel):
             trajectory reaching the full target was found — usually because the
             load, the import limit or the charge power is outrunning the
             policy, though it can also be a trajectory the probe simply did not
-            find (see ``model_builder._probe_care_targets``). None means
+            find (see ``model_builder._probe_care_targets``). 0 means that the
+            probe finished and found no charge at all for this battery, for
+            example when it is empty and nothing can charge it; it requires
+            nothing of the solve. None means
             nothing was imposed at all: either no target was due, in which case
             ``full_target_kwh`` is None too, or one was due and the probe could
             not settle it within its budget, in which case ``full_target_kwh``
@@ -692,7 +695,10 @@ class BatteryCareStatus(BaseModel):
     enforced_target_kwh: float | None = Field(
         default=None,
         ge=0.0,
-        description="SOC in kWh the solve was actually required to reach.",
+        description=(
+            "SOC in kWh the solve was actually required to reach. 0 when the solver "
+            "finished and found no way to charge the battery."
+        ),
     )
     enforced_step: int | None = Field(
         default=None,

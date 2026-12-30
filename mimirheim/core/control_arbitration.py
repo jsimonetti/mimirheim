@@ -359,7 +359,7 @@ def _in_care_hold(t: int, care: BatteryCareStatus | None) -> bool:
 
     The hold covers ``enforced_step`` through ``enforced_step +
     enforced_hold_steps`` inclusive, by horizon step index ``t``. It applies
-    only when a target was actually enforced. Closed-loop regulation drops the
+    only when a target above 0 was enforced; 0 requires nothing. Closed-loop regulation drops the
     planned target, so the hold would be drained by the house load.
 
     Args:

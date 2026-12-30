@@ -171,12 +171,9 @@ def _probe_care_targets(
             # but it was asked for a touch and a touch reports 0.
             intervals = min(bat.care.hold_steps, len(run) - (0 if arrived_full else 1))
             run_min = min(witness[t] for t in run)
-            enforced = target if run_min >= target else run_min - _CARE_EPS_KWH
-            if enforced <= 0.0:
-                # Only reachable with a target below the tolerance itself, but
-                # a negative value would fail the status model and take the
-                # solve down over a reporting field. Same guard as below.
-                continue
+            # Not below 0, which the status model rejects. Only a target below
+            # the tolerance itself gets there.
+            enforced = target if run_min >= target else max(0.0, run_min - _CARE_EPS_KWH)
             if intervals < bat.care.hold_steps:
                 # debug, not info: while the deadline sits near the horizon end
                 # this fires on every rolling solve until the run fits, and
@@ -209,9 +206,9 @@ def _probe_care_targets(
         # witness managed. The epsilon keeps a constraint built from a solver
         # reading from being marginally tighter than the reading itself.
         best_step = max(window, key=lambda t: witness[t])
-        best_kwh = witness[best_step] - _CARE_EPS_KWH
-        if best_kwh <= 0.0:
-            continue
+        # A best charge of 0 is reported as well: an empty target would say
+        # that the solver ran out of time.
+        best_kwh = max(0.0, witness[best_step] - _CARE_EPS_KWH)
         logger.info(
             "Battery %s cannot reach its full-charge target of %.2f kWh in "
             "this horizon; requiring %.2f kWh at step %d instead.",
