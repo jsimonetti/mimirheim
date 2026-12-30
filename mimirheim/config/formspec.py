@@ -173,7 +173,10 @@ BATTERY_CONFIG_FORM_SPEC = FormSpec(
         ),
         "wear_cost_eur_per_kwh": FieldSpec(
             label="Wear cost (€/kWh)",
-            description="Battery degradation cost per kWh of energy throughput, in EUR.",
+            description=(
+                "Battery degradation cost per kWh of energy throughput, in EUR. Recommended: "
+                "at 0 the battery may be used at a constant price for almost no gain."
+            ),
             tier=Tier.BASIC,
         ),
         "charge_segments": FieldSpec(
@@ -369,7 +372,11 @@ EV_CONFIG_FORM_SPEC = FormSpec(
         ),
         "wear_cost_eur_per_kwh": FieldSpec(
             label="Wear cost (€/kWh)",
-            description="Vehicle battery degradation cost per kWh of energy throughput, in EUR.",
+            description=(
+                "Vehicle battery degradation cost per kWh of energy throughput, in EUR. "
+                "Recommended for V2H: at 0 the vehicle battery may be used at a constant price "
+                "for almost no gain."
+            ),
             tier=Tier.BASIC,
         ),
         "reduce_charge_above_soc_kwh": FieldSpec(
@@ -559,7 +566,10 @@ HYBRID_INVERTER_CONFIG_FORM_SPEC = FormSpec(
         ),
         "wear_cost_eur_per_kwh": FieldSpec(
             label="Wear cost (€/kWh)",
-            description="Battery degradation cost per kWh of DC throughput (charge + discharge), in EUR.",
+            description=(
+                "Battery degradation cost per kWh of DC throughput (charge + discharge), in EUR. "
+                "Recommended: at 0 the battery may be used at a constant price for almost no gain."
+            ),
             tier=Tier.BASIC,
         ),
         "topic_pv_forecast": FieldSpec(
