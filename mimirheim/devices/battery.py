@@ -590,15 +590,18 @@ class Battery:
         Args:
             ctx: The current solve context.
             step: First horizon step the target applies to.
-            target_kwh: SOC required across the run, in kWh.
+            target_kwh: SOC required across the run, in kWh. 0 requires
+                nothing: it is recorded, but adds no constraint.
             boundaries: Consecutive ``soc[t]`` to constrain, from ``step``.
                 At least one is always pinned. Clipped to the horizon.
             hold_steps: Whole intervals at the top this represents, recorded
                 in ``care_target`` for the status topic. 0 is a touch.
         """
         run = range(step, min(step + max(1, boundaries), len(ctx.T)))
-        for t in run:
-            ctx.solver.add_constraint(self.soc[t] >= target_kwh)
+        if target_kwh > 0.0:
+            # soc[t] is never below 0, so a target of 0 needs no constraint.
+            for t in run:
+                ctx.solver.add_constraint(self.soc[t] >= target_kwh)
         # If the horizon clipped the run, the intervals shrink by the same
         # number of boundaries lost.
         lost = max(1, boundaries) - len(run)

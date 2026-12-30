@@ -24,6 +24,7 @@ from mimirheim.config.schema import (
     OutputsConfig,
 )
 from mimirheim.core.bundle import (
+    BatteryCareStatus,
     BatteryInputs,
     DeviceSetpoint,
     DeferrableWindow,
@@ -314,6 +315,29 @@ def test_suppression_when_gain_below_threshold() -> None:
 
     assert out is not res
     assert out.dispatch_suppressed
+
+
+@pytest.mark.parametrize(("target_kwh", "suppressed"), [(None, True), (0.0, True), (4.0, False)])
+def test_only_a_full_charge_target_above_zero_prevents_suppression(
+    target_kwh: float | None, suppressed: bool
+) -> None:
+    """A target of 0 kWh means that no charge is possible, so it requires nothing."""
+    step = None if target_kwh is None else 0
+    care = BatteryCareStatus(
+        floor_kwh=0.0,
+        full_target_kwh=10.0,
+        deadline_step=0,
+        enforced_target_kwh=target_kwh,
+        enforced_step=step,
+        enforced_hold_steps=step,
+    )
+    res = _result(naive_cost=1.0, optimised_cost=0.99).model_copy(
+        update={"battery_care": {"bat": care}}
+    )
+
+    out = apply_gain_threshold(res, _bundle(), _make_config(threshold=0.05))
+
+    assert out.dispatch_suppressed is suppressed
 
 
 def test_suppressed_result_preserves_cost_figures() -> None:
