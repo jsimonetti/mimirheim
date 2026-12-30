@@ -416,6 +416,8 @@ in a fixed local timezone.
 
 Both `topic_window_earliest` and `topic_window_latest` must be present for the deferrable load to be included in the binary scheduling problem.
 
+A run starts at the beginning of a 15-minute step, never before `topic_window_earliest`, and ends no later than `topic_window_latest`. A window that opens within a step therefore allows a start from the next step on. A window that is exactly as long as the run and opens within a step has no room for it, and the load is not planned.
+
 ### Deferrable start time — from `deferrable_loads.*.topic_committed_start_time`
 
 Published retained by the HA automation that physically starts the device. Payload must be a plain ISO
@@ -670,7 +672,7 @@ mimirheim logs to stdout. It connects to the configured MQTT broker and subscrib
 
 ### Debug dumps
 
-When `debug.enabled` is true and `debug.dump_dir` is set, mimirheim writes a pair of JSON files (`<timestamp>_input.json` and `<timestamp>_output.json`) after each solve that returns a result. The input file has the fields of a golden scenario's `input.json` plus a `config` section, without the `mqtt` settings. The output file is rounded and uses datetimes instead of step numbers, so it cannot serve as a `golden.json`. Up to `debug.max_dumps` pairs are kept; the oldest are removed automatically.
+When `debug.enabled` is true and `debug.dump_dir` is set, mimirheim writes a pair of JSON files (`<timestamp>_input.json` and `<timestamp>_output.json`) after each solve that returns a result. The input file has the fields of a golden scenario's `input.json` plus a `config` section, without the `mqtt` settings. The output file is meant for reading and is not a `golden.json`, which has another format. Up to `debug.max_dumps` pairs are kept; the oldest are removed automatically.
 
 ---
 
@@ -975,6 +977,10 @@ The departure target is supplied at runtime via the EV state MQTT payload (not c
 | `target_soc_kwh` | float ≥ 0 or null | Required SOC at departure (hard constraint). Omit or set null when no trip is planned. |
 | `window_latest` | ISO 8601 UTC datetime or null | Departure deadline by which `target_soc_kwh` must be reached. |
 
+A target that the charger cannot reach by the deadline is lowered to the highest SOC that it can reach, with a warning in the log. A target that can be reached is met in full.
+
+With `min_charge_kw` set, this also applies to the last bit before full. A step lasts 15 minutes, so a charging step stores at least a quarter hour at that power. When that no longer fits below `capacity_kwh`, the vehicle keeps the charge it has. With `min_charge_kw: 4.14` it can leave with up to about 1 kWh less than its capacity. When the minimum lies close to the maximum power, whole steps can also stop short of the target by more, but never by more than one step. A taper that ends below `min_charge_kw` prevents this, because the minimum does not apply there. A V2H vehicle can discharge a little first and then charge to the target, if there is time.
+
 ##### EV charge derating
 
 Many vehicles reduce their charge power as the pack nears full. Setting `reduce_charge_above_soc_kwh` and `reduce_charge_min_kw` models this as a linear taper, in the same way as for batteries: full charge power up to the threshold, then a straight line down to `reduce_charge_min_kw` at `capacity_kwh`. The departure target is clamped to what the taper allows the vehicle to reach before the deadline.
@@ -1118,7 +1124,7 @@ Several static loads may be configured, for example the heat pump forecast from 
 |---|---|---|---|
 | `balanced_weights.cost_weight` | float ≥ 0 | 1.0 | Weight on revenue/cost terms when strategy is `balanced`. |
 | `balanced_weights.self_sufficiency_weight` | float ≥ 0 | 1.0 | Weight on grid import penalty. |
-| `min_dispatch_gain_eur` | float ≥ 0 | 0.0 | Minimum projected saving in EUR required to dispatch storage. Below this threshold mimirheim publishes an idle schedule. 0.0 disables. The saving is measured against the naive baseline (`naive_cost_eur`): storage idle, a plugged-in charge-only EV charged at full power (capped by any charge derating) from the first step with the energy the plan gives it, and a scheduled deferrable load started at the start of its window. Not applied while an EV charge deadline is active or a deferrable load has a window, is running, or has a committed start. Not applied either when the idle schedule would exceed `grid.import_limit_kw`, `grid.export_limit_kw`, `constraints.max_import_kw` or `constraints.max_export_kw` in any step: the solved schedule is then published and the log says which limit. |
+| `min_dispatch_gain_eur` | float ≥ 0 | 0.0 | Minimum projected saving in EUR required to dispatch storage. Below this threshold mimirheim publishes an idle schedule: batteries, EV chargers and deferrable loads at 0 kW, and a hybrid inverter at what its panels deliver, with its battery at rest. 0.0 disables. The saving is measured against the naive baseline (`naive_cost_eur`): storage idle, a plugged-in charge-only EV charged at full power (capped by any charge derating) from the first step with the energy the plan gives it, and a scheduled deferrable load started at the start of its window. Not applied while an EV charge deadline is active or a deferrable load has a window, is running, or has a committed start. Not applied either when the idle schedule would exceed `grid.import_limit_kw`, `grid.export_limit_kw`, `constraints.max_import_kw` or `constraints.max_export_kw` in any step: the solved schedule is then published and the log says which limit. |
 | `exchange_shaping_weight` | float ≥ 0 | 0.0 | Weight for the optional secondary term `lambda × Σ_t(import_t + export_t)`. Breaks solver indifference on flat or near-symmetric tariffs by favouring lower total exchange. Must be orders of magnitude smaller than typical prices (e.g. `1e-4`). 0.0 disables. |
 
 #### `constraints` (optional)
@@ -1392,14 +1398,14 @@ For PV and load forecasts, publish the timestamped JSON array described in [Sect
 uv run python scripts/check.py  # lint, import boundaries and all tests except benchmarks (what CI runs)
 uv run pytest          # unit + scenario tests only (fast, no broker required)
 uv run pytest -m integration   # integration tests (in-process broker, slower)
-uv run pytest --update-golden  # regenerate golden files after solver changes
+uv run pytest tests/scenarios/ --update-golden  # update golden files after an intended change in behaviour
 ```
 
 ### Test layers
 
 **Unit tests** (`tests/unit/`) — device constraint logic, objective builder, config schema validation, input parser, MQTT publisher, HA discovery, and readiness state. They run without a broker. Tests of device constraints solve small models with the bundled solver. Coverage includes happy paths and validation rejection (sad paths) for every Pydantic model.
 
-**Scenario tests** (`tests/scenarios/`) — golden file regression. `build_and_solve()` is a pure function; each scenario is a directory with `input.json`, `config.yaml`, and `golden.json`. The test calls the solver and compares the result field-by-field. Golden files are committed and updated only deliberately with `--update-golden`.
+**Scenario tests** (`tests/scenarios/`) — golden file regression. Each scenario is a directory with `input.json`, `config.yaml`, and `golden.json`. The test runs the steps of the solve loop and compares the objective, the costs, the status and the control flags. The schedule itself is not compared, because different schedules can be equally good; it is checked against physical rules instead. Golden files are committed and updated only deliberately with `--update-golden`.
 
 | Scenario | Assertion |
 |---|---|

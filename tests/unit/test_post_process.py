@@ -17,6 +17,7 @@ from mimirheim.config.schema import (
     DeferrableLoadConfig,
     EfficiencySegment,
     GridConfig,
+    HybridInverterConfig,
     MimirheimConfig,
     MqttConfig,
     ObjectivesConfig,
@@ -27,6 +28,7 @@ from mimirheim.core.bundle import (
     DeviceSetpoint,
     DeferrableWindow,
     EvInputs,
+    HybridInverterInputs,
     ScheduleStep,
     SolveBundle,
     SolveResult,
@@ -396,72 +398,93 @@ def test_idle_schedule_has_same_length_as_original() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _result_with_hybrid(
-    naive_cost: float,
-    optimised_cost: float,
-    hi_kw: float = 2.0,
-) -> SolveResult:
-    """Build a SolveResult whose schedule includes a hybrid inverter setpoint."""
-    step = ScheduleStep(
-        t=0,
-        grid_import_kw=0.0,
-        grid_export_kw=1.0,
-        devices={
-            "bat": DeviceSetpoint(kw=-2.0, type="battery"),
-            "hi": DeviceSetpoint(kw=hi_kw, type="hybrid_inverter"),
-            "pv": DeviceSetpoint(kw=2.0, type="pv"),
-            "load": DeviceSetpoint(kw=-3.0, type="static_load"),
-        },
-    )
-    return SolveResult(
-        strategy="minimize_cost",
-        objective_value=-0.1,
-        solve_status="optimal",
-        naive_cost_eur=naive_cost,
-        optimised_cost_eur=optimised_cost,
-        schedule=[step] * 4,
-    )
+def _hybrid_case(
+    forecast: list[float], load_kw: float = 3.0, soc_kwh: float = 5.0
+) -> tuple[SolveResult, SolveBundle, MimirheimConfig]:
+    """A small gain, and a hybrid inverter that the plan runs at 3 kW next to a house.
 
-
-def test_hybrid_inverter_zeroed_in_idle_schedule() -> None:
-    """When dispatch is suppressed, the hybrid inverter kW is set to 0.0
-    in the idle schedule.
+    Its panels peak at 4 kW and the inverter converts at 0.9.
     """
-    config = _make_config(threshold=0.10)
-    res = _result_with_hybrid(naive_cost=1.00, optimised_cost=0.97, hi_kw=3.0)
+    config = _make_config(threshold=0.10).model_copy(
+        update={
+            "hybrid_inverters": {
+                "hi": HybridInverterConfig(
+                    capacity_kwh=10.0,
+                    max_charge_kw=5.0,
+                    max_discharge_kw=5.0,
+                    inverter_efficiency=0.9,
+                    max_pv_kw=4.0,
+                )
+            }
+        }
+    )
+    bundle = _bundle().model_copy(
+        update={
+            "hybrid_inverter_inputs": {
+                "hi": HybridInverterInputs(soc_kwh=soc_kwh, pv_forecast_kw=forecast)
+            }
+        }
+    )
+    schedule = [
+        ScheduleStep(
+            t=t,
+            grid_import_kw=max(0.0, load_kw - 3.0),
+            grid_export_kw=max(0.0, 3.0 - load_kw),
+            devices={
+                "hi": DeviceSetpoint(
+                    kw=3.0, type="hybrid_inverter", soc_kwh=5.0, zero_exchange_active=False
+                ),
+                "load": DeviceSetpoint(kw=-load_kw, type="static_load"),
+            },
+        )
+        for t in range(len(forecast))
+    ]
+    result = _result(naive_cost=1.00, optimised_cost=0.97).model_copy(update={"schedule": schedule})
+    return result, bundle, config
 
-    out = apply_gain_threshold(res, _bundle(), config)
+
+def test_idle_hybrid_inverter_delivers_what_its_panels_give() -> None:
+    """The forecast is clipped to 0 and the 4 kW peak, and loses 10 % in the inverter."""
+    out = apply_gain_threshold(*_hybrid_case([2.0, 0.0, -0.1, 6.0]))
 
     assert out.dispatch_suppressed
-    for step in out.schedule:
-        assert step.devices["hi"].kw == pytest.approx(0.0)
-        assert step.devices["hi"].type == "hybrid_inverter"
+    assert [s.devices["hi"].kw for s in out.schedule] == pytest.approx([1.8, 0.0, 0.0, 3.6])
+    # The house uses 3 kW; the grid covers the rest or takes the surplus.
+    assert [s.grid_import_kw for s in out.schedule] == pytest.approx([1.2, 3.0, 3.0, 0.0])
+    assert [s.grid_export_kw for s in out.schedule] == pytest.approx([0.0, 0.0, 0.0, 0.6])
 
 
-def test_idle_schedule_grid_balance_correct_with_hybrid_inverter() -> None:
-    """The grid_import_kw / grid_export_kw in the idle schedule are computed from
-    the correct power balance when a hybrid inverter is present.
+def test_idle_hybrid_inverter_keeps_its_other_fields() -> None:
+    result, bundle, config = _hybrid_case([2.0])
 
-    Schedule before suppression:
-        battery = -2.0 kW (charging, consuming from AC bus)
-        hybrid  =  3.0 kW (discharging, producing to AC bus)
-        pv      =  2.0 kW (producing)
-        load    = -3.0 kW (consuming)
+    setpoint = apply_gain_threshold(result, bundle, config).schedule[0].devices["hi"]
 
-    After suppression (battery and hybrid zeroed):
-        net = pv + load = 2.0 - 3.0 = -1.0 kW
-        grid_import = 1.0, grid_export = 0.0
-    """
-    config = _make_config(threshold=0.10)
-    res = _result_with_hybrid(naive_cost=1.00, optimised_cost=0.97, hi_kw=3.0)
+    assert (setpoint.type, setpoint.zero_exchange_active) == ("hybrid_inverter", False)
 
-    out = apply_gain_threshold(res, _bundle(), config)
+
+@pytest.mark.parametrize(("export_limit_kw", "idles"), [(2.6, True), (2.5, False)])
+def test_the_panels_of_a_hybrid_inverter_count_for_the_export_limit(
+    export_limit_kw: float, idles: bool
+) -> None:
+    """With a house of 1 kW the panels export 2.6 kW, which the solved schedule avoids."""
+    result, bundle, config = _hybrid_case([2.0, 4.0], load_kw=1.0)
+    grid = config.grid.model_copy(update={"export_limit_kw": export_limit_kw})
+
+    out = apply_gain_threshold(result, bundle, config.model_copy(update={"grid": grid}))
+
+    assert out.dispatch_suppressed is idles
+    if not idles:
+        assert out is result
+
+
+def test_the_panels_of_a_hybrid_inverter_count_for_the_import_limit() -> None:
+    """A house of 3 kW with 1.8 kW from the panels takes 1.2 kW, so a limit of 2 kW allows idling."""
+    result, bundle, config = _hybrid_case([2.0])
+    grid = config.grid.model_copy(update={"import_limit_kw": 2.0})
+
+    out = apply_gain_threshold(result, bundle, config.model_copy(update={"grid": grid}))
 
     assert out.dispatch_suppressed
-    for step in out.schedule:
-        # pv=+2.0, load=-3.0, battery zeroed, hybrid zeroed → net = -1.0 → import 1.0
-        assert step.grid_import_kw == pytest.approx(1.0)
-        assert step.grid_export_kw == pytest.approx(0.0)
 
 
 # ---------------------------------------------------------------------------

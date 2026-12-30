@@ -37,7 +37,7 @@ from mimirheim.core.context import ModelContext
 from mimirheim.core.objective import ObjectiveBuilder
 from mimirheim.core.solver_backend import CBCSolverBackend
 from mimirheim.devices.battery import Battery
-from mimirheim.devices.deferrable_load import DeferrableLoad
+from mimirheim.devices.deferrable_load import DeferrableLoad, first_start_step
 from mimirheim.devices.ev import EvDevice, charge_derate_line, max_charge_energy_kwh
 from mimirheim.devices.grid import Grid
 from mimirheim.devices.hybrid_inverter import HybridInverterDevice
@@ -514,10 +514,11 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
         hi.add_constraints(ctx, inputs=hi_inputs)
         # Without storage dispatch a hybrid's panels still feed the house,
         # through its inverter, so the naive baseline counts them too.
-        for t, kw in enumerate(clip_forecast(hi_inputs.pv_forecast_kw, hi.config.max_pv_kw)):
+        panel_kw = hi_inputs.panel_ac_power_kw(hi.config.max_pv_kw, hi.config.inverter_efficiency)
+        for t, kw in enumerate(panel_kw):
             if t >= horizon:
                 break
-            clipped_pv_kw[t] += kw * hi.config.inverter_efficiency
+            clipped_pv_kw[t] += kw
 
     for tb in thermal_boilers:
         tb_inputs = bundle.thermal_boiler_inputs.get(tb.name)
@@ -934,8 +935,8 @@ def _naive_flexible_load_kw(
       evaluated at that step's start-of-step SOC. The last step is partial. Charging losses at full power are drawn from the grid
       as well, so the comparison is at equal cell energy.
     - A deferrable load the solver scheduled in this solve (one with a
-      recommended start) runs its ``power_profile`` from the first step of its
-      window instead of the planned start.
+      recommended start) runs its ``power_profile`` from the first step that
+      begins inside its window instead of the planned start.
     - A deferrable load that is already running or committed was not
       scheduled by this solve, so the baseline draws exactly what the plan
       draws.
@@ -993,10 +994,9 @@ def _naive_flexible_load_kw(
         dl_cfg = config.deferrable_loads.get(name)
         window = bundle.deferrable_windows.get(name)
         if name in recommended_starts and dl_cfg is not None and window is not None:
-            # Same step rule as DeferrableLoad: the window's earliest moment,
-            # floored to a step and never before the first. The plan's own
+            # The same first step as DeferrableLoad allows. The plan's own
             # start is at or after it, so the shifted run fits the horizon.
-            first = max(0, int((window.earliest - bundle.solve_time_utc).total_seconds() / 3600.0 / dt))
+            first = first_start_step(window.earliest, bundle.solve_time_utc, dt)
             for i, kw in enumerate(dl_cfg.power_profile):
                 if first + i < len(load):
                     load[first + i] += kw

@@ -42,6 +42,7 @@ through ``ModelContext.solver``. Window datetimes are translated to step
 indices here, not in the IO layer.
 """
 
+import math
 from datetime import datetime
 from typing import Any
 
@@ -63,6 +64,27 @@ def _datetime_to_step(dt_value: datetime, solve_time: datetime, dt_hours: float)
     """
     delta_hours = (dt_value - solve_time).total_seconds() / 3600.0
     return max(0, int(delta_hours / dt_hours))
+
+
+def first_start_step(earliest: datetime, solve_time: datetime, dt_hours: float) -> int:
+    """Return the first step in which a load may start, given its window opening.
+
+    That is the first step that begins at or after ``earliest``, so a time
+    within a step rounds up. The naive cost baseline in ``model_builder`` uses
+    this function too, so that both place the run by the same rule.
+
+    Args:
+        earliest: The earliest permitted start.
+        solve_time: The UTC timestamp at the start of this solve cycle.
+        dt_hours: Duration of each step in hours.
+
+    Returns:
+        Zero-based step index, 0 for a window that opened before the solve. It
+        can lie beyond the horizon. The 1e-9 epsilon absorbs float error, so
+        that a time on a step boundary gives the step that starts there.
+    """
+    delta_hours = (earliest - solve_time).total_seconds() / 3600.0
+    return max(0, math.ceil(delta_hours / dt_hours - 1e-9))
 
 
 class DeferrableLoad:
@@ -183,8 +205,9 @@ class DeferrableLoad:
         if window is None:
             return
 
-        # Convert window datetimes to step indices.
-        earliest_step = _datetime_to_step(window.earliest, solve_time_utc, ctx.dt)
+        # Convert window datetimes to step indices. The opening rounds up and
+        # the end rounds down, so the run lies completely inside the window.
+        earliest_step = first_start_step(window.earliest, solve_time_utc, ctx.dt)
         latest_step = _datetime_to_step(window.latest, solve_time_utc, ctx.dt)
 
         # The last valid start step: the load must finish by latest_step, so
