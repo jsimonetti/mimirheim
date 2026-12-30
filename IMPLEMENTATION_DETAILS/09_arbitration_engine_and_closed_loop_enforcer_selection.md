@@ -47,9 +47,21 @@ Candidates are scored by a four-level cascade (descending; later levels break ti
 3. Wear proxy: lower `wear_cost_eur_per_kwh` wins.
 4. Type priority (battery=3, EV=2, PV=1), then device name (lexicographic).
 
+### Equal devices
+
+Two identical batteries that both charge at 1 kW are equal, but the solver may return 1 and 1.000000001. That difference must not decide, because the role would then move between them without a change in the plan. `_best_candidate` therefore goes through the levels one by one. Each level keeps the candidates that are equal to the best one, and the next level decides between them.
+
+On levels 1 and 2, which depend on the plan, a candidate is equal when its score is at most 1e-4 (0.01 percentage point, or 0.1 W) below that of the candidate before it, going down from the best. Wear cost and type come from the configuration and are compared exactly.
+
+- **Two equal devices are never separated.** Nothing can lie between their scores that is further than the tolerance from both, so a level keeps both or drops both. Comparing with the best score only, or comparing rounded scores, does not have this property: a third device can place the boundary between the two.
+- **The order of the devices has no influence.** The scores are sorted first. Comparing pairs with a tolerance would depend on the order, because A can equal B and B can equal C while A and C differ.
+- **A chain of small differences counts as equal.** With n candidates, the scores that count as equal span at most n - 1 times the tolerance, which is negligible for the few devices in a house.
+
+Rounding can still decide between two devices that really differ by exactly the tolerance.
+
 ### Plans exactly on a limit
 
-A plan often lies exactly on a limit. A house that draws a constant 50 W with an idle battery imports exactly the default `exchange_epsilon_kw`, and the solver returns 0.05 or 0.05000000000000001. Without a tolerance that last bit decides whether a device enforces, so the published mode can change between two solves of the same plan. The comparisons in this table therefore allow 1e-4 kW (0.1 W) or 1e-4 kWh for rounding. The formulas in this section leave it out.
+A plan often lies exactly on a limit. A house that draws a constant 50 W with an idle battery imports exactly the default `exchange_epsilon_kw`, and the solver returns 0.05 or 0.05000000000000001. Without a tolerance that last bit decides whether a device enforces, so the published mode can change between two solves of the same plan. The comparisons in this table therefore allow 1e-4 kW (0.1 W), 1e-4 kWh or, for efficiency, 1e-4 for rounding. The formulas in this section leave it out.
 
 | Value exactly on the limit | Counts as |
 |---|---|
@@ -58,6 +70,7 @@ A plan often lies exactly on a limit. A house that draws a constant 50 W with an
 | Battery headroom of 0, with a margin of 0 | none, not eligible |
 | Battery power at 0.05 kW | idle |
 | SoC at `margin_kwh` from full or empty | full or empty |
+| Challenger more efficient by `switch_delta` | not enough to take over |
 
 The tolerance applies to the comparison only. It does not change the configured values.
 

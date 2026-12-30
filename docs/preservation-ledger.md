@@ -1725,6 +1725,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | 9. Arbitration engine and closed-loop enforcer selection | open | |
 | Why the solver does not zero out closed-loop device variables | open | |
 | Enforcer selection | open | |
+| Enforcer selection > Equal devices | open | |
 | Enforcer selection > Plans exactly on a limit | open | |
 | Enforcer selection > Battery eligibility | open | |
 | Enforcer selection > Hybrid inverter eligibility | open | |
