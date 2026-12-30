@@ -1,13 +1,14 @@
-"""Rules for hybrid inverters: HI-01 to HI-04.
+"""Rules for hybrid inverters: HI-01 to HI-06.
 
 The schedule publishes the AC power and the state of charge. What the panels
 and the battery do on the DC side are the unpublished values ``pv_kw``,
 ``charge_kw`` and ``discharge_kw``, all in kW at the DC bus.
 
 Restated from IMPLEMENTATION_DETAILS section 8, "Hybrid inverter DC bus power
-balance", and the docstring of ``HybridInverterConfig``. Not checked, because
-the spec has no rule for it: reduced power near full and empty, and minimum
-power.
+balance", and the docstring of ``HybridInverterConfig``. HI-05 and HI-06 restate
+the ``reduce_*`` and ``min_*_kw`` fields of README, "hybrid_inverters", and the
+schema. They limit the battery at the DC bus, not the AC power, which also
+carries what the panels give.
 """
 
 from collections.abc import Iterator
@@ -16,7 +17,7 @@ from dataclasses import dataclass
 from mimirheim.config.schema import HybridInverterConfig
 from tests.validator.engine import STEP_HOURS, TOLERANCE, Case, Finding, rule
 from tests.validator.ranges import outside_range
-from tests.validator.storage import StorageStep, storage_steps
+from tests.validator.storage import StorageStep, derated_limit_kw, storage_steps
 
 
 @dataclass(frozen=True)
@@ -149,3 +150,55 @@ def inverter_power_stays_within_limits(case: Case) -> Iterator[Finding]:
         ):
             if kw > limit + TOLERANCE:
                 yield Finding(f"{what} of {kw:.4f} kW is above {limit:.4f} kW", f.ac.t, f.name)
+
+
+@rule("HI-05")
+def inverter_power_is_derated_near_the_ends(case: Case) -> Iterator[Finding]:
+    """Near full and near empty the battery limit falls with the charge at the start of the step."""
+    for f in _flows(case):
+        config, before = f.config, f.ac.before_kwh
+        limits = []
+        if config.reduce_charge_above_soc_kwh is not None and config.reduce_charge_min_kw is not None:
+            limit = derated_limit_kw(
+                before,
+                full_kw=config.max_charge_kw,
+                from_kwh=config.reduce_charge_above_soc_kwh,
+                reduced_kw=config.reduce_charge_min_kw,
+                at_kwh=config.capacity_kwh,
+            )
+            limits.append(("charge", f.charge_kw, limit, config.max_charge_kw))
+        if (
+            config.reduce_discharge_below_soc_kwh is not None
+            and config.reduce_discharge_min_kw is not None
+        ):
+            limit = derated_limit_kw(
+                before,
+                full_kw=config.max_discharge_kw,
+                from_kwh=config.reduce_discharge_below_soc_kwh,
+                reduced_kw=config.reduce_discharge_min_kw,
+                at_kwh=config.min_soc_kwh,
+            )
+            limits.append(("discharge", f.discharge_kw, limit, config.max_discharge_kw))
+        for direction, kw, limit, full in limits:
+            # At full power HI-04 applies.
+            if limit < full and kw > limit + TOLERANCE:
+                yield Finding(
+                    f"battery {direction} of {kw:.4f} kW is above the {limit:.4f} kW allowed at "
+                    f"{before:.4f} kWh",
+                    f.ac.t,
+                    f.name,
+                )
+
+
+@rule("HI-06")
+def inverter_minimum_power_or_idle(case: Case) -> Iterator[Finding]:
+    """The battery charges and discharges at or above its minimum power, or not at all."""
+    for f in _flows(case):
+        for direction, kw, minimum in (
+            ("charge", f.charge_kw, f.config.min_charge_kw),
+            ("discharge", f.discharge_kw, f.config.min_discharge_kw),
+        ):
+            if minimum is not None and TOLERANCE < kw < minimum - TOLERANCE:
+                yield Finding(
+                    f"battery {direction} of {kw:.4f} kW is below {minimum} kW", f.ac.t, f.name
+                )
