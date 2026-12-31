@@ -83,7 +83,14 @@ class SolverBackend(Protocol):
     ``set_objective_minimize``, ``set_objective_maximize``, and ``var_value``.
     The type is ``Any`` because the concrete type is solver-specific and the
     Protocol must remain solver-agnostic.
+
+    Attributes:
+        last_status_proved_infeasible: Whether the most recent ``solve()``
+            proved that no solution exists. False when it returned
+            ``"infeasible"`` for another reason, such as the time limit.
     """
+
+    last_status_proved_infeasible: bool
 
     def add_var(self, lb: float = 0.0, ub: float = 1e30, integer: bool = False) -> Any:
         """Declare a new decision variable and return an opaque variable handle.

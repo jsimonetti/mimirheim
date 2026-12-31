@@ -122,7 +122,7 @@ def _probe_care_targets(
             "Full-charge probe produced no trajectory (%s); leaving the target "
             "unenforced for %s.",
             "model is infeasible"
-            if getattr(ctx.solver, "last_status_proved_infeasible", False)
+            if ctx.solver.last_status_proved_infeasible
             else "no solution within the probe budget",
             ", ".join(store.name for store, *_ in due),
         )
