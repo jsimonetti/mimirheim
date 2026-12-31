@@ -31,17 +31,20 @@ jobs:
     # workflow_dispatch runs unconditionally (manual override).
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     permissions:
-      contents: write
+      contents: read
       packages: write
+    outputs:
+      version: edge-${{ steps.tag.outputs.value }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 1
-          token: ${{ secrets.COMMIT_PAT_ACTION }}
-          # Check out the branch (not a detached SHA) so the version-bump
-          # commit and git push at the end of this job work correctly.
+          persist-credentials: false
+          # The name of the branch, and never the head_sha of the test run. A pull
+          # request from a fork whose branch is called "main" starts this workflow
+          # too, and its code must not end up in the image.
           ref: ${{ github.event.workflow_run.head_branch || github.ref_name }}
 
       - name: Compute build tag
@@ -107,11 +110,16 @@ jobs:
           context: .
           file: container/Dockerfile
 
-      - name: Update edge add-on version
-        run: |
-          sed -i "s/^version:.*/version: edge-${{ steps.tag.outputs.value }}/" hassio-repository/mimirheim-edge/config.yaml
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add hassio-repository/mimirheim-edge/config.yaml
-          git diff --cached --quiet || git commit -m "chore: bump edge version to edge-${{ steps.tag.outputs.value }}"
-          git push
+  # Home Assistant offers an update when the version in jsimonetti/hassio-apps changes.
+  # That happens only after the image exists, and not for a manual build of another branch.
+  deploy:
+    name: Publish the edge version
+    needs: build-and-push-image
+    if: ${{ github.ref == 'refs/heads/main' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/deploy-hassio.yaml
+    with:
+      edge_version: ${{ needs.build-and-push-image.outputs.version }}
+    secrets:
+      HASSIO_APPS_DEPLOY_KEY: ${{ secrets.HASSIO_APPS_DEPLOY_KEY }}

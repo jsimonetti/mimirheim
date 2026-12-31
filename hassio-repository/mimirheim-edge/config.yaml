@@ -1,5 +1,7 @@
 name: Mimirheim (Edge)
-version: edge-202612311936
+# In the mimirheim repository this is the placeholder "edge". A workflow fills in the
+# version of the last edge build when it copies this file to hassio-apps.
+version: edge
 slug: mimirheim-edge
 description: >-
   MILP energy optimiser for home battery, PV, and EV scheduling against dynamic

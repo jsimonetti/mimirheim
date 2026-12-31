@@ -1,11 +1,15 @@
 name: Deploy HA add-on repository
 
-# Pushes the contents of hassio-repository/ to the root of the
-# jsimonetti/hassio-apps repository. The add-on builder workflow inside
-# that repository then detects changed files and triggers image builds.
+# Copies hassio-repository/ to the root of jsimonetti/hassio-apps, the repository
+# that users add to Home Assistant.
 #
-# Runs on every push to main that touches hassio-repository/, and on every
-# version tag so the stable channel receives the new release.
+# The version of the edge add-on is not kept in this repository, because it changes
+# with every build. Its config.yaml has the placeholder "edge". This workflow fills in
+# the real version in the copy, see ADR-0002:
+#
+# - build-edge.yaml calls this workflow with the version that it just built.
+# - After a push to main that touches hassio-repository/, there is no new image. The
+#   version that is in hassio-apps then stays.
 
 on:
   push:
@@ -13,6 +17,15 @@ on:
       - main
     paths:
       - "hassio-repository/**"
+  workflow_call:
+    inputs:
+      edge_version:
+        description: "Version of the edge image that was just built"
+        required: true
+        type: string
+    secrets:
+      HASSIO_APPS_DEPLOY_KEY:
+        required: true
 
 permissions:
   contents: read
@@ -21,12 +34,43 @@ jobs:
   deploy:
     name: Push hassio-repository/ to jsimonetti/hassio-apps
     runs-on: ubuntu-latest
+    # Runs wait for each other, so that none reads a version that another one is
+    # about to replace.
+    concurrency:
+      group: deploy-hassio
+      cancel-in-progress: false
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          # The tip, and not the commit that started the run. An edge build takes
+          # minutes, and must not put back older files.
+          ref: main
           persist-credentials: false
+
+      - name: Checkout the published add-ons
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: jsimonetti/hassio-apps
+          ref: main
+          path: published
+          persist-credentials: false
+
+      - name: Fill in the edge version
+        env:
+          NEW_VERSION: ${{ inputs.edge_version }}
+        run: |
+          set -euo pipefail
+          version="${NEW_VERSION:-$(sed -n 's/^version: *//p' published/mimirheim-edge/config.yaml)}"
+          # Home Assistant would look for an image with this tag, so a wrong value must
+          # not be published.
+          if [[ ! "$version" =~ ^edge-[0-9]{12}$ ]]; then
+            echo "::error::'$version' is not the version of an edge build"
+            exit 1
+          fi
+          sed -i "s/^version:.*/version: $version/" hassio-repository/mimirheim-edge/config.yaml
+          grep -qx "version: $version" hassio-repository/mimirheim-edge/config.yaml
+          echo "Edge version: $version"
 
       - name: Deploy subdirectory to hassio-addons
         uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4.1.0
