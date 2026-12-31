@@ -47,7 +47,7 @@ REPORTER_REPORTING_SECTION_FORM_SPEC = FormSpec(
             label="Household view",
             description=(
                 "Also write the plain-language household page (household.html), "
-                "refreshed each solve. Default on."
+                "refreshed by each solve that has a schedule. Default on."
             ),
             tier=Tier.BASIC,
         ),

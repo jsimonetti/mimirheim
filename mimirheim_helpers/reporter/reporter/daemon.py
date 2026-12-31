@@ -6,8 +6,8 @@ report for each new solve dump pair. Maintains ``inventory.js`` for use by
 
 The daemon is event-driven rather than trigger-driven. It does not poll the
 filesystem for new dumps; instead it reacts to MQTT notifications that mimirheim
-publishes after each successful solve. Missed notifications are recovered via
-a filesystem catch-up scan on startup.
+publishes after each solve that returns a result, also one without a schedule.
+Missed notifications are recovered via a filesystem catch-up scan on startup.
 
 Architecture:
     ReporterDaemon subclasses MqttDaemon, which provides MQTT connection
@@ -61,8 +61,9 @@ _INDEX_FILENAME = "index.html"
 _INDEX_CSS_FILENAME = "index.css"
 _PLOTLY_JS_FILENAME = "plotly.min.js"
 
-# The household (layperson) view is a single stable "latest" page, overwritten
-# each solve, so it has a bookmarkable URL and can be framed in Home Assistant.
+# The household (layperson) view is a single stable "latest" page, overwritten by
+# each solve that has a schedule, so it has a bookmarkable URL and can be framed in
+# Home Assistant.
 _HOUSEHOLD_FILENAME = "household.html"
 
 # How far before local midnight the household view's earlier dump pairs reach.
@@ -273,7 +274,8 @@ class ReporterDaemon(MqttDaemon):
 
         # A live notification is the newest solve, so refresh the stable
         # household page to it regardless of whether the technical report was
-        # just rendered or already existed.
+        # just rendered or already existed. A solve without a schedule leaves
+        # the page as it is.
         self._write_household(inp, out)
 
     def _render_and_save(
@@ -320,6 +322,9 @@ class ReporterDaemon(MqttDaemon):
     def _write_household(self, inp: dict[str, Any], out: dict[str, Any]) -> None:
         """Render the household view and overwrite the stable household page.
 
+        A result without a schedule leaves the page as it is: the last good plan
+        is still the one that mimirheim carries out.
+
         Fault-isolated: a failure here is logged and swallowed so it can never
         break the technical report write or the daemon, consistent with the
         daemon's existing tolerance of render failures.
@@ -330,6 +335,9 @@ class ReporterDaemon(MqttDaemon):
         """
         cfg = self._reporter_config
         if not cfg.household_enabled:
+            return
+        if not out.get("schedule"):
+            logger.info("The solve has no schedule; the household view is left unchanged.")
             return
         dest = cfg.output_dir / _HOUSEHOLD_FILENAME
         try:
@@ -394,11 +402,11 @@ class ReporterDaemon(MqttDaemon):
         return pairs
 
     def _refresh_household_latest(self) -> None:
-        """Write the household page from the newest dump pair on disk.
+        """Write the household page from the newest dump pair with a schedule.
 
         Called at startup so that after a restart or a run of missed
-        notifications the stable household page reflects the most recent solve,
-        not whatever a per-pair catch-up happened to render last.
+        notifications the stable household page reflects the most recent plan.
+        Newer solves that failed are passed over.
         """
         cfg = self._reporter_config
         for input_path in sorted(cfg.dump_dir.glob("*_input.json"), reverse=True):
@@ -416,8 +424,10 @@ class ReporterDaemon(MqttDaemon):
                     exc,
                 )
                 continue
+            if not out.get("schedule"):
+                continue
             self._write_household(inp, out)
-            return  # newest-first: the first readable pair is the latest
+            return  # newest-first: the first pair with a schedule is the latest
 
     # ------------------------------------------------------------------
     # Startup helpers

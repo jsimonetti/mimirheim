@@ -567,8 +567,9 @@ class DebugConfig(BaseModel):
             This causes the application to emit verbose log output and also
             enables solve dump file writing when dump_dir is set.
         dump_dir: Directory to write solve dump files (input + output JSON).
-            Dumps are written after every successful solve when enabled is True
-            and dump_dir is not None. Null disables file writing entirely.
+            Dumps are written after every solve that returns a result, also one
+            without a schedule, when enabled is True and dump_dir is not None. Null
+            disables file writing entirely.
         max_dumps: Maximum number of dump file pairs to retain. Oldest files are
             removed when the limit is exceeded. 0 means unlimited.
     """
@@ -603,8 +604,9 @@ class ReportingConfig(BaseModel):
 
     Attributes:
         enabled: When True, mimirheim writes a dump file pair (input + output JSON)
-            after every successful solve and publishes a small JSON notification
-            to ``notify_topic``. Requires ``dump_dir`` to be set.
+            after every solve that returns a result, also one without a schedule,
+            and publishes a small JSON notification to ``notify_topic``. Requires
+            ``dump_dir`` to be set.
         dump_dir: Directory to write solve dump files. The same directory should
             be mounted into the mimirheim-reporter container as a read-only volume.
             Null disables dump writing entirely. Required when ``enabled`` is True.

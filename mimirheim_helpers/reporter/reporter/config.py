@@ -37,8 +37,8 @@ class ReporterReportingSection(BaseModel):
             notifications. Defaults to ``'{mimir_topic_prefix}/status/dump_available'``
             when not set.
         household_enabled: When true (the default), the daemon also writes the
-            layperson ``household.html`` view — one stable page refreshed each
-            solve — alongside the per-solve technical reports.
+            layperson ``household.html`` view — one stable page refreshed by
+            each solve that has a schedule — alongside the per-solve technical reports.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -58,7 +58,7 @@ class ReporterReportingSection(BaseModel):
         default=True,
         description=(
             "Also write the layperson 'household' view (household.html), a "
-            "single stable page refreshed each solve. Default on."
+            "single stable page refreshed by each solve that has a schedule. Default on."
         ),
     )
 

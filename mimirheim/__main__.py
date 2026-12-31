@@ -283,9 +283,9 @@ def _publish_reporting_notification(
 ) -> None:
     """Write a reporting dump and publish a dump-available notification.
 
-    Called after a successful solve when ``config.reporting.enabled`` is
-    True. Writes dump files via ``debug_dump`` and then publishes a small
-    JSON pointer to ``config.reporting.notify_topic``.
+    Called after a solve that returned a result, also one without a schedule,
+    when ``config.reporting.enabled`` is True. Writes dump files via
+    ``debug_dump`` and then publishes a small JSON pointer to ``config.reporting.notify_topic``.
 
     The notification payload is at most ~200 bytes and is published with
     QoS 0 and ``retain=False`` so that the mimirheim-reporter subscriber does

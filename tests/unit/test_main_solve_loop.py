@@ -250,6 +250,19 @@ def test_infeasible_solve_is_logged_with_the_bundle_timestamp(
     assert client.statuses() == ["error", "ok"]
 
 
+def test_a_solve_without_a_schedule_is_still_reported(
+    run_loop: Callable[..., None], client: FakePaho, tmp_path: Path
+) -> None:
+    """The reporter reads from these files whether a car was unplugged."""
+    run_loop(_bundle(7, load_kw=9.0))
+
+    assert client.statuses() == ["error"]
+    [output] = (tmp_path / "reporting").glob("*_output.json")
+    assert json.loads(output.read_text())["schedule"] == []
+    assert len(list((tmp_path / "reporting").glob("*_input.json"))) == 1
+    assert client.notifications() == 1
+
+
 def test_failure_after_the_solve_still_dumps_what_was_solved(
     run_loop: Callable[..., None],
     client: FakePaho,
