@@ -40,7 +40,9 @@ def _allowed(form: Any, minimum: int) -> set[Sequence[int]]:
     """Return the on/off patterns that the constraints leave possible."""
     allowed = set()
     for pattern in product((0, 1), repeat=STEPS):
-        ctx = ModelContext(CBCSolverBackend(), horizon=STEPS, dt=0.25)
+        # One thread, because this file does 512 solves. With worker threads, a solve now
+        # and then waits 10 seconds (ADR 0001, "Known limitation: a wait of 10 seconds").
+        ctx = ModelContext(CBCSolverBackend(threads=1), horizon=STEPS, dt=0.25)
         on = {t: ctx.solver.add_var(lb=value, ub=value, integer=True) for t, value in enumerate(pattern)}
         form(ctx, on, minimum)
         ctx.solver.set_objective_minimize(sum(on.values()))
