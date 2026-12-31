@@ -38,7 +38,7 @@ from mimirheim.core.bundle import (
 from mimirheim.core.post_process import apply_gain_threshold
 from tests.validator import Case
 from tests.validator.rules.costs import grid_cost_eur
-from tests.validator_support import bundle, household, solve
+from tests.validator_support import bundle, household, idle_version, solve
 
 
 # ---------------------------------------------------------------------------
@@ -100,7 +100,11 @@ def _result(
     strategy: str = "minimize_cost",
     solve_status: str = "optimal",
 ) -> SolveResult:
-    """Build a minimal SolveResult with one schedule step containing battery and PV."""
+    """Build a minimal SolveResult with one schedule step containing battery and PV.
+
+    With the battery idle the house takes 1 kW from the grid, which costs 0.20 EUR
+    in the hour of ``_bundle``. Under ``minimize_cost`` the gain is measured from there.
+    """
     step = ScheduleStep(
         t=0,
         grid_import_kw=0.5,
@@ -140,7 +144,7 @@ def test_no_suppression_when_threshold_is_zero() -> None:
 def test_no_suppression_when_gain_above_threshold() -> None:
     """When gain >= threshold, the result must be returned unchanged."""
     config = _make_config(threshold=0.05)
-    res = _result(naive_cost=1.0, optimised_cost=0.90)  # gain = 0.10
+    res = _result(naive_cost=0.20, optimised_cost=0.10)  # gain = 0.10
 
     out = apply_gain_threshold(res, _bundle(), config)
 
@@ -151,7 +155,7 @@ def test_no_suppression_when_gain_above_threshold() -> None:
 def test_no_suppression_when_gain_equals_threshold() -> None:
     """When gain exactly equals threshold, dispatch should proceed (>= rule)."""
     config = _make_config(threshold=0.05)
-    res = _result(naive_cost=1.05, optimised_cost=1.00)  # gain = 0.05
+    res = _result(naive_cost=0.20, optimised_cost=0.15)  # gain = 0.05
 
     out = apply_gain_threshold(res, _bundle(), config)
 
@@ -192,12 +196,13 @@ def test_a_gain_just_below_zero_counts_as_none(gain: float, suppressed: bool) ->
     """The solver may stop 0.5 percent short of the best plan.
 
     An objective of 4 EUR/h is 1 EUR in steps of a quarter hour, so 0.005 EUR.
+    Only ``balanced`` compares with the naive baseline, where this matters.
     """
-    result = _result(naive_cost=1.0, optimised_cost=1.0 - gain).model_copy(
-        update={"objective_value": 4.0}
-    )
+    result = _result(
+        naive_cost=1.0, optimised_cost=1.0 - gain, strategy="balanced"
+    ).model_copy(update={"objective_value": 4.0})
 
-    out = apply_gain_threshold(result, _bundle(), _make_config(threshold=0.10))
+    out = apply_gain_threshold(result, _bundle("balanced"), _make_config(threshold=0.10))
 
     assert out.dispatch_suppressed is suppressed
 
@@ -212,13 +217,14 @@ def _solved(
     charge_kw: float,
     discharge_kw: float,
     devices: dict | None = None,
+    efficiency: float = 1.0,
     **inputs: object,
 ) -> Case:
-    """A 4 kW house with a lossless battery at 5 of 10 kWh, and a threshold of 0.10 EUR."""
+    """A 4 kW house with a battery at 5 of 10 kWh, lossless by default, and a threshold of 0.10 EUR."""
     battery = {
         "capacity_kwh": 10.0,
-        "charge_segments": [{"power_max_kw": charge_kw, "efficiency": 1.0}],
-        "discharge_segments": [{"power_max_kw": discharge_kw, "efficiency": 1.0}],
+        "charge_segments": [{"power_max_kw": charge_kw, "efficiency": efficiency}],
+        "discharge_segments": [{"power_max_kw": discharge_kw, "efficiency": efficiency}],
     }
     config = household(
         static_loads={"house": {}},
@@ -271,7 +277,67 @@ def test_a_battery_does_not_cycle_when_the_price_never_changes() -> None:
     assert all(step.devices["bat"].kw == 0.0 for step in out.schedule)
 
 
-def test_a_negative_gain_is_not_idled() -> None:
+# A heat pump of 4 kW that has to deliver 3 kWh of heat, which takes 1 kWh: one step.
+_HEAT_PUMP = {"space_heating_hps": {"hp": {"elec_power_kw": 4.0, "cop": 3.0, "min_run_steps": 1}}}
+_HEAT_DEMAND = {"space_heating_inputs": {"hp": {"heat_needed_kwh": 3.0}}}
+
+
+@pytest.mark.parametrize(("strategy", "suppressed"), [("minimize_cost", True), ("balanced", False)])
+def test_the_timing_of_heat_is_no_gain_over_idling(strategy: str, suppressed: bool) -> None:
+    """The heat runs at 0.10 instead of 0.60 EUR/kWh, but also in the idle schedule.
+
+    That is 0.50 EUR below the naive baseline. The battery of 0.2 kW only moves
+    0.1 kWh over a difference of 0.50 EUR/kWh, so idling loses 0.05 EUR.
+    ``balanced`` still compares with the naive baseline, see ADR 0003.
+    """
+    case = _solved(
+        [0.60, 0.60, 0.10, 0.10],
+        charge_kw=0.2,
+        discharge_kw=0.2,
+        devices=_HEAT_PUMP,
+        strategy=strategy,
+        **_HEAT_DEMAND,
+    )
+    assert case.result.naive_cost_eur - case.result.optimised_cost_eur > 0.50
+
+    out = apply_gain_threshold(case.result, case.bundle, case.config)
+
+    assert out.dispatch_suppressed is suppressed
+
+
+def test_a_plan_that_costs_more_than_idling_is_idled() -> None:
+    """The price never changes, but the last two steps count for half in the solve.
+
+    The plan charges there, because the energy that it stores counts in full. At
+    4 kW for half an hour that is 2 kWh for 0.60 EUR, of which 0.95 x 0.95 comes
+    back: a loss of 0.0585 EUR at the prices as they are.
+    """
+    case = _solved(
+        [0.30] * 4,
+        charge_kw=4.0,
+        discharge_kw=4.0,
+        efficiency=0.95,
+        horizon_confidence=[1.0, 1.0, 0.5, 0.5],
+    )
+    gain = grid_cost_eur(case.bundle, idle_version(case).result.schedule) - (
+        case.result.optimised_cost_eur - case.result.soc_credit_eur
+    )
+    assert gain == pytest.approx(-0.0585)
+
+    assert apply_gain_threshold(case.result, case.bundle, case.config).dispatch_suppressed
+
+
+def test_nothing_is_suppressed_when_the_plan_has_no_storage_to_idle() -> None:
+    """A heat pump keeps its planned power, so the plan and the idle schedule are the same."""
+    config = household(
+        static_loads={"house": {}}, objectives={"min_dispatch_gain_eur": 0.10}, **_HEAT_PUMP
+    )
+    case = solve(config, bundle(4, prices=[0.10, 0.10, 0.30, 0.30], load=1.0, **_HEAT_DEMAND))
+
+    assert apply_gain_threshold(case.result, case.bundle, config) is case.result
+
+
+def test_a_plan_below_the_naive_baseline_can_still_beat_idling() -> None:
     """The baseline can be out of reach, and then idling costs money.
 
     The tank of 0.2 kWh per degree starts at its setpoint of 55 C and loses 2 C

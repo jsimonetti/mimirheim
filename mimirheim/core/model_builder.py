@@ -557,7 +557,7 @@ def _attempt(
         objective_value=obj_val,
         solve_status=status,
         naive_cost_eur=_compute_naive_cost(bundle, ctx, all_devices),
-        optimised_cost_eur=_compute_optimised_cost(bundle, schedule, dt),
+        optimised_cost_eur=grid_cost_eur(bundle, schedule, dt),
         soc_credit_eur=_compute_soc_credit(bundle, ctx, all_devices),
         schedule=schedule,
         deferrable_recommended_starts=recommended_starts,
@@ -655,10 +655,11 @@ def _compute_naive_cost(
     return total
 
 
-def _compute_optimised_cost(
-    bundle: SolveBundle, schedule: list[ScheduleStep], dt: float
-) -> float:
-    """Compute the raw grid cash flow of the optimised schedule in EUR.
+def grid_cost_eur(bundle: SolveBundle, schedule: list[ScheduleStep], dt: float) -> float:
+    """Compute the raw grid cash flow of a schedule in EUR.
+
+    For a solved schedule this is ``optimised_cost_eur``. The gain threshold also
+    uses it for the idle schedule, so that both are counted in the same way.
 
     Returns import cost minus export revenue across the horizon, with no
     adjustment for changes in stored energy. This is the number that appears
@@ -670,7 +671,7 @@ def _compute_optimised_cost(
 
     Args:
         bundle: Solve inputs providing prices.
-        schedule: Assembled schedule from the solver.
+        schedule: A solved or an idle schedule.
         dt: Step duration in hours (always 0.25 for 15-minute steps).
 
     Returns:

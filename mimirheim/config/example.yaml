@@ -491,11 +491,12 @@ objectives:
     cost_weight: 1.0            # weight on revenue / import-cost terms
     self_sufficiency_weight: 1.0 # weight on grid import penalty term
 
-  # Minimum cost benefit (EUR) over the naive baseline required for mimirheim to
-  # dispatch storage. Energy that the plan leaves in storage counts as saving.
-  # When the projected saving is below this value but not negative, mimirheim
-  # publishes an idle schedule and sets dispatch_suppressed=true on the status
-  # topic. 0.0 (default) disables the check. In an idle schedule a hybrid
+  # Minimum cost benefit (EUR) required for mimirheim to dispatch storage. Energy
+  # that the plan leaves in storage counts as saving. When the saving is below
+  # this value, mimirheim publishes an idle schedule and sets
+  # dispatch_suppressed=true on the status topic. With minimize_cost the saving
+  # is counted against that idle schedule. With balanced it is counted against
+  # the naive baseline, and a clearly negative saving does not idle. 0.0 (default) disables the check. In an idle schedule a hybrid
   # inverter still delivers what its panels give, with its battery at rest.
   # Useful on flat-price days to avoid marginal battery cycling for tiny gains.
   # Has no effect when an EV with a charge deadline is connected, or when the

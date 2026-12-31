@@ -345,6 +345,21 @@ def test_the_costs_of_an_idle_schedule_need_the_solve() -> None:
     assert_costs_break(case, "ACC-01", step=None, field="the costs cannot be recomputed")
 
 
+@pytest.mark.parametrize("strategy", ["minimize_cost", "balanced"])
+def test_acc_02_an_idled_plan_that_reaches_the_threshold_is_reported(strategy: str) -> None:
+    """The idle schedule costs 0.60 EUR and the plan 0.24 + 0.27, so the gain is 0.09 EUR."""
+    case = _idle_case()
+    case.bundle.strategy = strategy
+    case.config.objectives.min_dispatch_gain_eur = 0.10
+    assert not cost_violations(case)
+
+    case.config.objectives.min_dispatch_gain_eur = 0.08
+    if strategy == "minimize_cost":
+        assert_costs_break(case, "ACC-02", step=None, field="the plan is 0.090000 EUR better")
+    else:
+        assert not cost_violations(case)
+
+
 def test_storage_without_a_final_charge_is_reported() -> None:
     case = _case()
     case.result.schedule[-1].devices["bat"].soc_kwh = None
