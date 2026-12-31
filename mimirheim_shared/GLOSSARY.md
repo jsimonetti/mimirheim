@@ -133,6 +133,12 @@ Candidate Values (the submission payload); a Suggested Value never
 validates and never submits on its own.
 _Avoid_: default (reserved for the schema's own default), placeholder
 
+**Default Topic**:
+The MQTT topic that a Config Owner derives for a topic field that is left
+empty, from its prefix and names. The Descriptor carries it as a template,
+which the Config Editor fills in with the values on the page.
+_Avoid_: placeholder topic, suggested topic
+
 **Candidate Values**:
 The set of proposed field values a Config Editor submits to a Config Owner
 for validation and writing. Distinct from the values currently on disk.

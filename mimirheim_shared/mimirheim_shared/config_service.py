@@ -48,6 +48,7 @@ from mimirheim_shared.config_repair import (
     read_config_file,
     replace_keeping_original,
 )
+from mimirheim_shared.default_topics import default_topic_templates
 from mimirheim_shared.formspec import FormSpec, resolve_field_shapes
 
 logger = logging.getLogger(__name__)
@@ -93,7 +94,8 @@ class Descriptor(BaseModel):
         owner_id: The Config Owner's stable identifier.
         display_name: Human-readable name shown by the Config Editor.
         json_schema: The Config Owner's validation model, as a JSON Schema
-            (``model.model_json_schema()``).
+            (``model.model_json_schema()``), with the topics of empty fields
+            added as ``default_topics`` (see ``build_descriptor``).
         form_spec: The presentation-only FormSpec paired with the model.
     """
 
@@ -110,6 +112,7 @@ def build_descriptor(
     display_name: str,
     model: type[BaseModel],
     form_spec: FormSpec,
+    apply_env_overrides: Callable[[dict[str, Any]], dict[str, Any]] | None = None,
 ) -> Descriptor:
     """Build a Descriptor from a Config Owner's validation model and FormSpec.
 
@@ -120,18 +123,26 @@ def build_descriptor(
         form_spec: The FormSpec paired with ``model``. Not checked for
             alignment here; each Config Owner's own test suite calls
             ``mimirheim_shared.alignment.assert_form_spec_complete`` for that.
+        apply_env_overrides: Puts the settings from the environment into a
+            configuration. Pass it if one of them is part of a topic, so that
+            the default topics have the value that is really used.
 
     Returns:
         The assembled Descriptor. ``form_spec`` is resolved through
         ``resolve_field_shapes`` first, so every field (at every depth) that
         crosses the wire carries its effective Field Shape: the Config
         Editor never imports ``model`` itself, so this is its only way to
-        know it.
+        know it. If the model derives topics for empty fields, ``json_schema``
+        has a template for each of them under ``default_topics`` (ADR-0017).
     """
+    json_schema = model.model_json_schema()
+    fixed_values = apply_env_overrides({}) if apply_env_overrides is not None else {}
+    if templates := default_topic_templates(model, fixed_values):
+        json_schema["default_topics"] = templates
     return Descriptor(
         owner_id=owner_id,
         display_name=display_name,
-        json_schema=model.model_json_schema(),
+        json_schema=json_schema,
         form_spec=resolve_field_shapes(model, form_spec),
     )
 

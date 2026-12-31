@@ -945,6 +945,7 @@ derived from `mqtt.topic_prefix`. No topic string needs to appear in the
 configuration for a standard single-broker deployment; a topic field
 that is left out is filled in at startup by the schema validator. For example,
 `batteries.{name}.inputs.soc.topic` becomes `{prefix}/input/battery/{name}/soc`.
+The config editor shows the resulting topic below each topic field that is empty.
 
 The wiki lists every topic with the config field that changes it: [Topics-Mimirheim](https://github.com/jsimonetti/mimirheim/wiki/Topics-Mimirheim). That page is generated as well. `docs/contract/topics.txt` lists the topics of the version it is in.
 
