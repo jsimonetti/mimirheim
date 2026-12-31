@@ -33,10 +33,14 @@ logger = logging.getLogger("mimirheim.solver")
 _DELETE_MODEL = cbclib.Cbc_deleteModel
 
 # How far a returned value may lie outside a bound, a row or a whole number, in
-# the unit of the variable or the row. CBC itself works to 1e-6, and rounding an
-# integer variable can multiply that by a coefficient such as a power limit.
-# 1e-4 kW is 0.1 W, which no device can follow.
+# the unit of the variable or the row. CBC itself works to _PRIMAL_TOLERANCE, and
+# rounding an integer variable can multiply that by a coefficient such as a power
+# limit. 1e-4 kW is 0.1 W, which no device can follow.
 _VIOLATION_TOLERANCE = 1e-4
+
+# How far CBC may let a value lie outside a bound or a row, in the same units. The
+# default of CBC is ten times larger. See ADR 0001, "The tolerance of CBC".
+_PRIMAL_TOLERANCE = 1e-7
 
 # Share of the time budget for the attempt without preprocessing. The rest is
 # used only when that attempt ends without a usable solution.
@@ -318,6 +322,11 @@ class CBCSolverBackend:
         # CBC model.
         cbclib.Cbc_setIntParam(
             self._m.solver._model, cbclib.INT_PARAM_ROUND_INT_VARS, 1
+        )
+        # python-mip has infeas_tol for this, but CBC ignores that during the
+        # search and uses its own parameter, which only has this binding.
+        cbclib.Cbc_setParameter(
+            self._m.solver._model, b"primalT", str(_PRIMAL_TOLERANCE).encode()
         )
 
     def add_var(self, lb: float = 0.0, ub: float = 1e30, integer: bool = False) -> Any:

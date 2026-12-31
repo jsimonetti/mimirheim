@@ -3,6 +3,7 @@
 Status: accepted
 Date: 2026-12-30 (recorded; the decision was taken earlier, in plans 04, 23 and 32-37)
 Extended: 2026-12-30, with the model details that were in IMPLEMENTATION_DETAILS
+Extended: 2026-12-31, with the tolerance of CBC and factors near zero
 
 ## Context
 
@@ -26,6 +27,7 @@ mimirheim solves with CBC through `python-mip`, which bundles the solver. All mo
 - **No preprocessing in the first attempt.** With it, CBC sometimes reports `optimal` for values that break the model, such as 8.3 kW from a 4 kW battery, or for a valid plan that is needlessly expensive. It does so with default settings too, in a model of 22 rows. Seen with a battery's full charge, a car's departure target and an almost full car. The cause inside CBC is not known, so this applies to every solve. `cbcbox` 2.939 still does it.
 - **A second attempt with preprocessing, only when the first finds nothing.** Without preprocessing, one of 23 random houses with a combi heat pump had no schedule after 59 seconds, and with it the first one came in 0.1 seconds. No other setting of CBC that was tried helped. The first attempt gets 80 % of the time budget. The answer of the second is reported as `feasible`, because its claim that a plan is optimal, or that none exists, cannot be trusted.
 - **Values are checked after every attempt.** The backend compares them with the bounds, rows and whole numbers of the model, with a tolerance of 1e-4 (0.1 W). The check takes 33 ms for the 72-hour worst case. Values outside the tolerance are logged as an error and discarded.
+- **CBC works to 1e-7 instead of 1e-6.** Errors add up over the steps, and other constraints are built from values that were read from a plan. See "The tolerance of CBC" below.
 - **Search for a feasible solution first.** With the default settings, a 672-step household had no solution at all after 59 seconds. With this setting the first one came in a few seconds.
 - **SOS2 is emulated with binary variables**, using only `add_var` and `add_constraint`. This is deliberate and works with any solver.
 - **Reading a variable without a solution is an error.** `var_value` does not guard against the missing value, because a guard would hide a bug in the caller.
@@ -36,6 +38,7 @@ mimirheim solves with CBC through `python-mip`, which bundles the solver. All mo
 
 - **HiGHS.** It competes well on larger, sparser problems, but is slow on this type of model.
 - **Preprocessing on, and a second attempt only when the check fails.** Faster, but the check cannot see a plan that is only too expensive.
+- **A higher tolerance for the check**, when a plan was discarded for being 1.07e-4 outside a bound. The error came from the model, see "Factors near zero" below. Without that fault the largest error is 2e-6, so the check still has a wide margin.
 - **A gap of 0.1 %.** Suggested at first. It is below the measured 0.18 %, so some solves would run until the time limit.
 - **Giving CBC the constant**, as a variable fixed at 1. A constant that makes the objective larger would then let CBC stop earlier than it does now, with worse plans.
 
@@ -69,6 +72,16 @@ HiGHS was removed from the code when CBC replaced it. The protocol stays, so tha
 **Search for a feasible solution first** (`SearchEmphasis.FEASIBILITY`). It runs 50 passes of the feasibility pump, and a search near the plans found, before branching. It does not change which gap is accepted.
 
 **The rounding heuristic** (`INT_PARAM_ROUND_INT_VARS`). At each node CBC rounds the fractional binaries and checks whether that gives a plan. It costs almost nothing, and helps when the feasibility pump finds nothing at first. `python-mip` has no property for it, so it is set through the C binding.
+
+**The tolerance of CBC.** CBC accepts a value that lies up to its primal tolerance outside a bound or a row. The backend sets this to 1e-7 with the CBC parameter `primalT`. The setting `infeas_tol` of `python-mip` has no effect on the values. With 1e-6, 1138 of 3010 runs in 1600 random households ended with an error above 1e-7, most of them of 1e-6. With 1e-7, and without the fault below, the largest error was 2.3e-7, and 3.3e-7 in another 1600 households. Most were around 1e-14. Every household still had a schedule, with the same objective within the gap. The proof that a plan is optimal can come just before or just after the time limit: household 1080 gained it, and 5162 lost it, with an objective that is 0.002 % higher. The random households took 3 to 17 % longer, and the benchmarks of 48 and 72 hours, with one thread, about as long as before.
+
+**Factors near zero.** A factor in the model must not be the rounding difference of two numbers that are equal. `add_min_run` had such a factor: the lowest temperature of a tank and the one at which it counts as full, 7e-15 apart. Three things then came together in household 620986:
+
+- CBC widens each limit that it derives for a continuous variable by a share of 1e-5 (`continuousBoundMargin` in `CbcBoundPropagation.cpp`). The highest charge of 2.471 kWh became 2.471025 kWh. This is harmless as long as the original limits hold.
+- Clp scales rows and columns to bring all factors closer together, and applies its tolerance to the scaled values. With the tiny factor, 1e-4 kW passed.
+- The feasibility pump found that plan, and CBC accepted it: 1.70011 kW from a battery of 1.7 kW.
+
+The values were right without the factor, and also with any one of these three switched off. mimirheim removes the factor. In the same 1600 households it was behind every error above 2e-6: 9 runs were more than 1e-5 off, and at most 7.8e-5. Without the factor none was above 2e-6.
 
 **Threads.** The default of -1 uses all cores, which suits a home server that is idle between solves. A setting of 1 is passed on as 0, which lets CBC search without a worker thread. In 116 random households and benchmarks of 24 to 72 hours that was as fast as one worker.
 
