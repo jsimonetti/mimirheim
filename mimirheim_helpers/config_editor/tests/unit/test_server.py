@@ -2077,7 +2077,7 @@ class TestNoSecretInOutput:
     ) -> None:
         registry.update(_simple_owner())
 
-        status, body = _post(server, "/owners/toy", {"limits.zebra7kiwi": "1"})
+        status, body = _post(server, "/owners/toy", {"__names": "escaped", "limits.zebra7kiwi": "1"})
 
         assert status == 500
         assert "ValueError" in caplog.text

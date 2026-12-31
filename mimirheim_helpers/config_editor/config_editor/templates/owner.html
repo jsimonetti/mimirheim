@@ -155,14 +155,15 @@
          Remove control. The value of the hidden input is the name that a Named
          Collection entry has in the file. A rename changes the name of that
          input and never its value (shown.py). #}
-      <fieldset class="collection-entry card p-3 mb-3" data-entry="{{ entry.key }}">
-        <input type="hidden" name="{{ ENTRY_PREFIX }}{{ field.name }}.{{ entry.key }}" value="{% if field.spec.shape == "named_collection" %}{{ entry_origin(field.name, entry.key) }}{% endif %}">
+      <fieldset class="collection-entry card p-3 mb-3" data-entry="{{ entry.part }}">
+        <input type="hidden" name="{{ ENTRY_PREFIX }}{{ field.name }}.{{ entry.part }}" value="{% if field.spec.shape == "named_collection" %}{{ entry_origin(field.name, entry) }}{% endif %}">
         <div class="d-flex justify-content-between align-items-start gap-2 mb-2" data-entry-header>
           {% if field.spec.shape == "named_collection" %}
           <div class="flex-grow-1">
-            <label class="form-label fw-semibold h6 mb-1" for="entry-name-{{ field.name }}.{{ entry.key }}">Name</label>
-            <input class="form-control" type="text" id="entry-name-{{ field.name }}.{{ entry.key }}"
+            <label class="form-label fw-semibold h6 mb-1" for="entry-name-{{ field.name }}.{{ entry.part }}">Name</label>
+            <input class="form-control" type="text" id="entry-name-{{ field.name }}.{{ entry.part }}"
                    value="{{ entry.key }}" data-entry-name-input data-collection-name="{{ field.name }}">
+            <p class="form-text text-danger mb-0" data-entry-name-refused role="alert" hidden></p>
           </div>
           {% else %}
           <legend class="fw-semibold h6 mb-0">{{ entry.label }}</legend>
@@ -189,14 +190,14 @@
          entry gets, since order matters here too. collections.js's Add,
          Remove, and Move handlers key off data-entry/data-collection-name
          alone, so they need no changes to support this shape. #}
-      <fieldset class="collection-entry card p-3 mb-3 d-flex flex-row align-items-center gap-2" data-entry="{{ entry.key }}">
+      <fieldset class="collection-entry card p-3 mb-3 d-flex flex-row align-items-center gap-2" data-entry="{{ entry.part }}">
         {% if field.input_type == "number" %}
-        <input class="form-control" type="number" name="{{ field.name }}.{{ entry.key }}" step="{{ field.step }}"
+        <input class="form-control" type="number" name="{{ field.name }}.{{ entry.part }}" step="{{ field.step }}"
                {% if field.min_value is not none %}min="{{ field.min_value }}"{% endif %}
                {% if field.max_value is not none %}max="{{ field.max_value }}"{% endif %}
                value="{{ entry.value if entry.value is not none else '' }}">
         {% else %}
-        <input class="form-control" type="text" name="{{ field.name }}.{{ entry.key }}"
+        <input class="form-control" type="text" name="{{ field.name }}.{{ entry.part }}"
                value="{{ entry.value if entry.value is not none else '' }}">
         {% endif %}
         <button type="button" class="btn btn-outline-secondary btn-sm" data-move-entry="up"
@@ -403,6 +404,7 @@
     {% if show_fields %}<div>{{ render_tab_content(tabs) }}</div>{% endif %}
     {% else %}
     <form id="owner-form" method="post" action="/owners/{{ descriptor.owner_id }}">
+      <input type="hidden" name="{{ NAMES_INPUT }}" value="{{ NAMES_ESCAPED }}">
       {{ render_tab_content(tabs) }}
       <button type="submit" class="btn btn-primary">Save</button>
     </form>
@@ -479,6 +481,7 @@
      handlers below drive the Remove confirmation modal's classes and the
      entries container's DOM order directly rather than loading Bootstrap's
      JS modal component or a drag-and-drop library. #}
+  <script src="/static/entry-name.js"></script>
   <script>
     // --- Conditional Visibility (ticket 09) ---------------------------------
     //
@@ -624,20 +627,21 @@
       );
     }
 
-    // Rewrites every occurrence of oldPrefix (e.g. "batteries.__new__", or
-    // "batteries.battery_main" on rename) to newPrefix across `root`'s own
-    // descendants' name/id/for/data-collection-name attributes. A nested
-    // collection field's own Add button and entry-name input carry
-    // data-collection-name values built from the same dotted prefix, so
-    // renaming or keying an outer entry must also rewrite those, not only
-    // the leaf name/id/for attributes parse_submission actually reads.
+    // Replaces oldPrefix (e.g. "batteries.__new__", or "batteries.main" on
+    // rename) by newPrefix in the name/id/for/data-collection-name attributes of
+    // everything in `root`. Both have escaped names (entry-name.js). Only the
+    // first occurrence is that of this entry: the rest of a path can have the
+    // same text again. The template of a collection inside the entry is included,
+    // so that its Add button makes an entry of this one. querySelectorAll does
+    // not look into a <template> by itself.
     function rewriteEntryPrefix(root, oldPrefix, newPrefix) {
       var attributesToRewrite = ["name", "id", "for", "data-collection-name"];
       root.querySelectorAll("*").forEach(function (element) {
         attributesToRewrite.forEach(function (attribute) {
           if (!element.hasAttribute(attribute)) return;
-          element.setAttribute(attribute, element.getAttribute(attribute).split(oldPrefix).join(newPrefix));
+          element.setAttribute(attribute, element.getAttribute(attribute).replace(oldPrefix, newPrefix));
         });
+        if (element.tagName === "TEMPLATE") rewriteEntryPrefix(element.content, oldPrefix, newPrefix);
       });
     }
 
@@ -745,7 +749,8 @@
     // Rename: a Named Collection entry's own name input rewrites its
     // fieldset's data-entry attribute plus every one of its own descendant
     // name/id/for/data-collection-name attributes to the new key, after
-    // checking the new name does not collide with a sibling entry.
+    // checking the new name does not collide with a sibling entry. The key in
+    // those attributes is the escaped name (entry-name.js).
     document.addEventListener("change", function (event) {
       var nameInput = event.target.closest("[data-entry-name-input]");
       if (!nameInput) return;
@@ -754,11 +759,18 @@
       var entriesContainer = entryFieldset.parentElement;
       var collectionName = nameInput.getAttribute("data-collection-name");
       var oldKey = entryFieldset.getAttribute("data-entry");
-      var newKey = nameInput.value.trim();
+      var newName = nameInput.value.trim();
+      var newKey = entryName.encode(newName);
 
       var siblingKeys = siblingEntryKeys(entriesContainer).filter(function (key) { return key !== oldKey; });
+      var refused = nameInput.parentElement.querySelector("[data-entry-name-refused]");
+      refused.hidden = true;
       if (!newKey || siblingKeys.indexOf(newKey) !== -1) {
-        nameInput.value = oldKey;
+        refused.textContent = newKey
+          ? "There is already an entry with the name " + newName + ". The old name is back."
+          : "An entry must have a name. The old name is back.";
+        refused.hidden = false;
+        nameInput.value = entryName.decode(oldKey);
         return;
       }
 

@@ -769,6 +769,7 @@ mimirheim is configured from a single YAML file passed via `--config`. All field
 - If the program cannot read the file at all, for example because it has no access to it, the config editor shows the reason and offers no save. Solve the problem and reload the page.
 - To remove a setting in the config editor, empty its field and save. The program then uses the default. A comment on the same line is removed too, all other comments stay. A required setting cannot be removed. Switching off a section removes the section with all its settings and the comments between them. For some sections, such as the `inputs` of a battery, the default is a section with default values, so the program still uses it. Write `inputs: null` in the file to opt out.
 - A device that gets another name in the config editor keeps its settings and comments, also if it takes the name of a device that you removed. Two devices can swap names.
+- The name of a device can have any character, such as a dot, except `+` and `#`. These have a special meaning in MQTT topics.
 
 ### Minimal example
 
