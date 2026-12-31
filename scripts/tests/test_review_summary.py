@@ -129,6 +129,28 @@ def test_names_and_contents_cannot_add_markup(repo: Path) -> None:
     assert "&lt;/pre&gt;" in summary
 
 
+def test_a_long_summary_is_shortened_for_a_comment(repo: Path) -> None:
+    _write(repo, "docs/contract/topics.txt", "a topic with a long name\n" * 300)
+    _commit(repo)
+    full = review_summary.build_summary("base", "change")
+    limit = len(full) - 1
+    short = review_summary.build_comment("base", "change", limit)
+    assert len(short) <= limit
+    assert "<code>docs/contract/topics.txt</code> changed" in short
+    assert "more lines" in short
+    assert review_summary.build_comment("base", "change", len(full)) == full
+
+
+def test_a_comment_that_cannot_hold_the_list_refers_to_the_job(repo: Path) -> None:
+    for number in range(50):
+        _write(repo, f"tests/scenarios/case_{number}/golden.json", "{}\n")
+    _commit(repo)
+    comment = review_summary.build_comment("base", "change", 500)
+    assert len(comment) <= 500
+    assert comment.startswith(review_summary.TITLE)
+    assert "too long for a comment" in comment
+
+
 def test_an_option_is_not_accepted_as_a_commit(repo: Path) -> None:
     with pytest.raises(subprocess.CalledProcessError):
         review_summary.build_summary("--output=x", "change")
