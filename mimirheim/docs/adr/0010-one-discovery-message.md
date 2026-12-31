@@ -9,7 +9,7 @@ mimirheim used to publish one retained discovery message per entity, 20 to 50 in
 
 ## Decision
 
-- **One retained message describes the device and all its entities.** It requires Home Assistant 2024.2 or later. An empty message removes everything. For about 30 entities it is 9 to 12 kB, far below broker limits.
+- **One retained message describes the device and all its entities.** It requires Home Assistant 2024.11 or later. An empty message removes everything. For about 30 entities it is 9 to 12 kB, far below broker limits.
 - **Availability is set once for the device.**
 - **Planned values have no `state_class`**, so Home Assistant does not build long-term statistics from forecasts.
 - **Values that Home Assistant already has are not repeated**, such as a battery level or room temperature. Inputs it does not know, such as a forecast, get a diagnostic entity.

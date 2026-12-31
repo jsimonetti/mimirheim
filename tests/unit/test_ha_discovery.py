@@ -1,7 +1,7 @@
 """Unit tests for mimirheim.io.ha_discovery.
 
 Tests verify that ``publish_discovery`` uses the HA MQTT device JSON discovery
-format (requires HA 2024.2+):
+format (requires HA 2024.11+):
 
 - A single retained QoS-1 payload is published to
   ``{discovery_prefix}/device/{device_id}/config``.
