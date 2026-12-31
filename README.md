@@ -1033,6 +1033,8 @@ Battery SOC, EV state, and thermal device readings are required before mimirheim
 | `{combi_heat_pumps.*.building_thermal.inputs.topic_current_indoor_temp_c}` (when BTM `inputs` is configured) |
 | `{combi_heat_pumps.*.building_thermal.inputs.topic_outdoor_temp_forecast_c}` (when BTM `inputs` is configured) |
 
+An invalid message on any input topic is logged as a warning and not used. The last valid value stays in use. A number must be finite: `nan`, `inf` and `-inf` are invalid, also inside a JSON payload. One such number makes the whole message invalid.
+
 ### Forecast inputs (coverage-based freshness)
 
 Electricity prices and power forecasts are not checked for age. A Nordpool day-ahead price published at 13:00 is still valid at 21:00. Instead, mimirheim checks how far ahead the data extends.

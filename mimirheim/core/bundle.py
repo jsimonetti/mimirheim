@@ -13,6 +13,8 @@ Output models (produced by build_and_solve and published to MQTT):
 
 All models use ``extra="forbid"`` so that typos in field names and unexpected
 payload fields are caught at the boundary rather than silently ignored.
+The input models also have ``allow_inf_nan=False``, because the solver cannot use
+``nan`` or an infinite value.
 
 This module has no imports from ``mimirheim.io`` or ``mimirheim.config``. It is the shared
 vocabulary between the IO layer (which populates the models) and the solver core
@@ -39,7 +41,7 @@ class BatteryInputs(BaseModel):
             retained topic and read back on startup.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     soc_kwh: float = Field(ge=0, description="State of charge in kWh.")
     last_full_utc: datetime | None = Field(
@@ -72,7 +74,7 @@ class EvInputs(BaseModel):
             ``target_soc_kwh``. None if not relevant or not provided.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     soc_kwh: float = Field(ge=0, description="State of charge in kWh.")
     available: bool
@@ -111,7 +113,7 @@ class PriceStep(BaseModel):
             Defaults to 1.0 when not supplied by the data source.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     ts: datetime
     import_eur_per_kwh: float = Field(description="Import price in EUR/kWh. May be negative.")
@@ -139,7 +141,7 @@ class PowerForecastStep(BaseModel):
             not supplied by the data source.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     ts: datetime
     kw: float = Field(ge=0, description="Forecast power in kW.")
@@ -160,7 +162,7 @@ class HybridInverterInputs(BaseModel):
             horizon. Values beyond the horizon are not used.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     soc_kwh: float = Field(ge=0, description="Battery state of charge in kWh.")
     pv_forecast_kw: list[float] = Field(
@@ -206,7 +208,7 @@ class SpaceHeatingInputs(BaseModel):
             building_thermal configured.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     heat_needed_kwh: float = Field(
         ge=0.0,
@@ -244,7 +246,7 @@ class CombiHeatPumpInputs(BaseModel):
             building_thermal configured.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     current_temp_c: float = Field(
         description="Current DHW water temperature in °C."
@@ -272,7 +274,7 @@ class ThermalBoilerInputs(BaseModel):
             for the first step's temperature-dynamics constraint.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     current_temp_c: float = Field(
         description="Current water temperature in °C, as read from sensor."
@@ -361,7 +363,7 @@ class SolveBundle(BaseModel):
             no deferrable loads have active scheduling windows.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     strategy: str = Field(
         default="minimize_cost",

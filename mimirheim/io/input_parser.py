@@ -4,7 +4,8 @@ This module contains pure parsing functions that take raw bytes or a string
 payload from an MQTT topic and return a validated Python object. Functions in
 this module have no side effects: they do not read from the network, update
 state, or log. They raise ``ValueError`` on invalid JSON and
-``pydantic.ValidationError`` on schema violations.
+``pydantic.ValidationError`` on schema violations. A number that is not finite
+(``nan``, ``inf``) is invalid in every input.
 
 Each function corresponds to one logical MQTT input category:
 
@@ -27,6 +28,7 @@ dependency.
 """
 
 import json
+import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -70,6 +72,32 @@ def _parse_json(payload: bytes | str) -> object:
         raise ValueError(f"Invalid JSON payload: {exc}") from exc
 
 
+def _number(value: Any, what: str) -> float:
+    """Convert a received value to a finite number.
+
+    ``float()`` alone is not enough. It accepts ``nan`` and ``inf``, which a
+    sensor can send when it has no reading, and it turns a number that is too
+    large into infinity. The solver cannot use any of these.
+
+    Args:
+        value: The payload text, or a value from a JSON payload.
+        what: Name of the value, for the error message.
+
+    Returns:
+        The value as a float, never ``nan`` or infinite.
+
+    Raises:
+        ValueError: If the value is not a number, or not a finite one.
+    """
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError(f"{what} is not a valid number: {value!r}") from exc
+    if not math.isfinite(number):
+        raise ValueError(f"{what} is not a finite number: {value!r}")
+    return number
+
+
 def parse_battery_inputs(payload: bytes | str) -> float:
     """Parse a battery state-of-charge payload into a float kWh value.
 
@@ -87,13 +115,9 @@ def parse_battery_inputs(payload: bytes | str) -> float:
         applied by the caller using the device capacity from config.
 
     Raises:
-        ValueError: If the payload cannot be parsed as a number.
+        ValueError: If the payload is not a finite number.
     """
-    text = _decode(payload).strip()
-    try:
-        return float(text)
-    except ValueError as exc:
-        raise ValueError(f"Battery SOC payload is not a valid number: {text!r}") from exc
+    return _number(_decode(payload).strip(), "Battery SOC payload")
 
 
 @dataclass
@@ -155,16 +179,11 @@ def parse_ev_inputs(payload: bytes | str) -> ParsedEvState:
         ValueError: If the payload is neither a number nor a valid state object.
     """
     text = _decode(payload).strip()
-    try:
-        return ParsedEvState(soc=float(text))
-    except ValueError:
-        pass
+    if not text.startswith("{"):
+        return ParsedEvState(soc=_number(text, "EV state payload that is not a JSON object"))
 
     data = _parse_json(text)
-    if not isinstance(data, dict):
-        raise ValueError(
-            f"EV state payload must be a number or a JSON object, got: {text!r}"
-        )
+    assert isinstance(data, dict)  # JSON that starts with a brace is an object.
     allowed = {"soc", "target_soc_kwh", "window_earliest", "window_latest"}
     unknown = set(data) - allowed
     if unknown:
@@ -176,19 +195,11 @@ def parse_ev_inputs(payload: bytes | str) -> ParsedEvState:
         )
     if "soc" not in data:
         raise ValueError(f"EV state object is missing the mandatory 'soc' field: {text!r}")
-    try:
-        soc = float(data["soc"])
-    except (TypeError, ValueError) as exc:
-        raise ValueError(f"EV state 'soc' is not a number: {data['soc']!r}") from exc
+    soc = _number(data["soc"], "EV state 'soc'")
 
     target = data.get("target_soc_kwh")
     if target is not None:
-        try:
-            target = float(target)
-        except (TypeError, ValueError) as exc:
-            raise ValueError(
-                f"EV state 'target_soc_kwh' is not a number: {data['target_soc_kwh']!r}"
-            ) from exc
+        target = _number(target, "EV state 'target_soc_kwh'")
         if target < 0:
             raise ValueError(f"EV state 'target_soc_kwh' must be >= 0, got {target}")
 
@@ -442,15 +453,9 @@ def parse_hybrid_inverter_soc(payload: bytes | str) -> float:
         State of charge as a float in the unit declared by the topic config.
 
     Raises:
-        ValueError: If the payload cannot be parsed as a number.
+        ValueError: If the payload is not a finite number.
     """
-    text = _decode(payload).strip()
-    try:
-        return float(text)
-    except ValueError as exc:
-        raise ValueError(
-            f"Hybrid inverter SOC payload is not a valid number: {text!r}"
-        ) from exc
+    return _number(_decode(payload).strip(), "Hybrid inverter SOC payload")
 
 
 def parse_thermal_boiler_temp(payload: bytes | str) -> float:
@@ -467,15 +472,9 @@ def parse_thermal_boiler_temp(payload: bytes | str) -> float:
         Current water temperature as a float in degrees Celsius.
 
     Raises:
-        ValueError: If the payload cannot be parsed as a number.
+        ValueError: If the payload is not a finite number.
     """
-    text = _decode(payload).strip()
-    try:
-        return float(text)
-    except ValueError as exc:
-        raise ValueError(
-            f"Thermal boiler temperature payload is not a valid number: {text!r}"
-        ) from exc
+    return _number(_decode(payload).strip(), "Thermal boiler temperature payload")
 
 
 def parse_space_heating_demand(payload: bytes | str) -> float:
@@ -496,15 +495,9 @@ def parse_space_heating_demand(payload: bytes | str) -> float:
         Heat demand as a non-negative float in kWh.
 
     Raises:
-        ValueError: If the payload cannot be parsed as a non-negative number.
+        ValueError: If the payload is not a finite, non-negative number.
     """
-    text = _decode(payload).strip()
-    try:
-        value = float(text)
-    except ValueError as exc:
-        raise ValueError(
-            f"Space heating demand payload is not a valid number: {text!r}"
-        ) from exc
+    value = _number(_decode(payload).strip(), "Space heating demand payload")
     if value < 0.0:
         raise ValueError(
             f"Space heating demand must be non-negative, got {value}."
@@ -526,15 +519,9 @@ def parse_combi_hp_temp(payload: bytes | str) -> float:
         Current DHW water temperature as a float in degrees Celsius.
 
     Raises:
-        ValueError: If the payload cannot be parsed as a number.
+        ValueError: If the payload is not a finite number.
     """
-    text = _decode(payload).strip()
-    try:
-        return float(text)
-    except ValueError as exc:
-        raise ValueError(
-            f"Combi heat pump DHW temperature payload is not a valid number: {text!r}"
-        ) from exc
+    return _number(_decode(payload).strip(), "Combi heat pump DHW temperature payload")
 
 
 def parse_combi_hp_sh_demand(payload: bytes | str) -> float:
@@ -552,15 +539,9 @@ def parse_combi_hp_sh_demand(payload: bytes | str) -> float:
         Space heating demand as a non-negative float in kWh.
 
     Raises:
-        ValueError: If the payload cannot be parsed as a non-negative number.
+        ValueError: If the payload is not a finite, non-negative number.
     """
-    text = _decode(payload).strip()
-    try:
-        value = float(text)
-    except ValueError as exc:
-        raise ValueError(
-            f"Combi HP space heating demand payload is not a valid number: {text!r}"
-        ) from exc
+    value = _number(_decode(payload).strip(), "Combi HP space heating demand payload")
     if value < 0.0:
         raise ValueError(
             f"Combi HP space heating demand must be non-negative, got {value}."
@@ -590,7 +571,7 @@ def parse_current_indoor_temp(payload: bytes | str) -> float:
         Current indoor temperature as a float in degrees Celsius.
 
     Raises:
-        ValueError: If the payload cannot be parsed as a number.
+        ValueError: If the payload is not a finite number.
     """
     text = _decode(payload).strip()
 
@@ -604,23 +585,13 @@ def parse_current_indoor_temp(payload: bytes | str) -> float:
             ) from exc
         for key in ("temp_c", "value"):
             if key in data:
-                try:
-                    return float(data[key])
-                except (TypeError, ValueError) as exc:
-                    raise ValueError(
-                        f"Indoor temperature JSON field '{key}' is not a number: {data[key]!r}"
-                    ) from exc
+                return _number(data[key], f"Indoor temperature JSON field '{key}'")
         raise ValueError(
             f"Indoor temperature JSON payload has neither 'temp_c' nor 'value' key: {text!r}"
         )
 
     # Plain numeric form.
-    try:
-        return float(text)
-    except ValueError as exc:
-        raise ValueError(
-            f"Indoor temperature payload is not a valid number: {text!r}"
-        ) from exc
+    return _number(text, "Indoor temperature payload")
 
 
 def parse_outdoor_temp_forecast(payload: bytes | str) -> list[float]:
@@ -640,7 +611,7 @@ def parse_outdoor_temp_forecast(payload: bytes | str) -> list[float]:
         List of outdoor temperature floats in degrees Celsius, one per step.
 
     Raises:
-        ValueError: If the payload is not a JSON array of numbers.
+        ValueError: If the payload is not a JSON array of finite numbers.
     """
     text = _decode(payload).strip()
     try:
@@ -655,16 +626,7 @@ def parse_outdoor_temp_forecast(payload: bytes | str) -> list[float]:
             f"Outdoor temperature forecast must be a JSON array, got {type(data).__name__}."
         )
 
-    result: list[float] = []
-    for i, item in enumerate(data):
-        try:
-            result.append(float(item))
-        except (TypeError, ValueError) as exc:
-            raise ValueError(
-                f"Outdoor temperature forecast element {i} is not a number: {item!r}"
-            ) from exc
-
-    return result
+    return [_number(item, f"Outdoor temperature forecast element {i}") for i, item in enumerate(data)]
 
 
 # The parser for each kind of value that ``DEVICE_INPUTS`` names.
