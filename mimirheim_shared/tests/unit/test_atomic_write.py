@@ -182,7 +182,7 @@ def test_original_file_untouched_if_dump_fails(tmp_path: Path) -> None:
     config_file.write_text(FIXTURE_PATH.read_text())
     original = _read_raw(config_file)
 
-    with patch("mimirheim_shared.atomic_write._yaml.dump", side_effect=OSError("disk full")):
+    with patch("mimirheim_shared.atomic_write.YAML.dump", side_effect=OSError("disk full")):
         with pytest.raises(OSError):
             write_yaml_preserving_comments(config_file, {"battery": {"capacity_kwh": 999.0}})
 
@@ -423,7 +423,7 @@ class TestPermissions:
 
     def test_no_copy_stays_behind_after_any_failure(self, config_file: Path) -> None:
         """The copy can hold a password, also after an error that is not an OSError."""
-        with patch("mimirheim_shared.atomic_write._yaml.dump", side_effect=ValueError):
+        with patch("mimirheim_shared.atomic_write.YAML.dump", side_effect=ValueError):
             with pytest.raises(ValueError):
                 write_yaml_preserving_comments(config_file, {"port": 2})
         assert [file.name for file in config_file.parent.iterdir()] == ["config.yaml"]
