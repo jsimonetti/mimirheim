@@ -351,23 +351,36 @@ def test_balanced_may_pay_for_self_sufficiency() -> None:
 
 
 def test_a_plan_that_costs_more_than_idling_is_idled() -> None:
-    """The price never changes, but the last two steps count for half in the solve.
+    """The plan buys 1 kWh at 0.40 EUR and uses it a step later instead of buying at 0.38.
 
-    The plan charges there, because the energy that it stores counts in full. At
-    4 kW for half an hour that is 2 kWh for 0.60 EUR, of which 0.95 x 0.95 comes
-    back: a loss of 0.0585 EUR at the prices as they are.
+    The first price has a confidence of 0.5, so the solver expects one between
+    0.40 and the average of 0.245. At the prices as they are, it loses 0.02 EUR.
+    The house takes the whole connection in the cheap steps, so nothing is
+    stored there.
     """
-    case = _solved(
-        [0.30] * 4,
-        charge_kw=4.0,
-        discharge_kw=4.0,
-        efficiency=0.95,
-        horizon_confidence=[1.0, 1.0, 0.5, 0.5],
+    config = household(
+        static_loads={"house": {}},
+        batteries={
+            "bat": {
+                "capacity_kwh": 1.0,
+                "charge_segments": [{"power_max_kw": 4.0, "efficiency": 1.0}],
+                "discharge_segments": [{"power_max_kw": 4.0, "efficiency": 1.0}],
+            }
+        },
+        objectives={"min_dispatch_gain_eur": 0.10},
     )
+    inputs = bundle(
+        4,
+        prices=[0.40, 0.38, 0.10, 0.10],
+        load=[0.0, 4.0, 10.0, 10.0],
+        horizon_confidence=[0.5, 1.0, 1.0, 1.0],
+        battery_inputs={"bat": {"soc_kwh": 0.0}},
+    )
+    case = solve(config, inputs)
     gain = grid_cost_eur(case.bundle, idle_version(case).result.schedule) - (
         case.result.optimised_cost_eur - case.result.soc_credit_eur
     )
-    assert gain == pytest.approx(-0.0585)
+    assert gain == pytest.approx(-0.02)
 
     assert apply_gain_threshold(case.result, case.bundle, case.config).dispatch_suppressed
 

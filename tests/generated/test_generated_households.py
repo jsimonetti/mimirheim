@@ -424,10 +424,11 @@ def test_a_battery_that_may_stay_idle_never_makes_it_worse(relation_seed: int) -
     if base.bundle.strategy != "minimize_consumption":
         # The objective is in EUR/h and counts the charge that is left at the
         # average import price, after the loss of discharging it, also that of
-        # a battery that did nothing. The added battery has one segment.
+        # a battery that did nothing. Charge that was there at the start counts
+        # with the confidence of the first step. The added battery has one segment.
         prices = base.bundle.horizon_prices
         [segment] = more.config.batteries[NAME].discharge_segments or []
-        unused -= charge_kwh * segment.efficiency * sum(prices) / len(prices) * 4
+        unused -= charge_kwh * segment.efficiency * sum(prices) / len(prices) * 4 * base.bundle.horizon_confidence[0]
     used = _score(after, more.bundle)
     assert used <= unused + _allowed(used, unused), _report(
         relation_seed, [f"scores {used:.4f} with the battery and {unused:.4f} when it stays idle"]

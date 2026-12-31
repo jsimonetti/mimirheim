@@ -806,7 +806,7 @@ class Battery:
         price is positive.
         """
         return StoredEnergy(
-            self.soc[ctx.T[-1]],
+            [self.soc[t] for t in ctx.T],
             self.initial_soc_kwh,
             average_discharge_efficiency(
                 self.config.discharge_segments, self.config.discharge_efficiency_curve

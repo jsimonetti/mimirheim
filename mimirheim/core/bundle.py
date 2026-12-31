@@ -333,7 +333,8 @@ class SolveBundle(BaseModel):
             each step. May be zero or negative in markets with export charges.
         horizon_confidence: Forecast confidence in [0, 1] per step, sourced
             from price step confidence. The solver scales objective terms by
-            this value; low-confidence steps are conservatively weighted.
+            this value, also the value of the energy that is stored in the
+            step, so a low confidence is no reason to store energy.
         pv_forecast: PV generation forecast in kW per step. Positive = power
             flowing from the PV array into the home. Sum of all configured
             PV arrays, resampled to the 15-minute grid with a hold-previous
@@ -827,7 +828,8 @@ class SolveResult(BaseModel):
             Nor does heat in a tank: the baseline buys the same electricity
             for it.
             Positive when the horizon ends with more energy stored than it
-            started with. Computed as
+            started with. Uses the published prices, without their confidence.
+            Computed as
             ``avg_import_price × soc_delta_cell_kwh × avg_discharge_eff``
             per device, summed across all storage devices. Subtract from
             ``optimised_cost_eur`` to compare fairly against ``naive_cost_eur``:

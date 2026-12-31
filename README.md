@@ -158,7 +158,9 @@ Where:
 - $x^{ex}[t], x^{im}[t]$ — export/import prices in EUR/kWh
 - $\delta_d$ — battery/EV wear cost per kWh throughput. For a hybrid inverter only its battery counts, not the panel power that goes straight to the house or the grid
 
-Confidence is applied to revenue/cost terms only, never to constraints. Physical feasibility always holds regardless of forecast confidence.
+Energy that is left in storage at the end also has a value: the average import price, after the losses of taking it out. Of that value, the part that is stored in step $t$ counts for $c[t]$, see [Section 5](#5-confidence-model).
+
+Confidence is applied to revenue, cost and the value of stored energy, never to constraints or wear. Physical feasibility always holds regardless of forecast confidence.
 
 ### Solver
 
@@ -296,7 +298,9 @@ Confidence is a per-step floating-point value in `[0.0, 1.0]` supplied externall
 | `0.7` | Reasonably likely. Near-term PV forecast. |
 | `0.3` | Speculative. ML-predicted prices 36 h ahead. |
 
-A step with `confidence: 0.3` contributes 30% of its face-value revenue signal to the objective. The solver still plans that step — it will still charge the battery if the discounted value justifies it — but makes more conservative decisions.
+A step with `confidence: 0.3` counts for 30% in the objective: the cost of import, the revenue of export, and the value of the energy that is stored or used up in that step. So a price that stays the same is never a reason to charge or empty a battery, however uncertain it is. When the battery can be used in only one of two steps, an uncertain step has to be better by more than a certain one. The solver then expects a price between the published one and the average of the horizon.
+
+This holds for energy that is stored: in batteries, hybrid inverters, cars that can discharge, and water tanks. A car that can only charge, the heat for a house and an appliance have to run anyway. They still move to an uncertain step too easily, because its price counts for less.
 
 `inputs.prices` accepts a list of topics, in priority order, instead of a single topic (a bare string is coerced to a one-element list). Each topic is resampled independently to the 15-minute solver grid; the results are then merged step by step, taking whichever source reports the highest confidence for that step, with earlier list entries winning ties. A source only competes for a given step if that step falls within the source's own real timestamp range — a shorter-horizon source is never held forward past its last known timestamp to outrank a longer-horizon one. This lets a lower-confidence predictive source extend the usable horizon beyond a shorter, higher-confidence source (e.g. day-ahead prices) without ever being able to override it while it has real data.
 
@@ -669,7 +673,7 @@ On success:
 }
 ```
 
-The costs, in EUR over the whole horizon:
+The costs, in EUR over the whole horizon, at the published prices without their confidence:
 
 - `naive_cost_eur` is what the same horizon costs without optimisation. Batteries do nothing, and flexible loads do not wait for a better price. A car that can only charge takes the energy of the plan at full power, from the first step or from `window_earliest`. A scheduled deferrable load starts when its window opens. Heat pumps and boilers use the electricity of the plan at full power from the first step.
 - `optimised_cost_eur` is what the plan costs on the grid: import minus export.
