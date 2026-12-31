@@ -11,10 +11,17 @@ This script solves a purpose-built case, writes a dump with the real
 format changes, and review the diff before committing, because a fixture change
 alters what every render test sees.
 
+The committed pair is old on purpose: two tests in ``test_household_render.py`` need a
+dump without ``pv_forecasts``. They fail after a renewal, so give them an old dump first.
+
 Usage:
 
     uv run python scripts/refresh_reporter_fixtures.py
+    uv run python scripts/refresh_reporter_fixtures.py --output-dir DIR
     uv run python scripts/refresh_reporter_fixtures.py --check
+
+``--output-dir`` leaves the committed pair alone, to compare it with a new one. The
+tests use it to notice when the household here no longer matches the solver input.
 
 ``--check`` writes nothing and exits non-zero when the committed fixtures are
 missing a field the current models define. Useful in CI to catch drift without
@@ -141,6 +148,11 @@ def _solar_curve(peak_kw: float, peak_hour: float, width_h: float) -> list[float
 def _fixture_case() -> tuple[SolveBundle, MimirheimConfig]:
     """Build the bundle and config for the reporter fixture."""
     prices = [round(0.14 + 0.16 * ((i * 7) % _STEPS) / _STEPS, 4) for i in range(_STEPS)]
+    # Together 5.5 kW at the peak. Each array stays below its ``max_power_kw``.
+    pv_forecasts = {
+        "roof_pv": _solar_curve(4.2, 13.5, 6.0),
+        "garage_pv": _solar_curve(1.3, 13.5, 6.0),
+    }
     bundle = {
         "strategy": "minimize_cost",
         "solve_time_utc": _T0.isoformat(),
@@ -148,7 +160,10 @@ def _fixture_case() -> tuple[SolveBundle, MimirheimConfig]:
         "horizon_prices": prices,
         "horizon_export_prices": [round(p - 0.06, 4) for p in prices],
         "horizon_confidence": [1.0] * _STEPS,
-        "pv_forecast": _solar_curve(5.5, 13.5, 6.0),
+        "pv_forecast": [
+            round(sum(step), 3) for step in zip(*pv_forecasts.values(), strict=True)
+        ],
+        "pv_forecasts": pv_forecasts,
         "base_load_forecast": [
             round(0.35 + 0.25 * ((i % 12) / 12), 3) for i in range(_STEPS)
         ],
@@ -213,6 +228,12 @@ def main() -> int:
     """Entry point. Returns a process exit code."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=_FIXTURES,
+        help="Write the pair here instead of over the committed fixtures.",
+    )
+    parser.add_argument(
         "--check",
         action="store_true",
         help="Report drift in the committed fixtures and write nothing.",
@@ -235,14 +256,16 @@ def main() -> int:
             print("debug_dump wrote nothing; is dump_dir set?")
             return 1
         input_path, output_path = paths
-        _FIXTURES.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(input_path, _FIXTURES / f"{_FIXTURE_TS}_input.json")
-        shutil.copy2(output_path, _FIXTURES / f"{_FIXTURE_TS}_output.json")
+        args.output_dir.mkdir(parents=True, exist_ok=True)
+        input_target = args.output_dir / f"{_FIXTURE_TS}_input.json"
+        output_target = args.output_dir / f"{_FIXTURE_TS}_output.json"
+        shutil.copy2(input_path, input_target)
+        shutil.copy2(output_path, output_target)
         out = json.loads(output_path.read_text())
 
     print("Refreshed reporter fixtures:")
-    print(f"  {_FIXTURES / f'{_FIXTURE_TS}_input.json'}")
-    print(f"  {_FIXTURES / f'{_FIXTURE_TS}_output.json'}")
+    print(f"  {input_target}")
+    print(f"  {output_target}")
     print(f"  {len(out['schedule'])} steps, status {out['solve_status']}")
     _report(_missing_fields(out))
     print("Review the diff before committing; it changes what every render test sees.")
