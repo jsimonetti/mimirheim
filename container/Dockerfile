@@ -89,10 +89,10 @@ COPY mimirheim_shared/ ./mimirheim_shared/
 # production image. Extras are unaffected, so --all-extras still installs every
 # helper's runtime dependencies.
 #
-# cbcbox ships several prebuilt CBC distributions side by side. The debug
-# builds are reachable only via CBCBOX_BUILD=debug and account for ~350 MB on
-# both amd64 and arm64. cbcbox raises a clear RuntimeError if a debug build is
-# requested and absent, so removing them fails loudly rather than silently.
+# cbcbox ships several prebuilt CBC distributions side by side. Up to 2.938 it
+# also shipped debug builds (~350 MB), which are reachable only via
+# CBCBOX_BUILD=debug. The rm keeps them out if a version brings them back.
+# cbcbox raises a clear RuntimeError if a debug build is requested and absent.
 # cbc_dist must stay: it is the fallback when the CPU has no AVX2 support.
 #
 # The interpreter is named explicitly and must match the python tag in the FROM
@@ -113,9 +113,9 @@ RUN --mount=from=uvbin,source=/uv,target=/usr/local/bin/uv \
     UV_PROJECT_ENVIRONMENT=/app/.venv uv sync --all-extras --no-dev --frozen --no-install-project --no-editable && \
     rm -rf /app/.venv/lib/python*/site-packages/cbcbox/cbc_dist_debug*
 
-# The cbcbox wheel stores libX.so, libX.so.0 and libX.so.0.0.0 as three
-# separate regular files with identical content (the symlinks were flattened
-# when the wheel was built), ~130 MB of duplication on amd64. Replace the
+# The cbcbox wheel stores libX.so and libX.so.0 as two separate regular files
+# with identical content (the symlinks were flattened when the wheel was
+# built), about half of the size of the package. Replace the
 # duplicates with relative symlinks to the longest-named copy. All names stay
 # resolvable, which matters: python-mip opens libCbc.so by path and the
 # libraries find each other through their .so.0 SONAMEs via RPATH=$ORIGIN.

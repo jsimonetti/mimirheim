@@ -36,6 +36,9 @@ _VIOLATION_TOLERANCE = 1e-4
 # used only when that attempt ends without a usable solution.
 _FIRST_ATTEMPT_SHARE = 0.8
 
+# The highest time limit that CBC accepts. Above it, CBC does not solve at all.
+_MAX_SECONDS = 1e12
+
 # How far a plan may be from the best one, as a share of the objective.
 _GAP = 5e-3
 
@@ -486,7 +489,7 @@ class CBCSolverBackend:
         cbclib.Cbc_setParameter(
             self._m.solver._model, b"boundPropMaxRounds", str(rounds).encode()
         )
-        status = self._m.optimize(max_seconds=time_limit_seconds)
+        status = self._m.optimize(max_seconds=min(time_limit_seconds, _MAX_SECONDS))
         self.last_status_proved_infeasible = status in (
             MipStatus.INFEASIBLE,
             MipStatus.INT_INFEASIBLE,

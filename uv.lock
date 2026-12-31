@@ -317,14 +317,14 @@ wheels = [
 
 [[package]]
 name = "cbcbox"
-version = "2.937"
+version = "2.939"
 source = { registry = "https://pypi.org/simple" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/50/e7/3ff0cc0185aa2e0f7c574a5780f26265a75fa83193152a8826a87fdb5209/cbcbox-2.937-py3-none-macosx_15_0_arm64.whl", hash = "sha256:d3e8d4bf8a5365f2d7332a527621135cc8bca7d75c8a9ac937536997cb4fa70a", size = 76583444, upload-time = "2026-11-09T00:06:03.413Z" },
-    { url = "https://files.pythonhosted.org/packages/0a/4c/87a1c7f63e30d88c5c0c2bd414f836da9de95141fa1c7978d411af2db542/cbcbox-2.937-py3-none-macosx_15_0_x86_64.whl", hash = "sha256:94e814cdd23a2774f05251470ae7db8f97d2f42af382161d3fdc64a649eee199", size = 99254015, upload-time = "2026-11-09T00:06:07.285Z" },
-    { url = "https://files.pythonhosted.org/packages/87/64/01fdb52ea70e05d4332ffa7ca00ea9241b4d4107deef30a148931a6b50bc/cbcbox-2.937-py3-none-manylinux2014_aarch64.whl", hash = "sha256:a5c37cced177b5efde0002a4acce93241b3ff21c705a8cd47ab3ff3c586db7c9", size = 164010147, upload-time = "2026-11-09T00:06:12.733Z" },
-    { url = "https://files.pythonhosted.org/packages/34/19/d866081b826f223ba3d531eef8f9e0868b6d767a961c095ba1ab7ee9e90b/cbcbox-2.937-py3-none-manylinux2014_x86_64.whl", hash = "sha256:f78cba63a977c40b696c235e32468837207605fbae05e43b21ddaacd98910096", size = 203513840, upload-time = "2026-11-09T00:06:18.373Z" },
-    { url = "https://files.pythonhosted.org/packages/5e/d8/e8b33db8840dbd678cc9b459dd02cf287e3c313566c149a28a7bf29f8594/cbcbox-2.937-py3-none-win_amd64.whl", hash = "sha256:9c49899a4f92387e45627b648e7bfecd12331c072575ff9f340934f7277e80e6", size = 151339790, upload-time = "2026-11-09T00:06:23.744Z" },
+    { url = "https://files.pythonhosted.org/packages/a2/0f/7e34f69f5f528fee58c5417b6686010b5db31dd722940fe3889d0e71fb4b/cbcbox-2.939-py3-none-macosx_15_0_arm64.whl", hash = "sha256:5f7d0cbb7ee9306d067a69d67f576184f901e26249d97befbd469b663dc7dab3", size = 33526709, upload-time = "2026-12-30T03:39:43.099Z" },
+    { url = "https://files.pythonhosted.org/packages/6b/af/7ada80faed661ad162f7284d1441c6e952f30bed7cf503e96838407e7172/cbcbox-2.939-py3-none-macosx_15_0_x86_64.whl", hash = "sha256:fdb3c64592631ea0c47de310bed5993ec519774f0fbb64416bc6685842a35d84", size = 68790700, upload-time = "2026-12-30T03:39:47.912Z" },
+    { url = "https://files.pythonhosted.org/packages/09/db/e2b22cb03c8c6a0b73bc137a5160bf65e664387ccf676e0a6ccefc3fced6/cbcbox-2.939-py3-none-manylinux2014_aarch64.whl", hash = "sha256:836bb076b68bef538fac022a54761ddc1619b2100cff543576aa7dee72daf625", size = 26600371, upload-time = "2026-12-30T03:39:51.584Z" },
+    { url = "https://files.pythonhosted.org/packages/4f/04/c42edf5fdfc325e5869e6a3cd086160c0e654b1703d257db26c1dbf4a356/cbcbox-2.939-py3-none-manylinux2014_x86_64.whl", hash = "sha256:eebc870e74d0a7ec0854d1f87fcb64ce5f5aa8e3a81c5978ee04b668a36667b2", size = 52797243, upload-time = "2026-12-30T03:39:56.109Z" },
+    { url = "https://files.pythonhosted.org/packages/5b/2d/f6e48327170fd0062109580dc5da18a95e2def8c5f8eaac7c7dccde4402e/cbcbox-2.939-py3-none-win_amd64.whl", hash = "sha256:131dc4b6419015b0d3e7acf80af41f736d5b4c8ba270239b995eb05f90a9b5e5", size = 62940133, upload-time = "2026-12-30T03:40:01.534Z" },
 ]
 
 [[package]]
@@ -711,6 +711,7 @@ name = "mimirheim"
 version = "0.1.10"
 source = { editable = "." }
 dependencies = [
+    { name = "cbcbox" },
     { name = "mimirheim-shared" },
     { name = "mip" },
     { name = "paho-mqtt" },
@@ -807,6 +808,7 @@ dev = [
 requires-dist = [
     { name = "aiohttp", marker = "extra == 'pv-ml-learner'", specifier = ">=3.14.5" },
     { name = "apscheduler", marker = "extra == 'scheduler'", specifier = ">=3.11.4,<4.0" },
+    { name = "cbcbox", specifier = ">=2.939" },
     { name = "forecast-solar", marker = "extra == 'pv-fetcher'", specifier = ">=6.0.0" },
     { name = "httpx", marker = "extra == 'baseload-ha'", specifier = ">=0.29.0" },
     { name = "jinja2", marker = "extra == 'config-editor'", specifier = ">=3.0" },
