@@ -49,7 +49,7 @@ from typing import Any, ClassVar
 from mimirheim.config.schema import DeferrableLoadConfig
 from mimirheim.core.bundle import DeferrableWindow, DeviceSetpoint, DeviceType, SolveBundle
 from mimirheim.core.context import ModelContext
-from mimirheim.core.steps import STEP, first_step_from, last_step_by, whole_steps
+from mimirheim.core.steps import STEP, STEP_HOURS, first_step_from, last_step_by, whole_steps
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 
 
@@ -172,35 +172,45 @@ class DeferrableLoad:
         if window is None:
             return
 
-        # Convert window datetimes to step indices. The opening rounds up and
-        # the end rounds down, so the run lies completely inside the window.
-        earliest_step = first_step_from(window.earliest, solve_time_utc, ctx.dt)
-        last_step = min(last_step_by(window.latest, solve_time_utc, ctx.dt), horizon - 1)
-
-        # The last valid start step: the run must end with last_step.
-        # Example: duration=2, last_step=5 → last start = step 4 (runs 4,5).
-        last_valid_start = last_step - duration + 1
-
-        # If the window no longer has room for a complete run, exclude the
-        # device from this solve. This happens near or past window_latest when
-        # no start step can both respect window_earliest and finish on time.
-        # Returning early keeps the load silent instead of constructing an
-        # empty eligible-start sum, which Python would reduce to ``0 == 1``
-        # (a plain bool) and hand to the solver as an invalid constraint.
-        if last_valid_start < earliest_step:
+        # A window without room for a run leaves the load silent. An empty sum of
+        # starts below would be ``0 == 1``, a plain bool that is no constraint.
+        starts = self._possible_starts(window, solve_time_utc, horizon, ctx.dt)
+        if not starts:
             return
 
         # start[t]: binary, 1 if the load begins at step t. Declared only for
         # steps inside the window — every reader of self.start already skips
         # absent keys, so a fixed-zero variable for the rest of the horizon
         # would add an integer variable that could only ever be zero.
-        for t in range(earliest_step, last_valid_start + 1):
+        for t in starts:
             self.start[t] = ctx.solver.add_var(lb=0.0, ub=1.0, integer=True)
 
         # Exactly one start within the window: without this, the solver would
         # either skip the load entirely or start it at every cheap step.
         eligible_starts = sum(self.start.values())
         ctx.solver.add_constraint(eligible_starts == 1)
+
+    def _possible_starts(
+        self, window: DeferrableWindow, solve_time_utc: datetime, horizon: int, dt: float
+    ) -> range:
+        """Return the steps in which a run can start.
+
+        The whole run must lie inside both the window and the horizon. There is no
+        such step when the window has passed, has too little time left, or opens
+        too late for this horizon.
+
+        Args:
+            window: The scheduling window.
+            solve_time_utc: The start of step 0.
+            horizon: The number of steps in this solve.
+            dt: Length of a step in hours.
+        """
+        # The opening rounds up and the end rounds down, so that no part of the
+        # run is outside the window.
+        first = first_step_from(window.earliest, solve_time_utc, dt)
+        last_step = min(last_step_by(window.latest, solve_time_utc, dt), horizon - 1)
+        # Example: a run of 2 steps that must end with step 5 starts in step 4.
+        return range(first, last_step - len(self.config.power_profile) + 2)
 
     def net_power(self, t: int) -> Any:
         """Return the net power at step ``t``, negative (consuming) when running.
@@ -299,15 +309,20 @@ class DeferrableLoad:
     def must_act(self, bundle: SolveBundle) -> bool:
         """Return whether a run must start in this horizon, or has not ended yet.
 
-        A retained start time from a run that has ended does not count.
+        A window counts only if the solver plans a run in it, see
+        ``_possible_starts``. A retained start time from a run that has ended does
+        not count.
         """
-        if self.name in bundle.deferrable_windows:
-            return True
         start = bundle.deferrable_start_times.get(self.name)
-        if start is None:
-            return False
         duration = STEP * len(self.config.power_profile)
-        return start + duration > bundle.solve_time_utc
+        if start is not None and start + duration > bundle.solve_time_utc:
+            return True
+        window = bundle.deferrable_windows.get(self.name)
+        return window is not None and bool(
+            self._possible_starts(
+                window, bundle.solve_time_utc, len(bundle.horizon_prices), STEP_HOURS
+            )
+        )
 
     @classmethod
     def check_inputs(cls, bundle: SolveBundle, names: Collection[str]) -> None:

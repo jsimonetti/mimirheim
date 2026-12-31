@@ -4,18 +4,19 @@
 with the answers. ``test_device_type_lists.py`` tests that every type answers.
 """
 
+from datetime import timedelta
 from typing import Any
 
 import pytest
 
 from mimirheim.config.schema import EfficiencySegment, MimirheimConfig
 from mimirheim.core.control_arbitration import assign_control_authority
-from mimirheim.core.model_builder import create_devices
+from mimirheim.core.model_builder import build_and_solve, create_devices
 from mimirheim.devices.battery import Battery
 from mimirheim.devices.hybrid_inverter import HybridInverterDevice
 from mimirheim.devices.pv import PvDevice
 from mimirheim.devices.storage import segment_efficiency
-from tests.validator_support import bundle, household, schedule
+from tests.validator_support import T0, bundle, household, schedule
 
 SEGMENTS = [{"power_max_kw": 5.0, "efficiency": 0.95}]
 STORE = {"capacity_kwh": 10.0, "min_soc_kwh": 1.0, "charge_segments": SEGMENTS}
@@ -53,6 +54,46 @@ def test_a_car_must_act_only_if_its_charger_can_help() -> None:
     assert must_act(0.5)
     assert not must_act(10.5)  # It cannot discharge.
     assert not must_act(0.5, available=False)
+
+
+@pytest.mark.parametrize(
+    ("opens", "closes", "due"),
+    [
+        (-60, -15, False),  # It has passed.
+        (-60, 15, False),  # Too little is left for the run of two steps.
+        (-60, 30, True),  # It is open, and the run still fits.
+        (30, 60, True),  # It opens within the horizon.
+        (20, 50, False),  # Only one whole step lies inside it.
+        (45, 180, False),  # The horizon ends before the run would.
+        (60, 180, False),  # It opens after the horizon.
+    ],
+)
+def test_a_load_must_act_only_if_its_run_fits_in_this_horizon(
+    opens: int, closes: int, due: bool
+) -> None:
+    config = household(deferrable_loads={"x": {"power_profile": [1.0, 1.0]}})
+    window = {"earliest": T0 + timedelta(minutes=opens), "latest": T0 + timedelta(minutes=closes)}
+    inputs = bundle(4, deferrable_windows={"x": window})
+    [load] = create_devices(config)
+    assert load.must_act(inputs) is due
+    planned = [step.devices["x"].kw for step in build_and_solve(inputs, config).schedule]
+    assert any(planned) is due
+
+
+def test_a_window_says_nothing_while_a_load_runs() -> None:
+    """A run in progress must go on, also when the window that it started in has passed."""
+    config = household(deferrable_loads={"x": {"power_profile": [1.0, 1.0]}})
+    passed = {"earliest": T0 - timedelta(hours=2), "latest": T0 - timedelta(hours=1)}
+    [load] = create_devices(config)
+
+    def must_act(started_minutes_ago: int) -> bool:
+        started = T0 - timedelta(minutes=started_minutes_ago)
+        return load.must_act(
+            bundle(4, deferrable_windows={"x": passed}, deferrable_start_times={"x": started})
+        )
+
+    assert must_act(15)
+    assert not must_act(30)
 
 
 def test_the_efficiency_of_a_segment() -> None:
