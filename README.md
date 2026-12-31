@@ -700,7 +700,7 @@ If the plan gains less than `objectives.min_dispatch_gain_eur`, mimirheim publis
 The strategy decides whether the threshold applies:
 
 - `minimize_cost` idles every plan that gains less than the threshold.
-- `balanced` idles such a plan only if it does not import less than the idle schedule. A plan that imports less can cost money on purpose. A plan that empties a battery imports less too.
+- `balanced` idles such a plan only if it does not import less than the idle schedule. A plan that imports less can cost money on purpose. Stored energy counts here: a kWh that the plan takes out of storage counts as a kWh of import, and a kWh that it adds as a kWh less. So a plan that stores sun for later imports less, but a plan that only empties a battery or fills it from the grid does not.
 - `minimize_consumption` is never idled.
 
 `idle_cost_eur` is a number, also when the plan is carried out, if mimirheim could have published an idle schedule. It is `null` when nothing was compared:
