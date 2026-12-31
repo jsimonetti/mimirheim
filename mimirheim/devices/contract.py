@@ -15,16 +15,17 @@ The order of the calls in a solve is fixed:
    ``baseline_power_kw``. Expressions from step 3 can then be evaluated with
    ``ctx.solver.var_value``.
 
-``idle_power_kw`` and ``must_act`` work without a solve, on a device that was
-only created. What runs after the solve must not need solver variables: it
-starts from the finished schedule, which may come from a dump file, and creates
-its own devices with ``create_devices``. So a device answers these from its
-configuration and the bundle.
+``idle_power_kw``, ``idle_soc_kwh`` and ``must_act`` work without a solve, on a
+device that was only created. What runs after the solve must not need solver
+variables: it starts from the finished schedule, which may come from a dump
+file, and creates its own devices with ``create_devices``. So a device answers
+these from its configuration and the bundle.
 
 What only some types do is in a Protocol of its own: ``SharesDirection``,
 ``ChoosesStart`` and ``ChargesFully``. A class takes part by having the members,
-and central code finds it with ``isinstance``. Two more, ``Enforcer`` and
-``LoadBalancer``, are in ``mimirheim.core.enforcement``. ``test_device_type_lists.py``
+and central code finds it with ``isinstance``. More are in the core modules that
+use them: ``Enforcer`` and ``LoadBalancer`` in ``mimirheim.core.enforcement``,
+and ``StoresCharge`` in ``mimirheim.core.post_process``. ``test_device_type_lists.py``
 records which types take part.
 
 ``Grid`` is not a ``Device``: there is always exactly one, it has no name, and

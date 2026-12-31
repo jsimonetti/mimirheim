@@ -36,15 +36,12 @@ class StorageStep:
 def storage_steps(case: Case, device: str, initial_kwh: float) -> Iterator[StorageStep]:
     """Yield what a storage device does in each step, starting at the measured charge.
 
-    An idle schedule carries no state of charge. A device at rest keeps its
-    charge, so there the value of the step before is used. A device that is
-    not at rest, or a solved schedule, gets None.
+    A step without a published charge gets None, also in an idle schedule, and
+    the next one then starts from the last charge that is known.
     """
     before = initial_kwh
     for t, setpoint in case.setpoints(device):
         after = setpoint.soc_kwh
-        if after is None and case.result.dispatch_suppressed and abs(setpoint.kw) <= TOLERANCE:
-            after = before
         yield StorageStep(t, max(0.0, -setpoint.kw), max(0.0, setpoint.kw), before, after)
         before = after if after is not None else before
 

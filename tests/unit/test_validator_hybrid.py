@@ -64,6 +64,7 @@ def _case(
     start: float = 5.0,
     forecast: float = 6.0,
     suppressed: bool = False,
+    charge_known: bool = True,
     **fields: float,
 ) -> Case:
     """The inverter as the only device, with the grid taking or giving its AC power."""
@@ -75,7 +76,7 @@ def _case(
         bundle=bundle(len(steps), hybrid_inverter_inputs={"inv": state}),
         result=schedule(
             [-kw for kw in ac],
-            {"inv": ("hybrid_inverter", ac, None if suppressed else soc)},
+            {"inv": ("hybrid_inverter", ac, soc if charge_known else None)},
             dispatch_suppressed=suppressed,
         ),
         internals={
@@ -243,6 +244,18 @@ def test_an_idle_inverter_delivers_what_its_panels_give() -> None:
 def test_hi_01_an_idle_inverter_does_something_else(ac: float) -> None:
     case = _case(_Step(ac=4.8), _Step(ac=ac), suppressed=True)
     assert_breaks(case, "HI-01", step=1, device="inv")
+
+
+def test_hi_03_an_idle_inverter_has_no_charge_in_the_schedule() -> None:
+    case = _case(_Step(ac=4.8), suppressed=True, charge_known=False)
+    assert_breaks(case, "HI-03", step=0, device="inv")
+
+
+@pytest.mark.parametrize("change", [0.45, -0.45])
+def test_hi_03_an_idle_inverter_publishes_a_charge_that_moves(change: float) -> None:
+    """All that the panels give goes to the house, so the battery neither gains nor loses."""
+    case = _case(_Step(ac=4.8), _Step(ac=4.8, change=change), suppressed=True)
+    assert_breaks(case, "HI-03", step=1, device="inv")
 
 
 # --- Solved schedules -------------------------------------------------------

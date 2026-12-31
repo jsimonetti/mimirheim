@@ -585,7 +585,7 @@ Published retained after every successful solve. Contains the complete dispatch 
 }
 ```
 
-The example is shortened. Every device entry also carries the control flags that apply to its type, with `null` for the others. `soc_kwh` is also `null` for a car that is not plugged in, because its charge is then unknown. A combi heat pump also has `mode`, see [Combi heat pump mode](#combi-heat-pump-mode); other devices do not have that field. The payload also carries the cost figures that `outputs.last_solve` summarises.
+The example is shortened. Every device entry also carries the control flags that apply to its type, with `null` for the others. `soc_kwh` is the state of charge at the end of the step. Batteries, hybrid inverters and cars have it in every step, also in an idle schedule (see [`outputs.last_solve`](#outputslast_solve)). It is `null` for a car that is not plugged in, because its charge is then unknown. A combi heat pump also has `mode`, see [Combi heat pump mode](#combi-heat-pump-mode); other devices do not have that field. The payload also carries the cost figures that `outputs.last_solve` summarises.
 
 `solve_time_utc` is the 15-minute slot boundary that step `t=0` refers to, and `ts` is the wall-clock start of each step derived from it. Both are anchored to the solve, not to the moment of publication. mimirheim re-publishes the retained schedule whenever the broker connection is restored, so a consumer should compare `solve_time_utc` against its own clock rather than assuming the first step is current.
 
@@ -668,7 +668,7 @@ The costs, in EUR over the whole horizon:
 - `optimised_cost_eur` is what the plan costs on the grid: import minus export.
 - `soc_credit_eur` is the value of the energy that the plan adds to batteries, hybrid inverters and cars that can discharge: the change in charge, times the average discharge efficiency, times the average import price. It is negative when the plan uses up stored energy. Heat in a tank gets no credit, because the baseline buys the same electricity for heat.
 
-The saving is `naive_cost_eur - optimised_cost_eur + soc_credit_eur`. If it is below `objectives.min_dispatch_gain_eur` but not clearly negative, mimirheim publishes an idle schedule and `dispatch_suppressed` is `true`. The three costs are then still those of the plan that was not carried out, because they explain why. They are not the costs of the idle schedule, while `grid_import_kwh`, `grid_export_kwh` and `self_sufficiency_pct` do describe the idle schedule. A saving that is negative by more than the precision of the solver (0.5% of the objective) is never idled: the baseline can heat or export at moments when the house cannot, so idling could cost even more.
+The saving is `naive_cost_eur - optimised_cost_eur + soc_credit_eur`. If it is below `objectives.min_dispatch_gain_eur` but not clearly negative, mimirheim publishes an idle schedule and `dispatch_suppressed` is `true`. Storage is then at rest, so `soc_kwh` is the measured charge in every step. That also holds for a hybrid inverter with sun: its setpoint is all that its panels give, so nothing is left to charge the battery. The three costs are then still those of the plan that was not carried out, because they explain why. They are not the costs of the idle schedule, while `grid_import_kwh`, `grid_export_kwh` and `self_sufficiency_pct` do describe the idle schedule. A saving that is negative by more than the precision of the solver (0.5% of the objective) is never idled: the baseline can heat or export at moments when the house cannot, so idling could cost even more.
 
 On failure (infeasible, exception, a solver that hangs, or a trigger while required inputs are missing):
 ```json
@@ -1058,7 +1058,7 @@ All entities use `outputs.availability` as their `availability_topic`, so they a
 
 Every setpoint sensor and the grid sensor carry a `forecast` JSON attribute derived from `outputs.schedule`. The attribute is an array with one entry per solver time step, starting from the current step (t=0).
 
-For battery and EV charger setpoint sensors, each entry contains:
+For battery, EV charger and hybrid inverter setpoint sensors, each entry contains:
 - `kw` — scheduled power in kW (negative = charging, positive = discharging)
 - `soc_kwh` — terminal state of charge in kWh at the end of the step. It is `null` for a car that is not plugged in
 

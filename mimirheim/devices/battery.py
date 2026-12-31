@@ -821,6 +821,10 @@ class Battery:
         """Return zero power: the battery keeps its charge."""
         return [0.0] * len(bundle.horizon_prices)
 
+    def idle_soc_kwh(self, bundle: SolveBundle) -> float | None:
+        """Return the measured charge. The model has no losses at 0 kW."""
+        return bundle.battery_inputs[self.name].soc_kwh
+
     def must_act(self, bundle: SolveBundle) -> bool:
         """Return whether the battery is outside its range and must return to it."""
         soc_kwh = bundle.battery_inputs[self.name].soc_kwh

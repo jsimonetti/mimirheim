@@ -27,6 +27,7 @@ What this module does not do:
 """
 
 import logging
+from typing import Protocol, runtime_checkable
 
 from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.bundle import DeviceSetpoint, ScheduleStep, SolveBundle, SolveResult
@@ -52,6 +53,22 @@ _LIMIT_TOLERANCE_KW: float = 1e-4
 _SOLVER_GAP: float = 5e-3
 
 
+@runtime_checkable
+class StoresCharge(Protocol):
+    """A device whose setpoints carry a state of charge."""
+
+    def idle_soc_kwh(self, bundle: SolveBundle) -> float | None:
+        """Return the charge in kWh that the device keeps in an idle schedule.
+
+        This is one value for all steps, and it belongs to ``idle_power_kw``:
+        at that power nothing may enter or leave the cells. A type for which
+        that does not hold needs one value per step here.
+
+        Returns:
+            The measured charge, or None if it is unknown.
+        """
+
+
 def apply_gain_threshold(
     result: SolveResult, bundle: SolveBundle, config: MimirheimConfig
 ) -> SolveResult:
@@ -68,8 +85,8 @@ def apply_gain_threshold(
     storage would cause wear for a benefit too small to justify it. In that
     case this function returns a new ``SolveResult`` whose schedule is idle
     (all controllable device setpoints zero, except that a hybrid inverter
-    delivers what its panels give) and whose ``dispatch_suppressed`` flag is
-    ``True``. The three costs are preserved from the original solve so the
+    delivers what its panels give, and storage keeps its measured charge) and
+    whose ``dispatch_suppressed`` flag is ``True``. The three costs are preserved from the original solve so the
     status topic still reports the quantitative reason for suppression.
 
     Suppression is bypassed unconditionally when:
@@ -141,7 +158,8 @@ def apply_gain_threshold(
         return result
 
     idle_kw = {d.name: kw for d in devices if (kw := d.idle_power_kw(bundle)) is not None}
-    idle = _build_idle_result(result, idle_kw)
+    idle_soc_kwh = {d.name: d.idle_soc_kwh(bundle) for d in devices if isinstance(d, StoresCharge)}
+    idle = _build_idle_result(result, idle_kw, idle_soc_kwh)
     breach = _first_limit_breach(idle.schedule, config)
     if breach is not None:
         logger.info(
@@ -191,13 +209,16 @@ def _first_limit_breach(schedule: list[ScheduleStep], config: MimirheimConfig) -
     return None
 
 
-def _build_idle_result(result: SolveResult, idle_kw: dict[str, list[float]]) -> SolveResult:
+def _build_idle_result(
+    result: SolveResult, idle_kw: dict[str, list[float]], idle_soc_kwh: dict[str, float | None]
+) -> SolveResult:
     """Build a SolveResult whose schedule idles all controllable devices.
 
     Suppression exists to avoid cycling storage for a gain too small to justify
     the wear, so only devices whose dispatch is discretionary change. Every other
     device keeps the setpoint the solver chose. Each device decides for itself,
-    see ``Device.idle_power_kw``.
+    see ``Device.idle_power_kw``. Storage at rest keeps its charge, so every step
+    carries the same one, see ``StoresCharge.idle_soc_kwh``.
 
     Grid import and export are recomputed from the power balance to reflect
     the reduced dispatch.
@@ -210,6 +231,8 @@ def _build_idle_result(result: SolveResult, idle_kw: dict[str, list[float]]) -> 
     Args:
         result: The original solved ``SolveResult``. Not mutated.
         idle_kw: Per device that idling changes, its power in each step.
+        idle_soc_kwh: Per storage device, its charge in kWh during the whole
+            schedule. None for a car that is not plugged in.
 
     Returns:
         A new ``SolveResult`` with an idle schedule and ``dispatch_suppressed=True``.
@@ -234,6 +257,7 @@ def _build_idle_result(result: SolveResult, idle_kw: dict[str, list[float]]) -> 
                     power_limit_kw=sp.power_limit_kw,
                     zero_exchange_active=sp.zero_exchange_active,
                     loadbalance_active=sp.loadbalance_active,
+                    soc_kwh=idle_soc_kwh.get(name),
                 )
             else:
                 idle_devices[name] = sp

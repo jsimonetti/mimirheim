@@ -156,8 +156,8 @@ def soc_trajectory(
     the start of a step is the end of the previous one, and the start of the
     first step is the measured SoC.
 
-    When a step carries no ``soc_kwh`` (a dispatch-suppressed schedule zeroes
-    storage and drops the SoC), the end is estimated from the start:
+    When a step carries no ``soc_kwh`` (an idle schedule from an old dump file),
+    the end is estimated from the start:
 
     - Battery (``fill_from_power``): the start minus the planned power over
       one step, clamped to ``[0, capacity_kwh]`` (not to ``min_soc_kwh``, so a

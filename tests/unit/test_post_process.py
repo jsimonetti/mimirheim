@@ -598,6 +598,46 @@ def test_idle_hybrid_inverter_keeps_its_other_fields() -> None:
     assert (setpoint.type, setpoint.zero_exchange_active) == ("hybrid_inverter", False)
 
 
+def test_an_idle_battery_keeps_its_measured_charge() -> None:
+    """At 0 kW nothing enters or leaves the cells, so the measured 5 kWh stays."""
+    out = apply_gain_threshold(_result(naive_cost=1.00, optimised_cost=0.97), _bundle(), _make_config(0.10))
+
+    assert [s.devices["bat"].soc_kwh for s in out.schedule] == [5.0] * 4
+    # Devices that store nothing have no charge.
+    assert {s.devices[name].soc_kwh for s in out.schedule for name in ("pv", "load")} == {None}
+
+
+def test_an_idle_hybrid_inverter_keeps_its_measured_charge_while_the_sun_shines() -> None:
+    """All that the panels give goes to the house, so nothing is left for the battery.
+
+    Above the peak of 4 kW the panels give 4 kW: the rest of the forecast does not
+    exist and cannot charge the battery either. The plan ends its steps at 5 kWh.
+    """
+    out = apply_gain_threshold(*_hybrid_case([2.0, 0.0, -0.1, 6.0], soc_kwh=6.0))
+
+    assert [s.devices["hi"].soc_kwh for s in out.schedule] == [6.0] * 4
+
+
+@pytest.mark.parametrize(("available", "charge"), [(True, 12.0), (False, None)])
+def test_an_idle_car_has_its_measured_charge_only_if_it_is_plugged_in(
+    available: bool, charge: float | None
+) -> None:
+    config = _make_config(threshold=0.10).model_copy(
+        update={"ev_chargers": {"car": EvConfig(capacity_kwh=50.0, charge_segments=[_seg()])}}
+    )
+    result = _result(naive_cost=1.00, optimised_cost=0.97)
+    planned = DeviceSetpoint(kw=0.0, type="ev_charger", soc_kwh=20.0 if available else None)
+    schedule = [
+        s.model_copy(update={"devices": {**s.devices, "car": planned}}) for s in result.schedule
+    ]
+    inputs = _bundle(ev_inputs={"car": EvInputs(soc_kwh=12.0, available=available)})
+
+    out = apply_gain_threshold(result.model_copy(update={"schedule": schedule}), inputs, config)
+
+    assert out.dispatch_suppressed
+    assert [s.devices["car"].soc_kwh for s in out.schedule] == [charge] * 4
+
+
 @pytest.mark.parametrize(("export_limit_kw", "idles"), [(2.6, True), (2.5, False)])
 def test_the_panels_of_a_hybrid_inverter_count_for_the_export_limit(
     export_limit_kw: float, idles: bool

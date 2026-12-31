@@ -234,7 +234,7 @@ def _idle_case() -> Case:
         bundle=bundle(2, prices=[0.40, 0.20], load=4.0, battery_inputs={"bat": {"soc_kwh": 5.0}}),
         result=schedule(
             [4.0, 4.0],
-            {"house": house, "bat": ("battery", [0.0, 0.0], None)},
+            {"house": house, "bat": ("battery", [0.0, 0.0], [5.0, 5.0])},
             dispatch_suppressed=True,
             **costs,
         ),
