@@ -1,10 +1,10 @@
-"""Rules for combined heat pumps: CHP-01 to CHP-03.
+"""Rules for combined heat pumps: CHP-01 to CHP-04.
 
-The schedule publishes only the total power. The part of it that heats water
+The schedule publishes the total power and the mode. The part of it that heats water
 and the part that heats the house are the unpublished values ``hot_water_kw``
 and ``space_heating_kw``, both electrical power per step. CHP-01 ties them to
 the published power, so the other rules cannot pass on values that have nothing
-to do with the schedule.
+to do with the schedule. CHP-04 ties the published mode to them.
 
 The indoor temperature is checked by BTM-01 and BTM-02.
 """
@@ -142,3 +142,26 @@ def combi_runs_for_its_minimum(case: Case) -> Iterator[Finding]:
         served = _house_is_served(config, inputs, list(case.internal(name, "space_heating_kw")))
         no_room = [f and s for f, s in zip(full, served, strict=True)]
         yield from short_runs(name, power, config.min_run_steps, no_room)
+
+
+@rule("CHP-04")
+def mode_says_what_the_unit_does(case: Case) -> Iterator[Finding]:
+    """``mode`` is ``dhw``, ``sh`` or ``off``, as the unit is used. Other devices have none.
+
+    A step with both uses at once has no right mode. CHP-01 reports it.
+    """
+    names = {name for name, _, _ in _heat_pumps(case)}
+    for name in sorted(names):
+        water = case.internal(name, "hot_water_kw")
+        space = case.internal(name, "space_heating_kw")
+        for t, setpoint in case.setpoints(name):
+            uses = {"dhw": water[t] > TOLERANCE, "sh": space[t] > TOLERANCE}
+            expected = [mode for mode, used in uses.items() if used] or ["off"]
+            if setpoint.mode not in expected:
+                yield Finding(
+                    f"publishes mode {setpoint.mode}, but the plan is {expected[0]}", t, name
+                )
+    for t, step in enumerate(case.result.schedule):
+        for name, setpoint in step.devices.items():
+            if name not in names and setpoint.mode is not None:
+                yield Finding(f"publishes mode {setpoint.mode}, but has no modes", t, name)

@@ -94,6 +94,9 @@ def strategy_topic(prefix: str) -> str:
 def schedule_topic(prefix: str) -> str:
     """Return the topic on which the full horizon schedule is published.
 
+    Each step has the setpoint of every device. That of a combined heat pump
+    has a ``mode``: ``dhw``, ``sh`` or ``off``.
+
     Corresponds to ``outputs.schedule`` in the mimirheim configuration.
 
     Args:

@@ -100,6 +100,7 @@ def _result() -> SolveResult:
                         on_off_active=True,
                         pv_is_curtailed=True,
                     ),
+                    "heat_pump": DeviceSetpoint(kw=-2.0, type="combi_heat_pump", mode="dhw"),
                 },
             )
             for t in range(2)

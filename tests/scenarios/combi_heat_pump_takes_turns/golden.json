@@ -6,5 +6,11 @@
   "objective_value": 1.779995,
   "naive_cost_eur": 0.45,
   "net_cost_eur": 0.45,
-  "flags": {}
+  "flags": {
+    "combi.mode": [
+      "dhw",
+      "sh",
+      "off"
+    ]
+  }
 }

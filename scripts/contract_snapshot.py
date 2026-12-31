@@ -43,7 +43,7 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, get_args
 from unittest.mock import patch
 
 import helper_common.topics as topic_names
@@ -53,6 +53,7 @@ from pydantic import BaseModel
 
 import mimirheim.__main__ as entry_point
 from mimirheim.config.schema import MimirheimConfig
+from mimirheim.core.bundle import HeatPumpMode
 from mimirheim.io import config_service
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -515,6 +516,9 @@ def _payload_fields(value: Any, path: str = "") -> Iterator[tuple[str, str]]:
             yield from _payload_fields(child, f"{path}[]")
     elif isinstance(value, dict | list):
         yield path, "empty object" if isinstance(value, dict) else "empty list"
+    elif path.endswith(".mode"):
+        # Which modes occur depends on the schedule, so list all that can.
+        yield from ((path, _type_of(mode)) for mode in {value, *get_args(HeatPumpMode)})
     else:
         yield path, _type_of(value)
 

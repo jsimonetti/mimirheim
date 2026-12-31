@@ -43,7 +43,13 @@ from mimirheim.core.building_thermal import (
     allow_room_recovery,
     share_lost_per_step,
 )
-from mimirheim.core.bundle import CombiHeatPumpInputs, DeviceSetpoint, DeviceType, SolveBundle
+from mimirheim.core.bundle import (
+    CombiHeatPumpInputs,
+    DeviceSetpoint,
+    DeviceType,
+    HeatPumpMode,
+    SolveBundle,
+)
 from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import reachable_demand
 from mimirheim.devices.baseline import from_first_step
@@ -525,5 +531,11 @@ class CombiHeatPumpDevice:
         self.add_constraints(ctx, bundle.combi_hp_inputs[self.name])
 
     def read_setpoint(self, ctx: ModelContext, t: int, power_kw: float) -> DeviceSetpoint:
-        """Return the solved setpoint for step ``t``."""
-        return DeviceSetpoint(kw=power_kw, type=self.setpoint_type)
+        """Return the solved setpoint for step ``t``, with what the unit heats in it."""
+        # The solver may return 0.999999 for 1, so compare with the middle.
+        mode: HeatPumpMode = "off"
+        if ctx.solver.var_value(self._dhw_mode[t]) > 0.5:
+            mode = "dhw"
+        elif ctx.solver.var_value(self._sh_mode[t]) > 0.5:
+            mode = "sh"
+        return DeviceSetpoint(kw=power_kw, type=self.setpoint_type, mode=mode)

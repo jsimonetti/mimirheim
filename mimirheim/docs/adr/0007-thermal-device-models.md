@@ -2,13 +2,15 @@
 
 Status: accepted
 Date: 2026-12-30 (recorded; the decision was taken earlier, in plans 25-28)
-Extended: 2026-12-30, with the model details that were in IMPLEMENTATION_DETAILS
+Extended: 2026-12-30, with the model details that were in IMPLEMENTATION_DETAILS; 2026-12-31, with the published mode
 
 ## Decision and reasons
 
 **One boiler model.** An immersion heater and a hot water heat pump differ only in `cop`: 1 for a heating element, typically 2.5 to 4 for a heat pump. A minimum run time protects a compressor; a heating element does not need one.
 
 **A combined heat pump is a device of its own.** It heats either the tank or the building, never both, and two separate devices cannot express that. It also has a COP per use, because tap water needs a higher temperature than a floor. The minimum run time applies to the compressor, so the unit may switch between the two uses during a run.
+
+**A combined heat pump publishes its use as `mode`: `dhw`, `sh` or `off`.** The power is the same for both uses, so an automation cannot derive the use from it. The mode is a field of the setpoint and of each schedule step, not a topic of its own. An automation then never combines a new power with an old mode. It comes from the mode variables of the solver.
 
 **A full tank may end a minimum run.** A minimum run can hold more heat than the tank. The minimum run gives way then, because a real unit stops at its setpoint too, and because the alternative was no schedule for the whole house. A combined heat pump first continues by heating the house, as long as the house can use the heat. Letting the tank go above its setpoint, and rejecting such a configuration, were rejected.
 
@@ -34,7 +36,7 @@ The daily demand moves heating to cheap hours. Only the building model can heat 
 
 - The building is one zone with one temperature.
 - A combined heat pump supports on/off control only, not power stages.
-- The setpoint topics of boilers and heat pumps contain only the power. An automation cannot see from them whether a combined heat pump should heat water or the building.
+- The setpoints of boilers and space heating heat pumps contain only the power, and no on/off value.
 - The comfort range is a hard limit. A tank or room that is measured outside its range returns to it as fast as possible first. A room that starts inside and cannot be kept there still leaves the house without a schedule.
 
 ## The tank

@@ -321,21 +321,40 @@ def _combi(
     start: float = 55.0,
     needed: float = 0.0,
     indoor: float | None = None,
+    modes: list[str | None] | None = None,
     **config: Any,
 ) -> Case:
     """A combined heat pump with the given power for each use, in kW.
 
     ``kw`` is the published power, which is their sum unless it is given.
+    ``modes`` is the published mode, which follows the uses unless it is given.
     """
     if indoor is not None:
         config["building_thermal"] = _HOUSE
-    return _case(
+    case = _case(
         "combi_heat_pump",
         kw or [w + s for w, s in zip(water, space, strict=True)],
         _COMBI | config,
         {"current_temp_c": start, "heat_needed_kwh": needed, "current_indoor_temp_c": indoor},
         {"hot_water_kw": water, "space_heating_kw": space},
     )
+    return _with_modes(case, modes or _modes(water, space))
+
+
+def _modes(water: list[float], space: list[float]) -> list[str | None]:
+    """Return the mode that belongs to each step."""
+    return ["dhw" if w else "sh" if s else "off" for w, s in zip(water, space, strict=True)]
+
+
+def _with_modes(case: Case, modes: list[str | None]) -> Case:
+    """Return a hand-written case with these published modes for its device."""
+    steps = [
+        step.model_copy(
+            update={"devices": {"dev": step.devices["dev"].model_copy(update={"mode": mode})}}
+        )
+        for step, mode in zip(case.result.schedule, modes, strict=True)
+    ]
+    return replace(case, result=case.result.model_copy(update={"schedule": steps}))
 
 
 def test_a_correct_combi_schedule_has_no_violations() -> None:
@@ -427,7 +446,7 @@ def test_chp_03_a_full_tank_does_not_end_a_run_while_the_house_needs_heat() -> N
 def test_chp_03_a_full_tank_does_not_end_a_run_while_the_room_can_take_heat() -> None:
     # A step of space heating adds 1.5 C, and the room may not pass 21 C.
     def case(indoor: float) -> Case:
-        return _case(
+        return _with_modes(_case(
             "combi_heat_pump",
             [4.0, 0.0],
             _COMBI | {"building_thermal": _HOUSE, "min_run_steps": 2},
@@ -438,10 +457,33 @@ def test_chp_03_a_full_tank_does_not_end_a_run_while_the_room_can_take_heat() ->
                 "outdoor_temp_forecast_c": [20.0, 20.0],
             },
             {"hot_water_kw": [4.0, 0.0], "space_heating_kw": [0.0, 0.0]},
-        )
+        ), ["dhw", "off"])
 
     assert check(case(20.0)) == []
     assert_breaks(case(19.2), "CHP-03", step=0, device="dev")
+
+
+@pytest.mark.parametrize(
+    ("water", "space", "mode"),
+    [
+        (4.0, 0.0, "sh"),  # the wrong use
+        (0.0, 4.0, "dhw"),
+        (4.0, 0.0, "off"),  # runs, but says that it is off
+        (0.0, 0.0, "dhw"),  # off, but says that it runs
+        (0.0, 0.0, "sh"),
+        (0.0, 0.0, None),  # a combined heat pump always has a mode
+    ],
+)
+def test_chp_04_mode_differs_from_what_the_unit_does(
+    water: float, space: float, mode: str | None
+) -> None:
+    case = _combi([0.0, water], [4.0, space], needed=3.0, modes=["sh", mode])
+    assert_breaks(case, "CHP-04", step=1, device="dev")
+
+
+def test_chp_04_only_a_combined_heat_pump_has_a_mode() -> None:
+    case = _with_modes(_boiler([0.0, 0.0], 55.0), ["off", "off"])
+    assert_breaks(case, "CHP-04", step=0, device="dev")
 
 
 def test_btm_01_a_combi_heats_the_house_only_with_space_heating() -> None:

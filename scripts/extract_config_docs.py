@@ -424,7 +424,10 @@ The payloads are described in the [README](https://github.com/jsimonetti/mimirhe
 
 # Topics without a function that names them.
 _TOPIC_DESCRIPTIONS = {
-    "{prefix}/device/{name}/setpoint": "Setpoint of one device for the current step.",
+    "{prefix}/device/{name}/setpoint": (
+        "Setpoint of one device for the current step. For a combined heat pump, `mode` says what "
+        "it should do: `dhw` (heat the water), `sh` (heat the house) or `off`."
+    ),
     "homeassistant/device/{client_id}/config": (
         "MQTT discovery for Home Assistant. The first part is `homeassistant.discovery_prefix`."
     ),
