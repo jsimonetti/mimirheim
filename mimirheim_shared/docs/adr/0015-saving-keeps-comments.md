@@ -11,6 +11,7 @@ Users explain their settings in comments in the YAML file. The first config edit
 
 - **The existing file is changed, not replaced.** `ruamel.yaml` reads it with its comments, the new values are put in, and the result is written back. The order of the settings stays the same.
 - **Writing is atomic.** The new content goes to a temporary file in the same directory, which then takes the place of the old one. A stop halfway leaves the old file intact.
+- **Every save has its own `YAML` object.** ruamel.yaml keeps the state of a file in that object. When it was shared, one save on a full disk made every later save fail until a restart.
 - **The new file has the owner, group, mode and access control list of the old one.** A file that did not exist gets mode 0600, because it can hold a password. The new file is at no moment open to more users than the old one. Only root can give a file to another user. If the old group cannot be kept, the group and everyone else get only the access that both had. If the access control list cannot be kept, only the owner gets access.
 - **Every program uses the same function** (`mimirheim_shared/atomic_write.py`), so mimirheim and all helpers behave the same.
 - **New sections get no comments.** The comments of a removed entry go with it.

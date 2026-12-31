@@ -34,9 +34,18 @@ logger = logging.getLogger(__name__)
 # The extended attribute in which Linux keeps the access control list of a file.
 _ACCESS_LIST = "system.posix_acl_access"
 
-_yaml = YAML()
-_yaml.preserve_quotes = True
-_yaml.width = 4096
+
+def _new_yaml() -> YAML:
+    """Return a reader and writer for one save.
+
+    It is never shared. After an error halfway through a file, such as a full
+    disk, ruamel.yaml keeps the state of that file, and every later save with the
+    same object fails. Two saves at the same time would mix their state too.
+    """
+    round_trip = YAML()
+    round_trip.preserve_quotes = True
+    round_trip.width = 4096
+    return round_trip
 
 
 def dump_yaml(document: Any, stream: TextIO) -> None:
@@ -46,7 +55,7 @@ def dump_yaml(document: Any, stream: TextIO) -> None:
         document: Plain values, or a document that ruamel.yaml read.
         stream: The open text file to write to.
     """
-    _yaml.dump(document, stream)
+    _new_yaml().dump(document, stream)
 
 
 def copy_permissions(source: Path, descriptor: int) -> None:
@@ -168,10 +177,11 @@ def write_yaml_preserving_comments(
             fails. The original file is left untouched and the temp file is
             removed.
     """
+    round_trip = _new_yaml()
     exists = file_path.exists()
     if exists:
         with file_path.open("r") as fh:
-            document = _yaml.load(fh)
+            document = round_trip.load(fh)
         if document is None:
             document = {}
     else:
@@ -179,7 +189,7 @@ def write_yaml_preserving_comments(
 
     overlay_values(document, values, model)
     if removed:
-        document = document_without(document, removed, _yaml)
+        document = document_without(document, removed, round_trip)
 
     fd, tmp_name = tempfile.mkstemp(dir=file_path.parent, suffix=".tmp")
     tmp_path = Path(tmp_name)
@@ -187,7 +197,7 @@ def write_yaml_preserving_comments(
         with os.fdopen(fd, "w") as fh:
             if exists:
                 copy_permissions(file_path, fh.fileno())
-            dump_yaml(document, fh)
+            round_trip.dump(document, fh)
         os.replace(tmp_path, file_path)
     except BaseException:
         # Not only OSError: the copy can hold a password, so it never stays.
