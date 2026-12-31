@@ -303,6 +303,40 @@ class TestMqttEnvOverrides:
         assert result.success is False
         assert any("mqtt" in error for error in result.errors)
 
+    def test_a_file_that_is_not_valid_yaml_is_reported_and_replaced_on_request(
+        self, tmp_path: Path
+    ) -> None:
+        """A helper repairs its file in the same way as mimirheim (mimirheim_shared ADR-0016)."""
+        config_path = tmp_path / "config.yaml"
+        config_path.write_text("area: NL\nb: }\n")
+        support = _support(config_path)
+
+        def ask(topic: str, request: GetCurrentValuesRequest | ValidateAndWriteRequest) -> bytes:
+            client = MagicMock()
+            assert support.handle_message(client, _message(topic, request.model_dump_json().encode()))
+            client.publish.assert_called_once()
+            return client.publish.call_args.kwargs["payload"]
+
+        current = GetCurrentValuesResult.model_validate_json(
+            ask(get_current_values_request_topic("toy-helper"), GetCurrentValuesRequest(request_id="r"))
+        )
+        assert current.invalid_file is not None
+        assert "line 2" in current.invalid_file.error
+
+        saved = ValidateAndWriteResult.model_validate_json(
+            ask(
+                validate_and_write_request_topic("toy-helper"),
+                ValidateAndWriteRequest(
+                    request_id="r",
+                    values={"area": "SE3"},
+                    keep_invalid_file_as=current.invalid_file.keep_as,
+                ),
+            )
+        )
+        assert saved.success
+        assert config_path.read_text() == "area: SE3\n"
+        assert (tmp_path / current.invalid_file.keep_as).read_text() == "area: NL\nb: }\n"
+
     def test_get_current_values_request_is_answered_with_current_on_disk_values(
         self, tmp_path: Path
     ) -> None:

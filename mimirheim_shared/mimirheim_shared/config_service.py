@@ -30,16 +30,27 @@ request/response feature: mimirheim core's connection negotiates MQTT
 
 from __future__ import annotations
 
+import logging
 import os
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic_core import ErrorDetails
+from ruamel.yaml.error import YAMLError as RoundTripError
 
 from mimirheim_shared.atomic_write import overlay_values, write_yaml_preserving_comments
+from mimirheim_shared.config_repair import (
+    ConfigFileError,
+    describe_place,
+    next_kept_name,
+    read_config_file,
+    replace_keeping_original,
+)
 from mimirheim_shared.formspec import FormSpec, resolve_field_shapes
+
+logger = logging.getLogger(__name__)
 
 # The MQTT idiom for clearing a retained message: an empty payload published
 # retained removes it from the broker. Used both as the explicit clearing
@@ -181,6 +192,22 @@ class GetCurrentValuesRequest(BaseModel):
     request_id: str
 
 
+class InvalidConfigFile(BaseModel):
+    """Why a Config Owner's configuration file cannot be read, and how it can be replaced.
+
+    Attributes:
+        error: What is wrong and on which line. Never quotes the file, which
+            can hold a password.
+        keep_as: The file name under which the Config Owner keeps the old file
+            when a user replaces it.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    error: str
+    keep_as: str
+
+
 class GetCurrentValuesResult(BaseModel):
     """A Config Owner's current on-disk configuration values, as requested.
 
@@ -188,13 +215,18 @@ class GetCurrentValuesResult(BaseModel):
         request_id: Echoed from the ``GetCurrentValuesRequest`` this result
             answers.
         values: The Config Owner's current configuration, as parsed from its
-            on-disk YAML file (``{}`` if the file does not exist yet).
+            on-disk YAML file (``{}`` if the file does not exist yet, or if
+            it cannot be read).
+        invalid_file: Set only if the file is not valid YAML. Left out of the
+            message otherwise, because an older Config Editor refuses a
+            message with a field that it does not know (ADR-0016).
     """
 
     model_config = ConfigDict(extra="forbid")
 
     request_id: str
     values: dict[str, Any]
+    invalid_file: InvalidConfigFile | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def get_current_values_result_payload(result: GetCurrentValuesResult) -> bytes:
@@ -218,6 +250,9 @@ def handle_get_current_values(payload: bytes, config_path: Path) -> bytes:
     an MQTT client (see this module's own docstring); the caller publishes
     the returned bytes to its ``get_current_values`` response topic.
 
+    If the file is not valid YAML, the response has no values. It says what is
+    wrong and under which name the file is kept if the user replaces it.
+
     Args:
         payload: The raw MQTT message payload received on the Config Owner's
             ``get_current_values`` request topic.
@@ -236,11 +271,16 @@ def handle_get_current_values(payload: bytes, config_path: Path) -> bytes:
     """
     request = GetCurrentValuesRequest.model_validate_json(payload)
 
-    current: dict[str, Any] = {}
-    if config_path.exists():
-        current = yaml.safe_load(config_path.read_text()) or {}
-
-    result = GetCurrentValuesResult(request_id=request.request_id, values=current)
+    try:
+        result = GetCurrentValuesResult(
+            request_id=request.request_id, values=read_config_file(config_path)
+        )
+    except ConfigFileError as exc:
+        result = GetCurrentValuesResult(
+            request_id=request.request_id,
+            values={},
+            invalid_file=InvalidConfigFile(error=str(exc), keep_as=next_kept_name(config_path)),
+        )
     return get_current_values_result_payload(result)
 
 
@@ -280,12 +320,18 @@ class ValidateAndWriteRequest(BaseModel):
             request nor the response topic is otherwise scoped per-request.
         values: The proposed field values, as a JSON-compatible dict shaped
             like the Config Owner's own validation model.
+        keep_invalid_file_as: Set only if the user chose to replace a file
+            that is not valid YAML. It repeats ``InvalidConfigFile.keep_as``,
+            the name that the user saw in the warning. Left out of the message
+            otherwise, because an older Config Owner refuses a message with a
+            field that it does not know (ADR-0016).
     """
 
     model_config = ConfigDict(extra="forbid")
 
     request_id: str
     values: dict[str, Any]
+    keep_invalid_file_as: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ValidateAndWriteResult(BaseModel):
@@ -318,7 +364,7 @@ def validate_and_write_result_payload(result: ValidateAndWriteResult) -> bytes:
     return result.model_dump_json().encode("utf-8")
 
 
-def _format_validation_error(error: dict[str, Any]) -> str:
+def _format_validation_error(error: ErrorDetails) -> str:
     """Render one pydantic error dict as a single human-readable line.
 
     Args:
@@ -393,6 +439,11 @@ def handle_validate_and_write(
     JSON-compatible value the Config Editor happened to submit (e.g. a
     string).
 
+    A file that is not valid YAML is only replaced if the request says so with
+    ``keep_invalid_file_as``, and the old file is then kept under that name.
+    Without it, and if the file or the free name changed since the user saw the
+    warning, the result is a failure and nothing is written. See ADR-0016.
+
     Args:
         payload: The raw MQTT message payload received on the Config Owner's
             ``validate_and_write`` request topic.
@@ -427,8 +478,14 @@ def handle_validate_and_write(
     request = ValidateAndWriteRequest.model_validate_json(payload)
 
     current: dict[str, Any] = {}
-    if config_path.exists():
-        current = yaml.safe_load(config_path.read_text()) or {}
+    file_error: ConfigFileError | None = None
+    try:
+        current = read_config_file(config_path)
+    except ConfigFileError as exc:
+        file_error = exc
+    if refusal := _refuse_replacement(config_path, file_error, request.keep_invalid_file_as):
+        return _failure_payload(request, [refusal])
+
     if apply_env_overrides is not None:
         current = apply_env_overrides(current)
     merged = dict(current)
@@ -437,17 +494,66 @@ def handle_validate_and_write(
     try:
         validated = model.model_validate(merged)
     except ValidationError as exc:
-        result = ValidateAndWriteResult(
-            request_id=request.request_id,
-            success=False,
-            errors=[_format_validation_error(error) for error in exc.errors()],
-        )
-        return validate_and_write_result_payload(result)
+        return _failure_payload(request, [_format_validation_error(error) for error in exc.errors()])
 
     coerced_values = coerced_submission(validated.model_dump(mode="json"), request.values)
-    write_yaml_preserving_comments(config_path, coerced_values, model)
+    if request.keep_invalid_file_as is not None:
+        try:
+            replace_keeping_original(config_path, coerced_values, request.keep_invalid_file_as)
+        except OSError as exc:
+            logger.exception("Could not replace the configuration file %s.", config_path)
+            return _failure_payload(
+                request, [f"The configuration file was not replaced: {exc.strerror}. It is unchanged."]
+            )
+    else:
+        try:
+            write_yaml_preserving_comments(config_path, coerced_values, model)
+        except RoundTripError as exc:
+            # ruamel.yaml is stricter than PyYAML, which read the file above.
+            return _failure_payload(
+                request,
+                [
+                    f"The configuration file cannot be changed{describe_place(exc)}. A setting may "
+                    "occur twice. Correct the file by hand. Nothing was saved."
+                ],
+            )
     result = ValidateAndWriteResult(request_id=request.request_id, success=True)
     return validate_and_write_result_payload(result)
+
+
+def _failure_payload(request: ValidateAndWriteRequest, errors: list[str]) -> bytes:
+    """Build the response to a request that wrote nothing."""
+    return validate_and_write_result_payload(
+        ValidateAndWriteResult(request_id=request.request_id, success=False, errors=errors)
+    )
+
+
+def _refuse_replacement(
+    config_path: Path, file_error: ConfigFileError | None, keep_as: str | None
+) -> str | None:
+    """Say why a save must not go on, given the state of the file and the user's choice.
+
+    Args:
+        config_path: The Config Owner's configuration file.
+        file_error: What is wrong with the file, or None if it can be read.
+        keep_as: The name for the old file that the user agreed to, or None.
+            It is only compared, so a request cannot choose a path.
+
+    Returns:
+        The reason to refuse, or None if the save can go on.
+    """
+    if file_error is None:
+        if keep_as is None:
+            return None
+        return "The configuration file is valid again. Nothing was saved. Reload this page to see its settings."
+    if keep_as is None:
+        return (
+            f"{file_error} Nothing was saved. Correct the file by hand, or reload this page and "
+            "choose to replace it."
+        )
+    if keep_as != next_kept_name(config_path):
+        return f"{file_error} Nothing was saved, because the files changed. Reload this page and try again."
+    return None
 
 
 def state_topic(owner_id: str) -> str:

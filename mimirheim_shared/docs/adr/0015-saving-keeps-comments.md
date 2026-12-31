@@ -23,5 +23,5 @@ Users explain their settings in comments in the YAML file. The first config edit
 ## Known limitations
 
 - Spacing and list layout can change slightly on the first save.
-- A file that is not valid YAML cannot be opened or saved in the editor. The plan would have overwritten it. The code raises an error, which is only logged.
+- The comments of a file that is not valid YAML cannot be kept in the new file. ADR-0016 describes how the user can replace such a file.
 - Comments cannot be edited in the editor.

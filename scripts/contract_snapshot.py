@@ -408,12 +408,20 @@ class _FakeBroker:
         self._deliver(config_service.RESTART_REQUEST_TOPIC, json.dumps({"request_id": _FREE_TEXT}))
 
 
-def _run_main(config: dict[str, Any], inputs: dict[str, str] | None, work_dir: Path) -> _FakeBroker:
-    """Run the program once with a fake broker and return what it recorded."""
+def _run_main(
+    config: dict[str, Any] | None, inputs: dict[str, str] | None, work_dir: Path
+) -> _FakeBroker:
+    """Run the program once with a fake broker and return what it recorded.
+
+    Without a configuration, the file is not valid YAML. The program then takes
+    the address of the broker from the environment.
+    """
     path = work_dir / "config.yaml"
-    path.write_text(yaml.safe_dump(config))
+    path.write_text("not: valid: yaml" if config is None else yaml.safe_dump(config))
     broker = _FakeBroker(inputs)
     environment = {key: value for key, value in os.environ.items() if not key.startswith("MQTT_")}
+    if config is None:
+        environment["MQTT_HOST"] = "broker"
     with (
         patch.dict(os.environ, environment, clear=True),
         patch.object(entry_point, "_build_paho_client", return_value=broker),
@@ -707,6 +715,8 @@ def read_contract() -> Contract:
         recorder.add(_run_main(_MINIMAL, None, work_dir), _MINIMAL, always=True)
         # An invalid configuration makes the program wait for a corrected one.
         recorder.add(_run_main(_BASE | {"grid": {}}, None, work_dir), None, always=True)
+        # A file that is not valid YAML can be replaced from the config editor.
+        recorder.add(_run_main(None, None, work_dir), None, always=True)
         recorder.add(_run_main(full, _inputs(), work_dir), full, always=False)
 
     topics = recorder.topics()

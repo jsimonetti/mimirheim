@@ -7,6 +7,7 @@ resulting `ConfigOwnerRegistry` state, with no real broker connection.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -17,6 +18,7 @@ from mimirheim_shared.config_service import (
     CLEARING_PAYLOAD,
     GetCurrentValuesRequest,
     GetCurrentValuesResult,
+    InvalidConfigFile,
     RestartRequest,
     RestartResponse,
     ValidateAndWriteRequest,
@@ -35,6 +37,7 @@ from pydantic import BaseModel, ConfigDict
 
 from config_editor.mqtt_client import ConfigEditorMqttClient
 from config_editor.registry import ConfigOwnerRegistry
+from config_editor.server import InvalidConfigFileError
 
 # Never actually read in these tests: none of them exercise the Config
 # Editor's own Config Owner behaviour (config_editor as a Config Owner of
@@ -215,6 +218,42 @@ def test_get_current_values_returns_the_owners_current_values() -> None:
 
     assert values == {"grid": {"import_limit_kw": 17}}
     assert client._pending == {}
+
+
+def test_get_current_values_raises_when_the_owners_file_is_not_valid_yaml() -> None:
+    client = ConfigEditorMqttClient(_make_config(), ConfigOwnerRegistry(), _CONFIG_PATH)
+    invalid_file = InvalidConfigFile(error="error at line 3", keep_as="nordpool.yaml.invalid-1")
+
+    def _publish(topic: str, payload: bytes, qos: int = 0) -> None:
+        request = GetCurrentValuesRequest.model_validate_json(payload)
+        response = GetCurrentValuesResult(request_id=request.request_id, values={}, invalid_file=invalid_file)
+        client._on_message(
+            MagicMock(),
+            None,
+            _message(get_current_values_response_topic("nordpool"), get_current_values_result_payload(response)),
+        )
+
+    client._client.publish = MagicMock(side_effect=_publish)
+
+    with pytest.raises(InvalidConfigFileError) as caught:
+        client.get_current_values("nordpool")
+
+    assert caught.value.invalid_file == invalid_file
+    assert client._pending == {}
+
+
+def test_the_choice_to_replace_a_file_is_sent_only_when_it_is_made() -> None:
+    """An older Config Owner refuses a request with a field that it does not know."""
+    client = ConfigEditorMqttClient(_make_config(), ConfigOwnerRegistry(), _CONFIG_PATH)
+    client._client.publish = MagicMock()
+
+    for keep_as in (None, "nordpool.yaml.invalid-1"):
+        with pytest.raises(TimeoutError):
+            client.submit_validate_and_write("nordpool", {}, timeout=0.01, keep_invalid_file_as=keep_as)
+
+    plain, replacing = (json.loads(call.args[1]) for call in client._client.publish.call_args_list)
+    assert set(plain) == {"request_id", "values"}
+    assert replacing["keep_invalid_file_as"] == "nordpool.yaml.invalid-1"
 
 
 def test_get_current_values_times_out_when_no_response_arrives() -> None:

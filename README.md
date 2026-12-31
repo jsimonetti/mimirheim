@@ -726,6 +726,7 @@ mimirheim is configured from a single YAML file passed via `--config`. All field
 
 - An invalid `mqtt` section prints an error and exits with code 1. Without a broker connection mimirheim cannot be reached.
 - If the rest of the file is invalid, unreadable or missing, mimirheim keeps running in the awaiting-configuration state. This is intended. It connects to the broker, reports what is wrong, and accepts a corrected configuration from the config editor, but it does not solve and publishes no schedule. A restart is needed to use the new configuration.
+- If the file is not valid YAML, the config editor shows the line of the error. You can correct the file by hand, or fill in the page and save a new file. Comments, and all settings that you do not enter again, are lost from the new file. The old file is kept in the same directory as `<file>.invalid-1`, or the next free number. This also works for the helpers.
 
 ### Minimal example
 

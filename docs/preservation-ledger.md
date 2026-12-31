@@ -1354,7 +1354,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Design decisions > D3. Handle new keys gracefully (no comments on additions) | adr | `mimirheim_shared/docs/adr/0015-saving-keeps-comments.md::New sections get no comments` |
 | Design decisions > D4. Atomic writes with temp file remain unchanged | adr | `mimirheim_shared/docs/adr/0015-saving-keeps-comments.md::Writing is atomic` |
 | Design decisions > D5. Extract to helper function for reuse | in-code | `mimirheim_shared/mimirheim_shared/atomic_write.py::def write_yaml_preserving_comments` |
-| Design decisions > D6. Graceful handling of malformed existing YAML | ticket | 34: Repair a configuration file that is not valid YAML from the editor. The planned fallback to a fresh file does not exist. |
+| Design decisions > D6. Graceful handling of malformed existing YAML | adr | `mimirheim_shared/docs/adr/0016-an-unreadable-file-is-replaced-only-on-request.md::Overwrite without keeping the old file` |
 | Design decisions > D7. Preserve ruamel.yaml formatting preferences | in-code | `mimirheim_shared/mimirheim_shared/atomic_write.py::_yaml.width = 4096` |
 | TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |
 | TDD workflow > Step 1 — Install dependency and import | in-code | `mimirheim_shared/pyproject.toml::ruamel.yaml>=0.18` |
@@ -1363,9 +1363,9 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | TDD workflow > Step 4 — Replace yaml.dump() calls with helper | obsolete | Steps in the old server code. The editor no longer writes files; each program writes its own file. |
 | TDD workflow > Step 5 — Verify test passes | obsolete | Order of work for finished work, or a step without content of its own. |
 | TDD workflow > Step 6 — Manual integration test | obsolete | Order of work for finished work, or a step without content of its own. |
-| TDD workflow > Step 7 — Edge case tests | ticket | 34: Repair a configuration file that is not valid YAML from the editor. The other cases are tested, for example `mimirheim_shared/tests/unit/test_atomic_write.py::def test_creates_new_file_when_absent` |
+| TDD workflow > Step 7 — Edge case tests | in-code | `mimirheim_shared/tests/unit/test_atomic_write.py::def test_creates_new_file_when_absent` and `mimirheim_shared/tests/unit/test_config_repair.py` |
 | Files to modify | obsolete | File list for finished work. |
-| Acceptance criteria | obsolete | Checks for finished work. The ticked item about malformed files no longer holds, see ticket 34. The other items hold, in mimirheim_shared instead of the editor. |
+| Acceptance criteria | obsolete | Checks for finished work. The ticked item about malformed files changed, see mimirheim_shared ADR-0016. The other items hold, in mimirheim_shared instead of the editor. |
 | Risks and mitigations | adr | The remaining risk is a changed layout: `mimirheim_shared/docs/adr/0015-saving-keeps-comments.md::Spacing and list layout` |
 | Follow-up work (out of scope) | adr | `mimirheim_shared/docs/adr/0015-saving-keeps-comments.md::Comments cannot be edited in the editor` |
 | References | obsolete | Reading list for finished work, without content of its own. |

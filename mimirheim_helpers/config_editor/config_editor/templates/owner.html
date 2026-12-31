@@ -333,13 +333,30 @@
       {{ render_tab_nav(tabs) }}
     </header>
 
-    {% if success %}<div class="alert alert-success">Saved. A restart is required for this change to take effect.</div>{% endif %}
+    {% if success %}<div class="alert alert-success">Saved. {% if kept_as %}The old file was kept as <code>{{ kept_as }}</code>. {% endif %}A restart is required for this change to take effect.</div>{% endif %}
     {% if restart_requested %}<div class="alert alert-success">Restart requested.</div>{% endif %}
     {% if errors %}
     <div class="alert alert-danger">
       <ul class="mb-0">
         {% for error in errors %}<li>{{ error }}</li>{% endfor %}
       </ul>
+    </div>
+    {% endif %}
+
+    {# A file that is not valid YAML can be replaced from here (mimirheim_shared
+       ADR-0016). The checkbox belongs to the form below. Because it is
+       `required`, the browser does not send the form until it is ticked. The
+       Config Owner also refuses a save without it, so no script is needed. #}
+    {% if invalid_file %}
+    <div class="alert alert-warning" data-invalid-file>
+      <h2 class="h5">The configuration file cannot be read</h2>
+      <p>{{ invalid_file.error }}</p>
+      <p>This page shows default values, not your settings. You can correct the file by hand and reload this page, or fill in this page and save a new file.</p>
+      <p><strong>Comments, and all settings that you do not enter again, are lost from the new file.</strong> The old file is kept in the same directory as <code>{{ invalid_file.keep_as }}</code>.</p>
+      <div class="form-check">
+        <input class="form-check-input" type="checkbox" id="replace-invalid-file" name="{{ KEEP_INVALID_FILE_AS_INPUT }}" value="{{ invalid_file.keep_as }}" form="owner-form" required data-replace-invalid-file>
+        <label class="form-check-label" for="replace-invalid-file">Write a new file, and keep the old one as <code>{{ invalid_file.keep_as }}</code></label>
+      </div>
     </div>
     {% endif %}
 
