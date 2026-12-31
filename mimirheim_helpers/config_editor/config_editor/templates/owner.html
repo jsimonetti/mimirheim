@@ -628,14 +628,19 @@
     }
 
     // Replaces oldPrefix (e.g. "batteries.__new__", or "batteries.main" on
-    // rename) by newPrefix in the name/id/for/data-collection-name attributes of
-    // everything in `root`. Both have escaped names (entry-name.js). Only the
-    // first occurrence is that of this entry: the rest of a path can have the
+    // rename) by newPrefix in the attributes that hold a path, of everything in
+    // `root`. The hint about a topic keeps the old path on purpose
+    // (render_topic_hint). Both prefixes have escaped names (entry-name.js). Only
+    // the first occurrence is that of this entry: the rest of a path can have the
     // same text again. The template of a collection inside the entry is included,
     // so that its Add button makes an entry of this one. querySelectorAll does
     // not look into a <template> by itself.
     function rewriteEntryPrefix(root, oldPrefix, newPrefix) {
-      var attributesToRewrite = ["name", "id", "for", "data-collection-name"];
+      var attributesToRewrite = [
+        "name", "id", "for", "data-collection-name",
+        // Conditional visibility finds a field and the one it depends on with these.
+        "data-conditional-field", "data-field"
+      ];
       root.querySelectorAll("*").forEach(function (element) {
         attributesToRewrite.forEach(function (attribute) {
           if (!element.hasAttribute(attribute)) return;
@@ -750,7 +755,7 @@
 
     // Rename: a Named Collection entry's own name input rewrites its
     // fieldset's data-entry attribute plus every one of its own descendant
-    // name/id/for/data-collection-name attributes to the new key, after
+    // attributes that hold a path to the new key (rewriteEntryPrefix), after
     // checking the new name does not collide with a sibling entry. The key in
     // those attributes is the escaped name (entry-name.js).
     document.addEventListener("change", function (event) {

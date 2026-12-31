@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import errno
 import logging
+import re
 import socket
 import threading
 import urllib.parse
@@ -2138,3 +2139,24 @@ def test_a_save_that_cannot_be_written_shows_the_reason_and_the_entered_values(
     assert "Timed out" not in body
     assert 'value="new-broker"' in body
     assert path.read_text() == "mqtt:\n  host: broker\n"
+
+
+def test_the_script_renames_every_attribute_that_holds_the_path_of_an_entry(
+    registry: ConfigOwnerRegistry, server: ConfigEditorServer
+) -> None:
+    """Else a new or renamed device keeps the old path somewhere, as conditional visibility did.
+
+    The script itself needs a browser. This compares its list with the page of
+    mimirheim, in which the template of a new entry has ``__new__`` in its paths.
+    """
+    from mimirheim.io import config_service as core_config_service
+
+    registry.update(Descriptor.model_validate_json(core_config_service.payload_bytes()))
+    _, body = _get(server, "/owners/mimirheim-core")
+
+    with_path = set(re.findall(r'([\w-]+)="[^"]*\.__new__[^"]*"', body))
+    listed = re.search(r"attributesToRewrite = \[(.*?)\]", body, re.DOTALL)
+    assert listed is not None
+    # data-topic-field keeps the name from the file on purpose (render_topic_hint).
+    assert with_path - {"data-topic-field"} == set(re.findall(r'"([\w-]+)"', listed[1]))
+    assert "data-conditional-field" in with_path
