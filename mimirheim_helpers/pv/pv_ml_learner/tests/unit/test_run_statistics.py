@@ -83,7 +83,8 @@ def _stats(daemon: PvLearnerDaemon) -> dict[str, dict[str, Any]]:
 def clock(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     clock = SimpleNamespace(seconds=100.0)
     monkeypatch.setattr(
-        "pv_ml_learner.__main__.time", SimpleNamespace(monotonic=lambda: clock.seconds)
+        "pv_ml_learner.__main__.time",
+        SimpleNamespace(monotonic=lambda: clock.seconds, time=lambda: 1_800_000_000.0),
     )
     return clock
 
@@ -121,6 +122,67 @@ def test_a_failed_cycle_is_reported_on_its_own_topic(
     assert [(topic, s["success"]) for topic, s in _stats(daemon).items()] == [
         ("stats/pv/train", False)
     ]
+
+
+def _stats_messages(daemon: PvLearnerDaemon) -> list[tuple[str, dict[str, Any]]]:
+    """Return every statistics message in order, so that a double report shows."""
+    return [
+        (topic, json.loads(payload))
+        for topic, payload, _ in _published(daemon)
+        if topic.startswith(_STATS) and payload is not None
+    ]
+
+
+def test_a_training_run_that_starts_without_a_model_is_reported_once(
+    tmp_path: Path, clock: SimpleNamespace
+) -> None:
+    daemon = _make_daemon(tmp_path)
+    (tmp_path / "model.joblib").unlink()
+
+    def predict(client: object) -> int:
+        clock.seconds += 90.0
+        return 48
+
+    # The training itself is real up to its data sources, so that the prediction
+    # it ends with takes part.
+    with (
+        patch.object(daemon, "_ingest_array_actuals"),
+        patch("pv_ml_learner.__main__.fetch_weather_history_ranges", return_value=[]),
+        patch.object(daemon, "run_inference_cycle", predict),
+    ):
+        _connect(daemon)
+
+    [(topic, stats)] = _stats_messages(daemon)
+    assert topic == "stats/pv/train"
+    assert stats["success"] is True
+    assert stats["duration_s"] == pytest.approx(90.0)
+    assert stats["horizon_hours"] == 48
+
+
+def test_a_failed_training_run_without_a_model_is_reported_once(
+    tmp_path: Path, clock: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    daemon = _make_daemon(tmp_path)
+    (tmp_path / "model.joblib").unlink()
+
+    with patch.object(daemon, "run_training_cycle", side_effect=RuntimeError("no data")):
+        _connect(daemon)
+
+    [(topic, stats)] = _stats_messages(daemon)
+    assert topic == "stats/pv/train"
+    assert stats["success"] is False
+    assert stats["horizon_hours"] is None
+    assert "RuntimeError: no data" in caplog.text
+
+
+def test_connecting_with_a_model_reports_no_run(tmp_path: Path) -> None:
+    daemon = _make_daemon(tmp_path)
+
+    with patch.object(daemon, "run_training_cycle") as train:
+        _connect(daemon)
+
+    train.assert_not_called()
+    assert _stats_messages(daemon) == []
 
 
 def test_no_statistics_without_a_stats_topic(tmp_path: Path, clock: SimpleNamespace) -> None:
