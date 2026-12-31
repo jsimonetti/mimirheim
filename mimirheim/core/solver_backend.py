@@ -36,6 +36,9 @@ _VIOLATION_TOLERANCE = 1e-4
 # used only when that attempt ends without a usable solution.
 _FIRST_ATTEMPT_SHARE = 0.8
 
+# The highest time limit that CBC accepts. Above it, CBC does not solve at all.
+_MAX_SECONDS = 1e12
+
 # How far a plan may be from the best one, as a share of the objective.
 _GAP = 5e-3
 
@@ -62,11 +65,6 @@ class _Plan:
         """Return whether the objective is proven to be within this share of the best."""
         largest = max(abs(self.objective), abs(self.bound))
         return abs(self.objective - self.bound) <= max(gap * largest, _NEGLIGIBLE_GAP)
-
-
-# How often CBC may tighten the bounds of the variables before it solves. This
-# is CBC's own default. See CBCSolverBackend._attempt for smaller models.
-_MAX_TIGHTENING_ROUNDS = 100
 
 
 @runtime_checkable
@@ -478,15 +476,7 @@ class CBCSolverBackend:
         """
         self._plan = None
         self._m.preprocess = 1 if preprocess else 0
-        # Before solving, CBC narrows the range of each variable, in rounds. After
-        # more rounds than there are variables, it takes slow progress for a proof
-        # that no solution exists, which is wrong. This limit stops it before
-        # that. See ADR 0001, "The limit on tightening".
-        rounds = max(1, min(_MAX_TIGHTENING_ROUNDS, self._m.num_cols))
-        cbclib.Cbc_setParameter(
-            self._m.solver._model, b"boundPropMaxRounds", str(rounds).encode()
-        )
-        status = self._m.optimize(max_seconds=time_limit_seconds)
+        status = self._m.optimize(max_seconds=min(time_limit_seconds, _MAX_SECONDS))
         self.last_status_proved_infeasible = status in (
             MipStatus.INFEASIBLE,
             MipStatus.INT_INFEASIBLE,

@@ -426,14 +426,14 @@ def test_a_load_that_nothing_can_supply_has_no_schedule(storage: str, strategy: 
 
 
 def _covering_model(constant: float) -> tuple[CBCSolverBackend, Callable[[], float]]:
-    """Return a model whose best objective is 259 plus ``constant``.
+    """Return a model whose best objective is 323 plus ``constant``.
 
-    CBC first stops when it has proven that nothing is below 257.99.
+    CBC first stops when it has proven that nothing is below 321.42.
 
     Returns:
         The backend, and a function that works out the objective from the values.
     """
-    rng = random.Random(17)
+    rng = random.Random(365)
     backend = CBCSolverBackend(threads=1)
     x = [backend.add_var(ub=1.0, integer=True) for _ in range(12)]
     costs = [rng.randint(10, 99) for _ in x]
@@ -474,8 +474,8 @@ def test_solving_goes_on_until_the_plan_is_within_the_promised_gap() -> None:
     backend, objective = _covering_model(constant=-200.0)
     with _watch_runs(first_takes=0.2) as limits:
         assert backend.solve(time_limit_seconds=5.0) == "optimal"
-    assert backend.objective_value() == pytest.approx(59.0)
-    assert objective() == pytest.approx(59.0)
+    assert backend.objective_value() == pytest.approx(123.0)
+    assert objective() == pytest.approx(123.0)
     # The second run gets the time that is left, not a new budget.
     assert len(limits) == 2
     assert limits[1] <= 4.8
@@ -537,8 +537,8 @@ def test_the_first_plan_is_used_when_going_on_does_not_help(
     backend, objective = _covering_model(constant=-200.0)
     with _watch_runs(second), caplog.at_level("WARNING", logger="mimirheim.solver"):
         assert backend.solve() == "feasible"
-    assert backend.objective_value() == pytest.approx(59.0)
-    assert objective() == pytest.approx(59.0)
+    assert backend.objective_value() == pytest.approx(123.0)
+    assert objective() == pytest.approx(123.0)
     assert backend.last_status_proved_infeasible is False
     assert [r for r in caplog.records if "0.5 percent" in r.getMessage()]
 

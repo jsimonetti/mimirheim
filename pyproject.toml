@@ -11,6 +11,9 @@ dependencies = [
     # mimirheim_shared/docs/adr/0004: a genuinely separate distribution, not
     # part of the mimirheim wheel, pulled in via [tool.uv.sources] below.
     "mimirheim-shared",
+    # The CBC that mip runs. Older versions report some houses as infeasible although
+    # they have a schedule: see mimirheim/docs/adr/0001, "The version of CBC".
+    "cbcbox>=2.939",
 ]
 
 # ---------------------------------------------------------------------------
