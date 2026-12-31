@@ -24,6 +24,7 @@ into that parameter.
 
 from __future__ import annotations
 
+import errno
 import logging
 import socket
 import threading
@@ -40,12 +41,15 @@ from mimirheim_shared.config_service import (
     RestartResponse,
     ValidateAndWriteRequest,
     ValidateAndWriteResult,
+    build_descriptor,
     handle_validate_and_write,
 )
 from mimirheim_shared.field_shape import FieldShape
 from mimirheim_shared.formspec import FieldSpec, FormSpec, Tier
 from mimirheim_shared.visibility import Comparison, ComparisonOperator
 
+from config_editor.config import ConfigEditorConfig
+from config_editor.formspec import CONFIG_EDITOR_CONFIG_FORM_SPEC
 from config_editor.registry import ConfigOwnerRegistry
 from config_editor.render import RenderedGroup, build_groups
 from config_editor.server import ConfigEditorServer
@@ -2113,3 +2117,36 @@ def _simple_owner() -> Descriptor:
             fields={"limits": FieldSpec(label="Limits", description="Limits.", shape=FieldShape.SCALAR_LIST)}
         ),
     )
+
+
+def test_a_save_that_cannot_be_written_shows_the_reason_and_the_entered_values(
+    server: ConfigEditorServer,
+    registry: ConfigOwnerRegistry,
+    config_service_client: MagicMock,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "editor.yaml"
+    path.write_text("mqtt:\n  host: broker\n")
+
+    def save(_owner_id: str, values: dict, **_kwargs: object) -> ValidateAndWriteResult:
+        request = ValidateAndWriteRequest(request_id="r", values=values).model_dump_json().encode()
+        return ValidateAndWriteResult.model_validate_json(
+            handle_validate_and_write(request, path, ConfigEditorConfig)
+        )
+
+    def refuse(**_kwargs: object) -> None:
+        raise PermissionError(errno.EACCES, "Permission denied")
+
+    registry.update(build_descriptor("editor", "Editor", ConfigEditorConfig, CONFIG_EDITOR_CONFIG_FORM_SPEC))
+    config_service_client.get_current_values.return_value = {"mqtt": {"host": "broker"}}
+    config_service_client.submit_validate_and_write.side_effect = save
+    monkeypatch.setattr("tempfile.mkstemp", refuse)
+
+    status, body = _post(server, "/owners/editor", {"mqtt.host": "new-broker"})
+
+    assert status == 200
+    assert "Permission denied" in body
+    assert "Timed out" not in body
+    assert 'value="new-broker"' in body
+    assert path.read_text() == "mqtt:\n  host: broker\n"

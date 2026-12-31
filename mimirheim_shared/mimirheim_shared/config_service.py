@@ -30,6 +30,7 @@ request/response feature: mimirheim core's connection negotiates MQTT
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -39,11 +40,12 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic_core import ErrorDetails, to_json
-from ruamel.yaml.error import YAMLError as RoundTripError
+from ruamel.yaml.error import MarkedYAMLError as RoundTripError
 
 from mimirheim_shared.atomic_write import overlay_values, write_yaml_preserving_comments
 from mimirheim_shared.config_repair import (
     ConfigFileError,
+    describe_failure,
     describe_place,
     next_kept_name,
     read_config_file,
@@ -495,6 +497,11 @@ def handle_validate_and_write(
     without them. If one of them is required, or has another value than the user
     saw, the result is a failure and nothing is written. See ADR-0018.
 
+    Any other error, such as a full disk or a directory without write access,
+    also gives a failure with the reason, and the file stays as it was. The
+    answer and the log leave out the message of an unexpected error, because it
+    can quote a value.
+
     Args:
         payload: The raw MQTT message payload received on the Config Owner's
             ``validate_and_write`` request topic.
@@ -527,7 +534,52 @@ def handle_validate_and_write(
             left to propagate rather than published.
     """
     request = ValidateAndWriteRequest.model_validate_json(payload)
+    try:
+        return _save(request, config_path, model, apply_env_overrides)
+    except Exception as exc:
+        # Broad, because the Config Editor waits for an answer. Whatever fails,
+        # the new file takes the place of the old one only as the last step.
+        logger.error("Could not save %s: %s", config_path, describe_failure(exc))
+        return _failure_payload(request, [_explain_failed_save(exc, config_path)])
 
+
+def _explain_failed_save(exc: Exception, config_path: Path) -> str:
+    """Say why a save failed, without a value from the configuration.
+
+    Args:
+        exc: The error that stopped the save.
+        config_path: The Config Owner's configuration file.
+
+    Returns:
+        A message for the user, with what to do about it if that is known.
+    """
+    if not isinstance(exc, OSError) or not exc.strerror:
+        return (
+            f"The program could not save {config_path}, because of an unexpected error "
+            f"({type(exc).__name__}). Its log says where. Nothing was saved."
+        )
+    advice = ""
+    if exc.errno == errno.EBUSY:
+        # A file that is mounted by itself cannot be replaced by another file.
+        advice = " This happens if only the file is mounted in a container. Mount its directory instead."
+    elif exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS) and exc.filename != str(config_path):
+        advice = (
+            f" The program must also be allowed to write to the directory {config_path.parent}, "
+            "because it makes a new file there."
+        )
+    return f"The program could not save {config_path}: {exc.strerror}. Nothing was saved.{advice}"
+
+
+def _save(
+    request: ValidateAndWriteRequest,
+    config_path: Path,
+    model: type[BaseModel],
+    apply_env_overrides: Callable[[dict[str, Any]], dict[str, Any]] | None,
+) -> bytes:
+    """Validate and write the values of a request, and return the answer.
+
+    See ``handle_validate_and_write``, which also answers if this raises.
+    """
     current: dict[str, Any] = {}
     file_error: ConfigFileError | None = None
     try:
@@ -555,13 +607,7 @@ def handle_validate_and_write(
 
     coerced_values = coerced_submission(validated.model_dump(mode="json"), request.values)
     if request.keep_invalid_file_as is not None:
-        try:
-            replace_keeping_original(config_path, coerced_values, request.keep_invalid_file_as)
-        except OSError as exc:
-            logger.exception("Could not replace the configuration file %s.", config_path)
-            return _failure_payload(
-                request, [f"The configuration file was not replaced: {exc.strerror}. It is unchanged."]
-            )
+        replace_keeping_original(config_path, coerced_values, request.keep_invalid_file_as)
     else:
         try:
             write_yaml_preserving_comments(config_path, coerced_values, model, removed)
