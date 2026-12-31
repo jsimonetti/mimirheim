@@ -19,9 +19,13 @@ import sys
 from pathlib import Path
 from typing import TypeVar
 
-import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from mimirheim_shared.config_repair import (
+    ConfigFileError,
+    describe_validation_error,
+    read_config_file,
+)
 from mimirheim_shared.formspec import FormSpec
 
 _ConfigT = TypeVar("_ConfigT", bound=BaseModel)
@@ -198,7 +202,9 @@ def apply_mqtt_env_overrides(raw: dict) -> dict:
         # the update() below.
         if raw.get("mqtt") is None:
             raw["mqtt"] = {}
-        raw["mqtt"].update(overrides)
+        # Any other value than a section is left for the validation to refuse.
+        if isinstance(raw["mqtt"], dict):
+            raw["mqtt"].update(overrides)
     return raw
 
 
@@ -222,17 +228,16 @@ def _read_raw_config(path: str) -> tuple[dict, str | None]:
         case ``raw`` is the parsed mapping (or ``{}`` for an empty or
         comment-only file). On failure ``raw`` is always ``{}`` and ``error``
         is a human-readable description suitable for the Operational State
-        topic's ``detail`` field.
+        topic's ``detail`` field. It never quotes the file.
     """
     try:
-        text = Path(path).read_text()
+        # A missing file is an error here, and not for read_config_file.
+        Path(path).stat()
+        return read_config_file(Path(path)), None
     except OSError as exc:
         return {}, f"Cannot read config file {path!r}: {exc}"
-    try:
-        raw = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
+    except ConfigFileError as exc:
         return {}, f"Cannot parse config file {path!r}: {exc}"
-    return raw or {}, None
 
 
 def load_helper_config(
@@ -299,21 +304,28 @@ def load_helper_config(
 
     try:
         broker_settings = MqttConfig.model_validate(raw.get("mqtt") or {})
-    except ValidationError:
-        logger.exception("Invalid Broker Settings (mqtt: section) in %s", path)
+    except ValidationError as exc:
+        # Without the traceback, which shows the values of the settings. An
+        # unreadable file is the likely reason that a setting is missing.
+        logger.error(
+            "Invalid Broker Settings (mqtt: section) in %s:\n%s%s",
+            path,
+            f"{load_error}\n" if load_error else "",
+            describe_validation_error(exc),
+        )
         sys.exit(1)
 
     if load_error is None:
         try:
             return model_cls.model_validate(raw)
         except ValidationError as exc:
+            detail = describe_validation_error(exc)
             logger.warning(
                 "Configuration in %s does not validate; awaiting a corrected "
                 "configuration over MQTT: %s",
                 path,
-                exc,
+                detail,
             )
-            detail = str(exc)
     else:
         logger.warning(
             "%s; awaiting a corrected configuration over MQTT.", load_error

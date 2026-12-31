@@ -74,6 +74,16 @@ class TestApplyMqttEnvOverrides:
 
         assert raw["mqtt"]["topic_prefix"] == "custom"
 
+    @pytest.mark.parametrize(
+        ("section", "expected"), [(None, {"host": "broker"}), ("text", "text")]
+    )
+    def test_a_section_that_is_empty_or_not_a_section_does_not_raise(
+        self, monkeypatch: pytest.MonkeyPatch, section: object, expected: object
+    ) -> None:
+        monkeypatch.setenv("MQTT_HOST", "broker")
+
+        assert apply_mqtt_env_overrides({"mqtt": section}) == {"mqtt": expected}
+
     def test_absent_mqtt_prefix_leaves_topic_prefix_untouched(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

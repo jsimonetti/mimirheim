@@ -43,7 +43,6 @@ from pathlib import Path
 from typing import Any
 
 import paho.mqtt.client as paho
-import yaml
 from pydantic import ValidationError
 
 from mimirheim.config.schema import MimirheimConfig, MqttConfig
@@ -59,6 +58,11 @@ from mimirheim.io.awaiting_configuration import AwaitingConfigurationClient
 from mimirheim.io.config_service import apply_mqtt_env_overrides
 from mimirheim.io.mqtt_client import MqttClient
 from mimirheim.io.mqtt_publisher import MqttPublisher
+from mimirheim_shared.config_repair import (
+    ConfigFileError,
+    describe_validation_error,
+    read_config_file,
+)
 
 logger = logging.getLogger("mimirheim")
 
@@ -355,19 +359,22 @@ def _read_raw_config(path: str) -> tuple[dict, str | None]:
     Returns:
         A tuple of the parsed dict (``{}`` if the file could not be read or
         parsed) and either ``None`` (read and parsed successfully) or a
-        human-readable description of what went wrong.
+        human-readable description of what went wrong, which never quotes
+        the file.
     """
     try:
-        text = Path(path).read_text()
+        # A missing file is an error here, and not for read_config_file.
+        Path(path).stat()
+        return read_config_file(Path(path)), None
     except OSError as exc:
         return {}, f"Cannot read config file {path!r}: {exc}"
-    try:
-        return yaml.safe_load(text) or {}, None
-    except yaml.YAMLError as exc:
+    except ConfigFileError as exc:
         return {}, f"Cannot parse config file {path!r}: {exc}"
 
 
-def _load_broker_settings(raw: dict, path: str) -> MqttConfig:
+def _load_broker_settings(
+    raw: dict, path: str, load_error: str | None = None
+) -> MqttConfig:
     """Validate Broker Settings (the mqtt: section) on its own, before anything else.
 
     Broker Settings failure is always fatal (ADR-0009): without a broker
@@ -378,6 +385,8 @@ def _load_broker_settings(raw: dict, path: str) -> MqttConfig:
         raw: The raw dict parsed from the YAML config file, with
             ``apply_mqtt_env_overrides`` already applied.
         path: Path to the YAML configuration file, for the error message.
+        load_error: The error from ``_read_raw_config``, if any. It is the
+            likely reason that a setting is missing, so it is shown first.
 
     Returns:
         The validated ``MqttConfig`` instance.
@@ -390,7 +399,9 @@ def _load_broker_settings(raw: dict, path: str) -> MqttConfig:
         return MqttConfig.model_validate(raw.get("mqtt") or {})
     except ValidationError as exc:
         print(
-            f"ERROR: Invalid Broker Settings (mqtt: section) in {path!r}:\n{exc}",
+            f"ERROR: Invalid Broker Settings (mqtt: section) in {path!r}:\n"
+            + (f"{load_error}\n" if load_error else "")
+            + describe_validation_error(exc),
             file=sys.stderr,
         )
         sys.exit(1)
@@ -415,14 +426,15 @@ def _try_load_full_config(
     Returns:
         ``(config, None)`` if the file validates in full. ``(None, detail)``
         otherwise, where ``detail`` is ``load_error`` when set, or a
-        human-readable summary of the Pydantic ``ValidationError``.
+        human-readable summary of the Pydantic ``ValidationError`` without
+        the values of settings.
     """
     if load_error is not None:
         return None, load_error
     try:
         return MimirheimConfig.model_validate(raw), None
     except ValidationError as exc:
-        return None, str(exc)
+        return None, describe_validation_error(exc)
 
 
 def _build_paho_client(mqtt: MqttConfig) -> paho.Client:
@@ -544,7 +556,7 @@ def main() -> None:
     # copy broker credentials into mimirheim.yaml.
     apply_mqtt_env_overrides(raw)
 
-    broker_settings = _load_broker_settings(raw, args.config)
+    broker_settings = _load_broker_settings(raw, args.config, load_error)
     config, config_error = _try_load_full_config(raw, load_error)
 
     if config is None:

@@ -4,7 +4,8 @@ A Config Owner whose configuration file is not valid YAML stays reachable
 (ADR-0009, ADR-0011), so that a user can repair it in the Config Editor. This
 module says what is wrong with the file without quoting it, and replaces it
 with a new one while keeping the old one under another name. See ADR-0016.
-``config_service`` calls it for every Config Owner.
+It also words the errors of settings that do not validate, again without
+quoting a value. ``config_service`` and the start of every Config Owner call it.
 
 What this module does not do:
 - It does not change a file that can be read. ``atomic_write`` does that, and
@@ -23,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from pydantic import ValidationError
 from yaml.parser import ParserError
 from yaml.reader import ReaderError
 
@@ -65,8 +67,10 @@ def read_config_file(path: Path) -> dict[str, Any]:
         return {}
     try:
         settings = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (yaml.YAMLError, ValueError) as exc:
+    except (yaml.YAMLError, ValueError, LookupError, AttributeError, RecursionError) as exc:
         # ValueError: text that is not UTF-8, or a date that does not exist.
+        # LookupError and AttributeError: a value that does not fit its tag,
+        # such as `!!bool text`. RecursionError: too many nested brackets.
         # `from None`: the original error quotes the file.
         raise ConfigFileError(f"The file is not valid YAML{describe_place(exc)}.") from None
     if settings is None:
@@ -110,6 +114,44 @@ def describe_place(exc: Exception) -> str:
     if cause in _SAFE_CAUSES or (isinstance(exc, ParserError) and cause.startswith("expected ")):
         text += f" ({cause})"
     return text
+
+
+def describe_validation_error(exc: ValidationError) -> str:
+    """Say which settings are wrong and why, without quoting their values.
+
+    The text of the error itself shows the value of every wrong setting. For a
+    setting that is missing it shows the whole section, with a password that is
+    correct.
+
+    Args:
+        exc: The error from validating the settings of a configuration file.
+
+    Returns:
+        One line per wrong setting, such as ``"mqtt.port: Input should be a
+        valid integer"``. The message of a validator is included as it is, so a
+        validator must not quote a setting that can hold a secret.
+    """
+    lines = []
+    for error in exc.errors(include_url=False):
+        names = [str(part) for part in error["loc"]]
+        # The last name can be text from the file. A name without a value may be
+        # a value that lost its name: `{password: , secret}`.
+        if error["type"] == "invalid_key" or (
+            error["type"] == "extra_forbidden" and error["input"] is None
+        ):
+            names[-1] = ""
+        place = ".".join(name if _is_plain_name(name) else "(name not shown)" for name in names)
+        lines.append(f"{place}: {error['msg']}" if place else error["msg"])
+    return "\n".join(lines)
+
+
+def _is_plain_name(text: str) -> bool:
+    """Return whether ``text`` can only be the name of a setting or a device.
+
+    Text with another character, such as a colon, can be a setting and its
+    value that were written without a space.
+    """
+    return text != "" and all(character.isalnum() or character in "_-. " for character in text)
 
 
 def next_kept_name(path: Path) -> str:
