@@ -155,8 +155,8 @@ class HybridInverterInputs(BaseModel):
     Attributes:
         soc_kwh: Current battery state of charge in kWh. Must be non-negative.
         pv_forecast_kw: PV DC power forecast in kW for each time step in the
-            current horizon. Must contain at least one value. Length must equal
-            the horizon length used by the current solve.
+            current horizon. ``SolveBundle`` rejects one that is shorter than the
+            horizon. Values beyond the horizon are not used.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -447,6 +447,35 @@ class SolveBundle(BaseModel):
             "automation when the load physically begins."
         ),
     )
+
+    @model_validator(mode="after")
+    def _series_cover_the_horizon(self) -> "SolveBundle":
+        """Reject bundles whose series do not have one value per step.
+
+        The horizon is the length of ``horizon_prices``. A shorter series would
+        fail in the middle of the solve, and longer ones mean that the prices
+        are cut short, which would give a shorter plan without a warning.
+
+        The forecast of a hybrid inverter may be longer. The solve reads only
+        the steps that it needs, and recorded inputs have such a forecast. A
+        device checks its outdoor temperatures itself, because they arrive on a
+        topic of their own that may cover more or fewer steps.
+        """
+        steps = len(self.horizon_prices)
+        for field in (
+            "horizon_export_prices", "horizon_confidence", "pv_forecast", "base_load_forecast"
+        ):  # fmt: skip
+            found = len(getattr(self, field))
+            if found != steps:
+                raise ValueError(f"{field} has {found} steps but horizon_prices has {steps}.")
+        for name, inputs in self.hybrid_inverter_inputs.items():
+            found = len(inputs.pv_forecast_kw)
+            if found < steps:
+                raise ValueError(
+                    f"The pv_forecast_kw of hybrid inverter {name!r} has {found} steps but "
+                    f"horizon_prices has {steps}."
+                )
+        return self
 
     @model_validator(mode="after")
     def _pv_forecasts_consistent(self) -> "SolveBundle":

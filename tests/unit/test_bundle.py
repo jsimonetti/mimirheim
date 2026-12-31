@@ -181,3 +181,38 @@ def test_solve_result_extra_field_rejected() -> None:
 def test_device_setpoint_extra_field_rejected() -> None:
     with pytest.raises(ValidationError):
         DeviceSetpoint(kw=1.0, type="battery", unknown=True)
+
+
+_SERIES = (
+    "horizon_prices",
+    "horizon_export_prices",
+    "horizon_confidence",
+    "pv_forecast",
+    "base_load_forecast",
+)
+
+
+@pytest.mark.parametrize("steps", [3, 5])
+@pytest.mark.parametrize("field", _SERIES)
+def test_every_series_covers_the_same_steps(field: str, steps: int) -> None:
+    """A shorter one gave an IndexError in the solve, a longer one a shorter plan."""
+    data = {"solve_time_utc": _now()} | {name: [0.5] * 4 for name in _SERIES}
+    SolveBundle.model_validate(data)
+    with pytest.raises(ValidationError, match="steps but horizon_prices has"):
+        SolveBundle.model_validate(data | {field: [0.5] * steps})
+
+
+def test_the_panels_of_a_hybrid_inverter_have_a_forecast_for_every_step() -> None:
+    """A longer one is valid: recorded inputs have it, and the solve reads what it needs."""
+
+    def bundle_with(steps: int) -> SolveBundle:
+        hybrid = {"soc_kwh": 1.0, "pv_forecast_kw": [1.0] * steps}
+        series = {name: [0.5] * 4 for name in _SERIES}
+        return SolveBundle.model_validate(
+            {"solve_time_utc": _now(), "hybrid_inverter_inputs": {"hybrid": hybrid}} | series
+        )
+
+    bundle_with(4)
+    bundle_with(6)
+    with pytest.raises(ValidationError, match="'hybrid'.* 3 steps but horizon_prices has 4"):
+        bundle_with(3)

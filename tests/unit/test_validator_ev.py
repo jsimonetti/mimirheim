@@ -379,8 +379,9 @@ def _solved(cars: dict[str, dict[str, Any]], states: dict[str, dict[str, Any]], 
         solver={"threads": 1},
     )
     state = {name: {"soc_kwh": 8.0, "available": True} | s for name, s in states.items()}
-    inputs = {"prices": _PRICES, "export_prices": [p - 0.02 for p in _PRICES], "load": 1.0} | inputs
-    return solve(config, bundle(len(inputs["prices"]), ev_inputs=state, **inputs))
+    prices = inputs.pop("prices", _PRICES)
+    inputs = {"export_prices": [p - 0.02 for p in prices], "load": 1.0} | inputs
+    return solve(config, bundle(len(prices), prices=prices, ev_inputs=state, **inputs))
 
 
 @pytest.mark.parametrize("other", [None, {}, {"soc_kwh": 15.0}, {"available": False}])
