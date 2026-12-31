@@ -20,10 +20,11 @@ class CycleResult:
     """Return value for HelperDaemon._run_cycle().
 
     Attributes:
-        success: True when the cycle completed without raising an exception.
-            The daemon sets this to False in the except branch and still
-            publishes stats so operators can see the failure timestamp and
-            duration. Helpers do not set this field directly.
+        success: False when the cycle did not do its work. The daemon sets this
+            to False when the cycle raises an exception, and still publishes
+            stats so operators can see the failure timestamp and duration. A
+            cycle that catches an error to finish the rest of its work sets it
+            to False itself, as the training cycle of the PV learner does.
         suppress_until: When set, the daemon discards all trigger messages
             until this UTC datetime has passed. Used by helpers that contact
             external APIs with rate-limit responses (e.g. forecast.solar
