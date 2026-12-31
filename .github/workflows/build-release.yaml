@@ -35,6 +35,8 @@ jobs:
     permissions:
       contents: write
       packages: write
+    outputs:
+      revision: ${{ steps.source.outputs.revision }}
 
     steps:
       - name: Checkout
@@ -43,6 +45,10 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.COMMIT_PAT_ACTION }}
           ref: ${{ github.ref_name }}
+
+      - name: Record the commit that is built
+        id: source
+        run: echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Setup Buildkit
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -106,3 +112,19 @@ jobs:
           git fetch origin main
           git rebase origin/main
           git push origin HEAD:main
+
+  # Home Assistant offers an update when the version in jsimonetti/hassio-apps changes.
+  # That happens only after the image exists, and not for a manual build of a branch.
+  deploy:
+    name: Publish the stable version
+    needs: build-and-push-image
+    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/deploy-hassio.yaml
+    with:
+      addon: mimirheim
+      version: ${{ github.ref_name }}
+      revision: ${{ needs.build-and-push-image.outputs.revision }}
+    secrets:
+      HASSIO_APPS_DEPLOY_KEY: ${{ secrets.HASSIO_APPS_DEPLOY_KEY }}

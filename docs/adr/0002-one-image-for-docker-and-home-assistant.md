@@ -17,6 +17,7 @@ mimirheim runs as a normal Docker container and as an add-on of Home Assistant. 
 - **Files are placed by who needs them.** Trained models go to `/data`, which is private to the add-on. Reports go to `/share`, which users can browse. The configuration directory of Home Assistant is mounted read-only.
 - **There is a stable and an edge version.** Each has its own entry. Every edge build has its own version number, so that Home Assistant offers it as an update.
 - **The edge version is only in `jsimonetti/hassio-apps`.** Here it is the placeholder `edge`, and the workflow that copies the files fills in the version. Until 2026-12-31 every build committed its version to `main`, so every branch and clone was behind a few minutes after each merge. The stable version is still committed here, once per release.
+- **The files of an add-on are published after its image**, by the same build and from the same commit: the edge add-on after each build of `main`, the stable one with a release. Otherwise a new option could be offered with an image that does not know it. A correction in the texts of the stable add-on therefore also waits for the next release.
 
 ## Rejected options
 

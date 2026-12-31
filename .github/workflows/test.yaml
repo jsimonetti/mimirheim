@@ -5,7 +5,9 @@ on:
     branches:
       - main
     paths-ignore:
-      - "hassio-repository/**"
+      # Not the edge add-on: its files are only published by the build after this
+      # workflow.
+      - "hassio-repository/mimirheim/**"
       - ".github/**"
   pull_request:
   workflow_dispatch:

@@ -35,6 +35,7 @@ jobs:
       packages: write
     outputs:
       version: edge-${{ steps.tag.outputs.value }}
+      revision: ${{ steps.source.outputs.revision }}
 
     steps:
       - name: Checkout
@@ -46,6 +47,10 @@ jobs:
           # request from a fork whose branch is called "main" starts this workflow
           # too, and its code must not end up in the image.
           ref: ${{ github.event.workflow_run.head_branch || github.ref_name }}
+
+      - name: Record the commit that is built
+        id: source
+        run: echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Compute build tag
         id: tag
@@ -120,6 +125,8 @@ jobs:
       contents: read
     uses: ./.github/workflows/deploy-hassio.yaml
     with:
-      edge_version: ${{ needs.build-and-push-image.outputs.version }}
+      addon: mimirheim-edge
+      version: ${{ needs.build-and-push-image.outputs.version }}
+      revision: ${{ needs.build-and-push-image.outputs.revision }}
     secrets:
       HASSIO_APPS_DEPLOY_KEY: ${{ secrets.HASSIO_APPS_DEPLOY_KEY }}
