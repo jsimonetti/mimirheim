@@ -23,6 +23,8 @@ from mimirheim.core.solver_backend import CBCSolverBackend
 
 _T0 = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
 _CAPACITY = 10.0
+# The margin for rounding that the target leaves, for at most 28 steps (ADR 0011).
+_ROUNDING_KWH = 1e-5
 
 
 # Pre-hold policy values for the scenarios below that were written against a
@@ -981,7 +983,7 @@ def test_the_full_charge_is_held_for_the_configured_time() -> None:
     assert status.hold_steps == 8
     assert status.enforced_hold_steps == 8
     start = status.enforced_step
-    assert all(soc[t] >= 10.0 - 1e-6 for t in range(start, start + 9))
+    assert all(soc[t] >= 10.0 - _ROUNDING_KWH for t in range(start, start + 9))
 
 
 def test_a_hold_that_runs_past_the_horizon_is_clipped_not_dropped() -> None:
@@ -1001,7 +1003,7 @@ def test_a_hold_that_runs_past_the_horizon_is_clipped_not_dropped() -> None:
     status = result.battery_care["home"]
     assert status.enforced_step == 11
     assert status.enforced_hold_steps == 4
-    assert all(s >= 10.0 - 1e-6 for s in _soc_series(result)[11:16])
+    assert all(s >= 10.0 - _ROUNDING_KWH for s in _soc_series(result)[11:16])
 
 
 def test_a_hold_the_hardware_cannot_sustain_is_enforced_as_far_as_it_goes() -> None:
@@ -1141,3 +1143,48 @@ def test_a_zero_hold_enforces_a_single_step() -> None:
     status = result.battery_care["home"]
     assert status.hold_steps == 0
     assert status.enforced_hold_steps == 0
+
+
+@pytest.mark.parametrize("steps", [4, 96])
+@pytest.mark.parametrize("start_kwh", [1.0, 9.0, 9.0 - 2e-5])
+def test_a_target_from_a_rounded_plan_never_blocks_the_schedule(
+    steps: int, start_kwh: float
+) -> None:
+    """The first solve may end above what is possible, and the last one must still succeed.
+
+    The solver keeps each constraint to about 1e-7. The charge is a sum over all
+    steps, so a plan can hold a little more than the battery can really take. Here
+    each step adds 3e-7 kWh. From 1 kWh the target is out of reach, so the battery
+    must do the best it can. From 9 kWh it is reached exactly, and from just below
+    that only in the rounded plan, when there are enough steps.
+    """
+    config = _config(enabled=True)
+    config.batteries["home"].charge_segments[0].power_max_kw = 0.7 / (steps * 0.25)
+    bundle = _bundle(
+        soc_kwh=start_kwh,
+        last_full_utc=_T0 - timedelta(days=7) + timedelta(hours=steps * 0.25),
+        prices=[0.20] * steps,
+    )
+    original = CBCSolverBackend.var_value
+    solves: list[str] = []
+
+    def _solve(self, *args, **kwargs):
+        solves.append(_real_solve(self, *args, **kwargs))
+        return solves[-1]
+
+    def _rounded_up(self, var):
+        value = original(self, var)
+        return value + steps * 3e-7 if len(solves) == 1 else value
+
+    _real_solve = CBCSolverBackend.solve
+    with (
+        patch.object(CBCSolverBackend, "solve", _solve),
+        patch.object(CBCSolverBackend, "var_value", _rounded_up),
+    ):
+        result = build_and_solve(bundle, config)
+
+    assert solves == ["optimal", "optimal"]
+    assert result.solve_status == "optimal"
+    best_kwh = start_kwh + 0.7
+    assert result.battery_care["home"].enforced_target_kwh == pytest.approx(best_kwh, abs=1e-4)
+    assert _soc_series(result)[-1] == pytest.approx(best_kwh, abs=1e-4)
