@@ -536,6 +536,6 @@ class TestConfigurationError:
         ):
             result = daemon.run_inference_cycle(MagicMock())
 
-        assert result is None
+        assert result.horizon_hours is None
         mock_pub.assert_not_called()
         _assert_logged_without_traceback(caplog, reason)

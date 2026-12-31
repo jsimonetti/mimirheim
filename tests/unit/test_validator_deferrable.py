@@ -13,8 +13,8 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from mimirheim.config.schema import MimirheimConfig
-from mimirheim.core.bundle import SolveBundle
+from mimirheim.config.schema import MimirheimConfig, PvConfig
+from mimirheim.core.bundle import DeviceSetpoint, SolveBundle
 from tests.validator import Case, assert_valid
 from tests.validator_support import (
     T0,
@@ -145,6 +145,87 @@ def test_dl_02_a_start_time_of_a_finished_run_does_not_count() -> None:
     """The run ended when the solve starts, so the window applies again."""
     case = _case([0.0, 2.0, 0.5, 1.0, 0.0], window=(0, 5), start=-3)
     assert check(case) == []
+
+
+# --- A run that does not fit on the connection ------------------------------
+
+
+def _full_house(
+    kw: list[float], load: list[float]
+) -> Case:
+    """The dishwasher has a window from step 0 to 3, on a connection of 3 kW with a load."""
+    config, inputs = _inputs(len(kw), (0, 3), None, load=load)
+    sections = config.model_dump(exclude_unset=True) | {
+        "grid": {"import_limit_kw": 3.0, "export_limit_kw": 3.0},
+        "static_loads": {"load": {}},
+    }
+    devices = {
+        "dishwasher": ("deferrable_load", [-p for p in kw], None),
+        "load": ("static_load", [-p for p in load], None),
+    }
+    grid = [a + b for a, b in zip(kw, load, strict=True)]
+    return Case(
+        config=MimirheimConfig.model_validate(sections),
+        bundle=inputs,
+        result=schedule(grid, devices),
+    )
+
+
+def _run_from(start: int | None, steps: int = 7) -> list[float]:
+    kw = [0.0] * steps
+    if start is not None:
+        kw[start : start + 3] = _PROFILE
+    return kw
+
+
+# The run needs 2.0 kW in its first step. The load leaves 1.5 kW for it in steps 0 and 1.
+_BUSY_START = [1.5, 1.5, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+
+def test_dl_03_a_late_run_starts_as_soon_as_it_fits() -> None:
+    assert check(_full_house(_run_from(2), _BUSY_START)) == []
+    for late in (3, 4):
+        case = _full_house(_run_from(late), _BUSY_START)
+        assert_breaks(case, "DL-03", step=late, device="dishwasher")
+
+
+def test_dl_04_a_run_is_left_out_only_if_it_fits_nowhere() -> None:
+    case = _full_house(_run_from(None), _BUSY_START)
+    assert_breaks(case, "DL-04", step=None, device="dishwasher")
+    assert check(_full_house(_run_from(None), [1.5] * 7)) == []
+
+
+def test_dl_01_and_dl_02_a_run_that_fits_in_its_window_may_not_leave_it() -> None:
+    load = [0.0, 0.0, 0.0, 2.6, 0.0, 0.0, 0.0]
+    assert check(_full_house(_run_from(0), load)) == []
+    assert_breaks(_full_house(_run_from(None), load), "DL-01", step=None, device="dishwasher")
+    # Step 4 is the first late start with room.
+    assert_breaks(_full_house(_run_from(4), load), "DL-02", step=4, device="dishwasher")
+
+
+def test_dl_01_counts_on_panels_that_are_switched_off() -> None:
+    """The run fits beside the load only with the 2 kW of the panels."""
+    case = _full_house(_run_from(None), [1.5] * 7)
+    panels = {"max_power_kw": 5.0, "capabilities": {"on_off": True}}
+    steps = [
+        step.model_copy(
+            update={
+                "devices": step.devices
+                | {"roof": DeviceSetpoint(kw=0.0, type="pv", on_off_active=False)}
+            }
+        )
+        for step in case.result.schedule
+    ]
+    with_panels = Case(
+        config=case.config.model_copy(
+            update={"pv_arrays": {"roof": PvConfig.model_validate(panels)}}
+        ),
+        bundle=case.bundle.model_copy(
+            update={"pv_forecast": [2.0] * 7, "pv_forecasts": {"roof": [2.0] * 7}}
+        ),
+        result=case.result.model_copy(update={"schedule": steps}),
+    )
+    assert_breaks(with_panels, "DL-01", step=None, device="dishwasher")
 
 
 # --- Solved schedules -------------------------------------------------------

@@ -33,6 +33,7 @@ def test_form_spec_builds_into_a_descriptor() -> None:
         PvOpenMeteoConfig, PV_OPENMETEO_CONFIG_FORM_SPEC
     )
     assert descriptor.json_schema == PvOpenMeteoConfig.model_json_schema() | {
+        "can_remove_settings": True,
         "default_topics": default_topic_templates(PvOpenMeteoConfig)
     }
 

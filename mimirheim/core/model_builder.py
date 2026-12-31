@@ -321,7 +321,10 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     started = time.monotonic()
     result, proved = _attempt(bundle, config, limits_may_give=False)
     left = config.solver.time_limit_seconds - (time.monotonic() - started)
-    if result.solve_status != "infeasible" or left <= 0.0:
+    if result.solve_status != "infeasible":
+        return result
+    if left <= 0.0:
+        _log_what_exceeds_the_connection(bundle, config)
         return result
     solver_config = config.solver.model_copy(update={"time_limit_seconds": left})
     second, _ = _attempt(
@@ -330,7 +333,75 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
         limits_may_give=True,
         needs_proof=not proved,
     )
+    if second.solve_status == "infeasible":
+        _log_what_exceeds_the_connection(bundle, config)
     return second
+
+
+def _log_what_exceeds_the_connection(bundle: SolveBundle, config: MimirheimConfig) -> None:
+    """Log which devices need more than the grid connection, if that is why there is no schedule.
+
+    Adds up the devices whose power is no decision: loads, panels that cannot be
+    limited, and appliances with a published start. Nothing else is as certain to
+    be in the way, because all other devices can stay off or miss their limits. A
+    battery may cover some steps above a limit, so call this only when there is no
+    schedule.
+
+    Args:
+        bundle: The inputs of ``build_and_solve``.
+        config: Its configuration.
+    """
+    # The model is never solved. It is there because a device knows its power only
+    # after it has taken its inputs. limits_may_give: both attempts have logged what
+    # the devices have to say about them.
+    ctx = ModelContext(
+        solver=CBCSolverBackend(threads=1),
+        horizon=len(bundle.horizon_prices),
+        dt=STEP_HOURS,
+        limits_may_give=True,
+    )
+    devices = create_devices(config)
+    for device in devices:
+        device.add_variables(ctx)
+        device.add_constraints_from(ctx, bundle)
+
+    # For each direction: 1 for what draws power and -1 for what delivers it, the
+    # limit in kW, and its name.
+    grid, caps = config.grid, config.constraints
+    limits = [
+        ("import", 1.0, grid.import_limit_kw, "import limit"),
+        ("export", -1.0, grid.export_limit_kw, "export limit"),
+    ]
+    if caps.max_import_kw is not None and caps.max_import_kw < grid.import_limit_kw:
+        limits[0] = ("import", 1.0, caps.max_import_kw, "max_import_kw")
+    if caps.max_export_kw is not None and caps.max_export_kw < grid.export_limit_kw:
+        limits[1] = ("export", -1.0, caps.max_export_kw, "max_export_kw")
+
+    for direction, sign, limit_kw, limit_name in limits:
+        worst_kw, worst_step, worst_devices = limit_kw, 0, ""
+        for t in ctx.T:
+            powers = {device.name: device.net_power(t) for device in devices}
+            fixed = {name: kw for name, kw in powers.items() if isinstance(kw, (int, float))}
+            # needed_kw: what the grid must carry in this direction when every
+            # device with a choice does nothing.
+            needed_kw = -sign * sum(fixed.values())
+            if needed_kw > worst_kw + 1e-6:
+                worst_kw, worst_step = needed_kw, t
+                worst_devices = ", ".join(
+                    f"{name} ({abs(kw):.2f} kW)" for name, kw in fixed.items() if sign * kw < 0.0
+                )
+        if worst_devices:
+            when = (bundle.solve_time_utc + worst_step * STEP).strftime("%Y-%m-%d %H:%M UTC")
+            logger.warning(
+                "There is no schedule. At %s, devices whose power cannot be changed need %.2f kW "
+                "of %s, above the %s of %g kW: %s.",
+                when,
+                worst_kw,
+                direction,
+                limit_name,
+                limit_kw,
+                worst_devices,
+            )
 
 
 def _attempt(
@@ -346,8 +417,8 @@ def _attempt(
         bundle: The inputs of ``build_and_solve``.
         config: The configuration, with the time that this attempt may take.
         limits_may_give: Whether the comfort band, the lowest temperature of a
-            tank, the heat demand and the departure target may be missed, by as
-            little as possible.
+            tank, the heat demand, the departure target and the window of an
+            appliance may be missed, by as little as possible.
         needs_proof: Whether to accept only shortfalls that are proven to be the
             smallest. For when the first attempt ran out of time: every limit
             might be possible then, and a shortfall without proof needless.
@@ -428,14 +499,15 @@ def _attempt(
     settled = settle_shortfalls(ctx, recovery_budget)
     # CBC now and then takes 10 seconds longer than it may. That must not use up
     # the time for the schedule itself.
-    probe_seconds = min(time.monotonic() - started, recovery_budget) if ctx.shortfalls else 0.0
+    may_miss = bool(ctx.shortfalls or ctx.overruns)
+    probe_seconds = min(time.monotonic() - started, recovery_budget) if may_miss else 0.0
 
     fully_charging = [device for device in all_devices if isinstance(device, ChargesFully)]
     # Whether to give up. The second attempt has no use without a limit that can
     # give way, or without a plan that shows by how much. The first one always
     # goes on: now and then CBC claims a proof that is wrong.
     hopeless = limits_may_give and (
-        not ctx.shortfalls
+        not may_miss
         or settled == "infeasible"
         or (needs_proof and settled != "optimal")
     )

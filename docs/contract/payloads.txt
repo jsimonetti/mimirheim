@@ -44,6 +44,9 @@ model PriceStep  import_eur_per_kwh: number; required
 model PriceStep  ts: string (format date-time); required
 model RestartRequest  request_id: string; required
 model ValidateAndWriteRequest  keep_invalid_file_as: string or null; default null
+model ValidateAndWriteRequest  remove: array of object; optional
+model ValidateAndWriteRequest  remove[].path: array of string (min items 1); required
+model ValidateAndWriteRequest  remove[].shown: any; required
 model ValidateAndWriteRequest  request_id: string; required
 model ValidateAndWriteRequest  values: object; required
 {MQTT_PREFIX}/config-service/mimirheim-core/descriptor  model Descriptor

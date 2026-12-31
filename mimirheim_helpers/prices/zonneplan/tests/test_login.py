@@ -14,6 +14,7 @@ import logging
 import threading
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
+from itertools import pairwise
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -83,7 +84,9 @@ class FakeZonneplan:
         self.exchanges: list[str] = []
         self.price_requests = 0
         self.failing_polls = 0
-        self.exchange_status = 200
+        self.exchange_answer: Callable[[], SimpleNamespace] = _token_response
+        self.login_answer: Callable[[], SimpleNamespace] = lambda: _login_response(_OTP)
+        self.request_times: list[float] = []
         self.renewals = 0
         self.renewal_answer: Callable[[], SimpleNamespace] = _token_response
         self.authorizations: list[str] = []
@@ -100,18 +103,19 @@ class FakeZonneplan:
             return self.renewal_answer()
         assert json["password"] == _OTP
         self.exchanges.append(json["email"])
-        return _token_response(self.exchange_status)
+        return self.exchange_answer()
 
     def get(self, url: str, *, headers: dict[str, str], **_: Any) -> SimpleNamespace:
         if "/auth/request/" in url:
             assert url.endswith(_UUID)
             self.polls += 1
+            self.request_times.append(self._clock.seconds)
             if self.failing_polls:
                 self.failing_polls -= 1
                 raise ConnectionError(f"no route to {url}")
             if self._clock.seconds < self.clicked_at:
                 return _response(200, {"data": {"is_activated": False}})
-            return _response(200, {"data": {"is_activated": True, "password": _OTP}})
+            return self.login_answer()
         self.price_requests += 1
         self.authorizations.append(headers["Authorization"])
         self.during_price_request()
@@ -129,9 +133,13 @@ def _response(status: int, body: Any) -> SimpleNamespace:
     return SimpleNamespace(status_code=status, json=lambda: body)
 
 
-def _token_response(status: int = 200) -> SimpleNamespace:
+def _login_response(password: str | None) -> SimpleNamespace:
+    return _response(200, {"data": {"is_activated": True, "password": password}})
+
+
+def _token_response() -> SimpleNamespace:
     return _response(
-        status,
+        200,
         {
             "access_token": _ACCESS_TOKEN,
             "refresh_token": _REFRESH_TOKEN,
@@ -150,7 +158,23 @@ def _html_response(status: int) -> SimpleNamespace:
 
 def _no_answer(error: type[requests.RequestException]) -> SimpleNamespace:
     # An error text that repeats the request must not reach the log.
-    raise error(f"request with {_OLD_REFRESH_TOKEN} failed")
+    raise error(f"request with {_OLD_REFRESH_TOKEN}, {_OTP} and {_EMAIL} failed")
+
+
+# Answers of the token call that do not prove that Zonneplan refuses anything, each
+# with the reason that the log must give.
+_OUTAGES = [
+    pytest.param(lambda: _no_answer(requests.ConnectionError), "ConnectionError", id="offline"),
+    pytest.param(lambda: _no_answer(requests.Timeout), "Timeout", id="timeout"),
+    pytest.param(lambda: _response(500, {}), "HTTP 500", id="500"),
+    pytest.param(lambda: _html_response(503), "HTTP 503", id="503"),
+    pytest.param(lambda: _response(429, {}), "HTTP 429", id="429"),
+    pytest.param(lambda: _html_response(403), "HTTP 403", id="403"),
+    pytest.param(lambda: _response(404, {}), "HTTP 404", id="404"),
+    pytest.param(lambda: _html_response(200), "not JSON", id="html"),
+    pytest.param(lambda: _response(200, {"message": "x"}), "no token", id="json-without-token"),
+    pytest.param(lambda: _response(200, []), "no token", id="json-list"),
+]
 
 
 class Helper:
@@ -403,15 +427,20 @@ def test_a_connection_failure_does_not_end_the_login(
 
     assert len(helper.published(_PRICES_TOPIC)) == 1
     # One message for the outage, not one for each poll.
-    assert caplog.text.count("Could not check the Zonneplan login") == 1
+    assert caplog.text.count("Could not complete the Zonneplan login") == 1
 
 
+@pytest.mark.parametrize("status", [400, 401])
 def test_a_refused_exchange_ends_the_login_after_three_attempts(
-    helper: Helper, clock: FakeClock, server: FakeZonneplan, caplog: pytest.LogCaptureFixture
+    helper: Helper,
+    clock: FakeClock,
+    server: FakeZonneplan,
+    caplog: pytest.LogCaptureFixture,
+    status: int,
 ) -> None:
     """A one-time password that keeps failing must not be sent until the link expires."""
     server.clicked_at = 0.0
-    server.exchange_status = 401
+    server.exchange_answer = lambda: _html_response(status)
 
     helper.trigger()
     clock.run()
@@ -420,6 +449,129 @@ def test_a_refused_exchange_ends_the_login_after_three_attempts(
     assert len(server.exchanges) == 3
     assert "next trigger sends a new email" in caplog.text
     assert not helper.pending_path.exists()
+
+
+@pytest.mark.parametrize(("answer", "reason"), _OUTAGES)
+def test_an_outage_after_the_click_does_not_end_the_login(
+    helper: Helper,
+    clock: FakeClock,
+    server: FakeZonneplan,
+    caplog: pytest.LogCaptureFixture,
+    answer: Callable[[], SimpleNamespace],
+    reason: str,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    server.clicked_at = 0.0
+    server.exchange_answer = lambda: answer() if clock.seconds < _LATE else _token_response()
+
+    helper.trigger()
+    clock.run()
+    _finish_login()
+
+    assert server.emails == [_EMAIL]
+    assert json.loads(helper.token_path.read_text())["access_token"] == _ACCESS_TOKEN
+    assert not helper.pending_path.exists()
+    assert len(helper.published(_PRICES_TOPIC)) == 1
+    # One message for the outage, with the reason, and no faster requests.
+    assert caplog.text.count("will keep trying") == 1
+    assert reason in caplog.text
+    assert "refused" not in caplog.text
+    _assert_two_seconds_between_requests(server)
+    _assert_no_secrets(caplog)
+
+
+def _assert_two_seconds_between_requests(server: FakeZonneplan) -> None:
+    times = server.request_times
+    assert all(later - earlier >= 2.0 for earlier, later in pairwise(times))
+    # Each look at the login is followed by at most one token request.
+    assert len(server.exchanges) <= server.polls
+
+
+def _assert_no_secrets(caplog: pytest.LogCaptureFixture) -> None:
+    for secret in (_EMAIL, _UUID, _OTP, _ACCESS_TOKEN, _REFRESH_TOKEN):
+        assert secret not in caplog.text
+
+
+def test_an_outage_that_outlasts_the_link_ends_the_login(
+    helper: Helper, clock: FakeClock, server: FakeZonneplan, caplog: pytest.LogCaptureFixture
+) -> None:
+    server.clicked_at = 0.0
+    server.exchange_answer = lambda: _no_answer(requests.ConnectionError)
+
+    helper.trigger()
+    clock.run()
+    _finish_login()
+
+    assert clock.seconds == pytest.approx(_LINK_LIFETIME, abs=1.0)
+    [message] = [r.getMessage() for r in caplog.records if "expired" in r.getMessage()]
+    # The user did click, so the message must not say otherwise.
+    assert "without a click" not in message
+    assert "next trigger sends a new email" in message
+    assert not helper.pending_path.exists()
+    assert server.emails == [_EMAIL]
+    _assert_two_seconds_between_requests(server)
+
+
+def test_a_password_that_was_used_up_by_a_lost_answer_ends_the_login(
+    helper: Helper, clock: FakeClock, server: FakeZonneplan, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Zonneplan made a token, but the answer was lost. It then refuses the password."""
+    caplog.set_level(logging.DEBUG)
+    server.clicked_at = 0.0
+
+    def lose_the_first_answer() -> SimpleNamespace:
+        if len(server.exchanges) == 1:
+            return _no_answer(requests.Timeout)
+        return _response(400, {"error": "invalid_grant"})
+
+    server.exchange_answer = lose_the_first_answer
+
+    helper.trigger()
+    clock.run()
+    _finish_login()
+
+    # The lost answer and three refusals.
+    assert len(server.exchanges) == 4
+    assert "refused the login after the click" in caplog.text
+    assert not helper.pending_path.exists()
+    assert not helper.token_path.exists()
+    _assert_two_seconds_between_requests(server)
+    _assert_no_secrets(caplog)
+
+
+@pytest.mark.parametrize(
+    "next_answer",
+    [
+        pytest.param(lambda: _login_response(None), id="empty-password"),
+        pytest.param(lambda: _response(200, {"data": {"is_activated": True}}), id="no-password"),
+        pytest.param(lambda: _response(200, {"data": {"is_activated": False}}), id="no-click"),
+        pytest.param(lambda: _response(404, {}), id="404"),
+    ],
+)
+def test_a_login_that_no_longer_gives_a_password_ends_when_the_link_expires(
+    helper: Helper,
+    clock: FakeClock,
+    server: FakeZonneplan,
+    caplog: pytest.LogCaptureFixture,
+    next_answer: Callable[[], SimpleNamespace],
+) -> None:
+    """The other way in which Zonneplan may respond after a lost answer."""
+    caplog.set_level(logging.DEBUG)
+    server.clicked_at = 0.0
+    server.exchange_answer = lambda: _no_answer(requests.Timeout)
+    server.login_answer = lambda: next_answer() if server.exchanges else _login_response(_OTP)
+
+    helper.trigger()
+    clock.run()
+    _finish_login()
+
+    # Nothing is sent as a password when Zonneplan gives none.
+    assert len(server.exchanges) == 1
+    assert clock.seconds == pytest.approx(_LINK_LIFETIME, abs=1.0)
+    assert "next trigger sends a new email" in caplog.text
+    assert not helper.pending_path.exists()
+    _assert_two_seconds_between_requests(server)
+    _assert_no_secrets(caplog)
 
 
 def test_an_unexpected_error_is_logged_with_its_traceback_and_ends_the_login(
@@ -466,21 +618,7 @@ def test_the_log_holds_no_credentials_and_no_email_address(
         assert secret not in caplog.text
 
 
-@pytest.mark.parametrize(
-    ("answer", "reason"),
-    [
-        pytest.param(lambda: _no_answer(requests.ConnectionError), "ConnectionError", id="offline"),
-        pytest.param(lambda: _no_answer(requests.Timeout), "Timeout", id="timeout"),
-        pytest.param(lambda: _response(500, {}), "HTTP 500", id="500"),
-        pytest.param(lambda: _html_response(503), "HTTP 503", id="503"),
-        pytest.param(lambda: _response(429, {}), "HTTP 429", id="429"),
-        pytest.param(lambda: _html_response(403), "HTTP 403", id="403"),
-        pytest.param(lambda: _response(404, {}), "HTTP 404", id="404"),
-        pytest.param(lambda: _html_response(200), "not JSON", id="html"),
-        pytest.param(lambda: _response(200, {"message": "x"}), "no token", id="json-without-token"),
-        pytest.param(lambda: _response(200, []), "no token", id="json-list"),
-    ],
-)
+@pytest.mark.parametrize(("answer", "reason"), _OUTAGES)
 def test_an_outage_while_renewing_the_token_sends_no_email(
     helper: Helper,
     clock: FakeClock,

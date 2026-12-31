@@ -11,8 +11,9 @@ fixed set, for instance after a change to the solver model::
     uv run pytest tests/generated --seeds 1000:3000
 
 The second takes several minutes, because now and then a household needs up to
-half a minute. Each seed gives three households: a normal one, one whose
-devices start outside their range, and one that is asked for too much. Split the range over several terminals to use more cores. On a
+half a minute. Each seed gives four households: a normal one, one whose
+devices start outside their range, one that is asked for too much, and one with
+appliances that often do not fit. Split the range over several terminals to use more cores. On a
 busy machine BAT-08 can fail because the solver ran out of time; the log then
 says "did not prove its limit within the budget".
 """
@@ -26,7 +27,7 @@ import pytest
 
 from mimirheim.core.bundle import SolveBundle, SolveResult
 from mimirheim.core.post_process import apply_gain_threshold
-from tests.generated.households import STRATEGIES, Household, ask_too_much, generate
+from tests.generated.households import STRATEGIES, Household, ask_too_much, crowd, generate
 from tests.generated.known_faults import (
     KNOWN_FAULTS,
     KnownFault,
@@ -66,6 +67,8 @@ GAIN_SEEDS = [154, 474, 523]
 # of limit that may be missed, and every one of them is solved quickly.
 DEMANDING_SEEDS = [8, 13, 16, 31, 33, 49, 52, 62, 96, 97, 118, 119, 120, 171, 178, 218, 245, 290]
 DEMANDING_SEEDS += [26, 302, 310, 570]
+# Households with appliances that ask for much of the connection.
+CROWDED_SEEDS = [0, 1, 2, 6, 11, 15, 16, 17, 21, 22, 24, 25, 26, 27, 29, 34]
 # Households whose devices start outside their range. Together they have every kind
 # of state outside its range, and every one of them is solved quickly.
 OUTSIDE_SEEDS = [1, 4, 5, 6, 9, 11, 19, 20, 29, 30, 61, 62, 64, 66, 72]
@@ -84,6 +87,7 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
         ("relation_seed", RELATION_SEEDS),
         ("outside_seed", OUTSIDE_SEEDS),
         ("demanding_seed", DEMANDING_SEEDS),
+        ("crowded_seed", CROWDED_SEEDS),
     ):
         if name in metafunc.fixturenames:
             chosen = metafunc.config.getoption("seeds")
@@ -159,6 +163,11 @@ def test_a_household_that_is_asked_too_much_gets_a_valid_schedule(demanding_seed
     assert not problems, _report(demanding_seed, list(map(str, problems)), " too much")
 
 
+def test_a_household_with_too_many_appliances_gets_a_valid_schedule(crowded_seed: int) -> None:
+    problems = _violations(crowd(generate(crowded_seed)))
+    assert not problems, _report(crowded_seed, list(map(str, problems)), " crowded")
+
+
 def test_a_limit_that_can_be_kept_beside_a_lost_one_is_kept_exactly(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -188,6 +197,15 @@ def test_every_limit_that_may_be_missed_is_missed(caplog: pytest.LogCaptureFixtu
         ("boiler", "a tank temperature of at least"),
     ):
         assert any(w.startswith(device) and limit in w for w in warnings), (device, limit)
+
+
+def test_appliances_start_late_and_are_left_out(caplog: pytest.LogCaptureFixture) -> None:
+    for seed in CROWDED_SEEDS:
+        household = crowd(generate(seed))
+        solve(household.config, household.bundle)
+    warnings = [r.getMessage() for r in caplog.records if "extra_" in r.getMessage()]
+    for outcome in ("minutes later than the window allows", "leaves it out"):
+        assert sum(outcome in w for w in warnings) >= 2, outcome
 
 
 def _violations(household: Household) -> list[Violation]:

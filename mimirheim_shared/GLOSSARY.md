@@ -144,6 +144,12 @@ The set of proposed field values a Config Editor submits to a Config Owner
 for validation and writing. Distinct from the values currently on disk.
 _Avoid_: form data, payload, submission
 
+**Emptied Setting**:
+A setting that the page showed with its value from the file, and of which the
+user emptied the field. Only such a setting is removed from the file. A field
+that was already empty, or that the page did not send, is not one.
+_Avoid_: deleted field, null value
+
 **Restart Request**:
 A Config Service action, parallel to a Candidate Values submission, by
 which the Config Editor asks a Config Owner to give up its process so its

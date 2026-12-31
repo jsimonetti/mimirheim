@@ -131,7 +131,7 @@ Every step is also persisted, so a container restart mid-flow resumes rather tha
 Keep that property. An implementation that holds the UUID only in memory will
 email the user on every restart.
 
-A failed token refresh starts a login only if Zonneplan refuses the token (`AuthError`). Any other failure (`FetchError`) keeps the token and ends the cycle. ADR 0004 of the helpers has the reasons.
+A failed token refresh starts a login only if Zonneplan refuses the token (`AuthError`). Any other failure (`FetchError`) keeps the token and ends the cycle. The exchange of the one-time password after the click uses the same rule, in `ZonneplanClient._request_token`: three refusals end the login, an outage does not. ADR 0004 of the helpers has the reasons.
 
 Both state files hold credentials and are written by `token._write_secret_json`,
 which creates them at 0600 via `mkstemp` and renames them into place. Do not

@@ -19,6 +19,7 @@ from mimirheim_shared.config_service import (
     GetCurrentValuesRequest,
     GetCurrentValuesResult,
     InvalidConfigFile,
+    RemovedSetting,
     RestartRequest,
     RestartResponse,
     ValidateAndWriteRequest,
@@ -254,6 +255,19 @@ def test_the_choice_to_replace_a_file_is_sent_only_when_it_is_made() -> None:
     plain, replacing = (json.loads(call.args[1]) for call in client._client.publish.call_args_list)
     assert set(plain) == {"request_id", "values"}
     assert replacing["keep_invalid_file_as"] == "nordpool.yaml.invalid-1"
+
+
+def test_settings_to_remove_are_sent_with_the_value_that_the_user_saw() -> None:
+    client = ConfigEditorMqttClient(_make_config(), ConfigOwnerRegistry(), _CONFIG_PATH)
+    client._client.publish = MagicMock()
+
+    with pytest.raises(TimeoutError):
+        client.submit_validate_and_write(
+            "nordpool", {}, timeout=0.01, remove=[RemovedSetting(path=["mqtt", "port"], shown=1883)]
+        )
+
+    request = json.loads(client._client.publish.call_args.args[1])
+    assert request["remove"] == [{"path": ["mqtt", "port"], "shown": 1883}]
 
 
 def test_get_current_values_times_out_when_no_response_arrives() -> None:

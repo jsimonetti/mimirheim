@@ -12,7 +12,8 @@ or constraints, so its limits stay hard and the solve time does not change. Only
 when that gives no schedule at all, ``build_and_solve`` builds the model again
 with ``ctx.limits_may_give``. ``allow_shortfall`` then lets a comfort band, the
 lowest temperature of a tank, a heat demand or a departure target give way, and
-``settle_shortfalls`` keeps that as small as possible. See ADR 0013.
+``allow_overrun`` the window of an appliance. ``settle_shortfalls`` keeps all that
+as small as possible. See ADR 0013.
 
 This module is shared by the device classes and called by the model builder. It
 knows nothing about any type of device, reads no configuration and does no I/O.
@@ -21,10 +22,12 @@ knows nothing about any type of device, reads no configuration and does no I/O.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable, Mapping, Sequence
+from datetime import UTC, datetime
 from typing import Any
 
-from mimirheim.core.context import ModelContext, Shortfall
+from mimirheim.core.context import ModelContext, Shortfall, WindowOverrun
 
 logger = logging.getLogger("mimirheim.solver")
 
@@ -142,6 +145,29 @@ def allow_shortfall(
     return missing
 
 
+def allow_overrun(
+    ctx: ModelContext, *, device: str, latest: datetime, late_starts: Mapping[int, Any]
+) -> Any:
+    """Let an appliance run after its window, or not at all, only if it must.
+
+    Call this only when ``ctx.limits_may_give``. The device requires that one of
+    its starts is chosen, or the returned variable is 1.
+
+    Args:
+        ctx: The current solve context.
+        device: Name of the appliance, for the log.
+        latest: The end of its window.
+        late_starts: The binary variable of each start that is too late, by the
+            number of steps that it is later than the last start in time.
+
+    Returns:
+        A binary variable: 1 if the appliance is left out of the schedule.
+    """
+    left_out = ctx.solver.add_var(lb=0.0, ub=1.0, integer=True)
+    ctx.overruns.append(WindowOverrun(device, latest, dict(late_starts), left_out))
+    return left_out
+
+
 def reachable_demand(
     ctx: ModelContext, *, device: str, needed_kwh: float, most_kwh: float
 ) -> Any:
@@ -184,6 +210,9 @@ def reachable_demand(
 def settle_shortfalls(ctx: ModelContext, time_limit_seconds: float) -> str:
     """Make all shortfalls as small as the household allows, and fix them there.
 
+    Appliances that may run after their window come first, in a solve of their
+    own: every other limit gives way before a window does.
+
     Solves the model once for the smallest total shortfall, without any costs.
     The real objective then cannot trade recovery for money. Call this when the
     model is complete except for the objective. Without shortfalls it does
@@ -196,10 +225,16 @@ def settle_shortfalls(ctx: ModelContext, time_limit_seconds: float) -> str:
     Returns:
         The status of that solve, or ``"optimal"`` when there was nothing to
         settle. After ``"infeasible"`` a model with ``ctx.limits_may_give`` must be
-        given up: nothing keeps its shortfalls small.
+        given up: nothing keeps its shortfalls small. ``"optimal"`` only if
+        every one of these solves was.
     """
-    if not ctx.shortfalls:
-        return "optimal"
+    windows = "optimal"
+    if ctx.overruns:
+        started = time.monotonic()
+        windows = _settle_overruns(ctx, time_limit_seconds / 2)
+        time_limit_seconds -= min(time.monotonic() - started, time_limit_seconds / 2)
+    if not ctx.shortfalls or windows == "infeasible":
+        return windows
     total: Any = 0.0
     for shortfall in ctx.shortfalls:
         for amount in shortfall.amounts:
@@ -248,5 +283,71 @@ def settle_shortfalls(ctx: ModelContext, time_limit_seconds: float) -> str:
                 "%s recovers more slowly, or delivers less, than it could on its own, because "
                 "of the rest of the house.",
                 shortfall.device,
+            )
+    return windows if status == "optimal" else status
+
+
+def _settle_overruns(ctx: ModelContext, time_limit_seconds: float) -> str:
+    """Leave out as few appliances as possible, start the rest as soon as possible, and fix that.
+
+    Args:
+        ctx: The current solve context, with ``ctx.limits_may_give``.
+        time_limit_seconds: Time budget for this solve.
+
+    Returns:
+        The status of that solve. After ``"infeasible"`` nothing is fixed.
+    """
+    # Leaving out one appliance counts for more than all steps together that the
+    # others can be late, so it never happens to have them start sooner. All
+    # numbers are whole, so no rounding of the solver can hide a step.
+    most_late = sum(max(overrun.late_starts, default=0) for overrun in ctx.overruns)
+    total: Any = 0.0
+    for overrun in ctx.overruns:
+        total = total + (most_late + 1) * overrun.left_out
+        for steps, start in overrun.late_starts.items():
+            total = total + steps * start
+    ctx.solver.set_objective_minimize(total)
+    status = ctx.solver.solve(time_limit_seconds=time_limit_seconds, exact=True)
+    if status == "infeasible":
+        return status
+    # Read everything before the first new constraint, which discards the solution.
+    settled = [
+        (
+            round(ctx.solver.var_value(overrun.left_out)),
+            sum(
+                steps * round(ctx.solver.var_value(start))
+                for steps, start in overrun.late_starts.items()
+            ),
+        )
+        for overrun in ctx.overruns
+    ]
+    proof = (
+        ""
+        if status == "optimal"
+        else " The time limit left no proof that the house has nothing better."
+    )
+    for overrun, (left_out, late) in zip(ctx.overruns, settled, strict=True):
+        ctx.solver.add_constraint(overrun.left_out <= left_out)
+        if overrun.late_starts:
+            # The run starts at most as many steps too late as was just found.
+            lateness = sum(steps * start for steps, start in overrun.late_starts.items())
+            ctx.solver.add_constraint(lateness <= late)
+        ends = overrun.latest.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+        if left_out:
+            logger.warning(
+                "%s: the window that ends at %s cannot be kept, and a later start within the "
+                "horizon does not fit either. The schedule leaves it out.%s",
+                overrun.device,
+                ends,
+                proof,
+            )
+        elif late:
+            logger.warning(
+                "%s: the window that ends at %s cannot be kept. The schedule starts it %.0f "
+                "minutes later than the window allows, as soon as it fits.%s",
+                overrun.device,
+                ends,
+                late * ctx.dt * 60,
+                proof,
             )
     return status

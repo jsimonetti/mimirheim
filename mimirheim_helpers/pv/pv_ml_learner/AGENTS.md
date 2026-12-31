@@ -95,7 +95,7 @@ container's s6 service invokes it the same way.
 
 ## Run statistics
 
-With `stats_topic` set, every training run is reported on `{stats_topic}/train` and every triggered prediction on `{stats_topic}/infer`, retained. A training run that starts by itself, because a model is missing when the daemon connects, is reported too. The prediction at the end of a training run is part of that run and has no report of its own. Start every run through `_run_and_report`. The daemon publishes nothing on `stats_topic` itself and clears it on each connect. The reasons are in [ADR-0001](../../docs/adr/0001-helpers-report-every-run.md). The unique IDs of the sensors in Home Assistant must not change, because their history depends on them.
+With `stats_topic` set, every training run is reported on `{stats_topic}/train` and every triggered prediction on `{stats_topic}/infer`, retained. A training run that starts by itself, because a model is missing when the daemon connects, is reported too. The prediction at the end of a training run is part of that run and has no report of its own. A training run is reported with `success: false` if at least one array got no new model. Start every run through `_run_and_report`. The daemon publishes nothing on `stats_topic` itself and clears it on each connect. The reasons are in [ADR-0001](../../docs/adr/0001-helpers-report-every-run.md). The unique IDs of the sensors in Home Assistant must not change, because their history depends on them.
 
 ---
 

@@ -14,29 +14,38 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from helper_common.cycle import CycleResult
+
 from pv_ml_learner.__main__ import PvLearnerDaemon
 from pv_ml_learner.config import PvLearnerConfig
+from pv_ml_learner.predictor import ModelNotReadyError
+from pv_ml_learner.trainer import InsufficientDataError
 
 _STATS = "stats/pv"
 _TRAIN_TRIGGER = "mimir/input/tools/pv_ml_learner/train"
 _INFER_TRIGGER = "mimir/input/tools/pv_ml_learner/infer"
 
 
-def _make_daemon(tmp_path: Path, stats_topic: str | None = _STATS) -> PvLearnerDaemon:
-    model_path = tmp_path / "model.joblib"
-    model_path.touch()  # Without a model the daemon starts training on connect.
+def _make_daemon(
+    tmp_path: Path, stats_topic: str | None = _STATS, arrays: tuple[str, ...] = ("main",)
+) -> PvLearnerDaemon:
+    for name in arrays:
+        # Without a model the daemon starts training on connect.
+        _model_path(tmp_path, name).touch()
     config = PvLearnerConfig.model_validate(
         {
             "mqtt": {"host": "localhost"},
             "site": {"latitude": 52.1, "longitude": 5.2},
             "homeassistant": {"db_url": "sqlite:////config/home-assistant_v2.db"},
             "arrays": {
-                "main": {
+                name: {
                     "peak_power_kwp": 5.0,
-                    "sum_entity_ids": ["sensor.pv_energy"],
-                    "model_path": str(model_path),
-                    "metadata_path": str(tmp_path / "metadata.json"),
+                    "sum_entity_ids": [f"sensor.pv_{name}_energy"],
+                    "output_topic": f"pv/{name}",
+                    "model_path": str(_model_path(tmp_path, name)),
+                    "metadata_path": str(tmp_path / f"metadata_{name}.json"),
                 }
+                for name in arrays
             },
             "storage": {"db_path": str(tmp_path / "pv.db")},
             "training": {},
@@ -46,6 +55,10 @@ def _make_daemon(tmp_path: Path, stats_topic: str | None = _STATS) -> PvLearnerD
     )
     with patch("helper_common.daemon.mqtt.Client"):
         return PvLearnerDaemon(config, tmp_path / "config.yaml")
+
+
+def _model_path(tmp_path: Path, array_name: str) -> Path:
+    return tmp_path / f"model_{array_name}.joblib"
 
 
 def _trigger(daemon: PvLearnerDaemon, topic: str) -> None:
@@ -92,13 +105,13 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
 def test_each_cycle_reports_on_its_own_topic(tmp_path: Path, clock: SimpleNamespace) -> None:
     daemon = _make_daemon(tmp_path)
 
-    def train(client: object) -> int:
+    def train(client: object) -> CycleResult:
         clock.seconds += 90.0
-        return 48
+        return CycleResult(horizon_hours=48.0)
 
     with (
         patch.object(daemon, "run_training_cycle", train),
-        patch.object(daemon, "run_inference_cycle", return_value=24),
+        patch.object(daemon, "run_inference_cycle", return_value=CycleResult(horizon_hours=24.0)),
     ):
         _trigger(daemon, _TRAIN_TRIGGER)
         _trigger(daemon, _INFER_TRIGGER)
@@ -137,17 +150,18 @@ def test_a_training_run_that_starts_without_a_model_is_reported_once(
     tmp_path: Path, clock: SimpleNamespace
 ) -> None:
     daemon = _make_daemon(tmp_path)
-    (tmp_path / "model.joblib").unlink()
+    _model_path(tmp_path, "main").unlink()
 
-    def predict(client: object) -> int:
+    def predict(client: object) -> CycleResult:
         clock.seconds += 90.0
-        return 48
+        return CycleResult(horizon_hours=48.0)
 
     # The training itself is real up to its data sources, so that the prediction
     # it ends with takes part.
     with (
         patch.object(daemon, "_ingest_array_actuals"),
         patch("pv_ml_learner.__main__.fetch_weather_history_ranges", return_value=[]),
+        patch("pv_ml_learner.__main__.train_model"),
         patch.object(daemon, "run_inference_cycle", predict),
     ):
         _connect(daemon)
@@ -163,7 +177,7 @@ def test_a_failed_training_run_without_a_model_is_reported_once(
     tmp_path: Path, clock: SimpleNamespace, caplog: pytest.LogCaptureFixture
 ) -> None:
     daemon = _make_daemon(tmp_path)
-    (tmp_path / "model.joblib").unlink()
+    _model_path(tmp_path, "main").unlink()
 
     with patch.object(daemon, "run_training_cycle", side_effect=RuntimeError("no data")):
         _connect(daemon)
@@ -173,6 +187,110 @@ def test_a_failed_training_run_without_a_model_is_reported_once(
     assert stats["success"] is False
     assert stats["horizon_hours"] is None
     assert "RuntimeError: no data" in caplog.text
+
+
+def _train_with(
+    daemon: PvLearnerDaemon, tmp_path: Path, errors: dict[str, Exception]
+) -> list[str]:
+    """Trigger a training run in which the training of the arrays in ``errors`` fails.
+
+    The data sources, the training of one model and the prediction with one model
+    are replaced. An array has a model if its model file exists.
+
+    Returns:
+        The topics on which the run published a forecast.
+    """
+
+    def train(rows: object, config: object, model_path: str, *_: Any, **__: Any) -> None:
+        for name, error in errors.items():
+            if model_path == str(_model_path(tmp_path, name)):
+                raise error
+        Path(model_path).touch()
+
+    def predict(rows: object, model_path: str, *_: Any, **__: Any) -> list[None]:
+        if not Path(model_path).exists():
+            raise ModelNotReadyError("no model file")
+        return [None] * 48
+
+    with (
+        patch.object(daemon, "_ingest_array_actuals"),
+        patch("pv_ml_learner.__main__.fetch_weather_history_ranges", return_value=[]),
+        patch("pv_ml_learner.__main__.fetch_forecast_snapshot", return_value=[]),
+        patch("pv_ml_learner.__main__.train_model", train),
+        patch("pv_ml_learner.__main__.predict_forecast", predict),
+        patch("pv_ml_learner.__main__.publish_forecast") as publish,
+    ):
+        _trigger(daemon, _TRAIN_TRIGGER)
+    return [call.args[1] for call in publish.call_args_list]
+
+
+def test_a_training_run_with_a_model_for_every_array_is_a_success(
+    tmp_path: Path, clock: SimpleNamespace
+) -> None:
+    daemon = _make_daemon(tmp_path, arrays=("east", "west"))
+
+    assert _train_with(daemon, tmp_path, errors={}) == ["pv/east", "pv/west"]
+
+    [(topic, stats)] = _stats_messages(daemon)
+    assert (topic, stats["success"], stats["horizon_hours"]) == ("stats/pv/train", True, 48)
+
+
+@pytest.mark.parametrize(
+    ("error", "has_traceback"),
+    [
+        pytest.param(InsufficientDataError("only 1 month"), False, id="skipped"),
+        pytest.param(RuntimeError("disk full"), True, id="failed"),
+    ],
+)
+def test_a_training_run_without_a_result_for_one_array_is_not_a_success(
+    tmp_path: Path,
+    clock: SimpleNamespace,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+    has_traceback: bool,
+) -> None:
+    daemon = _make_daemon(tmp_path, arrays=("east", "west"))
+    _model_path(tmp_path, "east").unlink()
+    _model_path(tmp_path, "west").unlink()
+
+    # The first array fails, so this also shows that the second is still trained.
+    published = _train_with(daemon, tmp_path, errors={"east": error})
+
+    assert published == ["pv/west"]
+    [(topic, stats)] = _stats_messages(daemon)
+    assert topic == "stats/pv/train"
+    assert stats["success"] is False
+    # The hours that the prediction at the end did publish.
+    assert stats["horizon_hours"] == 48
+    [message] = [m for m in caplog.messages if "Array east" in m and "training" in m and str(error) in m]
+    assert ("Traceback" in message) is has_traceback
+
+
+def test_an_array_that_could_not_be_trained_keeps_its_earlier_model(
+    tmp_path: Path, clock: SimpleNamespace
+) -> None:
+    daemon = _make_daemon(tmp_path, arrays=("east", "west"))
+
+    published = _train_with(daemon, tmp_path, errors={"east": RuntimeError("disk full")})
+
+    assert published == ["pv/east", "pv/west"]
+    [(_, stats)] = _stats_messages(daemon)
+    assert (stats["success"], stats["horizon_hours"]) == (False, 48)
+
+
+def test_a_training_run_without_any_model_has_no_horizon(
+    tmp_path: Path, clock: SimpleNamespace
+) -> None:
+    daemon = _make_daemon(tmp_path)
+    _model_path(tmp_path, "main").unlink()
+
+    published = _train_with(daemon, tmp_path, errors={"main": InsufficientDataError("no data")})
+
+    assert published == []
+    [(_, stats)] = _stats_messages(daemon)
+    assert (stats["success"], stats["horizon_hours"]) == (False, None)
+    # No payload field was added or removed.
+    assert set(stats) == {"ts", "success", "duration_s", "horizon_hours", "exit_code", "exit_message"}
 
 
 def test_connecting_with_a_model_reports_no_run(tmp_path: Path) -> None:
@@ -188,7 +306,7 @@ def test_connecting_with_a_model_reports_no_run(tmp_path: Path) -> None:
 def test_no_statistics_without_a_stats_topic(tmp_path: Path, clock: SimpleNamespace) -> None:
     daemon = _make_daemon(tmp_path, stats_topic=None)
 
-    with patch.object(daemon, "run_inference_cycle", return_value=24):
+    with patch.object(daemon, "run_inference_cycle", return_value=CycleResult(horizon_hours=24.0)):
         _connect(daemon)
         daemon._client.reset_mock()
         _trigger(daemon, _INFER_TRIGGER)

@@ -15,6 +15,7 @@ A helper fetches data and publishes it when a trigger message arrives. It said n
 - **A run returns a `CycleResult`.** It also carries the time until which triggers are ignored after a rate limit.
 - **The PV learner has one topic for each kind of run.** It adds `/train` and `/infer` to `stats_topic`, because the last training run and the last prediction are separate facts. With one retained topic, one replaced the other. (Decided on 2026-12-30.)
 - **The PV learner also reports a training run that no trigger started.** It trains by itself when it connects and a model is missing. That run is reported on `/train`, like any other. (Added on 2026-12-31.)
+- **A training run succeeds only if every array gets a new model.** If the training of an array is skipped for lack of data or fails, the PV learner reports `success: false`. The other arrays are still trained, and the prediction at the end still runs. `horizon_hours` holds the hours that this prediction published, so it can have a value in a failed run. (Added on 2026-12-31. Before, such a run counted as successful.)
 - **The PV learner clears `stats_topic` itself on each connect.** Earlier versions left a retained message there that nothing updates any more. It would report an old success for ever.
 
 ## Rejected options
@@ -25,5 +26,6 @@ A helper fetches data and publishes it when a trigger message arrives. It said n
 ## Known limitations
 
 - `stats_topic` of the PV learner cannot be shared with another program, because the helper clears it.
-- `success: true` means that the run raised no exception. Several helpers catch a failed fetch themselves, log it and return. That run counts as successful.
+- Apart from a training run of the PV learner, `success: true` only means that the run raised no exception. Several helpers catch a failed fetch themselves, log it and return. That run counts as successful. So does a prediction of the PV learner that fails for one of the arrays.
+- A training run of the PV learner that could not read new data from Home Assistant or Open-Meteo trains on the data it already has. It counts as successful if every array gets a model that way. The log holds the error.
 - `exit_code` and `exit_message` are in the payload for later use and are always null.

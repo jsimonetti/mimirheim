@@ -14,6 +14,7 @@ This module imports only from ``mimirheim.core.solver_backend``.
 """
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from mimirheim.core.solver_backend import SolverBackend
@@ -40,6 +41,24 @@ class Shortfall:
     unit: str = ""
 
 
+@dataclass(frozen=True)
+class WindowOverrun:
+    """How far an appliance may run past the end of its window.
+
+    Attributes:
+        device: Name of the appliance, for the log.
+        latest: When its run should have ended, for the same message.
+        late_starts: The starts that are too late. The key is how many steps later
+            that is than the last start in time, the value its binary variable.
+        left_out: Binary variable: 1 if the appliance does not run at all.
+    """
+
+    device: str
+    latest: datetime
+    late_starts: dict[int, Any]
+    left_out: Any
+
+
 class ModelContext:
     """Shared context for a single solve cycle.
 
@@ -63,8 +82,11 @@ class ModelContext:
             deliver what is asked, allow themselves to miss. Empty in a normal
             solve. ``core.recovery.settle_shortfalls`` makes them as small as
             possible before the real objective is set.
+        overruns: The appliances that may run after their window, or not at all.
+            Empty unless ``limits_may_give``. ``settle_shortfalls`` settles them
+            before the shortfalls.
         limits_may_give: Whether devices may miss a limit that a user sets, such
-            as a comfort band. False in the first attempt of every solve. True
+            as a comfort band or the window of an appliance. False in the first attempt of every solve. True
             only in the second one, after the first found no schedule. See
             ADR 0013, "A limit that cannot be kept".
     """
@@ -94,4 +116,5 @@ class ModelContext:
         self.T = range(horizon)
         self.dt = dt
         self.shortfalls: list[Shortfall] = []
+        self.overruns: list[WindowOverrun] = []
         self.limits_may_give = limits_may_give
