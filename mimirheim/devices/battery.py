@@ -127,9 +127,8 @@ class Battery:
         # which runs before add_variables.
         self._mode_is_shared: bool = False
         # The full-charge target actually imposed on the model, or None when
-        # none was. Set by
-        # enforce_care_target after the builder has probed for a reachable
-        # anchor; read for the status topic, where a target below
+        # none was. Set by enforce_care_target after the builder has probed for
+        # a reachable anchor; read for the status topic, where a target below
         # care.full_target_kwh is the signal that the policy could not be
         # honoured in full this cycle.
         self.care_target: CareTarget | None = None
