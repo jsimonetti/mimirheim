@@ -1,15 +1,14 @@
 name: Deploy HA add-on repository
 
-# Copies hassio-repository/ to the root of jsimonetti/hassio-apps, the repository
-# that users add to Home Assistant.
+# Copies the add-on files from hassio-repository/ to the root of
+# jsimonetti/hassio-apps, the repository that users add to Home Assistant. Each run
+# copies one of the two add-ons, see ADR-0002:
 #
-# The version of the edge add-on is not kept in this repository, because it changes
-# with every build. Its config.yaml has the placeholder "edge". This workflow fills in
-# the real version in the copy, see ADR-0002:
-#
-# - build-edge.yaml calls this workflow with the version that it just built.
-# - After a push to main that touches hassio-repository/, there is no new image. The
-#   version that is in hassio-apps then stays.
+# - The edge add-on, when build-edge.yaml calls this workflow. The tests passed and
+#   the image exists then, so users never get an option that their image does not
+#   know. The version is a placeholder in this repository and is filled in here.
+# - The stable add-on, after a push to main that touches its files. The commit with
+#   the version of a new release is such a push.
 
 on:
   push:
@@ -17,10 +16,15 @@ on:
       - main
     paths:
       - "hassio-repository/**"
+      - "!hassio-repository/mimirheim-edge/**"
   workflow_call:
     inputs:
       edge_version:
         description: "Version of the edge image that was just built"
+        required: true
+        type: string
+      revision:
+        description: "Commit that the edge image was built from"
         required: true
         type: string
     secrets:
@@ -34,8 +38,7 @@ jobs:
   deploy:
     name: Push hassio-repository/ to jsimonetti/hassio-apps
     runs-on: ubuntu-latest
-    # Runs wait for each other, so that none reads a version that another one is
-    # about to replace.
+    # Runs wait for each other, because they push to the same branch.
     concurrency:
       group: deploy-hassio
       cancel-in-progress: false
@@ -43,34 +46,33 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The tip, and not the commit that started the run. An edge build takes
-          # minutes, and must not put back older files.
-          ref: main
+          # The stable files come from the tip, so that a run that had to wait does
+          # not put back older ones.
+          ref: ${{ inputs.revision || 'main' }}
           persist-credentials: false
 
-      - name: Checkout the published add-ons
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: jsimonetti/hassio-apps
-          ref: main
-          path: published
-          persist-credentials: false
-
-      - name: Fill in the edge version
+      # The deploy step leaves files alone that are only in hassio-apps (keep_files),
+      # so an add-on that is removed here stays there as it is.
+      - name: Keep only the add-on to copy
         env:
-          NEW_VERSION: ${{ inputs.edge_version }}
+          EDGE_VERSION: ${{ inputs.edge_version }}
+          IS_EDGE: ${{ inputs.revision != '' }}
         run: |
           set -euo pipefail
-          version="${NEW_VERSION:-$(sed -n 's/^version: *//p' published/mimirheim-edge/config.yaml)}"
+          cd hassio-repository
+          if [[ "$IS_EDGE" != true ]]; then
+            rm -r mimirheim-edge
+            exit 0
+          fi
+          rm -r mimirheim
           # Home Assistant would look for an image with this tag, so a wrong value must
           # not be published.
-          if [[ ! "$version" =~ ^edge-[0-9]{12}$ ]]; then
-            echo "::error::'$version' is not the version of an edge build"
+          if [[ ! "$EDGE_VERSION" =~ ^edge-[0-9]{12}$ ]]; then
+            echo "::error::'$EDGE_VERSION' is not the version of an edge build"
             exit 1
           fi
-          sed -i "s/^version:.*/version: $version/" hassio-repository/mimirheim-edge/config.yaml
-          grep -qx "version: $version" hassio-repository/mimirheim-edge/config.yaml
-          echo "Edge version: $version"
+          sed -i "s/^version:.*/version: $EDGE_VERSION/" mimirheim-edge/config.yaml
+          grep -qx "version: $EDGE_VERSION" mimirheim-edge/config.yaml
 
       - name: Deploy subdirectory to hassio-addons
         uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4.1.0
