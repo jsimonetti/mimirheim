@@ -38,12 +38,12 @@ Average discharge efficiency is weighted by power. An efficiency curve counts as
 segments: each point has the power between the point before it and itself. For a
 hybrid inverter it is battery times inverter efficiency.
 
-**The gain** that ``min_dispatch_gain_eur`` is compared with is, under
-``minimize_cost``, the grid cost of the idle schedule minus optimised cost plus
-credit. **ACC-02** checks that an idle schedule replaced a plan with a gain below
-the threshold. The other way round, a plan with a small gain that is carried out
-needs a reason; ``tests/generated`` checks that. Under ``balanced`` the gain is naive
-cost minus optimised cost plus credit, and no rule checks the comparison.
+**The gain** that ``min_dispatch_gain_eur`` is compared with is the grid cost of
+the idle schedule minus optimised cost plus credit. **ACC-02** checks that an idle
+schedule replaced a plan with a gain below the threshold. Under ``balanced`` that
+plan also imports no less than the idle schedule, and ``minimize_consumption`` is
+never idled. The other way round, a plan with a small gain that is carried out
+needs a reason; ``tests/generated`` checks that.
 
 **An idle schedule** keeps the values of the solve that it replaces. They say
 why the solve was not carried out, and are not the costs of the idle schedule.
@@ -73,6 +73,10 @@ from tests.validator.storage import cell_power_range_kw, derated_limit_kw, max_p
 # Allowed deviation in EUR. Both sides are computed from the same unrounded
 # schedule, so solver tolerances play no part and only float rounding remains.
 COST_TOLERANCE_EUR = 1e-6
+
+# Average difference in kW, over the horizon, below which two schedules import the
+# same. The solver may miss the balance of a step by 0.0001 kW.
+IMPORT_TOLERANCE_KW = 1e-4
 
 _STEP = timedelta(hours=STEP_HOURS)
 
@@ -121,6 +125,17 @@ def grid_cost_eur(bundle: SolveBundle, schedule: Sequence[ScheduleStep]) -> floa
     )
 
 
+def imported_kwh(schedule: Sequence[ScheduleStep]) -> float:
+    """Return the energy that a schedule takes from the grid, in kWh."""
+    return sum(step.grid_import_kw for step in schedule) * STEP_HOURS
+
+
+def imports_less(plan: Sequence[ScheduleStep], idle: Sequence[ScheduleStep]) -> bool:
+    """Return whether a plan takes less energy from the grid than its idle schedule."""
+    allowed_kwh = IMPORT_TOLERANCE_KW * STEP_HOURS * len(plan)
+    return imported_kwh(idle) - imported_kwh(plan) > allowed_kwh
+
+
 @rule("ACC-01")
 def costs_match(case: Case) -> Iterator[Finding]:
     """The reported costs equal the recomputed ones."""
@@ -144,16 +159,26 @@ def costs_match(case: Case) -> Iterator[Finding]:
 def idle_only_below_the_threshold(case: Case) -> Iterator[Finding]:
     """An idle schedule replaces only a plan that gains less than the threshold over it.
 
+    Under ``balanced`` that plan also imports no less, and ``minimize_consumption``
+    is never idled.
+
     Without a threshold nothing is checked: tests also idle such households.
     """
     threshold = case.config.objectives.min_dispatch_gain_eur
     if (
         not case.result.dispatch_suppressed
-        or case.bundle.strategy != "minimize_cost"
         or threshold <= 0.0
         or case.solved is None  # ACC-01 reports this.
     ):
         return
+    if case.bundle.strategy == "minimize_consumption":
+        yield Finding("a plan of minimize_consumption is never idled, but it was")
+        return
+    if case.bundle.strategy == "balanced" and imports_less(
+        case.solved.schedule, case.result.schedule
+    ):
+        less_kwh = imported_kwh(case.result.schedule) - imported_kwh(case.solved.schedule)
+        yield Finding(f"the plan imports {less_kwh:.6f} kWh less than idling, but it was idled")
     costs = recomputed_costs(case)
     gain = grid_cost_eur(case.bundle, case.result.schedule) - costs.optimised + costs.credit
     if not gain < threshold + COST_TOLERANCE_EUR:

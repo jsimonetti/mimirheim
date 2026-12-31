@@ -42,7 +42,7 @@ from tests.generated.variants import (
 )
 from tests.validator import Case, Violation, validate
 from tests.validator.rules.balance import DEVICE_SECTIONS
-from tests.validator.rules.costs import grid_cost_eur, recomputed_costs
+from tests.validator.rules.costs import grid_cost_eur, imports_less, recomputed_costs
 from tests.validator.engine import STEP_HOURS
 from tests.validator.thermal import steps_that_water_needs
 from tests.validator_support import arbitrated, idle_version, solve
@@ -62,7 +62,9 @@ GAP_SEEDS = [1994]
 MARGIN_SEEDS = [90165]
 # Plans that gain less than 0.10 EUR over their idle schedule, but not over the naive
 # baseline: the first gains clearly less than nothing, the others only move heat.
-GAIN_SEEDS = [154, 474, 523]
+# The last three are balanced. The plan of 1250 gains nothing but imports less, and
+# those of 1242 and 1690 cost more than idling and import no less.
+GAIN_SEEDS = [154, 474, 523, 1250, 1242, 1690]
 # Households that are asked for more than they can give. Together they miss every kind
 # of limit that may be missed, and every one of them is solved quickly.
 DEMANDING_SEEDS = [8, 13, 16, 31, 33, 49, 52, 62, 96, 97, 118, 119, 120, 171, 178, 218, 245, 290]
@@ -294,10 +296,11 @@ def _has_scheduled_work(household: Household) -> bool:
 def test_a_plan_with_a_small_gain_is_carried_out_only_for_a_reason(seed: int) -> None:
     """It is work with a deadline, or its idle schedule would break a rule.
 
+    Under ``balanced`` it is also reason enough that the plan imports less.
     ACC-02 checks the opposite: that an idled plan had a small gain.
     """
     household = generate(seed)
-    if household.bundle.strategy != "minimize_cost" or _has_scheduled_work(household):
+    if household.bundle.strategy == "minimize_consumption" or _has_scheduled_work(household):
         pytest.skip("another strategy, or work with a deadline")
     objectives = household.config.objectives.model_copy(
         update={"min_dispatch_gain_eur": _GAIN_THRESHOLD}
@@ -326,7 +329,10 @@ def test_a_plan_with_a_small_gain_is_carried_out_only_for_a_reason(seed: int) ->
         for step, at_rest in zip(solved.result.schedule, idle.result.schedule, strict=True)
         for name in step.devices
     )
-    if gain < _GAIN_THRESHOLD - 1e-6 and moves:
+    wanted = household.bundle.strategy == "balanced" and imports_less(
+        solved.result.schedule, idle.result.schedule
+    )
+    if gain < _GAIN_THRESHOLD - 1e-6 and moves and not wanted:
         assert validate(idle, skip=("ACC",)), _report(
             seed, [f"the plan gains {gain:.4f} EUR over idling and is carried out"]
         )

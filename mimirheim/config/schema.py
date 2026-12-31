@@ -130,10 +130,9 @@ class ObjectivesConfig(BaseModel):
         min_dispatch_gain_eur: Minimum cost benefit in EUR required to dispatch
             storage devices. When the plan, with the credit for stored energy
             (``soc_credit_eur``), saves less than this, mimirheim publishes an
-            idle schedule instead. ``minimize_cost`` counts the saving against
-            that idle schedule. ``balanced`` counts it against the naive
-            baseline (see ``SolveResult.naive_cost_eur``) and carries out a plan
-            whose saving is negative by more than the solver gap. Set to 0.0
+            idle schedule instead. The saving is counted against that idle
+            schedule. ``balanced`` still carries out a plan that imports less
+            than the idle schedule. Set to 0.0
             (the default) to disable the check. Does not apply to
             ``minimize_consumption``. Has no effect when an EV with an active
             charge deadline is connected, or when a deferrable load has an
@@ -161,17 +160,12 @@ class ObjectivesConfig(BaseModel):
             "Minimum benefit in EUR required for mimirheim to dispatch storage. Below this threshold an idle schedule is published instead: "
             "batteries, EV chargers and deferrable loads at 0 kW, and a hybrid inverter at what "
             "its panels deliver, with its battery at rest. 0.0 (default) disables the check. Applies to minimize_cost and balanced only. "
-            "With minimize_cost the benefit is what the idle schedule would cost on the grid, "
+            "The benefit is what the idle schedule would cost on the grid, "
             "minus optimised_cost_eur, plus soc_credit_eur, so energy that the plan leaves in "
             "storage counts. Heat runs at the same time in both, so its timing is no benefit. A "
             "plan that costs more than idling is not carried out. "
-            "With balanced the benefit is naive_cost_eur minus optimised_cost_eur plus "
-            "soc_credit_eur, and a plan is carried out when that is negative by more than the "
-            "precision of the solver, 0.5% of the objective. In the naive baseline storage is "
-            "idle, a plugged-in charge-only EV charges at full power (capped by any charge "
-            "derating) from the first step or from its window_earliest with the energy the plan "
-            "gives it, a scheduled deferrable load starts at the start of its window, and heat "
-            "pumps and boilers use the electricity of the plan at full power from the first step. "
+            "With balanced, a plan that imports less than the idle schedule is carried out "
+            "whatever its benefit is. "
             "Not applied while an EV "
             "charge deadline is active or a deferrable load has a window, is running, or has "
             "a committed start. Not applied either when the idle schedule would exceed "

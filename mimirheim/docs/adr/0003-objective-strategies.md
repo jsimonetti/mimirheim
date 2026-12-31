@@ -76,8 +76,13 @@ At 0.0001 EUR/kWh, an exchange of 10 kW for 24 hours adds 0.0001 x 10 x 24 = 0.0
 
 Added: 2026-12-31. `min_dispatch_gain_eur` prevents that storage works for a gain that is too small. Until then the gain was counted against the naive baseline for every strategy.
 
-**`minimize_cost` counts it against the idle schedule**, which is what replaces the plan. The baseline also lets heat and cars wait for nothing, so their timing counted as a gain of the battery, although the idle schedule keeps it. Example: a heat pump that moves 1 kWh from 0.60 to 0.10 EUR/kWh saves 0.50 EUR over the baseline. A small battery beside it that saves 0.05 EUR was used at a threshold of 0.10 EUR, and is now idle. The baseline also knows no limits, so a negative saving did not mean that idling was cheaper, and such a plan was always carried out. Against the idle schedule a negative gain does mean that.
+**The gain counts against the idle schedule**, which is what replaces the plan. The baseline also lets heat and cars wait for nothing, so their timing counted as a gain of the battery, although the idle schedule keeps it. Example: a heat pump that moves 1 kWh from 0.60 to 0.10 EUR/kWh saves 0.50 EUR over the baseline. A small battery beside it that saves 0.05 EUR was used at a threshold of 0.10 EUR, and is now idle. The baseline also knows no limits, so a negative saving did not mean that idling was cheaper, and such a plan was always carried out. Against the idle schedule a negative gain does mean that.
 
 **The gain is in money at the published prices.** Wear and confidence do not count, as in the reported costs. So a plan can have a negative gain: the solver counts an uncertain price for less, but the stored energy in full, and then buys energy that is not worth its price.
 
-**`balanced` still counts it against the naive baseline.** It pays for self-sufficiency on purpose, and a comparison in money with the idle schedule would undo that. What it should count is not decided. `minimize_consumption` is never idled.
+**`balanced` keeps a plan that imports less than its idle schedule**, whatever it gains. It pays for self-sufficiency on purpose. Example: with import at 0.25 and export at 0.24 EUR/kWh, a battery with an efficiency of 0.9 each way stores 1 kWh of sun. That costs 0.0375 EUR more than idling and imports 0.81 kWh less. A plan that imports as much or more has only money as a reason, so it needs the threshold. `minimize_consumption` is never idled.
+
+- **Any real difference in import is enough.** The tolerance is 0.0001 kW on average over the horizon, which is the error that the solver backend accepts in one step. In 1000 random households of at most 4 hours, a difference was either below 0.00001 kWh or above 0.001 kWh, and the tolerance for 4 hours is 0.0004 kWh.
+- **A plan that empties a battery imports less too**, although the energy has to be bought back later. So `balanced` carries out such a plan also when it gains nothing.
+- **Rejected: money only.** It would undo what `balanced` is for.
+- **Rejected: the weighted score that the solver minimises.** It is not in EUR, and what the threshold means would depend on the weights.

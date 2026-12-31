@@ -345,19 +345,45 @@ def test_the_costs_of_an_idle_schedule_need_the_solve() -> None:
     assert_costs_break(case, "ACC-01", step=None, field="the costs cannot be recomputed")
 
 
-@pytest.mark.parametrize("strategy", ["minimize_cost", "balanced"])
-def test_acc_02_an_idled_plan_that_reaches_the_threshold_is_reported(strategy: str) -> None:
+def test_acc_02_an_idled_plan_that_reaches_the_threshold_is_reported() -> None:
     """The idle schedule costs 0.60 EUR and the plan 0.24 + 0.27, so the gain is 0.09 EUR."""
     case = _idle_case()
-    case.bundle.strategy = strategy
+    case.config.objectives.min_dispatch_gain_eur = 0.08
+    assert_costs_break(case, "ACC-02", step=None, field="the plan is 0.090000 EUR better")
+
+
+def test_acc_02_only_balanced_keeps_a_plan_that_imports_less() -> None:
+    """The gain of 0.09 EUR is too small, but the plan imports 1.1 kWh instead of 2 kWh."""
+    case = _idle_case()
     case.config.objectives.min_dispatch_gain_eur = 0.10
     assert not cost_violations(case)
 
-    case.config.objectives.min_dispatch_gain_eur = 0.08
-    if strategy == "minimize_cost":
-        assert_costs_break(case, "ACC-02", step=None, field="the plan is 0.090000 EUR better")
-    else:
-        assert not cost_violations(case)
+    case.bundle.strategy = "balanced"
+    assert_costs_break(case, "ACC-02", step=None, field="the plan imports 0.900000 kWh less")
+
+
+def test_acc_02_balanced_needs_the_threshold_when_the_import_is_the_same() -> None:
+    """The battery takes back its 1 kWh in the second step, for 0.42 instead of 0.60 EUR."""
+    case = _idle_case()
+    case.bundle.strategy = "balanced"
+    assert case.solved is not None
+    first, second = case.solved.schedule
+    first.grid_import_kw, second.grid_import_kw = 0.4, 7.6
+    second.devices["bat"].soc_kwh = 5.0
+    case.result.optimised_cost_eur, case.result.soc_credit_eur = 0.42, 0.0
+
+    case.config.objectives.min_dispatch_gain_eur = 0.19
+    assert not cost_violations(case)
+
+    case.config.objectives.min_dispatch_gain_eur = 0.17
+    assert_costs_break(case, "ACC-02", step=None, field="the plan is 0.180000 EUR better")
+
+
+def test_acc_02_minimize_consumption_is_never_idled() -> None:
+    case = _idle_case()
+    case.bundle.strategy = "minimize_consumption"
+    case.config.objectives.min_dispatch_gain_eur = 0.10
+    assert_costs_break(case, "ACC-02", step=None, field="a plan of minimize_consumption is never idled")
 
 
 def test_storage_without_a_final_charge_is_reported() -> None:
