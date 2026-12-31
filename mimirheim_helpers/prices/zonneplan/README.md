@@ -119,7 +119,7 @@ The pending login is stored in a `_pending.json` file next to the token file. If
 
 If Zonneplan cannot be reached or reports a fault while the daemon renews the token, the daemon keeps the token and sends no email. It logs a WARNING (`Could not renew the Zonneplan token`) with the reason, leaves the last prices in place, and tries again at the next trigger. Only HTTP 400 or 401 counts as a refused token (`Zonneplan refused the stored token`) and leads to a login email. If the first message keeps coming back while Zonneplan works, delete the token file. The next trigger then sends a login email.
 
-If the connection to Zonneplan fails while the daemon waits for the click, it keeps trying until the link expires. If Zonneplan refuses the login three times after the click, the daemon stops, and the next trigger sends a new email.
+If the connection to Zonneplan fails while the daemon waits for the click, or while it fetches the token after the click, it keeps trying until the link expires. If Zonneplan refuses the login three times after the click (HTTP 400 or 401), the daemon stops, and the next trigger sends a new email. This can also happen when the connection failed at the moment that Zonneplan returned the token, because the login can be used only once.
 
 ---
 
