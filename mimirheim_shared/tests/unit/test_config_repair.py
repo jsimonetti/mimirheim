@@ -10,9 +10,11 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from mimirheim_shared.config_repair import (
     ConfigFileError,
+    describe_validation_error,
     next_kept_name,
     read_config_file,
     replace_keeping_original,
@@ -63,6 +65,10 @@ class TestReadConfigFile:
             "password: 2026-13-45\n",
             "password: hunter2\x07\n",
             "? [hunter2, {a: b}]\n: x\n",
+            "password: !!bool hunter2\n",
+            "password: !!timestamp hunter2\n",
+            "password: !!int ''\nother: hunter2\n",
+            "password: hunter2\nother: " + "[" * 3000,
         ],
     )
     def test_the_error_never_quotes_the_file(self, config_path: Path, text: str) -> None:
@@ -190,3 +196,81 @@ class TestReplaceKeepingOriginal:
         else:
             assert (config_path.parent / "mimirheim.yaml.invalid-1").read_text() == _BROKEN
             assert config_path.read_text() == "a: 1\n"
+
+
+class _Broker(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    port: int = Field(default=1883, ge=1)
+    password: str | None = None
+
+
+class _Battery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    capacity_kwh: float
+
+
+class _Settings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mqtt: _Broker
+    topic: str
+    batteries: dict[str, _Battery] = {}
+
+
+class TestDescribeValidationError:
+    @pytest.mark.parametrize(
+        ("settings", "expected"),
+        [
+            pytest.param(
+                {"mqtt": {"password": "hunter2"}}, "topic: Field required", id="missing"
+            ),
+            pytest.param(
+                {"mqtt": {"port": "hunter2"}, "topic": "a"},
+                "mqtt.port: Input should be a valid integer, unable to parse string as an integer",
+                id="wrong type",
+            ),
+            pytest.param(
+                {"mqtt": {"port": 0}, "topic": "a"},
+                "mqtt.port: Input should be greater than or equal to 1",
+                id="out of range",
+            ),
+            pytest.param(
+                {"mqtt": {}, "topic": "a", "batteries": {"Home 1": {}}},
+                "batteries.Home 1.capacity_kwh: Field required",
+                id="device",
+            ),
+            pytest.param(
+                {"mqtt": {"pasword": "hunter2"}, "topic": "a"},
+                "mqtt.pasword: Extra inputs are not permitted",
+                id="misspelled name",
+            ),
+            pytest.param(
+                {"mqtt": {"password:hunter2": None}, "topic": "a"},
+                "mqtt.(name not shown): Extra inputs are not permitted",
+                id="no space after the colon",
+            ),
+            pytest.param(
+                {"mqtt": {"password": None, "hunter2": None}, "topic": "a"},
+                "mqtt.(name not shown): Extra inputs are not permitted",
+                id="comma after the colon",
+            ),
+            pytest.param(
+                {"mqtt": {1234: "x"}, "topic": "a"},
+                "mqtt.(name not shown): Keys should be strings",
+                id="number as a name",
+            ),
+        ],
+    )
+    def test_it_names_the_setting_and_the_fault_but_no_value(
+        self, settings: dict[str, object], expected: str
+    ) -> None:
+        with pytest.raises(ValidationError) as caught:
+            _Settings.model_validate(settings)
+        assert describe_validation_error(caught.value) == expected
+
+    def test_every_wrong_setting_has_its_own_line(self) -> None:
+        with pytest.raises(ValidationError) as caught:
+            _Settings.model_validate({"mqtt": {"port": "x"}})
+        assert len(describe_validation_error(caught.value).splitlines()) == 2

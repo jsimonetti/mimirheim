@@ -211,6 +211,16 @@ class TestHomeAssistantDbUrl:
         with pytest.raises(ValidationError):
             PvLearnerConfig.model_validate(raw)
 
+    def test_refused_url_is_not_quoted(self) -> None:
+        """The message is logged and published, and the URL can hold a password."""
+        from pv_ml_learner.config import PvLearnerConfig
+
+        raw = _valid_config()
+        raw["homeassistant"] = {"db_url": "postgresql//user:zebra7kiwi@host/ha"}
+        with pytest.raises(ValidationError) as caught:
+            PvLearnerConfig.model_validate(raw)
+        assert "zebra7kiwi" not in caught.value.errors()[0]["msg"]
+
     def test_homeassistant_rejects_old_db_path_field(self) -> None:
         """The removed db_path field is rejected by extra='forbid'."""
         from pv_ml_learner.config import PvLearnerConfig

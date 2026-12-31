@@ -46,7 +46,16 @@ def build_ha_engine(db_url: str) -> sa.Engine:
 
     Returns:
         A SQLAlchemy ``Engine`` connected to the HA database.
+
+    Raises:
+        ValueError: If ``db_url`` is malformed. The message does not quote it.
     """
+    try:
+        sa.make_url(db_url)
+    except (sa.exc.ArgumentError, ValueError):
+        # `from None`: without "@host", SQLAlchemy reads the password as the
+        # port, and its error quotes it.
+        raise ValueError("homeassistant.db_url is not a valid database URL.") from None
     if db_url.startswith("sqlite"):
         # check_same_thread=False is required because the ingest job runs on a
         # background APScheduler thread, not the main thread that created the engine.
