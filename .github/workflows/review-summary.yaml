@@ -1,0 +1,94 @@
+name: List changes for the maintainer
+
+# Lists the changes in a pull request that need the maintainer's attention, in
+# the job summary and in one comment that later runs update. It informs and does
+# not block. See ADR-0001, "Maintainer approval".
+#
+# This is not part of test.yaml, because the release build calls that workflow
+# with a token that can only read, and GitHub then refuses a job that asks for
+# more. The work is split for the same reason as in publish-wiki.yaml: the first
+# job runs code from the pull request, and the second has the token that can write.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: review-summary-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  list:
+    name: List the changes
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The list needs the merge base of the pull request.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          python-version: "3.14"
+
+      - name: Install dependencies
+        run: uv sync --all-extras
+
+      # The commits go through the environment, so that nothing from the pull
+      # request becomes part of the shell command.
+      - name: List the changes
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: uv run python scripts/review_summary.py "$BASE_SHA" "$HEAD_SHA" --comment "$RUNNER_TEMP/comment.md"
+
+      - name: Upload the comment
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: review-comment
+          path: ${{ runner.temp }}/comment.md
+          if-no-files-found: error
+          retention-days: 1
+
+  comment:
+    name: Comment on the pull request
+    needs: list
+    runs-on: ubuntu-latest
+    # GitHub gives forks and Dependabot a token that can only read. For those,
+    # the list is only in the job summary.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]'
+    # Do not check out this repository or run anything from it in this job.
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Download the comment
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: review-comment
+          path: ${{ runner.temp }}/review-comment
+
+      # The text is only sent as data. The first line identifies the comment.
+      - name: Create or update the comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          file="$RUNNER_TEMP/review-comment/comment.md"
+          ids=$(gh api --paginate "repos/$REPO/issues/$PR/comments" --jq '.[]
+            | select(.user.login == "github-actions[bot]")
+            | select(.body | startswith("## Changes that need the maintainer\u0027s attention"))
+            | .id')
+          if [ -n "$ids" ]; then
+            gh api --silent -X PATCH "repos/$REPO/issues/comments/${ids%%$'\n'*}" -F "body=@$file"
+          else
+            gh api --silent -X POST "repos/$REPO/issues/$PR/comments" -F "body=@$file"
+          fi

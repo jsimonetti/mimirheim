@@ -26,9 +26,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # The review summary needs the merge base of the pull request.
-          fetch-depth: 0
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
@@ -37,15 +34,6 @@ jobs:
 
       - name: Install dependencies
         run: uv sync --all-extras
-
-      # Informs and does not block. The commits go through the environment, so
-      # that nothing from the pull request becomes part of the shell command.
-      - name: List changes that need the maintainer's attention
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: uv run python scripts/review_summary.py "$BASE_SHA" "$HEAD_SHA"
 
       - name: Run checks
         run: uv run python scripts/check.py
