@@ -155,8 +155,8 @@ class HybridInverterInputs(BaseModel):
     Attributes:
         soc_kwh: Current battery state of charge in kWh. Must be non-negative.
         pv_forecast_kw: PV DC power forecast in kW for each time step in the
-            current horizon. Must contain at least one value. Length must equal
-            the horizon length used by the current solve.
+            current horizon. ``SolveBundle`` rejects one that is shorter than the
+            horizon. Values beyond the horizon are not used.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -349,8 +349,8 @@ class SolveBundle(BaseModel):
         static_load_forecasts: Per-load forecast in kW per step, keyed by
             static_loads device name. The power balance gives each load its
             own series. The summed base_load_forecast is retained for the
-            naive-cost baseline, the reporter and backward-compatible dump
-            files.
+            reporter and backward-compatible dump files, and is the
+            baseline's fallback when no static load is configured.
         battery_inputs: Keyed by battery device name (matching config). Empty
             if no batteries are configured or their MQTT state is stale.
         ev_inputs: Keyed by EV device name. Empty if no EV is plugged in.
@@ -449,6 +449,35 @@ class SolveBundle(BaseModel):
     )
 
     @model_validator(mode="after")
+    def _series_cover_the_horizon(self) -> "SolveBundle":
+        """Reject bundles whose series do not have one value per step.
+
+        The horizon is the length of ``horizon_prices``. A shorter series would
+        fail in the middle of the solve, and longer ones mean that the prices
+        are cut short, which would give a shorter plan without a warning.
+
+        The forecast of a hybrid inverter may be longer. The solve reads only
+        the steps that it needs, and recorded inputs have such a forecast. A
+        device checks its outdoor temperatures itself, because they arrive on a
+        topic of their own that may cover more or fewer steps.
+        """
+        steps = len(self.horizon_prices)
+        for field in (
+            "horizon_export_prices", "horizon_confidence", "pv_forecast", "base_load_forecast"
+        ):  # fmt: skip
+            found = len(getattr(self, field))
+            if found != steps:
+                raise ValueError(f"{field} has {found} steps but horizon_prices has {steps}.")
+        for name, inputs in self.hybrid_inverter_inputs.items():
+            found = len(inputs.pv_forecast_kw)
+            if found < steps:
+                raise ValueError(
+                    f"The pv_forecast_kw of hybrid inverter {name!r} has {found} steps but "
+                    f"horizon_prices has {steps}."
+                )
+        return self
+
+    @model_validator(mode="after")
     def _pv_forecasts_consistent(self) -> "SolveBundle":
         """Reject bundles whose per-array series disagree with the summed series.
 
@@ -482,9 +511,9 @@ class SolveBundle(BaseModel):
     def _static_load_forecasts_consistent(self) -> "SolveBundle":
         """Reject bundles whose per-load series disagree with the summed series.
 
-        The power balance is built from ``static_load_forecasts``, while the
-        naive-cost baseline, dump files and the reporter read the summed
-        ``base_load_forecast``. The same 0.005 kW tolerance as for
+        The power balance and the naive-cost baseline use the static loads,
+        while the reporter reads the summed ``base_load_forecast``. The baseline
+        reads that sum only when no static load is configured. The same 0.005 kW tolerance as for
         ``pv_forecasts`` allows for values rounded independently in dumps.
         """
         if not self.static_load_forecasts:
@@ -572,7 +601,8 @@ class DeviceSetpoint(BaseModel):
             Maps to the ``outputs.is_curtailed`` MQTT topic.
         soc_kwh: Terminal state of charge in kWh at the end of this time step.
             Populated for storage devices (batteries, EV chargers, hybrid
-            inverters) only. None for all other device types.
+            inverters) only. None for all other device types, and for an EV
+            charger without a car, whose charge is unknown.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -600,7 +630,7 @@ class ScheduleStep(BaseModel):
         devices: Per-device setpoints for this step, keyed by device name.
             Storage devices (batteries, EV chargers, hybrid inverters) have
             their ``soc_kwh`` field populated; all other device types have
-            ``soc_kwh=None``.
+            ``soc_kwh=None``, and so has an EV charger without a car.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -735,13 +765,14 @@ class SolveResult(BaseModel):
         strategy: The strategy that was active during this solve.
         strategy_degraded: True when the requested strategy could not be
             carried out in full and a weaker one produced this schedule. Set by
-            ``minimize_consumption`` on either of the two ways its first phase
-            can fail to establish a minimum: no solution at all, in which case
-            no volume is locked and the second phase solves for cost alone; or
-            a time-limited incumbent, which is locked but is an achievable
-            volume rather than a proven minimum. ``strategy`` still names what
-            was asked for, so this flag is the only thing saying the schedule
-            does not carry the minimum-import guarantee that name implies.
+            ``minimize_consumption`` in three cases: the first phase finds no
+            solution, so no volume is locked and the second phase solves for
+            cost alone; the first phase stops at the time limit, so the locked
+            volume is achievable but not proven to be the minimum; or the
+            second phase finds no solution, so this is the plan of the first
+            phase, which ignores prices. ``strategy`` still names what was
+            asked for, so this flag is the only thing saying that the schedule
+            is not all that this name promises.
         solve_time_utc: The 15-minute slot boundary that step 0 of ``schedule``
             refers to, copied from ``SolveBundle.solve_time_utc``. This is the
             single time origin for the whole result: every consumer that needs

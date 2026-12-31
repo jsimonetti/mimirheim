@@ -25,6 +25,19 @@ from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import allow_recovery
 
 
+def share_lost_per_step(btm: BuildingThermalConfig, dt: float) -> float:
+    """Return which share of the difference with outdoors a building loses in one step.
+
+    Without heating, the indoor temperature moves by this share towards the
+    outdoor temperature: ``T_next = (1 - share) * T + share * T_outdoor``.
+
+    Args:
+        btm: The building thermal configuration.
+        dt: Length of a step in hours.
+    """
+    return dt * btm.heat_loss_coeff_kw_per_k / btm.thermal_capacity_kwh_per_k
+
+
 def allow_room_recovery(
     ctx: ModelContext,
     *,
@@ -57,12 +70,13 @@ def allow_room_recovery(
     if start is None or outdoor is None or len(outdoor) < len(ctx.T):
         return indoor_temp
     too_cold = start < btm.comfort_min_c
+    lost = share_lost_per_step(btm, ctx.dt)
 
     def best(t: int, temp: float) -> float:
         # Heat at full power brings back a cold room, and only the weather a warm one.
         heat_kw = most_heat_kw[t] if too_cold else 0.0
-        lost_kw = btm.heat_loss_coeff_kw_per_k * (temp - outdoor[t])
-        return temp + (heat_kw - lost_kw) * ctx.dt / btm.thermal_capacity_kwh_per_k
+        gain = heat_kw * ctx.dt / btm.thermal_capacity_kwh_per_k
+        return (1.0 - lost) * temp + lost * outdoor[t] + gain
 
     return allow_recovery(
         ctx,
@@ -134,13 +148,9 @@ def add_building_thermal_constraints(
             f"but the horizon requires {horizon}."
         )
 
-    capacity = btm.thermal_capacity_kwh_per_k
-    loss = btm.heat_loss_coeff_kw_per_k
-    dt = ctx.dt
-
-    alpha = 1.0 - dt * loss / capacity
-    beta_outdoor = dt * loss / capacity
-    dt_over_capacity = dt / capacity
+    beta_outdoor = share_lost_per_step(btm, ctx.dt)
+    alpha = 1.0 - beta_outdoor
+    dt_over_capacity = ctx.dt / btm.thermal_capacity_kwh_per_k
 
     for t in ctx.T:
         t_prev = current_indoor_temp_c if t == 0 else indoor_temp[t - 1]

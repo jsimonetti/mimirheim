@@ -11,7 +11,7 @@ A user chooses between lowest cost, lowest grid import, and a mix. Several detai
 ## Decision
 
 - **Confidence scales the cost of energy, not the cost of wear.** A step with an uncertain forecast counts for less. Wear happens whatever the forecast was.
-- **`minimize_consumption` solves twice.** The first solve finds the lowest possible import volume. The second keeps that volume, with a margin of 0.0001, and minimises the full cost objective. The margin prevents rounding differences between the two solves from making the second one infeasible.
+- **`minimize_consumption` solves twice.** The first solve finds the lowest possible import volume. The second keeps that volume, with a margin of 0.00001, and minimises the full cost objective. The margin prevents rounding differences between the two solves from making the second one infeasible.
 - **The value of stored energy counts only in the second solve.** In the first it would reward charging from the grid, which is what that solve must avoid.
 - **`balanced` uses total import as its self-sufficiency term**, with weights that are normalised to a sum of 1.
 - **Power caps are constraints, not costs.** They hold under every strategy.
@@ -49,6 +49,22 @@ A kWh in the cells saves less than a kWh of import, so it is worth the average i
 4. The schedule itself.
 
 **When the lowest import is not proven.** If the third solve finds no plan, there is no volume to keep, and the last solve looks at cost alone. If it stops at the time limit, the volume that it found is kept, although a lower one may exist. In both cases the schedule is published under the requested strategy, with `strategy_degraded` set.
+
+**When only the last solve finds no plan.** The plan of the third solve is then the schedule. It keeps to every limit and has the lowest import, but it ignores prices. That is better than no schedule, because the house would then keep the old one. `solve_status` is `feasible` and `strategy_degraded` is set.
+
+## The margin
+
+The volume is the sum of the import power of all steps, in kW, and the margin is in the same unit. When the plan has little freedom left, CBC can use that margin at a place where it should not: it gives panels more power than their forecast, by exactly the margin. Until 2026-12-31 the margin was 0.0001 kW, which is also the largest violation that the backend accepts. Rounding then decided whether the plan was used, and now and then a house got no schedule.
+
+Measured on 5858 solves of 900 random households and their variants, about 10,900 runs of CBC per margin, without the limit of the backend:
+
+| Margin in kW | Runs that end at the limit of 0.0001 | Largest violation | Households without a schedule |
+|---|---|---|---|
+| 0.0001 | 7 | 0.0001 | 0 |
+| 0.00001 | 0 | 0.000045 | 0 |
+| 0.000001 | 0 | 0.000045 | 3 |
+
+The largest violations of the last two rows come from the recovery solve, which has a margin of its own. A higher limit in the backend was not chosen: the plan would still contain the error, and the validator uses the same limit.
 
 ## The size of `exchange_shaping_weight`
 

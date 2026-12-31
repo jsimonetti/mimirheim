@@ -54,6 +54,9 @@ RELATION_SEEDS = SEEDS[:8]
 # CBC first stops at a plan that is 1 percent too expensive for this household,
 # with a battery and panels. Only going on gives both variants the same objective.
 GAP_SEEDS = [1994]
+# With a battery and panels, this household had no schedule under minimize_consumption:
+# CBC broke a bound by the whole margin on the lowest import.
+MARGIN_SEEDS = [90165]
 # Households whose devices start outside their range. Together they have every kind
 # of state outside its range, and every one of them is solved quickly.
 OUTSIDE_SEEDS = [1, 4, 5, 6, 9, 11, 19, 20, 29, 30, 61, 62, 64, 66, 72]
@@ -76,7 +79,7 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
             chosen = metafunc.config.getoption("seeds")
             seeds = list(fixed if chosen is None else chosen)
             if metafunc.function is test_a_battery_with_panels_equals_a_hybrid_inverter:
-                seeds += [seed for seed in GAP_SEEDS if seed not in seeds]
+                seeds += [seed for seed in GAP_SEEDS + MARGIN_SEEDS if seed not in seeds]
             metafunc.parametrize(name, seeds, ids=lambda seed: f"seed-{seed}")
 
 

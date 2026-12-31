@@ -11,6 +11,8 @@ from __future__ import annotations
 import logging
 import re
 
+import pytest
+
 from reporter._render_helpers import _read_soc_from_schedule
 
 _META = {"bat": {"dtype": "battery", "capacity_kwh": 10.0}}
@@ -223,6 +225,37 @@ def test_report_html_renders_without_recomputed_times() -> None:
     html = build_report_html(inp, out)
 
     assert "2026-08-23T12:00:00Z" in html
+
+
+# ---------------------------------------------------------------------------
+# A car that is not plugged in
+# ---------------------------------------------------------------------------
+
+
+# debug_dump leaves out a charge of None. Dumps from before that have 0.
+@pytest.mark.parametrize("charge", [{}, {"soc_kwh": None}, {"soc_kwh": 0.0}], ids=repr)
+def test_an_absent_car_has_no_charge_and_that_is_no_fault(charge: dict, caplog) -> None:
+    from reporter.household import build_household_html
+    from reporter.render import build_report_html
+
+    inp, out = _minimal_dumps(4)
+    segments = [{"power_max_kw": 7.0, "efficiency": 0.95}]
+    inp["config"]["ev_chargers"] = {
+        "car": {"capacity_kwh": 50.0, "charge_segments": segments, "discharge_segments": segments}
+    }
+    inp["ev_inputs"] = {"car": {"soc_kwh": 20.0, "available": True}}
+    for step in out["schedule"]:
+        step["devices"]["car"] = {"kw": 0.0, "type": "ev_charger", "soc_kwh": 20.0}
+    assert "car SOC" in build_report_html(inp, out)
+
+    inp["ev_inputs"]["car"]["available"] = False
+    for step in out["schedule"]:
+        step["devices"]["car"] = {"kw": 0.0, "type": "ev_charger", **charge}
+    with caplog.at_level(logging.WARNING):
+        report = build_report_html(inp, out)
+        build_household_html(inp, out)
+    assert "bat SOC" in report and "car SOC" not in report
+    assert caplog.text == ""
 
 
 # ---------------------------------------------------------------------------

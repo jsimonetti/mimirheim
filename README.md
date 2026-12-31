@@ -226,7 +226,7 @@ Known limitation: mimirheim does not know whether a device is already running, s
 
 The active optimisation strategy is read from the MQTT topic `{prefix}/input/strategy`. Publish a retained value to change strategy without restarting mimirheim. The default when the topic has not been received is `minimize_cost`.
 
-`strategy_degraded` appears on the `schedule`, `current` and `last_solve` topics — beside `strategy` on the first two, and on its own in the last-solve summary, which does not carry the strategy name. It is set when the requested strategy could not be carried out and a weaker one produced the schedule, which only `minimize_consumption` can do: its first phase establishes the minimum import volume that the second phase is then held to, and that phase can either find no solution at all (no volume is locked and the second phase solves for cost alone) or return a time-limited incumbent (locked, but an achievable volume rather than a proven minimum). Either way `strategy` still names what was asked for, so this flag is the only thing that distinguishes the result from a genuine one. An error `last_solve` payload carries no strategy information and omits it.
+`strategy_degraded` appears on the `schedule`, `current` and `last_solve` topics — beside `strategy` on the first two, and on its own in the last-solve summary, which does not carry the strategy name. It is set when the requested strategy could not be carried out and a weaker one produced the schedule, which only `minimize_consumption` can do. Its first phase establishes the minimum import volume that the second phase is then held to. The first phase can find no solution at all (no volume is locked and the second phase solves for cost alone) or stop at the time limit (the volume is locked, but not proven to be the minimum). The second phase can also find no solution, and then the plan of the first phase is published: it has the lowest import, but ignores prices. In each case `strategy` still names what was asked for, so this flag is the only thing that distinguishes the result from a genuine one. An error `last_solve` payload carries no strategy information and omits it.
 
 | Strategy | Behaviour |
 |---|---|
@@ -577,7 +577,7 @@ Published retained after every successful solve. Contains the complete dispatch 
 }
 ```
 
-The example is shortened. Every device entry also carries the control flags that apply to its type, with `null` for the others, and the payload carries the cost figures that `outputs.last_solve` summarises.
+The example is shortened. Every device entry also carries the control flags that apply to its type, with `null` for the others. `soc_kwh` is also `null` for a car that is not plugged in, because its charge is then unknown. The payload also carries the cost figures that `outputs.last_solve` summarises.
 
 `solve_time_utc` is the 15-minute slot boundary that step `t=0` refers to, and `ts` is the wall-clock start of each step derived from it. Both are anchored to the solve, not to the moment of publication. mimirheim re-publishes the retained schedule whenever the broker connection is restored, so a consumer should compare `solve_time_utc` against its own clock rather than assuming the first step is current.
 
@@ -1036,7 +1036,7 @@ Every setpoint sensor and the grid sensor carry a `forecast` JSON attribute deri
 
 For battery and EV charger setpoint sensors, each entry contains:
 - `kw` — scheduled power in kW (negative = charging, positive = discharging)
-- `soc_kwh` — terminal state of charge in kWh at the end of the step
+- `soc_kwh` — terminal state of charge in kWh at the end of the step. It is `null` for a car that is not plugged in
 
 For all other device setpoint sensors, each entry contains `kw`. For the grid sensor, each entry contains `import` and `export` (both in kW, rounded to 3 decimal places). Every entry also has `ts`, the start of the step.
 

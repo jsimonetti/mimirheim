@@ -33,7 +33,8 @@ Commands:
   exec <cmd...>     Run an arbitrary command in the container
   test [args]       Run uv run pytest (extra args are passed to pytest)
   lint              Run uv run ruff check .
-  check [core]      Run scripts/check.py: lint, import boundaries and tests
+  check [core]      Run scripts/check.py: lint, import boundaries, specs, types,
+                    the contract snapshot and tests
   worktrees         List git worktrees
   rebuild           Rebuild the image and recreate the container
   down              Stop the container

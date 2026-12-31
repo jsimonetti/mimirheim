@@ -79,8 +79,8 @@ def apply_gain_threshold(
     - The active strategy is not ``minimize_cost`` or ``balanced``.
     - Any EV with an active charge deadline is connected. Deadline charging is
       mandatory; idling the EV charger would strand the vehicle.
-    - Any deferrable load has an active scheduling window. The appliance must
-      run within the window; idling it would miss the deadline entirely.
+    - Any deferrable load has a window in which the plan runs it. A window that
+      has passed, or that leaves no room for a run in this horizon, does not count.
     - Any deferrable load is running or has a committed start. The baseline
       draws such a load exactly as the plan does, so its cost does not lower
       the gain, and idling an appliance that has started is not possible.

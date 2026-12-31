@@ -83,7 +83,14 @@ class SolverBackend(Protocol):
     ``set_objective_minimize``, ``set_objective_maximize``, and ``var_value``.
     The type is ``Any`` because the concrete type is solver-specific and the
     Protocol must remain solver-agnostic.
+
+    Attributes:
+        last_status_proved_infeasible: Whether the most recent ``solve()``
+            proved that no solution exists. False when it returned
+            ``"infeasible"`` for another reason, such as the time limit.
     """
+
+    last_status_proved_infeasible: bool
 
     def add_var(self, lb: float = 0.0, ub: float = 1e30, integer: bool = False) -> Any:
         """Declare a new decision variable and return an opaque variable handle.
@@ -201,6 +208,30 @@ class SolverBackend(Protocol):
 
         Returns:
             The objective value from the most recent ``solve()`` call.
+        """
+        ...
+
+    def keep_solution(self) -> Any:
+        """Return the most recent solution, for a later ``restore_solution``.
+
+        A later ``solve()`` that finds nothing also loses what was there before.
+
+        Returns:
+            An opaque handle. It is only meaningful after a ``solve()`` that
+            found a solution.
+        """
+        ...
+
+    def restore_solution(self, solution: Any) -> None:
+        """Make a kept solution the most recent one again.
+
+        Afterwards ``var_value`` reads from it, and ``objective_value`` gives
+        its value for the objective that is set now. It is not checked against
+        constraints that were added since, so the caller must know that the
+        solution meets them.
+
+        Args:
+            solution: A handle from ``keep_solution``.
         """
         ...
 
@@ -575,6 +606,23 @@ class CBCSolverBackend:
             The objective value, or 0.0 if no solve has completed.
         """
         return self._plan.objective if self._plan is not None else 0.0
+
+    def keep_solution(self) -> _Plan | None:
+        """Return the plan of the last solve, or None if it found none."""
+        return self._plan
+
+    def restore_solution(self, solution: _Plan) -> None:
+        """Use a kept plan again, valued by the objective that is set now.
+
+        Args:
+            solution: A plan from ``keep_solution``.
+        """
+        self._plan = solution
+        # Nothing is proven about this plan for the current objective.
+        unproven = math.inf if self._m.sense == mip.MAXIMIZE else -math.inf
+        self._plan = replace(
+            solution, objective=self.var_value(self._m.objective), bound=unproven
+        )
 
     def model_stats(self) -> tuple[int, int, int, int]:
         """Return a summary of the built model's size.

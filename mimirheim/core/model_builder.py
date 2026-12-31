@@ -122,7 +122,7 @@ def _probe_care_targets(
             "Full-charge probe produced no trajectory (%s); leaving the target "
             "unenforced for %s.",
             "model is infeasible"
-            if getattr(ctx.solver, "last_status_proved_infeasible", False)
+            if ctx.solver.last_status_proved_infeasible
             else "no solution within the probe budget",
             ", ".join(store.name for store, *_ in due),
         )
@@ -288,7 +288,8 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
            the ``minimize_consumption`` strategy this also runs a phase-1
            solve internally; ``build`` returns the solver budget that remains.
         9. Call ``ctx.solver.solve()`` with that remaining budget.
-        10. If infeasible, return an empty ``SolveResult``.
+        10. If that finds nothing but phase 1 did, use the plan of phase 1.
+            If there is no plan at all, return an empty ``SolveResult``.
         11. Extract variable values and assemble ``SolveResult``.
 
     Args:
@@ -366,8 +367,7 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     # Added here, after every other constraint and before the objective, so
     # the probe below sees the complete model, including the grid hard caps
     # (otherwise its witness could rely on import the final model forbids).
-    # add_hard_cap_constraints is idempotent — ObjectiveBuilder.build() also
-    # calls it later.
+    # build() adds the caps too, unless the same builder has already done so.
     objective_builder = ObjectiveBuilder()
     objective_builder.add_hard_cap_constraints(ctx, grid, config)
 
@@ -402,7 +402,6 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     # minimize_consumption is lexicographic and spends part of it on its
     # phase-1 solve inside build(). Passing the returned value through is what
     # keeps a two-phase solve inside the configured budget.
-    objective_builder = ObjectiveBuilder()
     solve_budget_seconds = objective_builder.build(
         ctx, all_devices, grid, bundle, config
     )
@@ -435,6 +434,16 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
 
     # --- Solve ---
     status = ctx.solver.solve(time_limit_seconds=solve_budget_seconds)
+
+    if status == "infeasible" and objective_builder.fallback is not None:
+        # The plan with the lowest import meets every constraint. It ignores
+        # prices, but without it the house would keep an old schedule.
+        logger.warning(
+            "The solve for the lowest cost found no plan; using the one with the lowest import."
+        )
+        ctx.solver.restore_solution(objective_builder.fallback)
+        status = "feasible"
+        strategy_degraded = True
 
     if status == "infeasible":
         return SolveResult(

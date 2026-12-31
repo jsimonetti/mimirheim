@@ -58,7 +58,7 @@ def _case(
         grid,
         {
             "bat": ("battery", [0.0] * steps, [5.0] * steps),
-            "car": ("ev_charger", [0.0] * steps, [20.0] * steps),
+            "car": ("ev_charger", [0.0] * steps, [20.0] * steps if available else None),
             "roof": ("pv", [0.0] * steps, None),
             "load": ("static_load", [-kw for kw in grid], None),
         },

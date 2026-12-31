@@ -17,6 +17,7 @@ from mimirheim.config.schema import (
     MimirheimConfig,
     MqttConfig,
     OutputsConfig,
+    ReadinessConfig,
     SocTopicConfig,
 )
 from mimirheim.core.bundle import PriceStep, SolveBundle
@@ -164,6 +165,35 @@ def test_not_ready_reason_empty_when_ready() -> None:
     state = ReadinessState(_make_config())
     _feed_all(state)
     assert state.not_ready_reason() == ""
+
+
+def _state_with_prices(hours: int, **settings: float) -> ReadinessState:
+    config = _make_config()
+    config.readiness = ReadinessConfig(**settings)
+    state = ReadinessState(config)
+    state.update(_BAT_TOPIC, 5.0)
+    state.update(_PRICES_TOPIC, _make_price_steps(hours))
+    return state
+
+
+def test_the_configured_minimum_horizon_decides_when_a_solve_may_start() -> None:
+    """Six hours is more than the default asks for, but not more than 10 hours."""
+    assert _state_with_prices(6).is_ready()
+    short = _state_with_prices(6, min_horizon_hours=10.0)
+    assert not short.is_ready()
+    assert "need 40 (10.0 h)" in short.not_ready_reason()
+    assert _state_with_prices(12, min_horizon_hours=10.0).is_ready()
+
+
+def test_a_short_horizon_gives_a_warning_and_still_solves(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    for hours, warnings in ((6, 1), (12, 0)):
+        caplog.clear()
+        bundle = _state_with_prices(hours, warn_below_hours=10.0).snapshot()
+        assert len(bundle.horizon_prices) >= (hours - 1) * 4
+        assert caplog.text.count("Short forecast horizon") == warnings
+        assert ("Warn threshold is 40 steps (10.0 hours)" in caplog.text) == bool(warnings)
 
 
 def test_readiness_snapshot_returns_solve_bundle() -> None:

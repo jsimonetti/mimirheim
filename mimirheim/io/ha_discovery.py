@@ -180,11 +180,14 @@ def publish_discovery(client: Any, config: MimirheimConfig) -> None:
         for device_name in getattr(config, section):
             unique_id = f"{device_id}_{device_name}_setpoint_kw"
             if has_charge:
+                # The charge is null for a car that is not plugged in. Rounding
+                # that is an error, which would cost the sensor all attributes.
+                soc = f's.devices["{device_name}"].soc_kwh'
                 attr_template = (
                     "{%- set ns = namespace(f=[]) -%}"
                     "{%- for s in value_json.schedule -%}"
                     f'{{%- set ns.f = ns.f + [{{"kw": s.devices["{device_name}"].kw | round(3), '
-                    f'"soc_kwh": s.devices["{device_name}"].soc_kwh | round(3), "ts": s.ts}}] -%}}'
+                    f'"soc_kwh": none if {soc} is none else {soc} | round(3), "ts": s.ts}}] -%}}'
                     "{%- endfor -%}"
                     '{{ {"forecast": ns.f} | tojson }}'
                 )

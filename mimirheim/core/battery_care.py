@@ -72,6 +72,24 @@ class CarePlan:
     hold_steps: int = 0
 
 
+@dataclass(frozen=True)
+class CareTarget:
+    """The full charge that the model must reach in one solve cycle.
+
+    It can be less than ``CarePlan`` asks, see ``model_builder._probe_care_targets``.
+
+    Attributes:
+        step: First step at the end of which the charge must be there.
+        soc_kwh: The charge in kWh. 0 requires nothing.
+        hold_steps: Number of whole steps after that in which it must stay
+            there. 0 means that it only has to be reached.
+    """
+
+    step: int
+    soc_kwh: float
+    hold_steps: int
+
+
 def is_newer(candidate: datetime | None, current: datetime | None) -> bool:
     """Return True when ``candidate`` should replace ``current`` as the last full charge.
 

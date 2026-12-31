@@ -31,13 +31,17 @@ from typing import Any, ClassVar
 from mimirheim.config.schema import EvConfig, max_power_kw
 from mimirheim.core.bundle import DeviceSetpoint, DeviceType, EvInputs, SolveBundle, SolveResult
 from mimirheim.core.context import ModelContext
-from mimirheim.core.recovery import allow_recovery
 from mimirheim.core.steps import first_step_from, last_step_by
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.derating import ceiling_kw, charge_ceiling_line
 from mimirheim.devices.efficiency import average_discharge_efficiency
 from mimirheim.devices.inputs import require_inputs
-from mimirheim.devices.storage import headroom_kw, is_outside_range, segment_efficiency
+from mimirheim.devices.storage import (
+    allow_charge_recovery,
+    headroom_kw,
+    is_outside_range,
+    segment_efficiency,
+)
 
 
 def charge_derate_line(config: EvConfig) -> tuple[float, float] | None:
@@ -423,34 +427,22 @@ class EvDevice:
                         ctx.solver.add_constraint(self.discharge_seg[t, i] == 0.0)
 
         # A vehicle measured outside its range returns to it first, as far as
-        # its window and the charger allow. As in Battery, within_range[t] is
-        # soc[t], moved to the nearest limit.
-        within_range = self.soc
-        start_within_range = min(
-            max(inputs.soc_kwh, self.config.min_soc_kwh), self.config.capacity_kwh
-        )
-        too_low = inputs.soc_kwh < self.config.min_soc_kwh
-        first_step = 0
-        if too_low:
-            step_kwh = max_charge_energy_kwh(self.config, start_within_range, ctx.dt)
-            first_step = self._first_charge_step
-        else:
-            step_kwh = -ctx.dt * sum(
-                s.power_max_kw / s.efficiency for s in self.config.discharge_segments
-            )
+        # its window and the charger allow, as in Battery.
         steps_connected = len(ctx.T)
         if departs_in_horizon:
             steps_connected = 0 if window_step is None else window_step + 1
-        self.soc = allow_recovery(
+        self.soc, within_range, start_within_range = allow_charge_recovery(
             ctx,
             device=self.name,
-            state=within_range,
-            start=inputs.soc_kwh,
-            low=self.config.min_soc_kwh,
-            high=self.config.capacity_kwh,
-            best=lambda t, soc: soc + (step_kwh if first_step <= t < steps_connected else 0.0),
-            kwh_per_unit=1.0,
-            worst=0.0 if too_low else inputs.soc_kwh,
+            soc=self.soc,
+            start_kwh=inputs.soc_kwh,
+            lowest_kwh=self.config.min_soc_kwh,
+            highest_kwh=self.config.capacity_kwh,
+            most_stored_kwh=max_charge_energy_kwh(self.config, self.config.min_soc_kwh, ctx.dt),
+            most_drawn_kwh=ctx.dt
+            * sum(s.power_max_kw / s.efficiency for s in self.config.discharge_segments),
+            charge_steps=range(self._first_charge_step, steps_connected),
+            discharge_steps=range(steps_connected),
         )
 
         for t in ctx.T:
@@ -789,7 +781,11 @@ class EvDevice:
         )
 
     def read_setpoint(self, ctx: ModelContext, t: int, power_kw: float) -> DeviceSetpoint:
-        """Return the solved setpoint for step ``t``."""
+        """Return the solved setpoint for step ``t``.
+
+        A car that is not plugged in has no state of charge: the model does not
+        track it, so the solver can give its variable any value.
+        """
         # Arbitration sets the flags later. None means no such capability.
         caps = self.config.capabilities
         return DeviceSetpoint(
@@ -797,5 +793,5 @@ class EvDevice:
             type=self.setpoint_type,
             zero_exchange_active=False if caps.zero_exchange else None,
             loadbalance_active=False if caps.loadbalance else None,
-            soc_kwh=ctx.solver.var_value(self.soc[t]),
+            soc_kwh=ctx.solver.var_value(self.soc[t]) if self._available else None,
         )

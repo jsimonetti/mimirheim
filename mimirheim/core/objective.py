@@ -14,7 +14,8 @@ Three strategies are supported:
   solve). The caller must call ``ctx.solver.solve()`` once more to complete
   phase 2, using the budget that ``build`` returns. When phase 1 cannot
   establish the bound, phase 2 runs with a weaker one or none and
-  ``strategy_degraded`` says so; see ``_minimize_consumption``.
+  ``strategy_degraded`` says so; see ``_minimize_consumption``. When phase 2
+  finds nothing, the caller can use the plan of phase 1, ``fallback``.
 - ``balanced``: weighted sum of cost and self-sufficiency objectives, blended
   according to ``config.objectives.balanced_weights``.
 
@@ -35,6 +36,12 @@ from mimirheim.devices.grid import Grid
 
 logger = logging.getLogger("mimirheim.solver")
 
+# By how much the import summed over all steps, in kW, may exceed the lowest
+# value. Without it, rounding can make the second solve impossible. CBC can
+# return values that break a bound by exactly this amount, so it must stay well
+# below the violation that the backend accepts. See ADR 0003, "The margin".
+_LOWEST_IMPORT_MARGIN = 1e-5
+
 
 class ObjectiveBuilder:
     """Assembles the MILP objective and hard-cap constraints for a single solve.
@@ -43,8 +50,12 @@ class ObjectiveBuilder:
     carried out and a weaker one was used instead; the caller copies it onto
     the result so the substitution is visible rather than silent.
 
-    An instance carries state — ``strategy_degraded`` and whether the hard caps
-    have been added — and ``build()`` resets neither, so a builder is good for
+    ``fallback`` is the solution of the first solve of ``minimize_consumption``,
+    as kept by the solver backend, or None. It meets every constraint of the
+    second solve, so the caller can use it when that one finds nothing.
+
+    An instance carries state — the two above and whether the hard caps have
+    been added — and ``build()`` resets none of it, so a builder is good for
     one solve. ``build_and_solve`` constructs a fresh one each cycle. It is a
     class rather than a plain function so it can be replaced by a test double
     or subclassed to inject alternative objective logic.
@@ -54,6 +65,8 @@ class ObjectiveBuilder:
         # Set when a strategy falls back to a weaker objective. Read by the
         # caller after build().
         self.strategy_degraded = False
+        # A plan for when the last solve finds none. Read by the caller too.
+        self.fallback: Any = None
         # add_hard_cap_constraints is idempotent per builder, so a caller that
         # needs the caps in place before the objective exists can add them
         # early without build() duplicating every row afterwards.
@@ -346,8 +359,8 @@ class ObjectiveBuilder:
         import volume and must not be influenced by terminal SoC (which would
         incorrectly incentivise over-charging during phase 1).
 
-        The epsilon value (1e-4 kWh) prevents numeric infeasibility caused by
-        floating-point differences between the two solve calls.
+        The margin ε (``_LOWEST_IMPORT_MARGIN``) prevents numeric infeasibility
+        caused by floating-point differences between the two solve calls.
 
         The exchange-shaping secondary term (when enabled) is added only in
         phase 2, where it acts as a tiebreaker among solutions with equal
@@ -424,6 +437,8 @@ class ObjectiveBuilder:
             )
             return config.solver.time_limit_seconds - phase_budget
 
+        self.fallback = ctx.solver.keep_solution()
+
         # Record the optimal total import and lock it in with a small slack.
         # The slack prevents numeric infeasibility if the phase-1 optimal value
         # is fractionally below the sum of individual var_value readings.
@@ -438,7 +453,7 @@ class ObjectiveBuilder:
         import_sum_for_constr: Any = import_vars[0]
         for v in import_vars[1:]:
             import_sum_for_constr = import_sum_for_constr + v
-        ctx.solver.add_constraint(import_sum_for_constr <= i_star + 1e-4)
+        ctx.solver.add_constraint(import_sum_for_constr <= i_star + _LOWEST_IMPORT_MARGIN)
 
         # Phase 2: minimise confidence-weighted net cost subject to the locked-in
         # import volume from Phase 1. This shifts imports to the cheapest time slots

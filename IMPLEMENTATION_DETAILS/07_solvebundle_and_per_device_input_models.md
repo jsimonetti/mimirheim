@@ -111,7 +111,7 @@ class SolveBundle(BaseModel):
     combi_hp_inputs: dict[str, CombiHeatPumpInputs] = Field(default_factory=dict)
 ```
 
-All forecast arrays in `SolveBundle` have the same length, determined at snapshot time by `compute_horizon_steps()` in `mimirheim/core/forecast.py`.
+All forecast arrays in `SolveBundle` have the same length, determined at snapshot time by `compute_horizon_steps()` in `mimirheim/core/forecast.py`. A validator rejects a bundle whose arrays differ in length from `horizon_prices`. The panel forecast of a hybrid inverter may be longer, because recorded inputs have such forecasts and the solve reads only the steps it needs. The outdoor temperatures come from a topic of their own and are checked by the heat pump.
 
 `base_load_forecast` is the sum of all static loads; `static_load_forecasts` keeps each load's own series, keyed by `static_loads` device name, and the power balance gives every `StaticLoad` its own series. Handing each device the sum would count the household load once per configured load. A validator requires the per-load series to have the same length as the sum and to add up to it within 0.005 kW per step, so values rounded independently of the sum (for example by a hand-edited or external input file) are accepted. The summed series stays for the naive-cost baseline, the reporter and older dump files: a bundle without per-load series still solves with a single static load, while with more than one load `build_and_solve` raises, because the sum cannot be attributed to the individual loads. `pv_forecasts` and `pv_forecast` follow the same rule for PV arrays.
 
