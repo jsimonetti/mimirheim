@@ -14,7 +14,6 @@ from datetime import timedelta
 from mimirheim.config.schema import (
     BatteryConfig,
     EfficiencyBreakpoint,
-    EfficiencySegment,
     EvConfig,
     PvConfig,
 )
