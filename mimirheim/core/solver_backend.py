@@ -67,11 +67,6 @@ class _Plan:
         return abs(self.objective - self.bound) <= max(gap * largest, _NEGLIGIBLE_GAP)
 
 
-# How often CBC may tighten the bounds of the variables before it solves. This
-# is CBC's own default. See CBCSolverBackend._attempt for smaller models.
-_MAX_TIGHTENING_ROUNDS = 100
-
-
 @runtime_checkable
 class SolverBackend(Protocol):
     """Interface for the MILP solver used by mimirheim.
@@ -481,14 +476,6 @@ class CBCSolverBackend:
         """
         self._plan = None
         self._m.preprocess = 1 if preprocess else 0
-        # Before solving, CBC narrows the range of each variable, in rounds. After
-        # more rounds than there are variables, it takes slow progress for a proof
-        # that no solution exists, which is wrong. This limit stops it before
-        # that. See ADR 0001, "The limit on tightening".
-        rounds = max(1, min(_MAX_TIGHTENING_ROUNDS, self._m.num_cols))
-        cbclib.Cbc_setParameter(
-            self._m.solver._model, b"boundPropMaxRounds", str(rounds).encode()
-        )
         status = self._m.optimize(max_seconds=min(time_limit_seconds, _MAX_SECONDS))
         self.last_status_proved_infeasible = status in (
             MipStatus.INFEASIBLE,
