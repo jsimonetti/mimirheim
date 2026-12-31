@@ -105,7 +105,10 @@ EPEXPREDICTOR_PRICES_CONFIG_FORM_SPEC = FormSpec(
         ),
         "confidence_decay": FieldSpec(
             label="Confidence decay",
-            description="Confidence values assigned to forecast steps by how far ahead they are.",
+            description=(
+                "Confidence values assigned to forecast steps by how far ahead they are. "
+                "They only decide which price source is used when there are several."
+            ),
             tab="EpexPredictor API",
             tier=Tier.EXPERT,
             nested_form_spec=CONFIDENCE_DECAY_CONFIG_FORM_SPEC,

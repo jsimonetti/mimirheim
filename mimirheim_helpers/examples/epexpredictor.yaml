@@ -38,6 +38,8 @@ epexpredictor:
 # Confidence decay bands, anchored to fetch time — not to the API's own
 # knownUntil real/predicted boundary. Every step's confidence depends only on
 # how far ahead of the fetch it lies.
+# mimirheim uses the confidence only to choose between price sources. It plans
+# with the predicted price itself, so a low value does not make it more careful.
 confidence_decay:
   hours_0_to_6: 0.90   # default
   hours_6_to_24: 0.75  # default

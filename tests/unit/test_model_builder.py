@@ -29,7 +29,7 @@ from mimirheim.core.context import ModelContext
 from mimirheim.core.solver_backend import CBCSolverBackend
 from mimirheim.devices.contract import Device
 from mimirheim.devices.registry import DEVICE_CLASSES
-from tests.validator_support import bundle, household
+from tests.validator_support import T0, bundle, household
 
 
 class _PlannedCharge(CBCSolverBackend):
@@ -1180,70 +1180,95 @@ def test_the_objective_values_stored_energy_as_the_credit_does(
     assert result.objective_value == pytest.approx(4 * (net_cost - start_eur), abs=1e-6)
 
 
-_BATTERY_95 = {
-    "capacity_kwh": 10.0,
-    "charge_segments": [{"power_max_kw": 4.0, "efficiency": 0.95}],
-    "discharge_segments": [{"power_max_kw": 4.0, "efficiency": 0.95}],
+_FULL_POWER = [{"power_max_kw": 4.0, "efficiency": 1.0}]
+_CAR = {"ev_chargers": {"car": {"capacity_kwh": 50.0, "charge_segments": _FULL_POWER}}}
+_CAR_NEEDS_1_KWH = {
+    "ev_inputs": {
+        "car": {
+            "soc_kwh": 10.0,
+            "available": True,
+            "target_soc_kwh": 11.0,
+            "window_latest": T0 + timedelta(hours=1),
+        }
+    }
+}
+_HEAT_PUMP = {"space_heating_hps": {"pump": {"elec_power_kw": 4.0, "cop": 3.0, "min_run_steps": 1}}}
+_PUMP_NEEDS_1_KWH = {"space_heating_inputs": {"pump": {"heat_needed_kwh": 3.0}}}
+_APPLIANCE = {
+    "deferrable_loads": {
+        "washer": {
+            "power_profile": [4.0],
+            "topic_window_earliest": "washer/earliest",
+            "topic_window_latest": "washer/latest",
+        }
+    }
+}
+_WASHER_RUNS_WITHIN_THE_HOUR = {
+    "deferrable_windows": {"washer": {"earliest": T0, "latest": T0 + timedelta(hours=1)}}
 }
 
 
-@pytest.mark.parametrize("confidence", [[1.0, 1.0, 0.5, 0.5], [0.5, 0.5, 1.0, 1.0], [0.2] * 4])
-def test_an_uncertain_price_is_no_reason_to_store_energy(confidence: list[float]) -> None:
-    """At a price that never changes, storing only loses energy: 1 kWh gives 0.95 x 0.95 back.
+@pytest.mark.parametrize("strategy", ["minimize_cost", "balanced", "minimize_consumption"])
+@pytest.mark.parametrize(
+    ("section", "inputs"),
+    [
+        pytest.param(_CAR, _CAR_NEEDS_1_KWH, id="car"),
+        pytest.param(_HEAT_PUMP, _PUMP_NEEDS_1_KWH, id="heat pump"),
+        pytest.param(_APPLIANCE, _WASHER_RUNS_WITHIN_THE_HOUR, id="appliance"),
+    ],
+)
+def test_work_does_not_move_to_a_dearer_step_because_its_price_is_uncertain(
+    section: dict, inputs: dict, strategy: str
+) -> None:
+    """The device needs 1 kWh, one step at 4 kW. The second step is the cheapest, at 0.25 EUR/kWh.
 
-    2 kWh bought in the uncertain steps would cost 0.60 EUR and be worth 0.5415.
-    Exporting at 0.05 what is worth 0.30 x 0.95 per kWh in the cells loses more.
-    """
-    result = build_and_solve(
-        bundle(
-            4, prices=0.30, horizon_confidence=confidence, battery_inputs={"bat": {"soc_kwh": 5.0}}
-        ),
-        household(batteries={"bat": _BATTERY_95}),
-    )
-    assert [step.devices["bat"].kw for step in result.schedule] == pytest.approx([0.0] * 4)
-
-
-def test_a_certain_price_is_no_reason_to_empty_the_battery() -> None:
-    """Exporting 1 kWh gives 0.20 EUR now and costs 0.30 later, however uncertain "later" is.
-
-    With one value for the whole horizon, 0.30 x (1 + 0.1 + 0.1 + 0.1) / 4 = 0.10 EUR/kWh,
-    the solver would sell in the certain step.
+    Weighted by its confidence, 0.30 in the last two steps would count as 0.15.
     """
     result = build_and_solve(
         bundle(
             4,
-            prices=0.30,
-            export_prices=0.20,
-            horizon_confidence=[1.0, 0.1, 0.1, 0.1],
-            battery_inputs={"bat": {"soc_kwh": 5.0}},
-        ),
-        household(batteries={"bat": _BATTERY_95}),
-    )
-    assert [step.devices["bat"].kw for step in result.schedule] == pytest.approx([0.0] * 4)
-
-
-def test_an_uncertain_price_is_no_reason_to_heat_a_tank() -> None:
-    """The heat costs 0.31 EUR/kWh in the uncertain steps and is worth the average, 0.30."""
-    boiler = {
-        "volume_liters": 200.0,
-        "elec_power_kw": 2.0,
-        "setpoint_c": 60.0,
-        "min_temp_c": 40.0,
-        "cooling_rate_k_per_hour": 0.0,
-        "min_run_steps": 1,
-    }
-    result = build_and_solve(
-        bundle(
-            4,
-            prices=[0.29, 0.29, 0.31, 0.31],
+            strategy=strategy,
+            prices=[0.26, 0.25, 0.30, 0.30],
             horizon_confidence=[1.0, 1.0, 0.5, 0.5],
-            thermal_boiler_inputs={"boiler": {"current_temp_c": 45.0}},
+            **inputs,
         ),
-        household(thermal_boilers={"boiler": boiler}),
+        household(**section),
     )
-    assert [step.devices["boiler"].kw for step in result.schedule] == pytest.approx(
-        [-2.0, -2.0, 0.0, 0.0]
+    [name] = result.schedule[0].devices
+    assert [step.devices[name].kw for step in result.schedule] == pytest.approx(
+        [0.0, -4.0, 0.0, 0.0]
     )
+
+
+@pytest.mark.parametrize("strategy", ["minimize_cost", "balanced", "minimize_consumption"])
+def test_the_plan_does_not_depend_on_the_confidence(strategy: str) -> None:
+    """Prices count as published, for storage and for work, also with a confidence of 0."""
+    battery = {
+        "capacity_kwh": 2.0,
+        "charge_segments": [{"power_max_kw": 4.0, "efficiency": 0.95}],
+        "discharge_segments": [{"power_max_kw": 4.0, "efficiency": 0.95}],
+    }
+    config = household(static_loads={"house": {}}, batteries={"bat": battery}, **_CAR, **_HEAT_PUMP)
+
+    def result(confidence: list[float]) -> dict:
+        inputs = bundle(
+            4,
+            strategy=strategy,
+            prices=[0.40, 0.20, 0.30, 0.60],
+            export_prices=[0.35, 0.10, 0.10, 0.50],
+            load=1.0,
+            static_load_forecasts={"house": [1.0] * 4},
+            horizon_confidence=confidence,
+            battery_inputs={"bat": {"soc_kwh": 1.0}},
+            **_CAR_NEEDS_1_KWH,
+            **_PUMP_NEEDS_1_KWH,
+        )
+        return build_and_solve(inputs, config).model_dump()
+
+    certain = result([1.0] * 4)
+    assert certain["schedule"]
+    assert result([0.9, 0.1, 0.6, 0.0]) == certain
+    assert result([0.0] * 4) == certain
 
 
 def test_a_cap_is_added_to_the_model_once(monkeypatch: pytest.MonkeyPatch) -> None:

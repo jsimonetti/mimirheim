@@ -7,7 +7,7 @@ minimisation objective on the solver, and adds any hard-cap constraints from
 Three strategies are supported:
 
 - ``minimize_cost``: minimise net energy cost against time-varying import and
-  export prices, with each step weighted by a per-step confidence value.
+  export prices.
 - ``minimize_consumption``: minimise total grid import lexicographically, then
   maximise export revenue subject to the import bound phase 1 found. This is
   the only strategy that calls ``ctx.solver.solve()`` internally (phase-1
@@ -19,6 +19,9 @@ Three strategies are supported:
 - ``balanced``: weighted sum of cost and self-sufficiency objectives, blended
   according to ``config.objectives.balanced_weights``.
 
+Prices count as they were published. Their confidence only chooses between price
+sources, in ``core.forecast.merge_price_sources``. See ADR 0003, "Uncertain prices".
+
 This module imports from ``mimirheim.core`` and ``mimirheim.devices`` but never from
 ``mimirheim.io``. It does not read configuration files, connect to MQTT, or perform
 any I/O.
@@ -29,7 +32,6 @@ from typing import Any
 
 from mimirheim.config.schema import BalancedWeightsConfig, MimirheimConfig
 from mimirheim.core.bundle import SolveBundle
-from mimirheim.core.confidence import weight_by_confidence
 from mimirheim.core.context import ModelContext
 from mimirheim.devices.contract import Device
 from mimirheim.devices.grid import Grid
@@ -106,8 +108,8 @@ class ObjectiveBuilder:
                 contribute wear-cost penalties to the objective.
             grid: The grid device. Its import and export variables are the
                 primary economic variables in the objective.
-            bundle: Runtime inputs including the strategy name, time-varying
-                prices, and per-step confidence values.
+            bundle: Runtime inputs including the strategy name and the
+                time-varying prices.
             config: Static configuration including strategy weights, optional
                 hard-cap constraints, and the solver time budget.
 
@@ -181,7 +183,7 @@ class ObjectiveBuilder:
         bundle: SolveBundle,
         config: MimirheimConfig,
     ) -> list[Any]:
-        """Build the confidence-weighted cost objective as a list of terms.
+        """Build the cost objective as a list of terms.
 
         Shared by ``_minimize_cost`` and by phase 2 of
         ``_minimize_consumption``, which optimise exactly the same expression.
@@ -200,30 +202,42 @@ class ObjectiveBuilder:
             ctx: Model context.
             devices: Non-grid devices contributing wear and terminal SoC terms.
             grid: Grid device providing import and export variables.
-            bundle: Runtime inputs with prices and per-step confidence.
+            bundle: Runtime inputs with prices.
             config: Static configuration.
 
         Returns:
-            The objective terms, ready to pass to ``_set_objective``. May be
-            empty when every term is a numeric zero.
+            The objective terms, ready to pass to ``_set_objective``. Never
+            empty: every step has a term for the grid.
         """
         terms: list[Any] = []
         for t in ctx.T:
-            economic = weight_by_confidence(
-                bundle.horizon_prices[t] * grid.import_[t]
-                - bundle.horizon_export_prices[t] * grid.export_[t],
-                bundle.horizon_confidence[t],
-            )
-            # weight_by_confidence returns Python int 0 when confidence == 0;
-            # only append solver expressions (non-numeric values).
-            if not isinstance(economic, (int, float)):
-                terms.append(economic)
+            terms.append(self._grid_cost(grid, bundle, t))
             for d in devices:
                 terms.extend(self._device_cost_terms(ctx, d, t))
 
         terms.extend(self._terminal_soc_terms(ctx, devices, bundle))
         terms.extend(self._exchange_shaping_terms(ctx, grid, config))
         return terms
+
+    @staticmethod
+    def _grid_cost(grid: Grid, bundle: SolveBundle, t: int) -> Any:
+        """Return what the grid costs at step ``t`` in EUR/h, at the published prices.
+
+        That is the import price times the import power, minus the export price
+        times the export power.
+
+        Args:
+            grid: Grid device providing import and export variables.
+            bundle: Runtime inputs with prices.
+            t: Time step index.
+
+        Returns:
+            A solver expression.
+        """
+        return (
+            bundle.horizon_prices[t] * grid.import_[t]
+            - bundle.horizon_export_prices[t] * grid.export_[t]
+        )
 
     @staticmethod
     def _device_cost_terms(ctx: ModelContext, device: Device, t: int) -> list[Any]:
@@ -259,19 +273,11 @@ class ObjectiveBuilder:
     def _set_objective(ctx: ModelContext, terms: list[Any]) -> None:
         """Sum ``terms`` and set the result as the minimisation objective.
 
-        An empty list means every contribution was a numeric zero, which
-        happens when confidence is zero at every step and no device has a wear
-        cost. A constant objective is set instead, leaving the solver to return
-        any feasible schedule.
-
         Args:
             ctx: Model context holding the solver.
-            terms: Solver expressions to sum, in the order they should be
+            terms: At least one solver expression, in the order they should be
                 added. See ``_cost_objective_terms`` on why order matters.
         """
-        if not terms:
-            ctx.solver.set_objective_minimize(0)
-            return
         obj: Any = terms[0]
         for term in terms[1:]:
             obj = obj + term
@@ -285,25 +291,16 @@ class ObjectiveBuilder:
         bundle: SolveBundle,
         config: MimirheimConfig,
     ) -> None:
-        """Set a cost-minimisation objective weighted by per-step confidence.
+        """Set a cost-minimisation objective.
 
         For each time step t, the contribution to the objective is:
 
-            confidence[t] × (import_price[t] × import[t] − export_price[t] × export[t])
+            import_price[t] × import[t] − export_price[t] × export[t]
             + Σ_d device.objective_terms(t) / dt
 
         A terminal SoC value term is also added for each device that stores
         energy — see ``_terminal_soc_terms`` for
         the coefficient and why the division by ``dt`` is necessary.
-
-        The confidence weighting means that steps with low-quality forecasts
-        contribute less to the objective. A step with confidence=0 is treated
-        as economically neutral: the solver is indifferent to the actions taken
-        at that step.
-
-        Device ``objective_terms`` (typically battery wear cost) are added
-        unconditionally — they are not confidence-weighted because wear occurs
-        regardless of forecast quality.
 
         When ``config.objectives.exchange_shaping_weight > 0``, an optional
         secondary term ``lambda * sum_t(import_t + export_t)`` is appended.
@@ -316,7 +313,7 @@ class ObjectiveBuilder:
             devices: Non-grid devices contributing wear-cost terms and
                 optionally a terminal SoC variable.
             grid: Grid device providing import and export variables.
-            bundle: Runtime inputs with prices and confidence per step.
+            bundle: Runtime inputs with prices.
             config: Static configuration containing objective weights.
         """
         self._set_objective(
@@ -348,8 +345,8 @@ class ObjectiveBuilder:
 
         Phase 2 (set up here; executed by the caller):
             Add a hard constraint ``Σ_t import[t] <= I* + ε`` to preserve
-            the minimum import, then minimise the confidence-weighted net cost
-            (import cost minus export revenue) plus device wear cost plus
+            the minimum import, then minimise the net cost (import cost
+            minus export revenue) plus device wear cost plus
             terminal SoC value — exactly the same objective as
             ``_minimize_cost``. This shifts imports to the cheapest time slots
             among all schedules that achieve the phase-1 minimum import volume,
@@ -379,7 +376,7 @@ class ObjectiveBuilder:
             devices: Non-grid devices. Storage devices contribute wear cost and
                 terminal SoC value terms in phase 2.
             grid: Grid device providing import and export variables.
-            bundle: Runtime inputs with per-step prices and confidence values.
+            bundle: Runtime inputs with per-step prices.
             config: Static configuration containing objective weights and the
                 solver time budget.
 
@@ -460,8 +457,8 @@ class ObjectiveBuilder:
             import_sum_for_constr = import_sum_for_constr + v
         ctx.solver.add_constraint(import_sum_for_constr <= i_star + _LOWEST_IMPORT_MARGIN)
 
-        # Phase 2: minimise confidence-weighted net cost subject to the locked-in
-        # import volume from Phase 1. This shifts imports to the cheapest time slots
+        # Phase 2: minimise net cost subject to the locked-in import volume
+        # from Phase 1. This shifts imports to the cheapest time slots
         # and simultaneously maximises export revenue. Device wear cost and terminal
         # SoC value are included exactly as in _minimize_cost.
         self._set_objective(
@@ -488,8 +485,7 @@ class ObjectiveBuilder:
 
         where the normalised weights sum to 1, and:
 
-            cost_obj      = Σ_t confidence[t] × (price[t] × import[t]
-                                                  − export_price[t] × export[t])
+            cost_obj      = Σ_t (price[t] × import[t] − export_price[t] × export[t])
             self_suf_obj  = Σ_t import[t]   (minimising import = more self-sufficient)
 
         Normalising weights allows intuitive per-dimension tuning: doubling
@@ -503,7 +499,7 @@ class ObjectiveBuilder:
             ctx: Model context.
             devices: Non-grid devices contributing wear-cost terms.
             grid: Grid device providing import and export variables.
-            bundle: Runtime inputs with prices and confidence.
+            bundle: Runtime inputs with prices.
             config: Static configuration with optional balanced_weights.
         """
         weights = config.objectives.balanced_weights or BalancedWeightsConfig()
@@ -511,24 +507,16 @@ class ObjectiveBuilder:
         cw = weights.cost_weight / total_weight
         sw = weights.self_sufficiency_weight / total_weight
 
-        # Cost component: confidence-weighted net energy cost.
+        # Cost component: net energy cost.
         cost_terms: list[Any] = []
         for t in ctx.T:
-            economic = weight_by_confidence(
-                bundle.horizon_prices[t] * grid.import_[t]
-                - bundle.horizon_export_prices[t] * grid.export_[t],
-                bundle.horizon_confidence[t],
-            )
-            # weight_by_confidence returns Python int 0 when confidence==0;
-            # only scale and append solver expressions.
-            if not isinstance(economic, (int, float)):
-                cost_terms.append(cw * economic)
+            cost_terms.append(cw * self._grid_cost(grid, bundle, t))
 
         # Self-sufficiency component: minimise total grid import.
         for t in ctx.T:
             cost_terms.append(sw * grid.import_[t])
 
-        # Device wear cost terms (unconditional, not confidence-weighted).
+        # Device wear cost terms. The weights do not apply to them.
         for t in ctx.T:
             for d in devices:
                 cost_terms.extend(self._device_cost_terms(ctx, d, t))
@@ -580,8 +568,7 @@ class ObjectiveBuilder:
         """Build terminal SoC value terms for every storage device.
 
         For each device whose ``stored_energy(ctx)`` is not None, the value of
-        the energy that is left at the end is subtracted. With a confidence of
-        1.0 in every step that is one term:
+        the energy that is left at the end is subtracted:
 
             −(avg_import_price / dt) × output_efficiency × final_kwh
 
@@ -609,50 +596,28 @@ class ObjectiveBuilder:
         a price below what it would cost to refill — the classic end-of-horizon
         artefact in finite-horizon Model Predictive Control.
 
-        **Why the confidence?**
-
-        The cost of import counts for less in an uncertain step. If the value
-        of what it stores did not, an uncertain price would be a reason to buy.
-        So energy that is stored in step t counts with the confidence of step
-        t, and so does energy that is taken out:
-
-            Σ_t confidence[t] × (kwh[t] − kwh[t−1])
-
-        Written per charge level, ``kwh[t]`` gets ``confidence[t]`` minus that
-        of the next step, and the last level gets its own confidence. The
-        charge at the start is a constant and is left out. See ADR 0003, "Stored
-        energy and confidence".
-
         **Why the output efficiency?**
 
         A stored kWh gives the house less than 1 kWh, and only that part saves
         import. Without the efficiency, storing panel power seems worth more
         than using it at once, although it loses energy. ``soc_credit_eur``
-        uses the same value, without the confidence, because it is money at
-        the published prices like the other costs.
+        uses the same value, so the solver minimises what is reported.
 
         Args:
             ctx: The current solve context. Determines which step is T-1.
             devices: All non-grid devices. Only devices that store energy
                 contribute terms.
             bundle: Runtime inputs. Import prices are read from
-                ``bundle.horizon_prices`` to compute the average, and their
-                confidence from ``bundle.horizon_confidence``.
+                ``bundle.horizon_prices`` to compute the average.
 
         Returns:
-            A list of linear expressions: for each device that stores energy
-            one for the last step, and one for each step after which the
-            confidence changes. A term whose weight is 0 is left out.
+            A list of linear expressions, one per device that stores energy.
+            Empty when there is none.
         """
         avg_import_price = (
             sum(bundle.horizon_prices[t] for t in ctx.T) / len(ctx.T)
         )
         terminal_value_coeff = avg_import_price / ctx.dt
-
-        # weights[t]: the part of the value that the charge at the end of step t
-        # counts for. They add up to the confidence of the first step.
-        confidence = [bundle.horizon_confidence[t] for t in ctx.T]
-        weights = [now - after for now, after in zip(confidence, [*confidence[1:], 0.0], strict=True)]
 
         terms: list[Any] = []
         for d in devices:
@@ -662,9 +627,5 @@ class ObjectiveBuilder:
             # Subtract from the minimisation objective: makes the solver prefer
             # higher terminal SoC. The coefficient is in EUR/(kWh·step).
             value_coeff = terminal_value_coeff * stored.output_efficiency
-            terms.extend(
-                -value_coeff * weight * kwh
-                for weight, kwh in zip(weights, stored.kwh, strict=True)
-                if weight != 0.0
-            )
+            terms.append(-value_coeff * stored.final_kwh)
         return terms
