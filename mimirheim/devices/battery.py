@@ -622,6 +622,7 @@ class Battery:
         ctx: ModelContext,
         step: int,
         target_kwh: float,
+        slack_kwh: float,
         boundaries: int = 1,
         hold_steps: int = 0,
     ) -> None:
@@ -629,7 +630,7 @@ class Battery:
 
         .. code-block::
 
-            soc[t] >= target_kwh    for t in [step, step + boundaries)
+            soc[t] >= target_kwh - slack_kwh    for t in [step, step + boundaries)
 
         A hard constraint (like the EV departure target), because a partially
         completed balance charge is not a balance charge and a soft penalty
@@ -650,6 +651,9 @@ class Battery:
             step: First horizon step the target applies to.
             target_kwh: SOC required across the run, in kWh. 0 requires
                 nothing: it is recorded, but adds no constraint.
+            slack_kwh: How much less is accepted, in kWh. It absorbs the
+                rounding in a target that was read from the solver, and is
+                not recorded.
             boundaries: Consecutive ``soc[t]`` to constrain, from ``step``.
                 At least one is always pinned. Clipped to the horizon.
             hold_steps: Whole intervals at the top this represents, recorded
@@ -659,7 +663,7 @@ class Battery:
         if target_kwh > 0.0:
             # soc[t] is never below 0, so a target of 0 needs no constraint.
             for t in run:
-                ctx.solver.add_constraint(self.soc[t] >= target_kwh)
+                ctx.solver.add_constraint(self.soc[t] >= target_kwh - slack_kwh)
         # If the horizon clipped the run, the intervals shrink by the same
         # number of boundaries lost.
         lost = max(1, boundaries) - len(run)

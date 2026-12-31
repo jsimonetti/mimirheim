@@ -255,10 +255,11 @@ class ChargesFully(Protocol):
         ctx: ModelContext,
         step: int,
         target_kwh: float,
+        slack_kwh: float,
         boundaries: int = 1,
         hold_steps: int = 0,
     ) -> None:
-        """Require the charge ``target_kwh`` from ``step`` on."""
+        """Require the charge ``target_kwh`` from ``step`` on, give or take ``slack_kwh``."""
 
     def care_status(self) -> BatteryCareStatus | None:
         """Return the state of the policy, or None if it is disabled."""

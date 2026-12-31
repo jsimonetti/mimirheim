@@ -23,6 +23,11 @@ from mimirheim.core.context import ModelContext
 # the last one. In every other step it is at least the second one.
 type StopCondition = tuple[Any, float, float]
 
+# Two values of a stop condition that are closer than this are equal. They are
+# computed in different ways, so rounding can leave a difference of 1e-14, which
+# must not become a factor in the model. See ADR 0001, "Factors near zero".
+_SAME_VALUE = 1e-6
+
 
 def add_min_run(
     ctx: ModelContext,
@@ -65,5 +70,5 @@ def add_min_run(
         # only for the least value that is possible anyway.
         for condition in conditions:
             value, least, when_full = condition(t)
-            if when_full > least:
+            if when_full - least > _SAME_VALUE:
                 ctx.solver.add_constraint(value >= least + (when_full - least) * short_stop)

@@ -73,3 +73,24 @@ def test_a_run_lasts_for_the_minimum_or_until_the_end_of_the_horizon(
 
 def test_any_run_may_end_when_nothing_can_take_more_heat() -> None:
     assert len(_allowed(_full, 3)) == 2**STEPS
+
+
+def test_a_difference_of_rounding_gives_no_constraint() -> None:
+    """A tank that is full at its lowest temperature may end every run early.
+
+    The two temperatures are then equal, but computed in different ways. A
+    difference of 7e-15 as a factor in the model made CBC return values that
+    were a hundred times further off than usual (ADR 0001, "Factors near zero").
+    """
+    ctx = ModelContext(CBCSolverBackend(threads=1), horizon=STEPS, dt=0.25)
+    on = {t: ctx.solver.add_var(ub=1.0, integer=True) for t in ctx.T}
+    temperature = ctx.solver.add_var(ub=60.0)
+    add_min_run(ctx, on, 1 + STEPS, [lambda t: (temperature, 55.55, 55.55 + 7.1e-15)])
+    rows_with_rounding = ctx.solver.model_stats()[1]
+
+    other = ModelContext(CBCSolverBackend(threads=1), horizon=STEPS, dt=0.25)
+    on = {t: other.solver.add_var(ub=1.0, integer=True) for t in other.T}
+    temperature = other.solver.add_var(ub=60.0)
+    add_min_run(other, on, 1 + STEPS, [lambda t: (temperature, 55.55, 55.55)])
+
+    assert rows_with_rounding == other.solver.model_stats()[1]

@@ -90,9 +90,13 @@ DEMANDING_SEEDS += [26, 302, 310, 570]
 # and this room holds 12.7 kWh per degree.
 ROUNDING_SEEDS = [400449]
 DEMANDING_SEEDS += ROUNDING_SEEDS
+# The full charge of these households was not planned, or left them without a schedule,
+# because of a difference in the last digits (ADR 0011, "The margin for rounding").
+FULL_CHARGE_SEEDS = [700273]
+DEMANDING_SEEDS += FULL_CHARGE_SEEDS
 # Households with appliances that ask for much of the connection.
 CROWDED_SEEDS = [0, 1, 2, 6, 11, 15, 16, 17, 21, 22, 24, 25, 26, 27, 29, 34]
-CROWDED_SEEDS += ROUNDING_SEEDS
+CROWDED_SEEDS += ROUNDING_SEEDS + FULL_CHARGE_SEEDS + [620986]
 # Panels that cannot be limited, above the export limit. These once had no schedule.
 PANEL_SEEDS = [1341, 700153]
 DEMANDING_SEEDS += PANEL_SEEDS

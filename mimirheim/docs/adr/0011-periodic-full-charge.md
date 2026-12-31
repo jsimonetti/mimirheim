@@ -3,6 +3,7 @@
 Status: accepted
 Date: 2026-12-30 (recorded; the decision was taken earlier, in plans 66 and 67)
 Extended: 2026-12-30, with the model details that were in IMPLEMENTATION_DETAILS
+Extended: 2026-12-31, with the margin for rounding
 
 ## Context
 
@@ -53,7 +54,9 @@ A rising minimum alone therefore never guarantees a full charge.
 
 **A target of 0** means that the extra solve was proven and no charge is possible. An empty target means that it did not settle the question. A target of 0 adds no constraint, and arbitration and the minimum gain ignore it. A battery with `min_soc_kwh` above 0 gets at least that value.
 
-**Comparing with the target** allows a small tolerance. The solver returns values that differ from the best in the last digits, and a target that equals the capacity would otherwise count as missed in every solve.
+**The margin for rounding.** The target is read from a plan, and a plan may hold slightly more than is possible, because the solver keeps each constraint only to about 1e-7 (ADR 0001, "The tolerance of CBC"). A target that is too high by the last digits leaves the house without a schedule. That happened in household 700273: the plan had 0.5709692 kWh, the most possible was 0.5709666, and the margin was a fixed 1e-6 kWh.
+
+The charge adds up the errors of all steps, so the margin grows with the horizon: 3.5e-7 kWh per step. That is an error of 1e-7 kWh in the row that tracks the charge, plus 1e-7 kW in each of about ten bounds and rows that limit the power in a step, for a quarter of an hour. For 72 hours it is 1e-4 kWh, or 0.1 Wh. The constraint asks this much less than the target. The status reports the target itself. The same margin is used to decide whether a plan reaches the target. A target that equals the capacity would otherwise count as missed in every solve.
 
 ## The raised minimum
 
