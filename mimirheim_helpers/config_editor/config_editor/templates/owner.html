@@ -152,9 +152,11 @@
          position -- not name -- identifies it, and gets Move up/down
          controls instead (ticket 07) that swap its index prefix -- and its
          "#N" legend text -- with an adjacent sibling's. Both shapes get a
-         Remove control. #}
+         Remove control. The value of the hidden input is the name that a Named
+         Collection entry has in the file. A rename changes the name of that
+         input and never its value (shown.py). #}
       <fieldset class="collection-entry card p-3 mb-3" data-entry="{{ entry.key }}">
-        <input type="hidden" name="{{ ENTRY_PREFIX }}{{ field.name }}.{{ entry.key }}" value="">
+        <input type="hidden" name="{{ ENTRY_PREFIX }}{{ field.name }}.{{ entry.key }}" value="{% if field.spec.shape == "named_collection" %}{{ entry_origin(field.name, entry.key) }}{% endif %}">
         <div class="d-flex justify-content-between align-items-start gap-2 mb-2" data-entry-header>
           {% if field.spec.shape == "named_collection" %}
           <div class="flex-grow-1">

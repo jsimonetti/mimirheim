@@ -31,6 +31,7 @@ from mimirheim_shared.config_service import (
     GetCurrentValuesRequest,
     GetCurrentValuesResult,
     RemovedSetting,
+    RenamedEntry,
     RestartRequest,
     RestartResponse,
     ValidateAndWriteRequest,
@@ -335,6 +336,7 @@ class ConfigEditorMqttClient(MqttDaemon):
         timeout: float = 10.0,
         keep_invalid_file_as: str | None = None,
         remove: Sequence[RemovedSetting] = (),
+        renamed: Sequence[RenamedEntry] = (),
     ) -> ValidateAndWriteResult:
         """Publishes a validate_and_write request and blocks until the Config Owner replies.
 
@@ -354,6 +356,8 @@ class ConfigEditorMqttClient(MqttDaemon):
                 to replace a file that is not valid YAML.
             remove: The settings to remove from the file. Only for a Config
                 Owner whose Descriptor has `can_remove_settings`.
+            renamed: The entries that got another name. Only for a Config Owner
+                whose Descriptor has `can_rename_entries`.
 
         Returns:
             The Config Owner's `ValidateAndWriteResult`.
@@ -372,6 +376,7 @@ class ConfigEditorMqttClient(MqttDaemon):
                 values=values,
                 keep_invalid_file_as=keep_invalid_file_as,
                 remove=list(remove),
+                renamed=list(renamed),
             )
             self._client.publish(
                 validate_and_write_request_topic(owner_id),

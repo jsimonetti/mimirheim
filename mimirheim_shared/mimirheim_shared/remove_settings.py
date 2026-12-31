@@ -88,38 +88,80 @@ def document_without(document: Any, paths: Iterable[Sequence[str]], round_trip: 
         SettingNotRemovableError: If a setting cannot be removed without
             changing another setting or losing another comment.
     """
-    text = _dump(document, round_trip)
+    text = dump_text(document, round_trip)
     for path in paths:
-        settings = yaml.safe_load(text) or {}
-        if find_setting(settings, path) is MISSING:
-            continue
-        # repr, because it also tells 1 from True and does not fail on NaN.
-        wanted = repr(settings_without(settings, path))
-        candidate = _cut_lines(text, path)
-        if candidate is None:
-            candidate = _delete_key(text, path, round_trip)
-        if candidate is None or _content(candidate) != wanted:
-            raise SettingNotRemovableError(
-                f"{'.'.join(path)}: This setting is linked to another part of the file, so it "
-                "cannot be removed here. Remove it by hand. Nothing was saved."
-            )
-        text = candidate
+        text = text_without(text, path, round_trip)
+    return load_text(text, round_trip)
+
+
+def text_without(text: str, path: Sequence[str], round_trip: YAML) -> str:
+    """Return the text of a file without the setting at ``path``. See ``document_without``.
+
+    Args:
+        text: The text, in the layout that ruamel.yaml writes.
+        path: The setting to remove. If it is not there, nothing changes.
+        round_trip: The ruamel.yaml instance that reads and writes the file.
+
+    Raises:
+        SettingNotRemovableError: See ``document_without``.
+    """
+    settings = yaml.safe_load(text) or {}
+    if find_setting(settings, path) is MISSING:
+        return text
+    wanted = comparable(settings_without(settings, path))
+    candidate = _cut_lines(text, path)
+    if candidate is None:
+        candidate = _delete_key(text, path, round_trip)
+    if candidate is None or content(candidate) != wanted:
+        raise SettingNotRemovableError(
+            f"{'.'.join(path)}: This setting is linked to another part of the file, so it "
+            "cannot be removed here. Remove it by hand. Nothing was saved."
+        )
+    return candidate
+
+
+def load_text(text: str, round_trip: YAML) -> Any:
+    """Return the ruamel.yaml document for the text of a file.
+
+    Args:
+        text: The text, which can have only comments left.
+        round_trip: The ruamel.yaml instance that reads and writes the file.
+    """
     if yaml.safe_load(text) is None:
         # Only comments are left. ruamel.yaml keeps them only if there is a value.
         text += "{}\n"
     return round_trip.load(text)
 
 
-def _dump(document: Any, round_trip: YAML) -> str:
+def dump_text(document: Any, round_trip: YAML) -> str:
+    """Return the text that ruamel.yaml writes for a document.
+
+    Args:
+        document: The document, as ruamel.yaml read it.
+        round_trip: The ruamel.yaml instance that reads and writes the file.
+    """
     stream = io.StringIO()
     round_trip.dump(document, stream)
     return stream.getvalue()
 
 
-def _content(text: str) -> str | None:
-    """Return the settings in ``text`` in a form to compare, or None if it is not valid."""
+def comparable(settings: dict[str, Any]) -> str:
+    """Return settings in a form to compare. It tells 1 from True and can hold NaN.
+
+    Args:
+        settings: Nested settings, as read from a file.
+    """
+    return repr(settings)
+
+
+def content(text: str) -> str | None:
+    """Return the settings in the text of a file in a form to compare, or None if it is not valid.
+
+    Args:
+        text: The text of the file.
+    """
     try:
-        return repr(yaml.safe_load(text) or {})
+        return comparable(yaml.safe_load(text) or {})
     except yaml.YAMLError:
         return None
 
@@ -173,7 +215,7 @@ def _delete_key(text: str, path: Sequence[str], round_trip: YAML) -> str | None:
         for name in path[:-1]:
             section = section[name]
         del section[path[-1]]
-        candidate = _dump(document, round_trip)
+        candidate = dump_text(document, round_trip)
     except (RoundTripError, KeyError):
         # KeyError: the setting comes from another section, through `<<`.
         return None

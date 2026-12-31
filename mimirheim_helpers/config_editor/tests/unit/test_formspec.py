@@ -26,7 +26,10 @@ def test_form_spec_builds_into_a_descriptor() -> None:
     assert descriptor.form_spec == resolve_field_shapes(
         ConfigEditorConfig, CONFIG_EDITOR_CONFIG_FORM_SPEC
     )
-    assert descriptor.json_schema == ConfigEditorConfig.model_json_schema() | {"can_remove_settings": True}
+    assert descriptor.json_schema == ConfigEditorConfig.model_json_schema() | {
+        "can_remove_settings": True,
+        "can_rename_entries": True,
+    }
 
 
 def test_form_spec_has_both_tiers_represented() -> None:

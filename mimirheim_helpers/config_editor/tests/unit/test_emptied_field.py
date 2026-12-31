@@ -1,4 +1,4 @@
-"""Tests for removing a setting by emptying its field on the owner page.
+"""Tests for removing settings and renaming entries on the owner page.
 
 ``_Browser`` sends the form as a browser does, so the hidden inputs, disabled
 sections and numbers that a browser cannot show are part of the test. The fake
@@ -20,10 +20,12 @@ import pytest
 import yaml
 from config_editor.registry import ConfigOwnerRegistry
 from config_editor.server import ConfigEditorServer
+from config_editor.shown import renamed_entries
 from mimirheim_shared.config_service import (
     GetCurrentValuesRequest,
     GetCurrentValuesResult,
     RemovedSetting,
+    RenamedEntry,
     RestartResponse,
     ValidateAndWriteRequest,
     ValidateAndWriteResult,
@@ -210,6 +212,22 @@ class _Browser(HTMLParser):
         }
 
 
+    def rename_entry(self, name: str, new_name: str) -> None:
+        """Do what a change of the Name field does: the path changes in every name."""
+        assert not [key for key in self.form if f"{new_name}." in f"{key}."]
+        self.form = {
+            f"{key}.".replace(f"{name}.", f"{new_name}.").removesuffix("."): value
+            for key, value in self.form.items()
+        }
+
+    def add_entry(self, page: str, collection: str, name: str) -> None:
+        """Do what the Add button does: copy the template and fill in the name."""
+        template = page.split("<template data-entry-template>")
+        [text] = [part.split("</template>")[0] for part in template if f"{collection}.__new__" in part]
+        text = text.replace(f"{collection}.__new__", f"{collection}.{name}")
+        self.form |= _Browser(f'<form id="owner-form">{text}</form>').form
+
+
 class _DirectClient:
     """Answers as the Config Owner of one file, without a broker."""
 
@@ -230,10 +248,13 @@ class _DirectClient:
         timeout: float = 10.0,
         keep_invalid_file_as: str | None = None,
         remove: Sequence[RemovedSetting] = (),
+        renamed: Sequence[RenamedEntry] = (),
     ) -> ValidateAndWriteResult:
         if self.silent:
             raise TimeoutError
-        request = ValidateAndWriteRequest(request_id="r", values=values, remove=list(remove))
+        request = ValidateAndWriteRequest(
+            request_id="r", values=values, remove=list(remove), renamed=list(renamed)
+        )
         payload = request.model_dump_json().encode()
         return ValidateAndWriteResult.model_validate_json(
             handle_validate_and_write(payload, self.path, _Config)
@@ -682,3 +703,175 @@ def test_an_older_program_gets_no_request_to_remove_a_section(
     assert path.read_text() == _FILE
     form = _Browser(page).form
     assert (form["spare.topic"], form["limit"]) == ("spare/topic", "7")
+
+
+_SHED = """\
+  # Behind the house
+  shed:
+    # Measured
+    power: 5 # small
+    topic: null
+quiet:
+"""
+
+
+@pytest.fixture
+def two_devices(path: Path) -> Path:
+    """The page does not send the topic of the shed, because its field is empty."""
+    path.write_text(_FILE.replace("quiet:\n", _SHED))
+    return path
+
+
+def _get(server: ConfigEditorServer) -> tuple[_Browser, str]:
+    page = server.handle_request("GET", "/owners/owner", b"")[2].decode()
+    return _Browser(page), page
+
+
+def test_a_renamed_entry_keeps_what_the_page_does_not_send(
+    server: ConfigEditorServer, two_devices: Path
+) -> None:
+    browser, _ = _get(server)
+    browser.rename_entry("devices.shed", "devices.barn")
+
+    page = _save(server, browser.form)
+
+    assert "Saved." in _alerts(page)
+    assert _settings(two_devices)["devices"]["barn"] == {"power": 5.0, "topic": None}
+    assert "  # Behind the house\n  barn:\n    # Measured\n" in two_devices.read_text()
+    # The next save starts from the new name.
+    assert "Saved." in _alerts(_save(server, _Browser(page).form))
+
+
+def test_an_entry_with_the_name_of_a_removed_one_starts_clean(
+    server: ConfigEditorServer, two_devices: Path
+) -> None:
+    browser, _ = _get(server)
+    browser.remove_entry("devices.roof")
+    browser.rename_entry("devices.shed", "devices.roof")
+
+    _save(server, browser.form)
+
+    assert _settings(two_devices)["devices"] == {"roof": {"power": 5.0, "topic": None}}
+
+
+def test_a_new_entry_with_the_name_of_a_removed_one_starts_clean(
+    server: ConfigEditorServer, two_devices: Path
+) -> None:
+    browser, page = _get(server)
+    browser.remove_entry("devices.roof")
+    browser.add_entry(page, "devices", "roof")
+
+    _save(server, browser.form | {"devices.roof.power": "9"})
+
+    assert _settings(two_devices)["devices"]["roof"] == {"power": 9.0}
+
+
+def test_two_entries_swap_names_and_one_loses_a_setting(
+    server: ConfigEditorServer, two_devices: Path
+) -> None:
+    browser, _ = _get(server)
+    browser.rename_entry("devices.roof", "devices.x")
+    browser.rename_entry("devices.shed", "devices.roof")
+    browser.rename_entry("devices.x", "devices.shed")
+
+    page = _save(server, browser.form | {"devices.shed.topic": ""})
+
+    assert "Saved." in _alerts(page)
+    assert _settings(two_devices)["devices"] == {
+        "shed": {"power": 1.0},
+        "roof": {"power": 5.0, "topic": None},
+    }
+
+
+def test_a_rename_survives_a_refused_save(server: ConfigEditorServer, two_devices: Path) -> None:
+    before = two_devices.read_text()
+    browser, _ = _get(server)
+    browser.remove_entry("devices.roof")
+    browser.rename_entry("devices.shed", "devices.roof")
+
+    page = _save(server, browser.form | {"host": ""})
+    assert two_devices.read_text() == before
+    _save(server, _Browser(page).form | {"host": "broker"})
+
+    assert _settings(two_devices)["devices"] == {"roof": {"power": 5.0, "topic": None}}
+
+
+def test_an_entry_that_gets_its_own_name_back_is_not_renamed(
+    server: ConfigEditorServer, client: _DirectClient, monkeypatch: pytest.MonkeyPatch, two_devices: Path
+) -> None:
+    sent: list[Sequence[RenamedEntry]] = []
+    submit = client.submit_validate_and_write
+
+    def record(*args: Any, **kwargs: Any) -> ValidateAndWriteResult:
+        sent.append(kwargs["renamed"])
+        return submit(*args, **kwargs)
+
+    monkeypatch.setattr(client, "submit_validate_and_write", record)
+    browser, page = _get(server)
+    browser.rename_entry("devices.shed", "devices.x")
+    browser.rename_entry("devices.x", "devices.shed")
+    browser.add_entry(page, "devices", "device_1")
+
+    _save(server, browser.form)
+
+    assert sent == [[]]
+
+
+def test_a_page_from_an_editor_that_did_not_know_renames_saves_as_before(
+    server: ConfigEditorServer, two_devices: Path
+) -> None:
+    browser, _ = _get(server)
+    browser.rename_entry("devices.shed", "devices.barn")
+    form = {name: "" if name.startswith("__entry.") else value for name, value in browser.form.items()}
+
+    assert "Saved." in _alerts(_save(server, form))
+
+    assert _settings(two_devices)["devices"]["barn"] == {"power": 5.0}
+
+
+def test_an_entry_with_a_dot_in_its_name_is_not_seen_as_renamed() -> None:
+    form = {"__shown.devices": '{"roof.east": {}}', "__entry.devices.roof.east": '"roof.east"'}
+    assert renamed_entries(build_descriptor("owner", "Owner", _Config, _FORM_SPEC).form_spec, form) == []
+
+
+@pytest.fixture
+def old_program(registry: ConfigOwnerRegistry) -> None:
+    descriptor = registry.get("owner")
+    assert descriptor is not None
+    del descriptor.json_schema["can_rename_entries"]
+
+
+@pytest.mark.usefixtures("old_program")
+def test_an_older_program_gets_a_rename_that_loses_nothing(server: ConfigEditorServer, path: Path) -> None:
+    browser, _ = _get(server)
+    browser.rename_entry("devices.roof", "devices.barn")
+
+    page = _save(server, browser.form | {"devices.barn.topic": ""})
+
+    assert "Saved." in _alerts(page)
+    assert _settings(path)["devices"] == {"barn": {"power": 1.0}}
+
+
+@pytest.mark.usefixtures("old_program")
+@pytest.mark.parametrize("action", ["unseen", "taken", "new"])
+def test_an_older_program_does_not_lose_or_mix_settings(
+    server: ConfigEditorServer, two_devices: Path, action: str
+) -> None:
+    before = two_devices.read_text()
+    browser, page = _get(server)
+    if action == "unseen":
+        browser.rename_entry("devices.shed", "devices.barn")
+    elif action == "taken":
+        browser.remove_entry("devices.shed")
+        browser.rename_entry("devices.roof", "devices.shed")
+    else:
+        browser.remove_entry("devices.roof")
+        browser.add_entry(page, "devices", "roof")
+    name = {"unseen": "barn", "taken": "shed", "new": "roof"}[action]
+
+    page = _save(server, browser.form)
+
+    assert f"These entries cannot have this name: devices.{name}." in _alerts(page)
+    assert "Saved." not in _alerts(page)
+    assert two_devices.read_text() == before
+    assert f"devices.{name}.power" in _Browser(page).form

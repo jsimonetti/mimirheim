@@ -47,6 +47,9 @@ model ValidateAndWriteRequest  keep_invalid_file_as: string or null; default nul
 model ValidateAndWriteRequest  remove: array of object; optional
 model ValidateAndWriteRequest  remove[].path: array of string (min items 1); required
 model ValidateAndWriteRequest  remove[].shown: any; required
+model ValidateAndWriteRequest  renamed: array of object; optional
+model ValidateAndWriteRequest  renamed[].path: array of string (min items 2); required
+model ValidateAndWriteRequest  renamed[].was: string or null; required
 model ValidateAndWriteRequest  request_id: string; required
 model ValidateAndWriteRequest  values: object; required
 {MQTT_PREFIX}/config-service/mimirheim-core/descriptor  model Descriptor

@@ -31,6 +31,7 @@ def test_form_spec_builds_into_a_descriptor() -> None:
     )
     assert descriptor.json_schema == PvLearnerConfig.model_json_schema() | {
         "can_remove_settings": True,
+        "can_rename_entries": True,
         "default_topics": default_topic_templates(PvLearnerConfig)
     }
 

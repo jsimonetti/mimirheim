@@ -58,6 +58,7 @@ from mimirheim_shared.config_service import (
     Descriptor,
     InvalidConfigFile,
     RemovedSetting,
+    RenamedEntry,
     RestartResponse,
     ValidateAndWriteResult,
 )
@@ -70,6 +71,7 @@ from config_editor.render import (
     RenderedField,
     build_tabs,
     can_remove_settings,
+    can_rename_entries,
     topic_hint,
     visible_if_json,
 )
@@ -77,7 +79,10 @@ from config_editor.shown import (
     ENTRY_PREFIX,
     SHOWN_PREFIX,
     emptied_settings,
+    entry_origin,
     is_section,
+    mixed_up_entries,
+    renamed_entries,
     shown_value,
     with_value,
 )
@@ -226,6 +231,7 @@ class ConfigServiceClient(Protocol):
         timeout: float = 10.0,
         keep_invalid_file_as: str | None = None,
         remove: Sequence[RemovedSetting] = (),
+        renamed: Sequence[RenamedEntry] = (),
     ) -> ValidateAndWriteResult:
         """Submits Candidate Values to a Config Owner and awaits its result.
 
@@ -237,6 +243,8 @@ class ConfigServiceClient(Protocol):
                 to replace a file that is not valid YAML.
             remove: The settings to remove from the file. Only for a Config
                 Owner whose Descriptor has `can_remove_settings`.
+            renamed: The entries that got another name. Only for a Config Owner
+                whose Descriptor has `can_rename_entries`.
 
         Returns:
             The Config Owner's `ValidateAndWriteResult`.
@@ -531,32 +539,49 @@ class ConfigEditorServer:
         keep_as = raw.get(_KEEP_INVALID_FILE_AS_INPUT)
         emptied = emptied_settings(descriptor.form_spec, raw)
 
+        # A file that is replaced has no entries to rename.
+        renamed = renamed_entries(descriptor.form_spec, raw) if keep_as is None else []
+
+        refused = []
         if emptied and not can_remove_settings(descriptor):
             # The program would not understand the request. Without the removals
             # the page would say "Saved" about settings that are still there.
-            current_values, invalid_file = self._read_current_values(owner_id)
             sections, fields = _names(descriptor, emptied)
-            refused = [f"These fields cannot be empty: {', '.join(fields)}."] if fields else []
+            if fields:
+                refused.append(f"These fields cannot be empty: {', '.join(fields)}.")
             if sections:
                 refused.append(f"These sections cannot be switched off: {', '.join(sections)}.")
+            refused.append(
+                "This program is older than the config editor and cannot remove a setting from its "
+                "file. Nothing was saved. The page shows the old values again. Update the program, or "
+                "remove the settings by hand."
+            )
+        if renamed and not can_rename_entries(descriptor):
+            wrong = mixed_up_entries(raw, values, emptied, renamed)
+            if wrong:
+                names = ", ".join(".".join(entry.path) for entry in wrong)
+                refused.append(
+                    f"These entries cannot have this name: {names}. This program is older than the "
+                    "config editor, and would lose settings of an entry or mix it up with another one. "
+                    "Nothing was saved. Update the program, or rename the entries in the file by hand."
+                )
+            renamed = []
+        if refused:
+            current_values, invalid_file = self._read_current_values(owner_id)
             return self._render_refused_page(
                 descriptor,
                 raw,
                 values,
                 emptied,
                 current_values,
-                errors=[
-                    f"{' '.join(refused)} This program is older than the config editor and cannot "
-                    "remove a setting from its file. Nothing was saved. The page shows the old values "
-                    "again. Update the program, or remove the settings by hand."
-                ],
+                errors=[" ".join(refused)],
                 invalid_file=invalid_file,
                 theme=theme,
             )
 
         try:
             result = self._config_service_client.submit_validate_and_write(
-                owner_id, values, keep_invalid_file_as=keep_as, remove=emptied
+                owner_id, values, keep_invalid_file_as=keep_as, remove=emptied, renamed=renamed
             )
         except TimeoutError:
             logger.warning("Timed out awaiting validate_and_write response from %r.", owner_id)
@@ -674,6 +699,7 @@ class ConfigEditorServer:
             values=values,
             saved_values=current_values,
             shown=shown,
+            raw=raw,
             stays_off=[".".join(path) for path in off],
             errors=errors,
             invalid_file=invalid_file,
@@ -729,6 +755,7 @@ class ConfigEditorServer:
         values: dict[str, Any] | None = None,
         saved_values: dict[str, Any] | None = None,
         shown: Callable[[RenderedField], str | None] | None = None,
+        raw: dict[str, str] | None = None,
         errors: list[str] | None = None,
         success: bool = False,
         removed: Sequence[str] = (),
@@ -745,6 +772,7 @@ class ConfigEditorServer:
             tabs=build_tabs(descriptor, values=values),
             topic_hint=functools.partial(topic_hint, descriptor, saved_values),
             shown=shown or functools.partial(shown_value, saved_values=saved_values),
+            entry_origin=functools.partial(entry_origin, raw=raw or {}, saved_values=saved_values),
             can_remove=can_remove_settings(descriptor),
             removed=removed,
             switched_off=switched_off,
