@@ -2,7 +2,7 @@
 
 Status: accepted
 Date: 2026-12-30 (recorded; taken over from IMPLEMENTATION_DETAILS)
-Extended: 2026-12-31, with limits that cannot be kept, what happens when the time runs out, a start for the solver, and appliances that do not fit
+Extended: 2026-12-31, with limits that cannot be kept, what happens when the time runs out, a start for the solver, appliances that do not fit, and power that cannot change above a limit
 
 ## Context
 
@@ -112,13 +112,24 @@ An appliance (`deferrable_loads`) can need more power than the connection has le
 - **Why the window is not in the total.** The total compares kWh, and a late run lacks none. Any number for the delay would be the weight of a penalty that somebody has to choose. The price of this order is that a room can get colder, or a car can leave with less, where a dishwasher that waits an hour would have prevented it.
 - **Starting late comes before leaving out.** That solve first leaves out as few appliances as possible, and then makes the total delay in steps as small as possible. Costs play no part in either. Without a proof from the solver, the warning says so, see "When the time runs out". Within the window the later solves still choose the cheapest start.
 - **An appliance with a published start does not move.** It draws its power whatever the plan says, and the automation has already programmed a later start. It counts as a load.
-- **The connection stays hard.** Loads, panels that cannot be limited and appliances with a published start can need more than it carries. A plan that ignores this would trip a fuse. There is no schedule then, and a warning names the devices, the limit and the time at which it is exceeded the most.
+- **It never uses more of the connection than there is.** Only devices without a choice may exceed a limit, see "Power that cannot change above a limit".
 - **The recommended start of an appliance without a run is cleared**, with an empty retained message. Otherwise an automation could act on the start of an earlier schedule, when there is no room. One rule covers every reason for having no run: left out, a window that has passed or has no room, or no window. The topic then never holds a start that the present schedule does not contain.
 - **Not for an appliance that is running or has a published start**, because its automation has acted on the recommendation. That is judged with the starts known after the solve, so one that arrived during the solve counts. A failed solve clears nothing: the last schedule stays, and its starts with it.
 - **The empty message is sent once.** A new process does not know what an earlier one left on the topic, so it clears it once. After a reconnect the broker may have an older message, so the next solve clears it again. The reconnect itself does not, because the appliance can have started since the last solve.
 
+## Power that cannot change above a limit
+
+Loads, panels that cannot be limited and appliances with a published start can need more than the connection carries, or more than a cap of `constraints`. Without a schedule, the house would keep an old one, also in the steps in which nothing is wrong. So the second attempt lets these devices exceed the limit.
+
+- **Only where they need it.** `above_kw[t]` is the power above the limit in step `t`. It exists only in a step in which those devices together need more than the limit, and it is at most what they need above it. In every other step the limit is as hard as before. No other device can therefore add to an excess, whatever it would earn. A heat pump can still run in such a step when that makes the excess smaller: panels with only a switch may be on because it takes what may not be exported.
+- **As small as possible, before anything else.** A solve of its own finds the smallest sum over the steps, before the one for the windows of appliances. The later solves keep it per step, so they cannot move an excess for money. A battery that can cover a load does so. A comfort band, a departure target and a window give way first, as they did when the limit was hard.
+- **The connection goes before a cap.** When a house has both, the power above the limits of the connection is settled first, in a solve of its own. That limit can be a fuse, and a cap is a wish.
+- **A house with a schedule from the first attempt is not touched.** Its model has no extra variable. The same holds for the second attempt of a house whose loads and panels stay below every limit.
+- **An excess is never idled.** The gain threshold (ADR 0003) keeps the solved schedule when the idle one is above a limit.
+
 ## Rejected options
 
+- **A higher limit in the whole horizon, or for the whole house.** Other devices would use the room, for example to export for money.
 - **A penalty in the objective.** It needs a weight above any price, and `minimize_consumption` has no prices in its first solve.
 - **One model that always has the variables for a shortfall.** It would need an extra solve in every cycle, also in the many in which every limit can be kept.
 
@@ -126,7 +137,8 @@ An appliance (`deferrable_loads`) can need more power than the connection has le
 
 ## Known limitations
 
-- A load above the import limit, and panels that cannot be limited above the export limit, still leave the house without a schedule.
+- The smallest total of power above a limit decides, not the highest peak. Two steps of 2 kW above it count the same as one of 4 kW.
+- Everything else gives way to a limit on grid power. A tank can therefore cool below its minimum to have room for sun later, or an appliance can run after its window, when that lowers the export above a limit.
 - A late start is not remembered. Once the window has no room left for a run, the next solve no longer plans the appliance, unless the automation has published the start on `topic_committed_start_time`. mimirheim cannot tell a late run from a window that was never cleared.
 - mimirheim knows that an appliance runs only from `topic_committed_start_time`. Without that, the recommended start is cleared during the run, once the window has no room left.
 - A tank that could stay warm can still be too cold, when keeping it warm would cost another device a larger shortfall. In 900 random households that were asked too much, this happened in four. The smallest total decides, as between a room and a car. A combined heat pump can also skip heating its tank ahead of a time without room on the connection, when its house is too cold.

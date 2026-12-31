@@ -36,6 +36,11 @@ validator judges it. Add the words ``too much`` to the command to look at one.
 plan leaves them out, and still proves that a schedule exists. Add the word
 ``crowded`` to the command to look at one.
 
+``overload`` lowers the limits on grid power until the loads or the panels are above
+them. A schedule still exists, because the limit may then be exceeded, but the plan is
+not one: its other devices know nothing of the lower limit. Add the word ``overloaded``
+to the command to look at one.
+
 This module uses no solver or device code (``scripts/import_boundaries.py``).
 """
 
@@ -64,6 +69,7 @@ from mimirheim.core.bundle import (
     SolveBundle,
     SolveResult,
 )
+from tests.validator.connection import cannot_be_limited
 from tests.validator.engine import STEP_HOURS, Case
 from tests.validator.storage import cell_power_range_kw, derated_limit_kw, max_power_kw
 from tests.validator.thermal import KWH_PER_LITRE_K, staged_heat_kw
@@ -349,6 +355,44 @@ def crowd(household: Household) -> Household:
     return Household(
         household.seed, config, bundle, Case(config, bundle, plan, household.plan.internals)
     )
+
+
+def overload(household: Household) -> Household:
+    """Return the household with loads or panels that need more than a limit.
+
+    Half of the households are asked for too much first.
+
+    Args:
+        household: A household whose devices start in their range.
+    """
+    rng = random.Random(f"overloaded {household.seed}")
+    if rng.random() < 0.5:
+        household = ask_too_much(household)
+    config, bundle = household.config, household.bundle
+    fixed = [name for name, panels in config.pv_arrays.items() if cannot_be_limited(panels)]
+    fixed += config.static_loads
+    # What the panels deliver when everything that has a choice is off, less the loads.
+    power = [
+        sum(step.devices[name].kw for name in fixed) for step in household.plan.result.schedule
+    ]
+    limits, caps = {}, {}
+    for direction, peak in (("import", -min(power)), ("export", max(power))):
+        lower = _floor(max(0.0, peak) * rng.uniform(0.3, 1.0), 2)
+        kind = rng.choice(("connection", "cap", "both"))
+        if kind != "cap":
+            limits[f"{direction}_limit_kw"] = lower
+        if kind != "connection":
+            caps[f"max_{direction}_kw"] = _floor(lower * rng.uniform(0.5, 1.0), 2)
+    config = _with_time_for_a_proof(
+        config.model_copy(
+            update={
+                "grid": config.grid.model_copy(update=limits),
+                "constraints": config.constraints.model_copy(update=caps),
+            }
+        )
+    )
+    plan = Case(config, bundle, household.plan.result, household.plan.internals)
+    return Household(household.seed, config, bundle, plan)
 
 
 def _use_up_the_connection(
@@ -1163,4 +1207,6 @@ if __name__ == "__main__":
         chosen = ask_too_much(chosen)
     elif "crowded" in sys.argv:
         chosen = crowd(chosen)
+    elif "overloaded" in sys.argv:
+        chosen = overload(chosen)
     print("\n".join(describe(chosen)))

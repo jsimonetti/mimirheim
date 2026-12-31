@@ -19,6 +19,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 
+from tests.validator.connection import cannot_be_limited
 from tests.validator.engine import STEP_HOURS, TOLERANCE, Case, Finding, rule
 from tests.validator.forecasts import own_forecast
 
@@ -118,27 +119,30 @@ class _Room:
         as_scheduled: The rest of the house follows the schedule.
         panels_on: Only the loads and all panels.
         panels_off: Only the loads and the panels that cannot be limited.
-        lowest: Minus the export limit in kW.
-        highest: The import limit in kW.
+        lowest: Minus the export limit in kW per step.
+        highest: The import limit in kW per step. In a step in which the schedule is
+            above a limit, both are what the schedule has: GRID-02 and GRID-04 judge
+            that, and a run fits if it makes no step worse.
     """
 
     as_scheduled: list[float]
     panels_on: list[float]
     panels_off: list[float]
-    lowest: float
-    highest: float
+    lowest: list[float]
+    highest: list[float]
 
     def fits(self, load: _Load, start: int) -> bool:
         """Return whether some simple plan has room for a run from ``start``."""
         run = [0.0] * len(load.drawn)
         run[start : start + len(load.profile)] = load.profile
 
-        def within(import_kw: float) -> bool:
-            return self.lowest - _ROUNDING_KW <= import_kw <= self.highest + _ROUNDING_KW
+        def within(t: int, import_kw: float) -> bool:
+            low, high = self.lowest[t], self.highest[t]
+            return low - _ROUNDING_KW <= import_kw <= high + _ROUNDING_KW
 
-        return all(within(a + b) for a, b in zip(self.as_scheduled, run, strict=True)) or all(
-            within(on + kw) or within(off + kw)
-            for on, off, kw in zip(self.panels_on, self.panels_off, run, strict=True)
+        return all(within(t, kw + run[t]) for t, kw in enumerate(self.as_scheduled)) or all(
+            within(t, self.panels_on[t] + kw) or within(t, self.panels_off[t] + kw)
+            for t, kw in enumerate(run)
         )
 
 
@@ -152,13 +156,14 @@ def _room(case: Case, load: _Load) -> _Room:
             name, case.bundle.pv_forecasts, case.bundle.pv_forecast, len(config.pv_arrays)
         )
         most_kw = min([panels.max_power_kw, *(panels.production_stages or [])[-1:]])
-        can = panels.capabilities
-        fixed = not (can.power_limit or can.on_off or panels.production_stages)
+        fixed = cannot_be_limited(panels)
         for t in range(len(schedule)):
             available = min(most_kw, max(0.0, forecast[t]))
             panels_on[t] -= available
             panels_off[t] -= available if fixed else 0.0
     grid, caps = config.grid, config.constraints
+    most_export = min(kw for kw in (grid.export_limit_kw, caps.max_export_kw) if kw is not None)
+    most_import = min(kw for kw in (grid.import_limit_kw, caps.max_import_kw) if kw is not None)
     return _Room(
         as_scheduled=[
             step.grid_import_kw - step.grid_export_kw - kw
@@ -166,8 +171,8 @@ def _room(case: Case, load: _Load) -> _Room:
         ],
         panels_on=panels_on,
         panels_off=panels_off,
-        lowest=-min(kw for kw in (grid.export_limit_kw, caps.max_export_kw) if kw is not None),
-        highest=min(kw for kw in (grid.import_limit_kw, caps.max_import_kw) if kw is not None),
+        lowest=[-max(most_export, step.grid_export_kw) for step in schedule],
+        highest=[max(most_import, step.grid_import_kw) for step in schedule],
     )
 
 

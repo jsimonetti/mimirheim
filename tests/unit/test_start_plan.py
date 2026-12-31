@@ -244,18 +244,19 @@ def test_the_start_itself_keeps_every_limit(
     CBC takes a variable that a start leaves out as zero, so the test does that too. The
     exception is the choice of a stage, which the start leaves to the solver.
     """
-    whole_numbers: dict[int, list[Any]] = {}
+    # By the backend itself: Python can give the id of an old one to a new one.
+    whole_numbers: dict[CBCSolverBackend, list[Any]] = {}
     real_add_var = CBCSolverBackend.add_var
 
     def add_var(backend: CBCSolverBackend, *args: Any, **options: Any) -> Any:
         var = real_add_var(backend, *args, **options)
         if options.get("integer"):
-            whole_numbers.setdefault(id(backend), []).append(var)
+            whole_numbers.setdefault(backend, []).append(var)
         return var
 
     def fix(backend: CBCSolverBackend, values: Sequence[tuple[Any, float]]) -> None:
         suggested = {var.idx: value for var, value in values}
-        for var in whole_numbers[id(backend)]:
+        for var in whole_numbers[backend]:
             if var.idx not in suggested and house == "room with stages":
                 continue
             backend.add_constraint(var == suggested.get(var.idx, 0.0))

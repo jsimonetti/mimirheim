@@ -3,10 +3,15 @@
 An idle schedule is not solved but computed afterwards, so a fault in it has
 another cause. The same four checks then report under POST-01 instead of under
 their own IDs. ``SolveResult.dispatch_suppressed`` marks an idle schedule.
+
+Loads and panels can need more than a limit, and nothing can change that. GRID-02 and
+GRID-04 accept such an excess in a solved schedule only as far as it is unavoidable,
+see ``_above``. An idle schedule may never be above a limit.
 """
 
 from collections.abc import Callable, Iterator
 
+from tests.validator.connection import unavoidable_kw, what_could_help
 from tests.validator.engine import TOLERANCE, Case, Finding, rule
 
 _CHECKS: list[tuple[str, Callable[[Case], Iterator[Finding]]]] = []
@@ -27,14 +32,26 @@ def _grid_rule(rule_id: str) -> Callable[[Callable[[Case], Iterator[Finding]]], 
 
 
 def _above(case: Case, import_limit: float | None, export_limit: float | None, name: str) -> Iterator[Finding]:
-    """Yield a finding for each flow above its limit. None means no limit."""
+    """Yield a finding for each flow above its limit. None means no limit.
+
+    Accepted is a flow that devices without a choice need in that step, and no more
+    than they need, while no other device could have made it smaller.
+    """
     for t, step in enumerate(case.result.schedule):
         for direction, kw, limit in (
             ("import", step.grid_import_kw, import_limit),
             ("export", step.grid_export_kw, export_limit),
         ):
-            if limit is not None and kw > limit + TOLERANCE:
-                yield Finding(f"{direction} of {kw:.4f} kW is above the {name} of {limit} kW", t)
+            if limit is None or kw <= limit + TOLERANCE:
+                continue
+            problem = f"{direction} of {kw:.4f} kW is above the {name} of {limit} kW"
+            needed = unavoidable_kw(case, t, direction)
+            if case.result.dispatch_suppressed or needed <= limit + TOLERANCE:
+                yield Finding(problem, t)
+            elif kw > needed + TOLERANCE:
+                yield Finding(f"{problem}, and only {needed:.4f} kW has to flow", t)
+            elif help_ := what_could_help(case, t, direction, kw - limit):
+                yield Finding(f"{problem}, though {help_}", t)
 
 
 @_grid_rule("GRID-01")

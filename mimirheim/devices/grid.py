@@ -17,11 +17,14 @@ This module does not import from ``mimirheim.io`` or ``mimirheim.config`` beyond
 all solver interaction goes through ``ModelContext.solver`` (a ``SolverBackend``).
 """
 
-from collections.abc import Sequence
-from typing import Any
+from collections.abc import Mapping, Sequence
+from typing import Any, Literal
 
 from mimirheim.config.schema import GridConfig
-from mimirheim.core.context import ModelContext
+from mimirheim.core.context import LimitExcess, ModelContext
+
+# Keeps float error in a sum of powers from counting as an excess.
+_ROUNDING_KW = 1e-6
 
 
 class Grid:
@@ -37,6 +40,9 @@ class Grid:
       = import, 1 = export). See the module docstring for why one binary is
       enough to enforce mutual exclusion.
 
+    When no schedule keeps every limit, devices without a choice, such as a load,
+    may exceed one. ``above_limit`` then adds a variable for the excess.
+
     Attributes:
         name: Fixed string ``"grid"``. Used by the power balance assembler and
             the MQTT publisher to identify this device.
@@ -49,14 +55,20 @@ class Grid:
 
     name: str = "grid"
 
-    def __init__(self, config: GridConfig) -> None:
+    def __init__(
+        self, config: GridConfig, fixed_power: Sequence[Mapping[str, float]] = ()
+    ) -> None:
         """Initialise the Grid device with its static configuration.
 
         Args:
             config: Validated grid configuration containing import and export
                 power limits.
+            fixed_power: Per step the power in kW of each device that has no
+                choice, such as a load. Positive is production. The limits may be
+                exceeded for these devices only. Empty when every limit is hard.
         """
         self.config = config
+        self._fixed_power = fixed_power
         self.import_: dict[int, Any] = {}
         self.export_: dict[int, Any] = {}
         # Single binary per step that encodes the allowed flow direction.
@@ -79,11 +91,11 @@ class Grid:
         for t in ctx.T:
             self.import_[t] = ctx.solver.add_var(
                 lb=0.0,
-                ub=self.config.import_limit_kw,
+                ub=self._most_kw(t, "import"),
             )
             self.export_[t] = ctx.solver.add_var(
                 lb=0.0,
-                ub=self.config.export_limit_kw,
+                ub=self._most_kw(t, "export"),
             )
             self._grid_dir[t] = ctx.solver.add_var(lb=0.0, ub=1.0, integer=True)
 
@@ -96,17 +108,88 @@ class Grid:
         select to zero, with no separate mutual-exclusion constraint needed —
         see ADR 0004, "One device or the grid".
 
+        In a step in which devices without a choice need more than a limit, the
+        two constraints use that need instead. A third one then keeps the power
+        to the limit plus what ``above_limit`` allows.
+
         Args:
             ctx: The current solve context.
             inputs: Always ``None`` for the Grid device.
         """
         for t in ctx.T:
             ctx.solver.add_constraint(
-                self.import_[t] <= self.config.import_limit_kw * (1 - self._grid_dir[t])
+                self.import_[t] <= self._most_kw(t, "import") * (1 - self._grid_dir[t])
             )
             ctx.solver.add_constraint(
-                self.export_[t] <= self.config.export_limit_kw * self._grid_dir[t]
+                self.export_[t] <= self._most_kw(t, "export") * self._grid_dir[t]
             )
+        import_kw, export_kw = self.config.import_limit_kw, self.config.export_limit_kw
+        for t, above in self.above_limit(ctx, "import", import_kw, "import limit").items():
+            ctx.solver.add_constraint(self.import_[t] <= import_kw + above)
+        for t, above in self.above_limit(ctx, "export", export_kw, "export limit").items():
+            ctx.solver.add_constraint(self.export_[t] <= export_kw + above)
+
+    def _fixed_need_kw(self, t: int, direction: Literal["import", "export"]) -> float:
+        """Return what the grid carries when every device with a choice does nothing, in kW."""
+        delivered_kw = sum(self._fixed_power[t].values()) if self._fixed_power else 0.0
+        return delivered_kw if direction == "export" else -delivered_kw
+
+    def _most_kw(self, t: int, direction: Literal["import", "export"]) -> float:
+        """Return the highest grid power in a step: the limit, or the fixed need above it."""
+        config = self.config
+        limit_kw = config.import_limit_kw if direction == "import" else config.export_limit_kw
+        need_kw = self._fixed_need_kw(t, direction)
+        return need_kw if need_kw > limit_kw + _ROUNDING_KW else limit_kw
+
+    def above_limit(
+        self,
+        ctx: ModelContext,
+        direction: Literal["import", "export"],
+        limit_kw: float,
+        name: str,
+        *,
+        is_connection: bool = True,
+    ) -> dict[int, Any]:
+        """Return how far a limit may be exceeded, for the steps in which it may be.
+
+        That is where devices without a choice need more than the limit, and by no
+        more than they need. In every other step the limit stays hard, so nothing
+        else in the house can use the extra room. See ADR 0013, "Power that cannot
+        change above a limit".
+
+        Args:
+            ctx: The current solve context. The variables are registered there, so
+                that ``core.recovery`` can make them as small as possible.
+            direction: Which flow the limit is for.
+            limit_kw: The limit in kW.
+            name: What the user calls the limit.
+            is_connection: Whether it is a limit of the connection itself.
+
+        Returns:
+            A solver variable in kW per step. Empty in a normal solve.
+        """
+        above_kw: dict[int, Any] = {}
+        devices: dict[int, str] = {}
+        for t in ctx.T:
+            need_kw = self._fixed_need_kw(t, direction)
+            if need_kw <= limit_kw + _ROUNDING_KW:
+                continue
+            # above_kw[t]: power in kW above the limit. At most what the devices
+            # without a choice need, so the rest of the house can only lower it.
+            above_kw[t] = ctx.solver.add_var(lb=0.0, ub=need_kw - limit_kw)
+            sign = 1.0 if direction == "export" else -1.0
+            devices[t] = ", ".join(
+                f"{device} ({abs(kw):.2f} kW)"
+                for device, kw in self._fixed_power[t].items()
+                if sign * kw > 0.0
+            )
+        if above_kw:
+            ctx.excesses.append(
+                LimitExcess(
+                    f"the {name} of {limit_kw:g} kW", limit_kw, is_connection, above_kw, devices
+                )
+            )
+        return above_kw
 
     def start_values(self, needed_kw: Sequence[float]) -> list[tuple[Any, float]]:
         """Return the direction of each step, as part of a start for the solver.

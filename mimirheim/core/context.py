@@ -59,6 +59,27 @@ class WindowOverrun:
     left_out: Any
 
 
+@dataclass(frozen=True)
+class LimitExcess:
+    """How far the grid power may be above one limit, because of devices without a choice.
+
+    Attributes:
+        name: The limit in words for the user, such as "the import limit of 5 kW".
+        limit_kw: The limit in kW.
+        is_connection: Whether it is a limit of the connection itself, and not one
+            of ``constraints``.
+        above_kw: Per step in which those devices need more than the limit, the
+            solver variable for the power above it, in kW.
+        devices: Those devices with their power, for the same steps.
+    """
+
+    name: str
+    limit_kw: float
+    is_connection: bool
+    above_kw: dict[int, Any]
+    devices: dict[int, str]
+
+
 class ModelContext:
     """Shared context for a single solve cycle.
 
@@ -85,6 +106,8 @@ class ModelContext:
         overruns: The appliances that may run after their window, or not at all.
             Empty unless ``limits_may_give``. ``settle_shortfalls`` settles them
             before the shortfalls.
+        excesses: The limits on grid power that loads or panels exceed. Empty
+            unless ``limits_may_give``. ``settle_shortfalls`` settles them first.
         limits_may_give: Whether devices may miss a limit that a user sets, such
             as a comfort band or the window of an appliance. False in the first attempt of every solve. True
             only in the second one, after the first found no schedule. See
@@ -117,4 +140,5 @@ class ModelContext:
         self.dt = dt
         self.shortfalls: list[Shortfall] = []
         self.overruns: list[WindowOverrun] = []
+        self.excesses: list[LimitExcess] = []
         self.limits_may_give = limits_may_give

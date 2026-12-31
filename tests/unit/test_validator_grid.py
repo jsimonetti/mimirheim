@@ -4,13 +4,15 @@ Every rule is shown to fail on a schedule that breaks only that rule. The
 schedules are written by hand, so these tests do not depend on the solver.
 """
 
+from datetime import timedelta
+
 import pytest
 
 from mimirheim.config.schema import MimirheimConfig
-from mimirheim.core.bundle import SolveResult
+from mimirheim.core.bundle import BatteryInputs, SolveResult
 from tests.validator import Case, assert_valid
 from tests.validator.rules.balance import DEVICE_SECTIONS
-from tests.validator_support import assert_breaks, bundle, check, household, idle_version, schedule, solve
+from tests.validator_support import T0, assert_breaks, bundle, check, household, idle_version, schedule, solve
 
 _HOUSE = {"static_loads": {"house": {}}, "pv_arrays": {"roof": {"max_power_kw": 8.0}}}
 
@@ -29,6 +31,33 @@ def _case(
             {"house": ("static_load", [-kw for kw in load], None), "roof": ("pv", pv, None)},
             dispatch_suppressed=suppressed,
         ),
+    )
+
+
+_LOSSLESS = {
+    "capacity_kwh": 10.0,
+    "charge_segments": [{"power_max_kw": 4.0, "efficiency": 1.0}],
+    "discharge_segments": [{"power_max_kw": 4.0, "efficiency": 1.0}],
+}
+
+
+def _with_battery(
+    grid_kw: list[float], load_kw: list[float], *, soc: float = 5.0, **config: object
+) -> Case:
+    """The house of ``_case`` with a battery that makes up for the difference."""
+    house = _case(grid_kw, load_kw, **config)
+    power = [load - grid for grid, load in zip(grid_kw, load_kw, strict=True)]
+    charge = [soc - sum(power[: t + 1]) / 4 for t in range(len(power))]
+    devices = {
+        name: (kind, [step.devices[name].kw for step in house.result.schedule], None)
+        for name, kind in (("house", "static_load"), ("roof", "pv"))
+    }
+    return Case(
+        config=household(**(_HOUSE | {"batteries": {"bat": _LOSSLESS}} | config)),
+        bundle=house.bundle.model_copy(
+            update={"battery_inputs": {"bat": BatteryInputs(soc_kwh=soc)}}
+        ),
+        result=schedule(grid_kw, devices | {"bat": ("battery", power, charge)}),
     )
 
 
@@ -55,9 +84,11 @@ def test_grid_01_negative_flow(flows: tuple[float, float]) -> None:
 
 @pytest.mark.parametrize("sign", [1.0, -1.0])
 def test_grid_02_connection_limit(sign: float) -> None:
+    """The house itself stays at the limit, and a battery adds the rest."""
     grid = {"import_limit_kw": 3.0, "export_limit_kw": 3.0}
-    assert check(_case([sign * 3.0], [sign * 3.0], grid=grid)) == []
-    assert_breaks(_case([0.0, sign * 3.1], [0.0, sign * 3.1], grid=grid), "GRID-02", step=1)
+    assert check(_with_battery([sign * 3.0], [sign * 3.0], grid=grid)) == []
+    above = _with_battery([0.0, sign * 3.1], [0.0, sign * 3.0], grid=grid)
+    assert_breaks(above, "GRID-02", step=1)
 
 
 def test_grid_03_import_and_export_in_one_step() -> None:
@@ -66,10 +97,162 @@ def test_grid_03_import_and_export_in_one_step() -> None:
 
 @pytest.mark.parametrize(("cap", "sign"), [("max_import_kw", 1.0), ("max_export_kw", -1.0)])
 def test_grid_04_configured_cap(cap: str, sign: float) -> None:
-    at_cap = _case([sign * 2.0], [sign * 2.0], constraints={cap: 2.0})
+    at_cap = _with_battery([sign * 2.0], [sign * 2.0], constraints={cap: 2.0})
     assert check(at_cap) == []
-    above = _case([0.0, sign * 2.1], [0.0, sign * 2.1], constraints={cap: 2.0})
+    above = _with_battery([0.0, sign * 2.1], [0.0, sign * 2.0], constraints={cap: 2.0})
     assert_breaks(above, "GRID-04", step=1)
+
+
+# --- An excess that only devices without a choice cause ------------------------
+
+every_limit = pytest.mark.parametrize(
+    ("config", "rule"),
+    [
+        ({"grid": {"import_limit_kw": 3.0, "export_limit_kw": 3.0}}, "GRID-02"),
+        ({"constraints": {"max_import_kw": 3.0, "max_export_kw": 3.0}}, "GRID-04"),
+    ],
+    ids=["connection", "cap"],
+)
+both_directions = pytest.mark.parametrize("sign", [1.0, -1.0], ids=["import", "export"])
+
+
+@every_limit
+@both_directions
+def test_an_excess_that_nothing_can_change_is_accepted(sign: float, config: dict, rule: str) -> None:
+    assert check(_case([0.0, sign * 5.0], [0.0, sign * 5.0], **config)) == []
+
+
+@every_limit
+@both_directions
+def test_a_battery_that_could_help_must_help(sign: float, config: dict, rule: str) -> None:
+    """The battery is half full, so it can give and take."""
+    idle = _with_battery([0.0, sign * 5.0], [0.0, sign * 5.0], **config)
+    assert_breaks(idle, rule, step=1)
+    helping = _with_battery([0.0, sign * 3.0], [0.0, sign * 5.0], **config)
+    assert check(helping) == []
+
+
+@every_limit
+@both_directions
+def test_a_battery_without_room_need_not_help(sign: float, config: dict, rule: str) -> None:
+    """An empty one has nothing to give, and a full one takes nothing."""
+    soc = 0.0 if sign > 0 else 10.0
+    assert check(_with_battery([sign * 5.0], [sign * 5.0], soc=soc, **config)) == []
+
+
+@every_limit
+@both_directions
+def test_a_battery_that_needs_its_room_later_need_not_help(
+    sign: float, config: dict, rule: str
+) -> None:
+    """All that it can do goes to step 1, which is just as far above the limit."""
+    soc = 0.5 if sign > 0 else 9.5
+    case = _with_battery([sign * 5.0, sign * 3.0], [sign * 5.0, sign * 5.0], soc=soc, **config)
+    assert check(case) == []
+
+
+@every_limit
+@both_directions
+def test_nothing_may_add_to_an_excess(sign: float, config: dict, rule: str) -> None:
+    case = _with_battery([sign * 5.5], [sign * 5.0], **config)
+    assert_breaks(case, rule, step=0)
+
+
+def test_a_device_that_could_be_off_must_be_off() -> None:
+    """The battery hides the car: import is still below what the load needs."""
+    grid = {"import_limit_kw": 3.0, "export_limit_kw": 3.0}
+    car = {"capacity_kwh": 40.0, "charge_segments": [{"power_max_kw": 4.0, "efficiency": 1.0}]}
+    config = household(**_HOUSE, grid=grid, batteries={"bat": _LOSSLESS}, ev_chargers={"car": car})
+    inputs = bundle(
+        1,
+        load=5.0,
+        battery_inputs={"bat": {"soc_kwh": 1.0}},
+        ev_inputs={"car": {"available": True, "soc_kwh": 5.0}},
+    )
+
+    def case(car_kw: float) -> Case:
+        # The battery gives all it has: 4 kW is 1 kWh. The excess is what the car draws less 2 kW.
+        result = schedule(
+            [5.0 + car_kw - 4.0],
+            {
+                "house": ("static_load", [-5.0], None),
+                "roof": ("pv", [0.0], None),
+                "bat": ("battery", [4.0], [0.0]),
+                "car": ("ev_charger", [-car_kw], [5.0 + car_kw / 4]),
+            },
+        )
+        return Case(config=config, bundle=inputs, result=result)
+
+    assert check(case(2.0)) == []
+    assert_breaks(case(3.0), "GRID-02", step=0)
+
+
+@pytest.mark.parametrize("export_kw", [0.0, 5.0])
+def test_an_appliance_with_a_run_that_the_panels_need_may_stay(export_kw: float) -> None:
+    """In step 1 the panels with a switch deliver 1 kW more than the load takes.
+
+    Without the appliance that must be exported. If that is not allowed, the panels must
+    be off, and then step 1 imports 4 kW. So its run may also pass through step 0.
+    """
+    config = household(
+        static_loads={"house": {}},
+        pv_arrays={"roof": {"max_power_kw": 8.0, "capabilities": {"on_off": True}}},
+        deferrable_loads={"washer": {"power_profile": [1.0, 1.0]}},
+        batteries={"bat": _LOSSLESS},
+        grid={"import_limit_kw": 3.0, "export_limit_kw": export_kw},
+    )
+    window = {"earliest": T0, "latest": T0 + timedelta(minutes=30)}
+    inputs = bundle(
+        2,
+        load=[7.0, 4.0],
+        pv=[0.0, 5.0],
+        battery_inputs={"bat": {"soc_kwh": 0.5}},
+        deferrable_windows={"washer": window},
+    )
+    result = schedule(
+        [6.0, 0.0],
+        {
+            "house": ("static_load", [-7.0, -4.0], None),
+            "roof": ("pv", [0.0, 5.0], None),
+            "washer": ("deferrable_load", [-1.0, -1.0], None),
+            "bat": ("battery", [2.0, 0.0], [0.0, 0.0]),
+        },
+        deferrable_recommended_starts={"washer": T0},
+    )
+    for step in result.schedule:
+        step.devices["roof"].on_off_active = step.devices["roof"].kw > 0.0
+    case = Case(config=config, bundle=inputs, result=result)
+    if export_kw:
+        assert_breaks(case, "GRID-02", step=0)
+    else:
+        assert check(case) == []
+
+
+def test_panels_that_could_be_off_must_be_off() -> None:
+    grid = {"import_limit_kw": 3.0, "export_limit_kw": 3.0}
+    panels = {
+        "roof": {"max_power_kw": 8.0},
+        "shed": {"max_power_kw": 8.0, "capabilities": {"on_off": True}},
+    }
+    config = household(static_loads={"house": {}}, pv_arrays=panels, grid=grid)
+    inputs = bundle(1, load=1.0, pv=6.0, pv_forecasts={"roof": [5.0], "shed": [1.0]})
+
+    def case(shed_kw: float) -> Case:
+        result = schedule(
+            [-4.0 - shed_kw],
+            {
+                "house": ("static_load", [-1.0], None),
+                "roof": ("pv", [5.0], None),
+                "shed": ("pv", [shed_kw], None),
+            },
+        )
+        result.schedule[0].devices["shed"].on_off_active = shed_kw > 0.0
+        return Case(config=config, bundle=inputs, result=result)
+
+    assert check(case(0.0)) == []
+    assert_breaks(case(1.0), "GRID-02", step=0)
+
+
 
 
 def test_bal_01_power_does_not_balance() -> None:

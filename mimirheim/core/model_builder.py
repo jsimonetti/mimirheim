@@ -283,11 +283,13 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
 
     When a limit that a user sets cannot be kept, such as a comfort band in
     severe frost, the first attempt finds no schedule. A second one then lets
-    those limits give way, by as little as possible. The first attempt has only
-    hard limits, so a limit that can be kept is kept at any price. Part of the
-    time limit is kept for the second attempt. When the first runs out of time
-    without a plan, a limit that could be kept may therefore be missed. See ADR
-    0013, "A limit that cannot be kept" and "When the time runs out".
+    those limits give way, by as little as possible. The limits on grid power give
+    way only for devices whose power is no decision, such as loads. The first
+    attempt has only hard limits, so a limit that can be kept is kept at any
+    price. Part of the time limit is kept for the second attempt. When the first
+    runs out of time without a plan, a limit that could be kept may therefore be
+    missed. See ADR 0013, "A limit that cannot be kept" and "When the time runs
+    out".
 
     The function does not read from MQTT, write files, or change its inputs.
     Callers are responsible for obtaining the inputs and acting on the result.
@@ -341,13 +343,14 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     if result.solve_status != "infeasible":
         return result
     if left <= 0.0:
-        _log_what_exceeds_the_connection(bundle, config)
         return result
     second, _ = _attempt(
-        bundle, _with_time_limit(config, left), limits_may_give=True, must_give=proved
+        bundle,
+        _with_time_limit(config, left),
+        limits_may_give=True,
+        must_give=proved,
+        fixed_power=_fixed_powers(bundle, config),
     )
-    if second.solve_status == "infeasible":
-        _log_what_exceeds_the_connection(bundle, config)
     return second
 
 
@@ -357,22 +360,19 @@ def _with_time_limit(config: MimirheimConfig, seconds: float) -> MimirheimConfig
     return config.model_copy(update={"solver": solver})
 
 
-def _log_what_exceeds_the_connection(bundle: SolveBundle, config: MimirheimConfig) -> None:
-    """Log which devices need more than the grid connection, if that is why there is no schedule.
+def _fixed_powers(bundle: SolveBundle, config: MimirheimConfig) -> list[dict[str, float]]:
+    """Return the power of each device that has no choice, in kW per step.
 
-    Adds up the devices whose power is no decision: loads, panels that cannot be
-    limited, and appliances with a published start. Nothing else is as certain to
-    be in the way, because all other devices can stay off or miss their limits. A
-    battery may cover some steps above a limit, so call this only when there is no
-    schedule.
+    These are loads, panels that cannot be limited, and appliances with a published
+    start. All other devices can stay off or miss their limits.
 
     Args:
         bundle: The inputs of ``build_and_solve``.
         config: Its configuration.
     """
     # The model is never solved. It is there because a device knows its power only
-    # after it has taken its inputs. limits_may_give: both attempts have logged what
-    # the devices have to say about them.
+    # after it has taken its inputs. limits_may_give: the first attempt has logged
+    # what the devices have to say about them.
     ctx = ModelContext(
         solver=CBCSolverBackend(threads=1),
         horizon=len(bundle.horizon_prices),
@@ -383,44 +383,12 @@ def _log_what_exceeds_the_connection(bundle: SolveBundle, config: MimirheimConfi
     for device in devices:
         device.add_variables(ctx)
         device.add_constraints_from(ctx, bundle)
-
-    # For each direction: 1 for what draws power and -1 for what delivers it, the
-    # limit in kW, and its name.
-    grid, caps = config.grid, config.constraints
-    limits = [
-        ("import", 1.0, grid.import_limit_kw, "import limit"),
-        ("export", -1.0, grid.export_limit_kw, "export limit"),
+    powers = [{device.name: device.net_power(t) for device in devices} for t in ctx.T]
+    # A number is a power that is no decision. An expression is one that is.
+    return [
+        {name: float(kw) for name, kw in step.items() if isinstance(kw, (int, float))}
+        for step in powers
     ]
-    if caps.max_import_kw is not None and caps.max_import_kw < grid.import_limit_kw:
-        limits[0] = ("import", 1.0, caps.max_import_kw, "max_import_kw")
-    if caps.max_export_kw is not None and caps.max_export_kw < grid.export_limit_kw:
-        limits[1] = ("export", -1.0, caps.max_export_kw, "max_export_kw")
-
-    for direction, sign, limit_kw, limit_name in limits:
-        worst_kw, worst_step, worst_devices = limit_kw, 0, ""
-        for t in ctx.T:
-            powers = {device.name: device.net_power(t) for device in devices}
-            fixed = {name: kw for name, kw in powers.items() if isinstance(kw, (int, float))}
-            # needed_kw: what the grid must carry in this direction when every
-            # device with a choice does nothing.
-            needed_kw = -sign * sum(fixed.values())
-            if needed_kw > worst_kw + 1e-6:
-                worst_kw, worst_step = needed_kw, t
-                worst_devices = ", ".join(
-                    f"{name} ({abs(kw):.2f} kW)" for name, kw in fixed.items() if sign * kw < 0.0
-                )
-        if worst_devices:
-            when = (bundle.solve_time_utc + worst_step * STEP).strftime("%Y-%m-%d %H:%M UTC")
-            logger.warning(
-                "There is no schedule. At %s, devices whose power cannot be changed need %.2f kW "
-                "of %s, above the %s of %g kW: %s.",
-                when,
-                worst_kw,
-                direction,
-                limit_name,
-                limit_kw,
-                worst_devices,
-            )
 
 
 def _attempt(
@@ -429,6 +397,7 @@ def _attempt(
     *,
     limits_may_give: bool,
     must_give: bool = True,
+    fixed_power: Sequence[dict[str, float]] = (),
 ) -> tuple[SolveResult, bool]:
     """Build the model and solve it once, see ``build_and_solve``.
 
@@ -440,6 +409,8 @@ def _attempt(
             appliance may be missed, by as little as possible.
         must_give: Whether the first attempt proved that not every limit can be
             kept. Only for the text of the warnings.
+        fixed_power: What ``_fixed_powers`` returns, if the limits on grid power
+            may be exceeded for those devices.
 
     Returns:
         The result, and whether an infeasible one is proven to be so.
@@ -451,7 +422,7 @@ def _attempt(
     ctx = ModelContext(solver=solver, horizon=horizon, dt=dt, limits_may_give=limits_may_give)
 
     # --- Instantiate all devices ---
-    grid = Grid(config=config.grid)
+    grid = Grid(config=config.grid, fixed_power=fixed_power)
 
     for section, device_class in DEVICE_CLASSES.items():
         device_class.check_inputs(bundle, getattr(config, section))
@@ -520,10 +491,12 @@ def _attempt(
         # The first attempt found nothing and proved nothing, so the search itself may
         # be the problem. Each later solve goes on from the solution before it.
         solver.suggest_start(_simple_start(ctx, grid, all_devices, bundle, config))
-    settled = settle_shortfalls(ctx, recovery_budget, must_give=must_give)
+    settled = settle_shortfalls(
+        ctx, recovery_budget, solve_time_utc=bundle.solve_time_utc, must_give=must_give
+    )
     # CBC now and then takes 10 seconds longer than it may. That must not use up
     # the time for the schedule itself.
-    may_miss = bool(ctx.shortfalls or ctx.overruns)
+    may_miss = bool(ctx.shortfalls or ctx.overruns or ctx.excesses)
     probe_seconds = min(time.monotonic() - started, recovery_budget) if may_miss else 0.0
 
     fully_charging = [device for device in all_devices if isinstance(device, ChargesFully)]
