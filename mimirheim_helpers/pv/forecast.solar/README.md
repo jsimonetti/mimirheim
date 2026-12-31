@@ -85,7 +85,7 @@ mqtt:
 trigger_topic: mimir/input/tools/pv/trigger
 
 forecast_solar:
-  api_key: null   # null = free tier (60 requests/hour, 1-day horizon)
+  api_key: null   # null = free tier (12 requests/hour per IP address, 1-day horizon)
                   # paid key = extended horizon and higher rate limits
 
 arrays:
@@ -191,7 +191,7 @@ WantedBy=multi-user.target
 
 - **HTTP failure**: On any network error or non-200 response, the cycle is aborted. The last retained payload on the MQTT topic remains in place. The error is logged at `ERROR` level.
 - **Partial failure**: If the tool is configured with multiple arrays and one API call fails, the successful calls are still published. The failed array retains its previous payload. The log records which arrays succeeded and which failed.
-- **Rate limiting**: The free tier allows 60 requests per hour. With multiple arrays and frequent triggers, you may hit this limit. The tool logs a warning when it receives a 429 response and skips publishing for the affected array that cycle.
+- **Rate limiting**: The free tier allows 12 requests per hour for each IP address, and every array takes one request per cycle. On a 429 response the tool logs a warning, stops the cycle, and ignores triggers until the limit resets. Arrays that it has not fetched yet keep their previous payload.
 - **MQTT disconnect**: The tool reconnects automatically. Trigger messages during a disconnect are not replayed (the trigger topic is not retained).
 
 ---
@@ -207,12 +207,8 @@ Example scheduler entries:
 
 ```yaml
 schedules:
-  pv_morning:
-    cron: "0 3 * * *"
-    trigger_topic: mimir/input/tools/pv/trigger
-  pv_daytime:
-    cron: "0 6,9,12,15,18 * * *"
-    trigger_topic: mimir/input/tools/pv/trigger
+  - "0 3 * * *": mimir/input/tools/pv/trigger
+  - "0 6,9,12,15,18 * * *": mimir/input/tools/pv/trigger
 ```
 
 ---
@@ -221,8 +217,8 @@ schedules:
 
 | Tier | Rate limit | Horizon | API key |
 |------|-----------|---------|---------|
-| Free | 60 req/h | Today + tomorrow | Not required |
-| Personal | 2000 req/day | Up to 4 days | Required |
+| Free | 12 requests per hour, per IP address | Today + tomorrow | Not required |
+| Personal | 60 requests per hour, per API key | Up to 4 days | Required |
 | Professional | Unlimited | Up to 4 days | Required |
 
 For residential use the free tier is generally sufficient. Set `api_key: null` in config.

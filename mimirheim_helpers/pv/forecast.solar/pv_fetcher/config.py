@@ -24,7 +24,8 @@ class ForecastSolarApiConfig(BaseModel):
     Attributes:
         api_key: Optional API key for paid forecast.solar tiers. When None
             (the default), the anonymous free-tier endpoint is used, which
-            allows 60 requests per hour and returns a one-day horizon.
+            allows 12 requests per hour for each IP address and returns a
+            one-day horizon. A personal key allows 60 per hour.
     """
 
     model_config = ConfigDict(extra="forbid")
