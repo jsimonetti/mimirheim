@@ -1,16 +1,23 @@
 """Tests for scripts/check_preservation_ledger.py.
 
-The tests run the script as a subprocess against a small document tree in a
-temporary directory, because its exit code and printed output are what callers
-rely on. One test runs it against this repository, so that a section added to a
-retired plan or to IMPLEMENTATION_DETAILS without a ledger row fails the suite.
+The tests run the command against a small document tree in a temporary
+directory, and look at its exit code and printed output, because those are what
+callers rely on. They call it in this process, which is much faster than starting
+a new one. One test does start it as a script, against this repository, so that a
+section added to a retired plan or to IMPLEMENTATION_DETAILS without a ledger row
+fails the suite.
 
 These tests do not judge whether an outcome in the ledger is correct.
 """
 
+import contextlib
+import importlib.util
+import io
 import subprocess
 import sys
 from pathlib import Path
+from types import ModuleType
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "check_preservation_ledger.py"
@@ -71,13 +78,33 @@ def _tree(root: Path, plan: str = PLAN, ledger: str = LEDGER) -> Path:
     return root
 
 
+def _load_script() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("check_preservation_ledger", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    # Dataclasses look up their own module here.
+    with patch.dict(sys.modules, {spec.name: module}):
+        spec.loader.exec_module(module)
+    return module
+
+
+_SCRIPT_MODULE = _load_script()
+
+
 def _run(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(root), *args],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    """Run the command as the command line does, and return what it gives."""
+    command = [str(SCRIPT), "--root", str(root), *args]
+    out, err = io.StringIO(), io.StringIO()
+    with (
+        patch.object(sys, "argv", command),
+        contextlib.redirect_stdout(out),
+        contextlib.redirect_stderr(err),
+    ):
+        try:
+            code = _SCRIPT_MODULE.main()
+        except SystemExit as stop:  # argparse ends the program for a wrong argument
+            code = stop.code
+    return subprocess.CompletedProcess(command, code, out.getvalue(), err.getvalue())
 
 
 def test_ledger_with_a_row_for_every_section_passes_and_counts_open_rows(tmp_path: Path) -> None:
@@ -179,5 +206,10 @@ def test_locations_option_fails_when_a_named_location_is_gone(tmp_path: Path) ->
 
 
 def test_this_repository_has_a_row_for_every_section() -> None:
-    result = _run(REPO_ROOT)
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(REPO_ROOT)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
     assert result.returncode == 0, result.stdout + result.stderr
