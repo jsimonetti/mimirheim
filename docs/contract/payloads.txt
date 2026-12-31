@@ -266,7 +266,7 @@ model ValidateAndWriteRequest  values: object; required
 {prefix}/strategy/schedule  sends .schedule[].devices.<ev_charger>.on_off_active: null
 {prefix}/strategy/schedule  sends .schedule[].devices.<ev_charger>.power_limit_kw: null
 {prefix}/strategy/schedule  sends .schedule[].devices.<ev_charger>.pv_is_curtailed: null
-{prefix}/strategy/schedule  sends .schedule[].devices.<ev_charger>.soc_kwh: number
+{prefix}/strategy/schedule  sends .schedule[].devices.<ev_charger>.soc_kwh: null or number
 {prefix}/strategy/schedule  sends .schedule[].devices.<ev_charger>.type: "ev_charger"
 {prefix}/strategy/schedule  sends .schedule[].devices.<ev_charger>.zero_exchange_active: boolean or null
 {prefix}/strategy/schedule  sends .schedule[].devices.<hybrid_inverter>.kw: number

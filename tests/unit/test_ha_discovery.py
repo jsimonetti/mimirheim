@@ -1109,6 +1109,18 @@ class TestForecastTemplateRendering:
                 f"Battery ts mismatch at step {i}"
             )
 
+    def test_a_charge_without_a_value_stays_null(self) -> None:
+        """A car that is not plugged in has no charge. ``round`` fails on null, as in
+        Home Assistant, and the sensor would then lose all its attributes."""
+        components = _publish_and_get_components(_make_config_with_ev())
+        template = components["mimir-test_car_ev_setpoint_kw"]["json_attributes_template"]
+        payload = _make_mock_schedule(battery_name="car_ev")
+        payload["schedule"][1]["devices"]["car_ev"]["soc_kwh"] = None
+
+        steps = _render_template(template, payload)["forecast"]
+
+        assert [step["soc_kwh"] for step in steps] == [5.0, None, 5.6]
+
     def test_pv_template_renders_forecast_array(self) -> None:
         """PV template renders to a dict with a 'forecast' list of dicts
         each containing 'kw' and 'ts', but not 'soc_kwh'."""

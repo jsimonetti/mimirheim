@@ -577,7 +577,7 @@ Published retained after every successful solve. Contains the complete dispatch 
 }
 ```
 
-The example is shortened. Every device entry also carries the control flags that apply to its type, with `null` for the others, and the payload carries the cost figures that `outputs.last_solve` summarises.
+The example is shortened. Every device entry also carries the control flags that apply to its type, with `null` for the others. `soc_kwh` is also `null` for a car that is not plugged in, because its charge is then unknown. The payload also carries the cost figures that `outputs.last_solve` summarises.
 
 `solve_time_utc` is the 15-minute slot boundary that step `t=0` refers to, and `ts` is the wall-clock start of each step derived from it. Both are anchored to the solve, not to the moment of publication. mimirheim re-publishes the retained schedule whenever the broker connection is restored, so a consumer should compare `solve_time_utc` against its own clock rather than assuming the first step is current.
 
@@ -1036,7 +1036,7 @@ Every setpoint sensor and the grid sensor carry a `forecast` JSON attribute deri
 
 For battery and EV charger setpoint sensors, each entry contains:
 - `kw` — scheduled power in kW (negative = charging, positive = discharging)
-- `soc_kwh` — terminal state of charge in kWh at the end of the step
+- `soc_kwh` — terminal state of charge in kWh at the end of the step. It is `null` for a car that is not plugged in
 
 For all other device setpoint sensors, each entry contains `kw`. For the grid sensor, each entry contains `import` and `export` (both in kW, rounded to 3 decimal places). Every entry also has `ts`, the start of the step.
 

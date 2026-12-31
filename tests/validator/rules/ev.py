@@ -1,6 +1,6 @@
 """Rules for EV chargers: EV-01 to EV-06.
 
-While no car is connected its state of charge has no meaning, so only EV-01 and
+While no car is connected its state of charge is unknown, so only EV-01 and
 EV-06 look at such a charger. A car that leaves within the horizon is connected
 until the last step that ends by its departure.
 """
@@ -107,9 +107,16 @@ def _charge_limit_kw(config: EvConfig, soc_kwh: float) -> float:
 
 @rule("EV-01")
 def no_power_without_a_car(case: Case) -> Iterator[Finding]:
-    """An absent car gets no power, and none is charged before its window opens."""
+    """An absent car gets no power, and none is charged before its window opens.
+
+    Nobody knows the charge of a car that is not plugged in, so none is published.
+    """
     for charger in _chargers(case):
         for t, setpoint in case.setpoints(charger.name):
+            if not charger.inputs.available and setpoint.soc_kwh is not None:
+                yield Finding(
+                    f"a charge of {setpoint.soc_kwh:.4f} kWh without a car", t, charger.name
+                )
             if abs(setpoint.kw) <= TOLERANCE:
                 continue
             if not charger.connected(t):

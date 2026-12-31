@@ -207,7 +207,8 @@ _FULL: dict[str, Any] = _BASE | {
                 "zero_exchange": True,
                 "loadbalance": True,
             }
-        }
+        },
+        "away_ev": _STORAGE,
     },
     "deferrable_loads": {"full_load": {"power_profile": [1.0, 1.0]}},
     "static_loads": {"full_static": {}},
@@ -251,6 +252,8 @@ def _inputs() -> dict[str, str]:
         "input/strategy": "minimize_cost",
         "/soc": "60",
         "plugged_in": "true",
+        # A topic gets every payload that matches, so the exception comes last.
+        "away_ev/plugged_in": "false",
         "window_earliest": _time(0),
         "window_latest": _time(2),
         "temp_c": "55",

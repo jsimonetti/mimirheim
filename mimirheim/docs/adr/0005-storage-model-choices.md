@@ -63,7 +63,7 @@ With `min_charge_kw`, that is not always what charging at full power gives. Each
 
 ## A car that is not plugged in
 
-All its power is fixed at zero. Without that rule the solver could plan a charge for a car that is not there, and a charger that trusts its setpoint could go into fault. The state of charge is left out of the model altogether: it means nothing while the car is away.
+All its power is fixed at zero. Without that rule the solver could plan a charge for a car that is not there, and a charger that trusts its setpoint could go into fault. The state of charge is left out of the model altogether: it means nothing while the car is away. The schedule therefore gives it as null (decided by the maintainer on 2026-12-31). Before, it was the lowest value that the solver may use, usually 0, which looked like an empty car.
 
 ## The DC bus of a hybrid inverter
 

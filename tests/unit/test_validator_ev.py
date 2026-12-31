@@ -47,7 +47,7 @@ def _car(**fields: Any) -> dict[str, Any]:
 
 def _case(
     start: float,
-    soc: list[float],
+    soc: list[float] | None,
     power: list[float] | None = None,
     state: dict[str, Any] | None = None,
     **fields: Any,
@@ -56,14 +56,16 @@ def _case(
 
     Power is what a lossless car needs for that, unless ``power`` gives it.
     ``state`` holds fields of the car's inputs, the other keywords are fields of
-    its configuration.
+    its configuration. ``soc`` is None for a schedule without a charge, and then
+    ``power`` is needed.
     """
     if power is None:
+        assert soc is not None
         power = [(a - b) * 4.0 for a, b in zip([start, *soc], soc, strict=False)]
     inputs = {"soc_kwh": start, "available": True} | (state or {})
     return Case(
         config=household(ev_chargers={"car": _car(**fields)}),
-        bundle=bundle(len(soc), ev_inputs={"car": inputs}),
+        bundle=bundle(len(power), ev_inputs={"car": inputs}),
         result=schedule([-kw for kw in power], {"car": ("ev_charger", power, soc)}),
     )
 
@@ -78,10 +80,14 @@ def test_a_correct_ev_schedule_has_no_violations() -> None:
 @pytest.mark.parametrize("sign", [1.0, -1.0])
 def test_ev_01_moves_power_without_a_car(sign: float) -> None:
     away = {"available": False}
-    # The published charge has no meaning while the car is away.
-    assert check(_case(5.0, [0.0, 20.0], [0.0, 0.0], away, **_V2H)) == []
-    case = _case(5.0, [5.0, 5.0], [0.0, sign], away, **_V2H)
+    assert check(_case(5.0, None, [0.0, 0.0], away, **_V2H)) == []
+    case = _case(5.0, None, [0.0, sign], away, **_V2H)
     assert_breaks(case, "EV-01", step=1, device="car")
+
+
+def test_ev_01_publishes_a_charge_without_a_car() -> None:
+    case = _case(5.0, [0.0, 0.0], [0.0, 0.0], {"available": False})
+    assert_breaks(case, "EV-01", step=0, device="car")
 
 
 @pytest.mark.parametrize(
@@ -297,7 +303,8 @@ def test_ev_04_a_car_may_not_leave_with_less_than_it_had() -> None:
     ],
 )
 def test_ev_04_no_target_applies(state: dict[str, Any]) -> None:
-    assert check(_case(5.0, [5.0, 5.0], state=state)) == []
+    soc = [5.0, 5.0] if state.get("available", True) else None
+    assert check(_case(5.0, soc, [0.0, 0.0], state=state)) == []
 
 
 # --- EV-05 and EV-06 --------------------------------------------------------

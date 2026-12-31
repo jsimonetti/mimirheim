@@ -789,7 +789,11 @@ class EvDevice:
         )
 
     def read_setpoint(self, ctx: ModelContext, t: int, power_kw: float) -> DeviceSetpoint:
-        """Return the solved setpoint for step ``t``."""
+        """Return the solved setpoint for step ``t``.
+
+        A car that is not plugged in has no state of charge: the model does not
+        track it, so the solver can give its variable any value.
+        """
         # Arbitration sets the flags later. None means no such capability.
         caps = self.config.capabilities
         return DeviceSetpoint(
@@ -797,5 +801,5 @@ class EvDevice:
             type=self.setpoint_type,
             zero_exchange_active=False if caps.zero_exchange else None,
             loadbalance_active=False if caps.loadbalance else None,
-            soc_kwh=ctx.solver.var_value(self.soc[t]),
+            soc_kwh=ctx.solver.var_value(self.soc[t]) if self._available else None,
         )

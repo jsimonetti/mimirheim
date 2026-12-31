@@ -61,7 +61,7 @@
     },
     "{client_id}_{batteries}_setpoint_kw": {
       "device_class": "power",
-      "json_attributes_template": "{%- set ns = namespace(f=[]) -%}{%- for s in value_json.schedule -%}{%- set ns.f = ns.f + [{\"kw\": s.devices[\"{batteries}\"].kw | round(3), \"soc_kwh\": s.devices[\"{batteries}\"].soc_kwh | round(3), \"ts\": s.ts}] -%}{%- endfor -%}{{ {\"forecast\": ns.f} | tojson }}",
+      "json_attributes_template": "{%- set ns = namespace(f=[]) -%}{%- for s in value_json.schedule -%}{%- set ns.f = ns.f + [{\"kw\": s.devices[\"{batteries}\"].kw | round(3), \"soc_kwh\": none if s.devices[\"{batteries}\"].soc_kwh is none else s.devices[\"{batteries}\"].soc_kwh | round(3), \"ts\": s.ts}] -%}{%- endfor -%}{{ {\"forecast\": ns.f} | tojson }}",
       "json_attributes_topic": "{prefix}/strategy/schedule",
       "name": "{batteries} setpoint",
       "platform": "sensor",
@@ -161,7 +161,7 @@
     },
     "{client_id}_{ev_chargers}_setpoint_kw": {
       "device_class": "power",
-      "json_attributes_template": "{%- set ns = namespace(f=[]) -%}{%- for s in value_json.schedule -%}{%- set ns.f = ns.f + [{\"kw\": s.devices[\"{ev_chargers}\"].kw | round(3), \"soc_kwh\": s.devices[\"{ev_chargers}\"].soc_kwh | round(3), \"ts\": s.ts}] -%}{%- endfor -%}{{ {\"forecast\": ns.f} | tojson }}",
+      "json_attributes_template": "{%- set ns = namespace(f=[]) -%}{%- for s in value_json.schedule -%}{%- set ns.f = ns.f + [{\"kw\": s.devices[\"{ev_chargers}\"].kw | round(3), \"soc_kwh\": none if s.devices[\"{ev_chargers}\"].soc_kwh is none else s.devices[\"{ev_chargers}\"].soc_kwh | round(3), \"ts\": s.ts}] -%}{%- endfor -%}{{ {\"forecast\": ns.f} | tojson }}",
       "json_attributes_topic": "{prefix}/strategy/schedule",
       "name": "{ev_chargers} setpoint",
       "platform": "sensor",
@@ -179,7 +179,7 @@
     },
     "{client_id}_{hybrid_inverters}_setpoint_kw": {
       "device_class": "power",
-      "json_attributes_template": "{%- set ns = namespace(f=[]) -%}{%- for s in value_json.schedule -%}{%- set ns.f = ns.f + [{\"kw\": s.devices[\"{hybrid_inverters}\"].kw | round(3), \"soc_kwh\": s.devices[\"{hybrid_inverters}\"].soc_kwh | round(3), \"ts\": s.ts}] -%}{%- endfor -%}{{ {\"forecast\": ns.f} | tojson }}",
+      "json_attributes_template": "{%- set ns = namespace(f=[]) -%}{%- for s in value_json.schedule -%}{%- set ns.f = ns.f + [{\"kw\": s.devices[\"{hybrid_inverters}\"].kw | round(3), \"soc_kwh\": none if s.devices[\"{hybrid_inverters}\"].soc_kwh is none else s.devices[\"{hybrid_inverters}\"].soc_kwh | round(3), \"ts\": s.ts}] -%}{%- endfor -%}{{ {\"forecast\": ns.f} | tojson }}",
       "json_attributes_topic": "{prefix}/strategy/schedule",
       "name": "{hybrid_inverters} setpoint",
       "platform": "sensor",

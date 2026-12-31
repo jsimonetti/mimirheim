@@ -11,8 +11,10 @@ import pytest
 from mimirheim.config.schema import EfficiencySegment, EvConfig
 from mimirheim.core.bundle import EvInputs
 from mimirheim.core.context import ModelContext
+from mimirheim.core.model_builder import build_and_solve
 from mimirheim.core.solver_backend import CBCSolverBackend
 from mimirheim.devices.ev import EvDevice
+from tests.validator_support import bundle, household
 
 
 # ---------------------------------------------------------------------------
@@ -677,3 +679,20 @@ def test_ev_min_charge_kw_floor_relaxed_in_derated_zone() -> None:
         "charge below min_charge_kw must be feasible in the derated zone"
     )
     assert abs(ctx.solver.var_value(ev.charge_seg[0, 0]) - 3.0) < 1e-6
+
+
+@pytest.mark.parametrize("available", [True, False])
+@pytest.mark.parametrize("discharges", [True, False])
+def test_only_a_car_that_is_plugged_in_has_a_published_charge(
+    available: bool, discharges: bool
+) -> None:
+    """The solver does not track the charge of an absent car, so its value there means nothing."""
+    segments = [{"power_max_kw": 7.0, "efficiency": 1.0}]
+    car = {"capacity_kwh": 20.0, "charge_segments": segments}
+    config = household(ev_chargers={"car": car | ({"discharge_segments": segments} if discharges else {})})
+    inputs = bundle(4, ev_inputs={"car": {"soc_kwh": 8.0, "available": available}})
+    charges = [step.devices["car"].soc_kwh for step in build_and_solve(inputs, config).schedule]
+    if available:
+        assert all(kwh is not None for kwh in charges)
+    else:
+        assert charges == [None] * 4

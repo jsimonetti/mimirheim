@@ -601,7 +601,8 @@ class DeviceSetpoint(BaseModel):
             Maps to the ``outputs.is_curtailed`` MQTT topic.
         soc_kwh: Terminal state of charge in kWh at the end of this time step.
             Populated for storage devices (batteries, EV chargers, hybrid
-            inverters) only. None for all other device types.
+            inverters) only. None for all other device types, and for an EV
+            charger without a car, whose charge is unknown.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -629,7 +630,7 @@ class ScheduleStep(BaseModel):
         devices: Per-device setpoints for this step, keyed by device name.
             Storage devices (batteries, EV chargers, hybrid inverters) have
             their ``soc_kwh`` field populated; all other device types have
-            ``soc_kwh=None``.
+            ``soc_kwh=None``, and so has an EV charger without a car.
     """
 
     model_config = ConfigDict(extra="forbid")
