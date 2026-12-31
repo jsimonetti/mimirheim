@@ -40,7 +40,7 @@ The project has one maintainer. The maintainer's merge is the approval. No secon
 Four kinds of change need the maintainer's attention: behavior specs, golden scenarios, the rules in item 3, and the public contract (MQTT topics, payloads, YAML config).
 
 - An agent that makes such a change says so at the top of the pull request: what changed, and why.
-- CI lists these changes in its summary, so one that the agent did not mention is still visible. The list informs and does not block. Contract changes are found by comparing a snapshot of the config schema, topics, and payloads.
+- CI lists these changes in its summary, so one that the agent did not mention is still visible. The list informs and does not block. Contract changes are found by comparing a snapshot of the config schema, topics, and payloads. The list also shows every change to the import rules and every type error added to the baseline, because relaxing a check needs the maintainer's permission (maintainer, 2026-12-31).
 - Agents do not merge pull requests or push to `main` unless the maintainer asks for it.
 
 Other changes need no line-by-line review when the check command passes.

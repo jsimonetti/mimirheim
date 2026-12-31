@@ -1,8 +1,10 @@
 """List the changes in a pull request that need the maintainer's attention.
 
 ADR-0001, "Maintainer approval", names four kinds: behaviour specs, golden
-scenarios, the rules that validate schedules, and the public contract. CI runs
-this script for every pull request and adds its output to the job summary::
+scenarios, the rules that validate schedules, and the public contract. The list
+also shows checks that may have been relaxed: every change to the import rules,
+and type errors added to the baseline. CI runs this script for every pull
+request and adds its output to the job summary::
 
     uv run python scripts/review_summary.py BASE HEAD
 
@@ -15,6 +17,7 @@ The list informs and does not block: the exit code is 0 whatever it contains.
 What this script does not do:
 - It does not decide whether a change is acceptable. ``scripts/check.py`` and
   the maintainer do.
+- It does not list a new ``# type: ignore`` or ``# noqa``.
 - It does not trust the pull request. File names and contents are escaped before
   they go into the summary, and are never part of a shell command.
 """
@@ -34,11 +37,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # A pattern matches from the start of the path, relative to the repository root.
 CONTRACT = "Public contract"
+RELAXED = "Relaxed checks"
+TYPE_BASELINE = "scripts/type_baseline.txt"
 KINDS = {
     "Behaviour specs": r"(.*/)?specs/|(.*/)?spec\.md$",
     "Golden scenarios": r"tests/scenarios/",
     "Validator rules": r"tests/validator/",
     CONTRACT: r"docs/contract/",
+    RELAXED: r"scripts/(import_boundaries\.py|type_baseline\.txt)$",
 }
 
 _STATUS = {"A": "added", "D": "deleted", "M": "changed", "T": "changed"}
@@ -86,6 +92,11 @@ def _changed_files(base: str, head: str) -> list[tuple[str, str]]:
     return [(_STATUS.get(fields[i][:1], "changed"), fields[i + 1]) for i in range(0, len(fields) - 1, 2)]
 
 
+def _adds_lines(base: str, head: str, path: str) -> bool:
+    """Return whether a file has new or edited lines, not only removed ones."""
+    return not _git("diff", "--numstat", "--no-renames", base, head, "--", path).startswith("0\t")
+
+
 def _stale_contract() -> str:
     """Return a section on a contract change that the snapshot does not show."""
     try:
@@ -117,20 +128,26 @@ def build_summary(base: str, head: str) -> str:
     parts = ["## Changes that need the maintainer's attention"]
     for kind, pattern in KINDS.items():
         matching = [(status, path) for status, path in files if re.match(pattern, path)]
+        if kind == RELAXED:
+            # Removing a line from the baseline means that a type error was fixed.
+            matching = [
+                (status, path)
+                for status, path in matching
+                if path != TYPE_BASELINE or _adds_lines(merge_base, commits[1], path)
+            ]
         stale = _stale_contract() if kind == CONTRACT else ""
         if not matching and not stale:
             continue
         parts.append(f"### {kind}")
         if matching:
             parts.append("\n".join(f"- {_code(path)} {status}" for status, path in matching))
-        if matching and kind == CONTRACT:
-            parts.append(
-                _diff_block(_git("diff", "--unified=0", merge_base, commits[1], "--", "docs/contract/"))
-            )
+        if matching and kind in (CONTRACT, RELAXED):
+            paths = [path for _, path in matching]
+            parts.append(_diff_block(_git("diff", "--unified=0", merge_base, commits[1], "--", *paths)))
         if stale:
             parts.append(stale)
     if len(parts) == 1:
-        parts.append("None: no spec, golden scenario, validator rule or contract change.")
+        parts.append("None: no spec, golden scenario, validator rule, contract change or relaxed check.")
     else:
         parts.append("This list informs and does not block. See ADR-0001, Maintainer approval.")
     return "\n\n".join(parts) + "\n"
