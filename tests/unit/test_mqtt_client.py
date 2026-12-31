@@ -6,12 +6,14 @@ window expires is allowed through.
 """
 from __future__ import annotations
 
+import logging
 import queue
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
 from ruamel.yaml import YAML
 
 from mimirheim.config.schema import (
@@ -25,7 +27,7 @@ from mimirheim.config.schema import (
     OutputsConfig,
     SocTopicConfig,
 )
-from mimirheim.core.bundle import ScheduleStep, SolveResult
+from mimirheim.core.bundle import PriceStep, ScheduleStep, SolveResult
 from mimirheim.core.readiness import ReadinessState
 from mimirheim.io import config_service
 from mimirheim.io.input_parser import parse_price_steps
@@ -212,8 +214,6 @@ class TestFaultLogging:
         and logged. The message must name the topic and the reason, because
         that is all an operator gets at the default log level.
         """
-        import logging
-
         client = _make_mqtt_client()
         msg = MagicMock()
         msg.retain = False
@@ -226,13 +226,46 @@ class TestFaultLogging:
         client._readiness.update.assert_not_called()
         assert "home/bat/soc" in caplog.text
 
+    @pytest.mark.parametrize("payload", [b"nan", b"inf", b"-inf", b"NaN", b"1e999"])
+    def test_a_measurement_that_is_not_finite_leaves_the_last_valid_value(
+        self, payload: bytes, caplog
+    ) -> None:
+        """The last valid state of charge stays in use, and the next one is read."""
+        config = _make_config()
+        readiness = ReadinessState(config)
+        client = MqttClient(config, readiness, MagicMock(), MagicMock(), _CONFIG_PATH)
+
+        def receive(value: bytes) -> None:
+            client._on_message(None, None, MagicMock(retain=True, topic="home/bat/soc", payload=value))
+
+        def soc_kwh() -> float:
+            return readiness.snapshot().battery_inputs["bat"].soc_kwh
+
+        now = datetime.now(UTC)
+        readiness.update(
+            config.inputs.prices[0],
+            [
+                PriceStep(ts=now + timedelta(hours=h), import_eur_per_kwh=0.2, export_eur_per_kwh=0.1)
+                for h in range(-1, 48)
+            ],
+        )
+        receive(b"5.5")
+        assert soc_kwh() == 5.5
+
+        with caplog.at_level(logging.WARNING, logger="mimirheim.mqtt"):
+            receive(payload)
+        assert soc_kwh() == 5.5
+        assert "home/bat/soc" in caplog.text
+
+        receive(b"6.5")
+        assert soc_kwh() == 6.5
+
     def test_snapshot_failure_is_logged_with_a_traceback(self, caplog) -> None:
         """A failed bundle assembly must record the traceback.
 
         snapshot() touches every configured device, so the exception message
         on its own rarely identifies which one is at fault.
         """
-        import logging
         import queue as queue_mod
 
         q: queue_mod.Queue = queue_mod.Queue()
@@ -394,8 +427,6 @@ class TestConfigServiceValidateAndWrite:
         assert config_path.read_text() == original
 
     def test_malformed_request_envelope_is_logged_and_dropped(self, caplog) -> None:
-        import logging
-
         client = _make_mqtt_client()
         msg = MagicMock()
         msg.topic = config_service.REQUEST_TOPIC
@@ -458,8 +489,6 @@ class TestConfigServiceGetCurrentValues:
         assert kwargs["retain"] is False
 
     def test_malformed_request_envelope_is_logged_and_dropped(self, caplog) -> None:
-        import logging
-
         client = _make_mqtt_client()
         msg = MagicMock()
         msg.topic = config_service.GET_CURRENT_VALUES_REQUEST_TOPIC
@@ -576,8 +605,6 @@ class TestConfigServiceRestartRequest:
         on_restart_requested.assert_called_once_with()
 
     def test_malformed_request_envelope_is_logged_and_dropped(self, caplog) -> None:
-        import logging
-
         on_restart_requested = MagicMock()
         client = _make_mqtt_client(on_restart_requested=on_restart_requested)
         msg = MagicMock()
