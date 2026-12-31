@@ -85,6 +85,7 @@ def run_loop(
         debug_dir: Path = tmp_path / "debug",
         reporting_dir: Path = tmp_path / "reporting",
         solver: dict[str, Any] | None = None,
+        sections: dict[str, Any] | None = None,
     ) -> None:
         config_path = tmp_path / "mimirheim.yaml"
         config_path.write_text(
@@ -104,6 +105,7 @@ def run_loop(
                         "dump_dir": str(reporting_dir),
                         "notify_topic": NOTIFY_TOPIC,
                     },
+                    **(sections or {}),
                 }
             )
         )
@@ -380,3 +382,83 @@ def test_unlimited_solve_time_is_accepted(
 
     assert client.statuses() == ["ok"]
     assert failures == []
+
+
+NO_EXPORT = {"constraints": {"max_export_kw": 0.0}}
+_SEGMENT = [{"power_max_kw": 5.0, "efficiency": 0.95}]
+_STORAGE = {"capacity_kwh": 10.0, "charge_segments": _SEGMENT, "discharge_segments": _SEGMENT}
+# The device types that can have closed-loop control, and the setting that enables it.
+CLOSED_LOOP: dict[str, tuple[dict[str, Any], dict[str, bool]]] = {
+    "batteries": (_STORAGE, {"zero_exchange": True}),
+    "ev_chargers": (_STORAGE, {"zero_exchange": True, "v2h": True}),
+    "pv_arrays": ({"max_power_kw": 5.0}, {"zero_export": True}),
+    "hybrid_inverters": (
+        {"capacity_kwh": 10.0, "max_charge_kw": 5.0, "max_discharge_kw": 5.0, "max_pv_kw": 5.0},
+        {"zero_exchange": True},
+    ),
+}
+
+
+def _zero_export_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Return the startup warnings about export that no device can prevent."""
+    return [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.WARNING and "max_export_kw" in r.getMessage()
+    ]
+
+
+@pytest.mark.parametrize("section", CLOSED_LOOP)
+def test_warns_once_when_no_device_can_enforce_zero_export(
+    run_loop: Callable[..., None], caplog: pytest.LogCaptureFixture, section: str
+) -> None:
+    device, _ = CLOSED_LOOP[section]
+
+    run_loop(sections=NO_EXPORT | {section: {"one": device, "two": device}})
+
+    [message] = _zero_export_warnings(caplog)
+    assert "one, two" in message
+
+
+@pytest.mark.parametrize("section", CLOSED_LOOP)
+def test_no_zero_export_warning_when_one_device_can_enforce_it(
+    run_loop: Callable[..., None], caplog: pytest.LogCaptureFixture, section: str
+) -> None:
+    device, capabilities = CLOSED_LOOP[section]
+    capable = device | {"capabilities": capabilities}
+    other = {"plain": CLOSED_LOOP["batteries"][0]}
+
+    run_loop(sections=NO_EXPORT | {"batteries": other} | {section: {"capable": capable}})
+    run_loop(sections=NO_EXPORT | {section: {"plain": device, "capable": capable}})
+
+    assert _zero_export_warnings(caplog) == []
+
+
+@pytest.mark.parametrize("constraints", [{}, {"max_export_kw": None}, {"max_export_kw": 0.1}])
+def test_no_zero_export_warning_when_export_is_allowed(
+    run_loop: Callable[..., None], caplog: pytest.LogCaptureFixture, constraints: dict[str, Any]
+) -> None:
+    battery, _ = CLOSED_LOOP["batteries"]
+
+    run_loop(sections={"constraints": constraints, "batteries": {"battery": battery}})
+
+    assert _zero_export_warnings(caplog) == []
+
+
+def test_no_zero_export_warning_without_a_device_that_could_enforce(
+    run_loop: Callable[..., None], caplog: pytest.LogCaptureFixture
+) -> None:
+    run_loop(sections=NO_EXPORT)
+
+    assert _zero_export_warnings(caplog) == []
+
+
+def test_solves_do_not_repeat_the_zero_export_warning(
+    run_loop: Callable[..., None], client: FakePaho, caplog: pytest.LogCaptureFixture
+) -> None:
+    pv, _ = CLOSED_LOOP["pv_arrays"]
+
+    run_loop(_bundle(1), _bundle(2), sections=NO_EXPORT | {"pv_arrays": {"roof": pv}})
+
+    assert client.statuses() == ["ok", "ok"]
+    assert len(_zero_export_warnings(caplog)) == 1

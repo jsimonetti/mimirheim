@@ -50,7 +50,10 @@ from mimirheim.config.schema import MimirheimConfig, MqttConfig
 from mimirheim.core.bundle import SolveBundle, SolveResult
 from mimirheim.core.model_builder import debug_dump, build_and_solve
 from mimirheim.core.post_process import apply_gain_threshold
-from mimirheim.core.control_arbitration import assign_control_authority
+from mimirheim.core.control_arbitration import (
+    assign_control_authority,
+    warn_if_zero_export_cannot_be_enforced,
+)
 from mimirheim.core.readiness import ReadinessState
 from mimirheim.io.awaiting_configuration import AwaitingConfigurationClient
 from mimirheim.io.config_service import apply_mqtt_env_overrides
@@ -556,6 +559,8 @@ def main() -> None:
         level=logging.DEBUG if config.debug.enabled else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+
+    warn_if_zero_export_cannot_be_enforced(config)
 
     # solve_queue carries SolveBundle objects from the MQTT on_message callback
     # to the solve loop below. maxsize=1 means that one bundle can wait while a
