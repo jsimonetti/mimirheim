@@ -1716,10 +1716,10 @@ class EvConfig(BaseModel):
     def _validate_derating(self) -> "EvConfig":
         """Validate that charge derating fields are set together and within valid ranges.
 
-        Duplicates BatteryConfig._validate_derating rather than sharing a helper
-        (see TODO_DERATING_VALIDATOR_DRIFT.md for the planned reconvergence). The
-        "max charge power" here is the total of charge_segments, since
-        EvConfig has no single max_charge_kw field.
+        Duplicates BatteryConfig._validate_derating rather than sharing a helper,
+        so a change to one of them usually belongs in the other too. The "max
+        charge power" here is the total of charge_segments, since EvConfig has no
+        single max_charge_kw field.
         """
         max_charge_kw = max_power_kw(self.charge_segments)
 

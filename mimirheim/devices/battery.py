@@ -113,6 +113,11 @@ class Battery:
         # Precomputed linear expressions (solver objects) for AC and DC power.
         # charge_ac_kw[t] = Σ_s (w_charge[t, s] × P_c[s])
         # charge_dc_kw[t] = Σ_s (w_charge[t, s] × P_c[s] × η_c[s])
+        self._charge_ac_expr: dict[int, Any] = {}
+        self._charge_dc_expr: dict[int, Any] = {}
+        self._discharge_ac_expr: dict[int, Any] = {}
+        self._discharge_dc_expr: dict[int, Any] = {}
+
         # The full-charge policy's demands for the current solve cycle, set by
         # add_constraints. Read by the publisher for the status topic; None
         # until a solve has run, and inert when the policy is disabled.
@@ -122,7 +127,7 @@ class Battery:
         # which runs before add_variables.
         self._mode_is_shared: bool = False
         # The full-charge target actually imposed on the model as
-        # (step, soc_kwh), or None when none was. Set by
+        # (step, soc_kwh, hold_steps), or None when none was. Set by
         # enforce_care_target after the builder has probed for a reachable
         # anchor; read for the status topic, where a target below
         # care.full_target_kwh is the signal that the policy could not be
@@ -135,10 +140,6 @@ class Battery:
         self.initial_soc_kwh: float | None = None
         self._last_full_utc: datetime | None = None
         self._care_since_utc: datetime | None = None
-        self._charge_ac_expr: dict[int, Any] = {}
-        self._charge_dc_expr: dict[int, Any] = {}
-        self._discharge_ac_expr: dict[int, Any] = {}
-        self._discharge_dc_expr: dict[int, Any] = {}
 
     def add_variables(self, ctx: ModelContext) -> None:
         """Declare all MIP variables for this battery.

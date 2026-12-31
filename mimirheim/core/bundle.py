@@ -349,8 +349,8 @@ class SolveBundle(BaseModel):
         static_load_forecasts: Per-load forecast in kW per step, keyed by
             static_loads device name. The power balance gives each load its
             own series. The summed base_load_forecast is retained for the
-            naive-cost baseline, the reporter and backward-compatible dump
-            files.
+            reporter and backward-compatible dump files, and is the
+            baseline's fallback when no static load is configured.
         battery_inputs: Keyed by battery device name (matching config). Empty
             if no batteries are configured or their MQTT state is stale.
         ev_inputs: Keyed by EV device name. Empty if no EV is plugged in.
@@ -511,9 +511,9 @@ class SolveBundle(BaseModel):
     def _static_load_forecasts_consistent(self) -> "SolveBundle":
         """Reject bundles whose per-load series disagree with the summed series.
 
-        The power balance is built from ``static_load_forecasts``, while the
-        naive-cost baseline, dump files and the reporter read the summed
-        ``base_load_forecast``. The same 0.005 kW tolerance as for
+        The power balance and the naive-cost baseline use the static loads,
+        while the reporter reads the summed ``base_load_forecast``. The baseline
+        reads that sum only when no static load is configured. The same 0.005 kW tolerance as for
         ``pv_forecasts`` allows for values rounded independently in dumps.
         """
         if not self.static_load_forecasts:
