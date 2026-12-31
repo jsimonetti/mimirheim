@@ -14,6 +14,7 @@ A helper fetches data and publishes it when a trigger message arrives. It said n
 - **Failure is stated, not derived.** When a run raises an exception, the base class publishes `success: false`. An empty horizon does not mean failure: some helpers do not track it.
 - **A run returns a `CycleResult`.** It also carries the time until which triggers are ignored after a rate limit.
 - **The PV learner has one topic for each kind of run.** It adds `/train` and `/infer` to `stats_topic`, because the last training run and the last prediction are separate facts. With one retained topic, one replaced the other. (Decided on 2026-12-30.)
+- **The PV learner also reports a training run that no trigger started.** It trains by itself when it connects and a model is missing. That run is reported on `/train`, like any other. (Added on 2026-12-31.)
 - **The PV learner clears `stats_topic` itself on each connect.** Earlier versions left a retained message there that nothing updates any more. It would report an old success for ever.
 
 ## Rejected options

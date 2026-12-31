@@ -355,8 +355,9 @@ class PvLearnerConfig(BaseModel):
     stats_topic: str | None = Field(
         default=None,
         description=(
-            "Base topic for run statistics. Every triggered training run is reported on "
-            "'{stats_topic}/train' and every triggered prediction on '{stats_topic}/infer'. "
+            "Base topic for run statistics. Every training run is reported on "
+            "'{stats_topic}/train', also one that starts by itself because a model is missing. "
+            "Every triggered prediction is reported on '{stats_topic}/infer'. "
             "Nothing is published on the base topic itself, and a retained message "
             "on it is removed, so do not share it with another program."
         )

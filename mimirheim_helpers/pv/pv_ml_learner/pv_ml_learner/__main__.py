@@ -14,9 +14,10 @@ to one of two cycles when a message arrives:
   Fetches an Open-Meteo forecast snapshot, generates per-hour PV output
   predictions for every configured array, and publishes retained MQTT payloads.
 
-Each cycle that a trigger started reports its duration and outcome on a topic of
-its own: ``stats_topic`` with ``/train`` or ``/infer`` added. A training run
-includes an inference cycle, but is reported once, as training.
+Each run reports its duration and outcome on a topic of its own: ``stats_topic``
+with ``/train`` or ``/infer`` added. That includes the training that starts
+without a trigger, on connecting to the broker while a model is missing. A
+training run includes an inference cycle, but is reported once, as training.
 
 Scheduling (cron, Home Assistant automation, Node-RED, etc.) is the
 responsibility of the caller. The daemon itself does not schedule anything.
@@ -40,6 +41,7 @@ import argparse
 import logging
 import time
 import traceback
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -294,10 +296,7 @@ class PvLearnerDaemon(MqttDaemon):
                 "No trained model found for array(s) %s; attempting immediate training.",
                 names,
             )
-            try:
-                self.run_training_cycle(client)
-            except Exception:
-                logger.error("Startup training failed.\n%s", traceback.format_exc())
+            self._run_and_report("Training", self.run_training_cycle, client, cfg.train_stats_topic)
 
     def _on_message(
         self,
@@ -332,47 +331,49 @@ class PvLearnerDaemon(MqttDaemon):
         self._last_trigger_at[topic] = now_mono
 
         cfg = self._config
-        start_ts = datetime.now(tz=timezone.utc)
-        start_mono = now_mono
-
         if topic == cfg.training.train_trigger_topic:
             logger.info("Received training trigger on %s; running training cycle.", topic)
-            success = False
-            horizon_hours: float | None = None
-            try:
-                n_steps = self.run_training_cycle(client)
-                success = True
-                if n_steps is not None:
-                    horizon_hours = float(n_steps)
-            except Exception:
-                logger.error("Training cycle failed.\n%s", traceback.format_exc())
-            finally:
-                self._publish_stats(
-                    start_ts,
-                    time.monotonic() - start_mono,
-                    CycleResult(success=success, horizon_hours=horizon_hours),
-                    topic=cfg.train_stats_topic,
-                )
+            self._run_and_report("Training", self.run_training_cycle, client, cfg.train_stats_topic)
         elif topic == cfg.training.inference_trigger_topic:
             logger.info("Received inference trigger on %s; running inference cycle.", topic)
-            success = False
-            horizon_hours: float | None = None
-            try:
-                n_steps = self.run_inference_cycle(client)
-                success = True
-                if n_steps is not None:
-                    horizon_hours = float(n_steps)
-            except Exception:
-                logger.error("Inference cycle failed.\n%s", traceback.format_exc())
-            finally:
-                self._publish_stats(
-                    start_ts,
-                    time.monotonic() - start_mono,
-                    CycleResult(success=success, horizon_hours=horizon_hours),
-                    topic=cfg.inference_stats_topic,
-                )
+            self._run_and_report(
+                "Inference", self.run_inference_cycle, client, cfg.inference_stats_topic
+            )
         else:
             logger.warning("Received message on unexpected topic %s; ignoring.", topic)
+
+    def _run_and_report(
+        self,
+        name: str,
+        cycle: Callable[[mqtt.Client], int | None],
+        client: mqtt.Client,
+        stats_topic: str | None,
+    ) -> None:
+        """Run one cycle, log what it raises and publish its statistics once.
+
+        Every run starts here, with or without a trigger, so that none goes
+        unreported. The inference cycle inside a training cycle is a plain call
+        and adds no report of its own.
+
+        Args:
+            name: Name of the cycle for the log.
+            cycle: ``run_training_cycle`` or ``run_inference_cycle``.
+            client: Connected paho MQTT client, passed to the cycle.
+            stats_topic: Topic for the statistics, or None to publish none.
+        """
+        start_ts = datetime.now(tz=timezone.utc)
+        start_mono = time.monotonic()
+        try:
+            n_steps = cycle(client)
+            result = CycleResult(horizon_hours=None if n_steps is None else float(n_steps))
+        except Exception:
+            # An exception that leaves an MQTT callback would end the network
+            # thread, and with it the whole daemon.
+            logger.exception("%s cycle failed.", name)
+            result = CycleResult(success=False)
+        self._publish_stats(
+            start_ts, time.monotonic() - start_mono, result, topic=stats_topic
+        )
 
     # ------------------------------------------------------------------
     # HA discovery
