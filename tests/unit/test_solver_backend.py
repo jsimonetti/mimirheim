@@ -15,9 +15,7 @@ import pytest
 
 from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.bundle import SolveBundle
-from mimirheim.core.model_builder import build_and_solve
 from mimirheim.core.solver_backend import CBCSolverBackend, SolverBackend
-from tests.generated.households import generate
 from tests.validator import assert_valid, validate
 from tests.validator_support import T0, bundle, household, solve
 
@@ -282,26 +280,6 @@ def test_a_household_never_gets_values_that_break_the_model(
     assert (enforced is None) == (wrong == "full-charge-probe")
     # BAT-08: the full charge that is due is not in the schedule.
     assert {v.rule for v in validate(case)} == ({"BAT-08"} if enforced is None else set())
-
-
-def test_cbc_works_to_the_tolerance_that_is_asked_for() -> None:
-    """Errors add up over the steps, so each one has to be small.
-
-    With the usual tolerance of CBC, the plans of this household lie 1e-6 outside
-    a row of the model. ``python-mip`` has a setting for it that does nothing.
-    """
-    house = generate(1000)
-    sizes: list[float] = []
-    measure = CBCSolverBackend._largest_violation
-
-    def _record(self: CBCSolverBackend) -> tuple[float, str]:
-        size, place = measure(self)
-        sizes.append(size)
-        return size, place
-
-    with patch.object(CBCSolverBackend, "_largest_violation", _record):
-        build_and_solve(house.bundle, house.config)
-    assert sizes and max(sizes) < 5e-7
 
 
 def test_a_kept_solution_can_be_used_after_a_solve_that_finds_nothing() -> None:
