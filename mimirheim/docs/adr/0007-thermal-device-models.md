@@ -37,7 +37,7 @@ The daily demand moves heating to cheap hours. Only the building model can heat 
 - The building is one zone with one temperature.
 - A combined heat pump supports on/off control only, not power stages.
 - The setpoints of boilers and space heating heat pumps contain only the power, and no on/off value.
-- The comfort range is a hard limit. A tank or room that is measured outside its range returns to it as fast as possible first. A room that starts inside and cannot be kept there leaves its band by as little as possible (ADR 0013). A tank that starts inside and cannot be kept there still leaves the house without a schedule.
+- The comfort range is a hard limit. A tank or room that is measured outside its range returns to it as fast as possible first. A room that starts inside and cannot be kept there leaves its band by as little as possible (ADR 0013). A tank that cannot be kept warm is too cold by as little as possible (ADR 0013, "A tank that cannot stay warm").
 
 ## The tank
 
@@ -49,7 +49,7 @@ T[t] = T[t-1] - cooling_rate * dt + heat * dt / (volume * 0.001163) * on[t]
 
 ## Which temperatures a tank can reach
 
-The heater is on or off for whole steps. At the end of a step the tank is therefore at its measured temperature, minus the cooling so far, plus a whole number of steps of heat. Only a few temperatures between `min_temp_c` and `setpoint_c` are left. The limits in the model are the lowest and the highest of those, per step. A temperature between the configured and the rounded limit cannot occur, so exactly the same schedules are allowed.
+The heater is on or off for whole steps. At the end of a step the tank is therefore at its measured temperature, minus the cooling so far, plus a whole number of steps of heat. Only a few temperatures between `min_temp_c` and `setpoint_c` are left. The limits in the model are the lowest and the highest of those, per step. A temperature between the configured and the rounded limit cannot occur, so exactly the same schedules are allowed. When a tank may be too cold (ADR 0013), the shortfall counts from `min_temp_c` itself, and not from the rounded limit.
 
 The solver needs this. It starts by letting the heater run at any fraction of its power. With the configured limits that plan keeps the tank just above `min_temp_c` with a little heat in every cheap step, and nothing tells the solver that a real plan needs a whole step of heat by a certain time. With many almost equal prices and 288 steps it then searched for a minute without finding any schedule. With the rounded limits it finds the best schedule for a boiler of 200 litres in about a second.
 

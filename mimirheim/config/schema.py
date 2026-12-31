@@ -2794,7 +2794,8 @@ class ThermalBoilerConfig(BaseModel):
     )
     min_temp_c: float = Field(
         default=40.0, description=(
-            "Lowest tank temperature in °C. This is a hard constraint."
+            "Lowest tank temperature in °C. The plan goes below it only when no "
+            "schedule can keep every limit, or when the tank starts below it."
         ),
     )
     cooling_rate_k_per_hour: float = Field(
@@ -3111,7 +3112,8 @@ class CombiHeatPumpConfig(BaseModel):
     min_temp_c: float = Field(
         default=40.0,
         description=(
-            "Lowest DHW tank temperature in °C. This is a hard constraint."
+            "Lowest DHW tank temperature in °C. The plan goes below it only when no "
+            "schedule can keep every limit, or when the tank starts below it."
         ),
     )
     cooling_rate_k_per_hour: float = Field(

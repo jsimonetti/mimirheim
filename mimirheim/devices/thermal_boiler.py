@@ -19,7 +19,7 @@ from typing import Any, ClassVar
 from mimirheim.config.schema import CombiHeatPumpConfig, ThermalBoilerConfig
 from mimirheim.core.bundle import DeviceSetpoint, DeviceType, SolveBundle, ThermalBoilerInputs
 from mimirheim.core.context import ModelContext
-from mimirheim.core.recovery import allow_recovery
+from mimirheim.core.recovery import allow_recovery, allow_shortfall
 from mimirheim.devices.baseline import from_first_step
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.inputs import require_inputs
@@ -103,7 +103,9 @@ def add_tank_limits(
 
     Both limits are rounded to a temperature that the tank can reach, which
     allows the same schedules but lets the solver find one much sooner. See
-    ADR 0007, "Which temperatures a tank can reach".
+    ADR 0007, "Which temperatures a tank can reach". With ``ctx.limits_may_give``
+    the lower limit is not rounded: the tank may be below it then, and
+    ``allow_tank_recovery`` must count from the limit itself.
 
     Args:
         ctx: The current solve context.
@@ -117,6 +119,8 @@ def add_tank_limits(
     # During recovery within_limits is the nearest limit, so there the limit
     # itself applies, and not the temperature that is reached.
     lowest = min(max(lowest, config.min_temp_c), config.setpoint_c)
+    if ctx.limits_may_give:
+        lowest = config.min_temp_c
     ctx.solver.add_constraint(within_limits >= lowest - TEMP_SLACK_K)
     ctx.solver.add_constraint(tank_temp <= highest + TEMP_SLACK_K)
 
@@ -148,9 +152,10 @@ def tank_full_condition(
 
     def condition(t: int) -> StopCondition:
         lowest_before, _ = reachable[t - 1]
-        if current_temp_c < config.min_temp_c:
-            # The rest of the house can delay the recovery of a cold tank, so
-            # only the temperature without any heat is certain.
+        if current_temp_c < config.min_temp_c or ctx.limits_may_give:
+            # The rest of the house can delay the recovery of a cold tank, and a
+            # tank that cannot stay warm may be colder than its limit. So only
+            # the temperature without any heat is certain.
             lowest_before = current_temp_c - cool * t
         _, highest = reachable[t]
         return (
@@ -170,8 +175,14 @@ def allow_tank_recovery(
     cop: float,
     tank_temp: Mapping[int, Any],
     current_temp_c: float,
+    reachable: Sequence[tuple[float, float]],
 ) -> dict[int, Any]:
-    """Return the real temperature of a tank, which may start outside its range.
+    """Return the real temperature of a tank, which may lie outside its range.
+
+    It does when the tank starts there. With ``ctx.limits_may_give`` it also may
+    be too cold when the tank starts warm enough, but only as far as nothing can
+    prevent. Heat never takes a tank above ``setpoint_c``, see ADR 0013, "A tank
+    that cannot stay warm".
 
     Args:
         ctx: The current solve context.
@@ -181,6 +192,7 @@ def allow_tank_recovery(
         tank_temp: Solver variables that are kept between ``min_temp_c`` and
             ``setpoint_c``.
         current_temp_c: Measured temperature at the start of the horizon.
+        reachable: The result of ``reachable_tank_range``.
 
     Returns:
         The temperature at the end of each step, see ``allow_recovery``.
@@ -189,7 +201,8 @@ def allow_tank_recovery(
     too_cold = current_temp_c < config.min_temp_c
     # Heat at full power brings back a cold tank, and only cooling a hot one.
     rise = tank_rise_k(config, cop, ctx.dt) if too_cold else 0.0
-    return allow_recovery(
+    kwh_per_k = tank_kwh_per_k(config) / cop
+    real = allow_recovery(
         ctx,
         device=device,
         state=tank_temp,
@@ -197,9 +210,37 @@ def allow_tank_recovery(
         low=config.min_temp_c,
         high=config.setpoint_c,
         best=lambda t, temp: temp - cool + rise,
-        kwh_per_unit=tank_kwh_per_k(config) / cop,
+        kwh_per_unit=kwh_per_k,
         always_possible=not too_cold,
     )
+    # allow_recovery already lets a tank that starts too cold be colder.
+    if not ctx.limits_may_give or too_cold:
+        return real
+
+    # below[t]: how many degrees the water is colder than min_temp_c after step t.
+    # At most what it is without any heat, so zero as long as cooling alone does
+    # not take it below the limit.
+    below = allow_shortfall(
+        ctx,
+        device=device,
+        limit=f"a tank temperature of at least {config.min_temp_c:g} C",
+        unit="C",
+        most=[max(0.0, config.min_temp_c - current_temp_c + cool * (t + 1)) for t in ctx.T],
+        kwh_per_unit=kwh_per_k,
+    )
+    real = {t: real[t] - below[t] for t in ctx.T}
+
+    # The heater runs for whole steps, so a tank that is too cold lacks at least
+    # ``smallest`` degrees, and one more step of heat then reaches ``lowest``. This
+    # row removes no schedule. It tells the solver what a missing step costs, so
+    # that it does not count on a part of a step. See ADR 0013.
+    step_k = tank_rise_k(config, cop, ctx.dt)
+    for t in ctx.T:
+        lowest, _ = reachable[t]
+        smallest = min(config.min_temp_c - (lowest - step_k), step_k)
+        if lowest > current_temp_c - cool * (t + 1) and smallest > 0.0:
+            ctx.solver.add_constraint(below[t] >= smallest / step_k * (lowest - real[t]))
+    return real
 
 
 class ThermalBoilerDevice:
@@ -286,8 +327,9 @@ class ThermalBoilerDevice:
         hard bounds (``min_temp_c <= T_tank[t] <= setpoint_c``, enforced as
         explicit constraints because the dynamics can otherwise push past
         tightened variable bounds; a tank measured outside them returns first,
-        see ``allow_tank_recovery``), and, when ``min_run_steps > 1``, the
-        minimum run-time constraint. See ADR 0007, "The tank" and "The minimum
+        and one that cannot stay warm is as little too cold as possible, see
+        ``allow_tank_recovery``), and, when ``min_run_steps > 1``, the minimum
+        run-time constraint. See ADR 0007, "The tank" and "The minimum
         run".
 
         Args:
@@ -307,6 +349,7 @@ class ThermalBoilerDevice:
 
         # A tank measured outside its limits returns to them first. The real
         # temperature is then no longer the variable that the limits hold.
+        reachable = reachable_tank_range(ctx, cfg, cfg.cop, inputs.current_temp_c)
         within_limits = self._T_tank
         self._T_tank = allow_tank_recovery(
             ctx,
@@ -315,8 +358,8 @@ class ThermalBoilerDevice:
             cop=cfg.cop,
             tank_temp=within_limits,
             current_temp_c=inputs.current_temp_c,
+            reachable=reachable,
         )
-        reachable = reachable_tank_range(ctx, cfg, cfg.cop, inputs.current_temp_c)
         for t in ctx.T:
             # prior_temp: inputs.current_temp_c at t=0, else the previous
             # step's solver variable.

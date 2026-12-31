@@ -60,7 +60,7 @@ MARGIN_SEEDS = [90165]
 # Households that are asked for more than they can give. Together they miss every kind
 # of limit that may be missed, and every one of them is solved quickly.
 DEMANDING_SEEDS = [8, 13, 16, 31, 33, 49, 52, 62, 96, 97, 118, 119, 120, 171, 178, 218, 245, 290]
-DEMANDING_SEEDS += [302, 310]
+DEMANDING_SEEDS += [26, 302, 310, 570]
 # Households whose devices start outside their range. Together they have every kind
 # of state outside its range, and every one of them is solved quickly.
 OUTSIDE_SEEDS = [1, 4, 5, 6, 9, 11, 19, 20, 29, 30, 61, 62, 64, 66, 72]
@@ -177,6 +177,8 @@ def test_every_limit_that_may_be_missed_is_missed(caplog: pytest.LogCaptureFixtu
         ("heat_pump", "a room temperature of at most"),
         ("combi", "the heat demand"),
         ("combi", "a room temperature of at least"),
+        ("combi", "a tank temperature of at least"),
+        ("boiler", "a tank temperature of at least"),
     ):
         assert any(w.startswith(device) and limit in w for w in warnings), (device, limit)
 

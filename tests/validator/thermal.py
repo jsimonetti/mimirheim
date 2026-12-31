@@ -70,13 +70,15 @@ def water_as_late_as_allowed(config: CombiHeatPumpConfig, start_c: float, steps:
     """Return in which steps a combined heat pump heats its tank when it waits as long as it may.
 
     That needs the fewest steps: only when the tank would otherwise end a step
-    below ``min_temp_c``.
+    below ``min_temp_c``, and the heat fits below ``setpoint_c``.
     """
     rise = config.elec_power_kw * config.cop_dhw * STEP_HOURS / (config.volume_liters * KWH_PER_LITRE_K)
     needed, temperature = [], start_c
     for _ in range(steps):
         temperature -= config.cooling_rate_k_per_hour * STEP_HOURS
-        needed.append(temperature < config.min_temp_c - _ROUNDING_K)
+        # A step of heat that would pass the setpoint does not help the tank.
+        fits = temperature + rise <= config.setpoint_c + _ROUNDING_K
+        needed.append(temperature < config.min_temp_c - _ROUNDING_K and fits)
         if needed[-1]:
             temperature += rise
     return needed
@@ -88,11 +90,18 @@ def tank_findings(
     start_c: float,
     heat_kw: Sequence[float],
     possible_heat_kw: Sequence[float],
+    simple_plan_kw: Sequence[float],
 ) -> Iterator[Finding]:
     """Yield a finding for each step in which the tank leaves its range.
 
     A tank that starts outside its range must return to it with all the heat
     that is possible, or without any heat.
+
+    When even a simple plan leaves a tank too cold that did not start so, the
+    tank may be too cold, but added up over all steps no colder than in that plan.
+    The house can carry the plan out, so a schedule may do better but never worse.
+    The tank can also stay warm when the simple plan fails, which tests find by
+    trying every schedule.
 
     Args:
         config: The device that heats the tank.
@@ -100,7 +109,12 @@ def tank_findings(
         start_c: Measured temperature at the start of the horizon.
         heat_kw: Heat that goes into the tank in each step.
         possible_heat_kw: The most heat that could go into it in each step.
+        simple_plan_kw: The heat of a plan that ``water_as_soon_as_it_fits`` made.
     """
+    allowed = _too_cold(config, start_c, simple_plan_kw)
+    if start_c >= config.min_temp_c and max(allowed, default=0.0) > _TEMPERATURE_TOLERANCE:
+        yield from _lost_tank_findings(config, device, start_c, heat_kw, sum(allowed))
+        return
     before = start_c
     for t, kw in enumerate(heat_kw):
         at_rest = before - config.cooling_rate_k_per_hour * STEP_HOURS
@@ -119,6 +133,106 @@ def tank_findings(
         if problem:
             yield Finding(f"tank temperature of {problem} C", t, device)
         before = after
+
+
+def _tank_temperatures(
+    config: ThermalBoilerConfig | CombiHeatPumpConfig, start_c: float, heat_kw: Sequence[float]
+) -> list[float]:
+    """Return the temperature of the tank after each step."""
+    temperatures = []
+    for kw in heat_kw:
+        start_c -= config.cooling_rate_k_per_hour * STEP_HOURS
+        start_c += kw * STEP_HOURS / (config.volume_liters * KWH_PER_LITRE_K)
+        temperatures.append(start_c)
+    return temperatures
+
+
+def _too_cold(
+    config: ThermalBoilerConfig | CombiHeatPumpConfig, start_c: float, heat_kw: Sequence[float]
+) -> list[float]:
+    """Return for each step how many degrees the tank is below ``min_temp_c``."""
+    return [max(0.0, config.min_temp_c - c) for c in _tank_temperatures(config, start_c, heat_kw)]
+
+
+def _lost_tank_findings(
+    config: ThermalBoilerConfig | CombiHeatPumpConfig,
+    device: str,
+    start_c: float,
+    heat_kw: Sequence[float],
+    allowed_k: float,
+) -> Iterator[Finding]:
+    """Yield what is wrong with the plan for a tank that cannot stay warm.
+
+    Args:
+        config: The device that heats the tank.
+        device: Name of the device.
+        start_c: Measured temperature at the start of the horizon.
+        heat_kw: Heat that goes into the tank in each step.
+        allowed_k: Degrees below ``min_temp_c`` that are possible, added up over all steps.
+    """
+    missed = sum(_too_cold(config, start_c, heat_kw))
+    if missed > allowed_k + _TEMPERATURE_TOLERANCE * len(heat_kw):
+        yield Finding(
+            f"the tank is too cold by {missed:.4f} K over all steps, and {allowed_k:.4f} K is possible",
+            device=device,
+        )
+    for t, after in enumerate(_tank_temperatures(config, start_c, heat_kw)):
+        if heat_kw[t] > TOLERANCE and after > config.setpoint_c + _TEMPERATURE_TOLERANCE:
+            yield Finding(f"heats the tank to {after:.4f} C, above its setpoint", t, device)
+
+
+def tank_is_warm(
+    config: ThermalBoilerConfig | CombiHeatPumpConfig, start_c: float, heat_kw: Sequence[float]
+) -> list[bool]:
+    """Return per step whether the tank ends it at ``min_temp_c`` or above."""
+    return [cold <= _TEMPERATURE_TOLERANCE for cold in _too_cold(config, start_c, heat_kw)]
+
+
+def tank_can_stay_warm(
+    config: ThermalBoilerConfig | CombiHeatPumpConfig, start_c: float, simple_plan_kw: Sequence[float]
+) -> bool:
+    """Return whether a simple plan never leaves the tank below ``min_temp_c``."""
+    return all(tank_is_warm(config, start_c, simple_plan_kw))
+
+
+def water_as_soon_as_it_fits(
+    config: ThermalBoilerConfig | CombiHeatPumpConfig,
+    start_c: float,
+    can_heat: Sequence[bool],
+    heat_kw: float,
+    minimum_steps: int,
+) -> list[float]:
+    """Return the heat of a simple plan that keeps a tank warm without looking ahead.
+
+    It starts to heat as soon as a step of heat fits below ``setpoint_c`` and
+    the device can complete its run. A run ends when the tank is full.
+
+    Args:
+        config: The device that heats the tank.
+        start_c: Measured temperature at the start of the horizon.
+        can_heat: Whether the device can heat the tank in each step.
+        heat_kw: Heat that it gives when it runs.
+        minimum_steps: The minimum run.
+    """
+    rise = heat_kw * STEP_HOURS / (config.volume_liters * KWH_PER_LITRE_K)
+    cooling = config.cooling_rate_k_per_hour * STEP_HOURS
+    plan: list[float] = []
+    temperature = start_c
+    while len(plan) < len(can_heat):
+        length, end, after = 0, len(plan), temperature
+        while end < len(can_heat) and after - cooling + rise <= config.setpoint_c + _ROUNDING_K:
+            if not can_heat[end]:
+                break
+            after += rise - cooling
+            length, end = length + 1, end + 1
+        full = end == len(can_heat) or after - cooling + rise > config.setpoint_c + _ROUNDING_K
+        if length and (full or length >= minimum_steps):
+            plan += [heat_kw] * length
+            temperature = after
+        else:
+            plan.append(0.0)
+            temperature -= cooling
+    return plan
 
 
 def starts_outside(building: BuildingThermalConfig, start_c: float) -> bool:

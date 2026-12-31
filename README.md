@@ -139,11 +139,13 @@ A tank can be hotter than its setpoint, a room colder than its comfort band, and
 
 ### Limits that cannot be kept
 
-Sometimes no schedule can keep a limit: a heat pump is too weak for severe frost, or the grid connection cannot carry a heat demand or the charging of a car before it leaves. The comfort band, the heat demand and the departure target may then be missed, by as little as possible, and mimirheim logs a warning with the device, the limit and the shortfall. A limit that can be kept is still kept, whatever it costs.
+Sometimes no schedule can keep a limit: a heat pump is too weak for severe frost, a tank cools faster than it can be heated, or the grid connection cannot carry a heat demand or the charging of a car before it leaves. The comfort band, `min_temp_c` of a tank, the heat demand and the departure target may then be missed, by as little as possible, and mimirheim logs a warning with the device, the limit and the shortfall. A limit that can be kept is still kept, whatever it costs.
 
 When a connection is too small for several devices together, the smallest total shortfall in kWh decides which one falls short. A heat pump gives several kWh of heat for each kWh of electricity, so it usually goes before a car.
 
-Other limits stay hard. A tank that starts in its range but cannot be kept there, or a load above the import limit, still gives no schedule.
+The heater never takes a tank above `setpoint_c`, also not to keep it warm. When one step of 15 minutes warms the tank by more than the difference between `min_temp_c` and `setpoint_c`, the tank therefore cools below `min_temp_c` until a whole step of heat fits. A combined heat pump heats a tank that is too cold before the house.
+
+Other limits stay hard. A load above the import limit still gives no schedule.
 
 ### Objective
 
