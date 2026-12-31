@@ -25,4 +25,3 @@ The page of the Config Editor names every input after the path of its setting, j
 ## Known limitations
 
 - A user who saves a page from before the update, with a dot in a name, has to enter the changes again.
-- A name with a quote or backslash works in the editor and in the topics. The program puts it into templates for Home Assistant without escaping, so the entities with a forecast do not work there.
