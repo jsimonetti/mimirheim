@@ -148,7 +148,7 @@ def test_no_suppression_when_gain_above_threshold() -> None:
 
     out = apply_gain_threshold(res, _bundle(), config)
 
-    assert out is res
+    assert out.schedule is res.schedule
     assert not out.dispatch_suppressed
 
 
@@ -159,7 +159,7 @@ def test_no_suppression_when_gain_equals_threshold() -> None:
 
     out = apply_gain_threshold(res, _bundle(), config)
 
-    assert out is res
+    assert out.schedule is res.schedule
     assert not out.dispatch_suppressed
 
 
@@ -255,7 +255,10 @@ def test_energy_that_the_plan_stores_counts_as_gain() -> None:
     assert case.result.naive_cost_eur - case.result.optimised_cost_eur == pytest.approx(0.01)
     assert case.result.soc_credit_eur == pytest.approx(0.395)
 
-    assert apply_gain_threshold(case.result, case.bundle, case.config) is case.result
+    out = apply_gain_threshold(case.result, case.bundle, case.config)
+
+    assert not out.dispatch_suppressed
+    assert out.schedule is case.result.schedule
 
 
 def test_energy_that_the_plan_uses_up_is_not_gain() -> None:
@@ -344,7 +347,7 @@ def test_balanced_may_pay_for_self_sufficiency() -> None:
     )
     assert gain == pytest.approx(-0.0375, abs=1e-3)
 
-    assert apply_gain_threshold(case.result, inputs, config) is case.result
+    assert not apply_gain_threshold(case.result, inputs, config).dispatch_suppressed
 
 
 def test_a_plan_that_costs_more_than_idling_is_idled() -> None:
@@ -376,7 +379,11 @@ def test_nothing_is_suppressed_when_the_plan_has_no_storage_to_idle() -> None:
     )
     case = solve(config, bundle(4, prices=[0.10, 0.10, 0.30, 0.30], load=1.0, **_HEAT_DEMAND))
 
-    assert apply_gain_threshold(case.result, case.bundle, config) is case.result
+    out = apply_gain_threshold(case.result, case.bundle, config)
+
+    assert not out.dispatch_suppressed
+    # Idling is possible and costs the same as the plan.
+    assert out.idle_cost_eur == pytest.approx(case.result.optimised_cost_eur)
 
 
 def test_a_plan_below_the_naive_baseline_can_still_beat_idling() -> None:
@@ -408,7 +415,20 @@ def test_a_plan_below_the_naive_baseline_can_still_beat_idling() -> None:
     gain = result.naive_cost_eur - result.optimised_cost_eur + result.soc_credit_eur
     assert gain == pytest.approx(-0.25, abs=1e-6)
 
-    assert apply_gain_threshold(result, case.bundle, case.config) is result
+    assert not apply_gain_threshold(result, case.bundle, case.config).dispatch_suppressed
+
+
+@pytest.mark.parametrize(("threshold", "suppressed"), [(0.10, True), (0.01, False)])
+def test_the_cost_of_idling_explains_the_decision(threshold: float, suppressed: bool) -> None:
+    """The 4 kW house costs 1.16 EUR with the battery at rest, and 0.70 + 0.435 with the plan."""
+    case = _solved([0.30, 0.30, 0.28, 0.28], charge_kw=1.0, discharge_kw=4.0)
+    case.config.objectives.min_dispatch_gain_eur = threshold
+
+    out = apply_gain_threshold(case.result, case.bundle, case.config)
+
+    assert out.dispatch_suppressed is suppressed
+    assert out.idle_cost_eur == pytest.approx(1.16)
+    assert case.result.idle_cost_eur is None
 
 
 def _config_with_car(threshold: float) -> MimirheimConfig:
@@ -833,6 +853,14 @@ def test_suppression_when_idling_stays_at_the_grid_limit(section: str, field: st
     out = apply_gain_threshold(result, _bundle(), config)
 
     assert out.dispatch_suppressed
+
+
+def test_there_is_no_cost_of_idling_when_idling_breaks_a_grid_limit() -> None:
+    """Also when the plan gains enough, and then nothing needs to be logged."""
+    result, config = _limited(2.5, "grid", {"import_limit_kw": 2.0})
+    result = result.model_copy(update={"optimised_cost_eur": -1.0})
+
+    assert apply_gain_threshold(result, _bundle(), config).idle_cost_eur is None
 
 
 def test_rounded_setpoints_do_not_block_suppression() -> None:

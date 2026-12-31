@@ -182,6 +182,14 @@ _MINIMAL: dict[str, Any] = _BASE | {
     "combi_heat_pumps": {"min_combi": _COMBI},
 }
 
+# Only here may the plan be replaced by an idle one, and ``idle_cost_eur`` is a number.
+# The other households have work that must happen. The battery has the same name as
+# in ``_MINIMAL``, so it adds no topics.
+_MAY_IDLE: dict[str, Any] = _BASE | {
+    "batteries": {"min_battery": _STORAGE},
+    "objectives": {"min_dispatch_gain_eur": 0.10},
+}
+
 # Every device type with everything enabled that adds a topic or a payload field.
 # ``read_contract`` adds ``reporting``, which needs a directory.
 _FULL: dict[str, Any] = _BASE | {
@@ -718,6 +726,7 @@ def read_contract() -> Contract:
         # A file that is not valid YAML can be replaced from the config editor.
         recorder.add(_run_main(None, None, work_dir), None, always=True)
         recorder.add(_run_main(full, _inputs(), work_dir), full, always=False)
+        recorder.add(_run_main(_MAY_IDLE, _inputs(), work_dir), _MAY_IDLE, always=False)
 
     topics = recorder.topics()
     return Contract(

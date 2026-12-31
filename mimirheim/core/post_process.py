@@ -87,6 +87,9 @@ def apply_gain_threshold(
     whose ``dispatch_suppressed`` flag is ``True``. The three costs are preserved
     from the original solve.
 
+    ``idle_cost_eur`` of the returned result is the grid cost of that idle schedule,
+    whether it is published or not. It stays None when idling is not an option.
+
     The gain is the grid cost of the idle schedule, minus ``optimised_cost_eur``,
     plus ``soc_credit_eur``. That is what idling would lose. A negative gain means
     that idling is cheaper, so it idles. See ADR 0003, "The gain threshold".
@@ -96,7 +99,7 @@ def apply_gain_threshold(
     empties the battery too much. The idle schedule has no credit, because its
     storage keeps its charge.
 
-    Suppression is bypassed unconditionally when:
+    Idling is not an option when:
 
     - ``config.objectives.min_dispatch_gain_eur`` is 0.0 (the default).
     - The solve was infeasible (nothing to suppress).
@@ -114,13 +117,16 @@ def apply_gain_threshold(
       requires nothing.
     - A battery, a hybrid inverter or a connected EV starts outside its range of
       charge and can return to it. Idle storage would stay outside.
+    - The idle schedule would exceed a connection limit (``config.grid``) or a
+      configured cap (``config.constraints``) in any step. Dispatch is then
+      what keeps the household within its limits. The first breach is logged.
+
+    A plan that gains less than the threshold is still carried out when:
+
     - The idle schedule has the same power for every device as the plan. Then
       there is nothing to suppress.
     - Under ``balanced``, the plan imports less than the idle schedule. It may
       cost money on purpose, for self-sufficiency.
-    - The idle schedule would exceed a connection limit (``config.grid``) or a
-      configured cap (``config.constraints``) in any step. Dispatch is then
-      what keeps the household within its limits. The first breach is logged.
 
     Args:
         result: The output of ``build_and_solve``. Not mutated.
@@ -128,9 +134,9 @@ def apply_gain_threshold(
         config: Static system configuration providing the threshold value.
 
     Returns:
-        ``result`` unchanged if suppression does not apply, or a new
-        ``SolveResult`` with an idle schedule and ``dispatch_suppressed=True``
-        if suppression is triggered.
+        ``result`` itself if idling was not an option. Otherwise a new
+        ``SolveResult`` with ``idle_cost_eur``, and with an idle schedule and
+        ``dispatch_suppressed=True`` if suppression is triggered.
     """
     threshold = config.objectives.min_dispatch_gain_eur
 
@@ -157,35 +163,37 @@ def apply_gain_threshold(
     idle_soc_kwh = {d.name: d.idle_soc_kwh(bundle) for d in devices if isinstance(d, StoresCharge)}
     idle = _build_idle_result(result, idle_kw, idle_soc_kwh)
 
-    # Without storage that moves, plan and idle schedule are the same.
-    if _same_power(result.schedule, idle.schedule):
-        return result
     idle_cost_eur = grid_cost_eur(bundle, idle.schedule, STEP_HOURS)
     gain = idle_cost_eur - result.optimised_cost_eur + result.soc_credit_eur
-
-    # A gain equal to or above the threshold means dispatch is worthwhile.
-    if gain >= threshold:
-        return result
-    if bundle.strategy == "balanced" and _imports_less(result.schedule, idle.schedule):
-        return result
+    carry_out = (
+        # A gain equal to the threshold is worthwhile.
+        gain >= threshold
+        # Without storage that moves, plan and idle schedule are the same.
+        or _same_power(result.schedule, idle.schedule)
+        or (bundle.strategy == "balanced" and _imports_less(result.schedule, idle.schedule))
+    )
 
     breach = _first_limit_breach(idle.schedule, config)
     if breach is not None:
-        logger.info(
-            "Gain %.4f EUR is below threshold %.4f EUR, but idling would break a grid limit: "
-            "%s. Publishing the solved schedule.",
-            gain,
-            threshold,
-            breach,
-        )
+        if not carry_out:
+            logger.info(
+                "Gain %.4f EUR is below threshold %.4f EUR, but idling would break a grid limit: "
+                "%s. Publishing the solved schedule.",
+                gain,
+                threshold,
+                breach,
+            )
         return result
+
+    if carry_out:
+        return result.model_copy(update={"idle_cost_eur": idle_cost_eur})
 
     logger.info(
         "Gain %.4f EUR is below threshold %.4f EUR; publishing idle schedule.",
         gain,
         threshold,
     )
-    return idle
+    return idle.model_copy(update={"idle_cost_eur": idle_cost_eur})
 
 
 def _same_power(plan: list[ScheduleStep], idle: list[ScheduleStep]) -> bool:

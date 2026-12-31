@@ -97,11 +97,22 @@ def test_reports_accept_a_combined_heat_pump_with_and_without_mode(
     for t, step in enumerate(new["schedule"]):
         step["devices"]["heat_pump"]["mode"] = ("dhw", "sh")[t % 2]
 
-    def reports(out: dict) -> list[str]:
-        # Plotly gives each chart a random id.
-        html = [build_report_html(inp, out), build_household_html(inp, out)]
-        return [re.sub(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", "ID", page) for page in html]
-
-    assert reports(new) == reports(old)
+    assert _reports(inp, new) == _reports(inp, old)
     # The reports do read the heat pump: without it they are different.
-    assert reports(old) != reports(fixture_out)
+    assert _reports(inp, old) != _reports(inp, fixture_out)
+
+
+def test_the_cost_of_idling_in_a_dump_changes_no_report(
+    fixture_inp: dict, fixture_out: dict
+) -> None:
+    """Dumps from before ``idle_cost_eur``, and dumps where it is null, do not have it."""
+    assert "idle_cost_eur" not in fixture_out
+    new = fixture_out | {"idle_cost_eur": 1.5}
+
+    assert _reports(fixture_inp, new) == _reports(fixture_inp, fixture_out)
+
+
+def _reports(inp: dict, out: dict) -> list[str]:
+    """Return both reports, without the random id that Plotly gives each chart."""
+    pages = [build_report_html(inp, out), build_household_html(inp, out)]
+    return [re.sub(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", "ID", page) for page in pages]
