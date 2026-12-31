@@ -126,7 +126,7 @@ def test_the_last_start_in_the_horizon_counts() -> None:
 def test_an_appliance_that_fits_nowhere_is_left_out(caplog: pytest.LogCaptureFixture) -> None:
     case = _house([0.5] * 8, {"dishwasher": (0, 4)}, import_kw=2.0)
     assert _start(case) is None
-    # Nothing is published as its start, as for a window without room for a run.
+    # The publisher then clears the start of an earlier schedule.
     assert case.result.deferrable_recommended_starts == {}
     # The baseline delivers what the plan delivers, so without the appliance too.
     assert case.result.naive_cost_eur == pytest.approx(case.result.optimised_cost_eur)

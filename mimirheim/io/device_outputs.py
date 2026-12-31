@@ -282,6 +282,9 @@ def _deferrable_entities(name: str, config: DeferrableLoadConfig) -> Iterator[En
         yield Entity("recommended_start", "sensor", {
             "name": f"{name} recommended start",
             "state_topic": config.topic_recommended_start_time,
+            # The topic is empty when the schedule has no run. "None" makes the sensor
+            # unknown. Without this, Home Assistant logs a warning for each empty message.
+            "value_template": "{{ value or none }}",
             "device_class": "timestamp",
         })
 

@@ -597,6 +597,9 @@ def pv_is_curtailed_topic(prefix: str, name: str) -> str:
 def deferrable_recommended_start_topic(prefix: str, name: str) -> str:
     """Return the topic where mimirheim publishes the recommended start time.
 
+    The topic is cleared with an empty retained message when the schedule has no
+    run for the load, unless the load is running or has a committed start.
+
     Corresponds to ``deferrable_loads.{name}.topic_recommended_start_time``.
 
     Args:

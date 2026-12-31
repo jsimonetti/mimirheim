@@ -60,6 +60,19 @@ from mimirheim.core.steps import STEP, STEP_HOURS, first_step_from, last_step_by
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 
 
+def run_has_not_ended(config: DeferrableLoadConfig, start: datetime, now: datetime) -> bool:
+    """Return whether a run with this published start is still to come or going on.
+
+    The solver then follows the start, and does not plan the appliance itself.
+
+    Args:
+        config: The configuration of the appliance, for the length of its run.
+        start: The start that the automation published.
+        now: The time to judge at, normally the start of the solve.
+    """
+    return start + STEP * len(config.power_profile) > now
+
+
 class DeferrableLoad:
     """Models a fixed-profile deferrable load as a binary scheduling problem.
 
@@ -338,8 +351,7 @@ class DeferrableLoad:
         not count.
         """
         start = bundle.deferrable_start_times.get(self.name)
-        duration = STEP * len(self.config.power_profile)
-        if start is not None and start + duration > bundle.solve_time_utc:
+        if start is not None and run_has_not_ended(self.config, start, bundle.solve_time_utc):
             return True
         window = bundle.deferrable_windows.get(self.name)
         return window is not None and bool(

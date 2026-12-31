@@ -157,7 +157,7 @@ model ValidateAndWriteRequest  values: object; required
 {prefix}/input/thermal_boiler/{name}/temp_c  accepts 1 -> float
 {prefix}/input/thermal_boiler/{name}/temp_c  accepts 1.5 -> float
 {prefix}/output/battery/{name}/exchange_mode  sends (payload): "false" or "true"
-{prefix}/output/deferrable/{name}/recommended_start  sends (payload): UTC time ending in Z
+{prefix}/output/deferrable/{name}/recommended_start  sends (payload): UTC time ending in Z or empty
 {prefix}/output/ev/{name}/exchange_mode  sends (payload): "false" or "true"
 {prefix}/output/ev/{name}/loadbalance  sends (payload): "false" or "true"
 {prefix}/output/pv/{name}/is_curtailed  sends (payload): "false" or "true"
