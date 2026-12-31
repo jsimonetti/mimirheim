@@ -60,7 +60,6 @@ mimirheim/config/schema.py :: MimirheimConfig._derive_device_topics :: attr-defi
 mimirheim/config/schema.py :: SpaceHeatingConfig._validate_mode :: union-attr :: Item "None" of "list[HeatingStage] | None" has no attribute "__iter__" (not iterable) :: powers = [s.elec_kw for s in self.stages]
 mimirheim/core/control_arbitration.py :: assign_control_authority :: no-redef :: Name "updates" already defined on line N :: updates: dict = {}
 mimirheim/core/readiness.py :: ReadinessState.__init__ :: index :: Invalid index type "str | None" for "dict[str, str]"; expected type "str" :: self._battery_soc_owner[bat_cfg.inputs.soc.topic] = name
-mimirheim/devices/battery.py :: Battery.__init__ :: no-redef :: Attribute "_mode_is_shared" already defined on line N :: self._mode_is_shared: bool = False
 mimirheim/devices/battery.py :: Battery.add_constraints :: arg-type :: Argument 1 to "enumerate" has incompatible type "list[EfficiencySegment] | None"; expected "Iterable[EfficiencySegment]" :: for i, seg in enumerate(self.config.charge_segments)
 mimirheim/devices/battery.py :: Battery.add_constraints :: arg-type :: Argument 1 to "enumerate" has incompatible type "list[EfficiencySegment] | None"; expected "Iterable[EfficiencySegment]" :: for i, seg in enumerate(self.config.discharge_segments)
 mimirheim/devices/battery.py :: Battery.add_constraints :: arg-type :: Argument 1 to "len" has incompatible type "list[EfficiencyBreakpoint] | None"; expected "Sized" :: sum(self._w_charge[t, s] for s in range(len(charge_curve))) == 1.0

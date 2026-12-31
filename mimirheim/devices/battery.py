@@ -122,10 +122,6 @@ class Battery:
         # add_constraints. Read by the publisher for the status topic; None
         # until a solve has run, and inert when the policy is disabled.
         self.care: CarePlan | None = None
-        # True when build_and_solve handed this battery a system-wide direction
-        # binary instead of letting it create its own. Set by set_external_mode,
-        # which runs before add_variables.
-        self._mode_is_shared: bool = False
         # The full-charge target actually imposed on the model, or None when
         # none was. Set by enforce_care_target after the builder has probed for
         # a reachable anchor; read for the status topic, where a target below
