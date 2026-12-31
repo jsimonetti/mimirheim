@@ -30,6 +30,7 @@ request/response feature: mimirheim core's connection negotiates MQTT
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 from collections.abc import Callable
@@ -37,7 +38,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from pydantic_core import ErrorDetails
+from pydantic_core import ErrorDetails, to_json
 from ruamel.yaml.error import YAMLError as RoundTripError
 
 from mimirheim_shared.atomic_write import overlay_values, write_yaml_preserving_comments
@@ -50,6 +51,12 @@ from mimirheim_shared.config_repair import (
 )
 from mimirheim_shared.default_topics import default_topic_templates
 from mimirheim_shared.formspec import FormSpec, resolve_field_shapes
+from mimirheim_shared.remove_settings import (
+    MISSING,
+    SettingNotRemovableError,
+    find_setting,
+    settings_without,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -95,7 +102,8 @@ class Descriptor(BaseModel):
         display_name: Human-readable name shown by the Config Editor.
         json_schema: The Config Owner's validation model, as a JSON Schema
             (``model.model_json_schema()``), with the topics of empty fields
-            added as ``default_topics`` (see ``build_descriptor``).
+            added as ``default_topics``, and ``can_remove_settings`` (see
+            ``build_descriptor``).
         form_spec: The presentation-only FormSpec paired with the model.
     """
 
@@ -134,8 +142,11 @@ def build_descriptor(
         Editor never imports ``model`` itself, so this is its only way to
         know it. If the model derives topics for empty fields, ``json_schema``
         has a template for each of them under ``default_topics`` (ADR-0017).
+        ``can_remove_settings`` in ``json_schema`` tells the Config Editor that
+        it may send ``ValidateAndWriteRequest.remove`` (ADR-0018).
     """
     json_schema = model.model_json_schema()
+    json_schema["can_remove_settings"] = True
     fixed_values = apply_env_overrides({}) if apply_env_overrides is not None else {}
     if templates := default_topic_templates(model, fixed_values):
         json_schema["default_topics"] = templates
@@ -321,6 +332,21 @@ def validate_and_write_response_topic(owner_id: str) -> str:
     return f"{_topic_root()}/{owner_id}/validate_and_write/response"
 
 
+class RemovedSetting(BaseModel):
+    """A setting that the user removed by emptying its field.
+
+    Attributes:
+        path: The names from the top level to the setting.
+        shown: The value that the page showed. The Config Owner removes the
+            setting only if the file still has this value.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: list[str] = Field(min_length=1)
+    shown: Any
+
+
 class ValidateAndWriteRequest(BaseModel):
     """Candidate Values a Config Editor submits for validation and writing.
 
@@ -336,6 +362,10 @@ class ValidateAndWriteRequest(BaseModel):
             the name that the user saw in the warning. Left out of the message
             otherwise, because an older Config Owner refuses a message with a
             field that it does not know (ADR-0016).
+        remove: The settings to remove from the file. A setting that is only
+            absent from ``values`` stays. Left out of the message if empty, and
+            sent only to a Config Owner whose Descriptor has
+            ``can_remove_settings`` (ADR-0018).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -343,6 +373,7 @@ class ValidateAndWriteRequest(BaseModel):
     request_id: str
     values: dict[str, Any]
     keep_invalid_file_as: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    remove: list[RemovedSetting] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
 class ValidateAndWriteResult(BaseModel):
@@ -375,17 +406,22 @@ def validate_and_write_result_payload(result: ValidateAndWriteResult) -> bytes:
     return result.model_dump_json().encode("utf-8")
 
 
-def _format_validation_error(error: ErrorDetails) -> str:
+def _format_validation_error(error: ErrorDetails, removed: list[list[str]]) -> str:
     """Render one pydantic error dict as a single human-readable line.
 
     Args:
         error: One entry of ``ValidationError.errors()``.
+        removed: The paths of the settings that the user removed. If one is
+            missing now, the message says that its field cannot be empty.
 
     Returns:
         ``"<dotted.field.path>: <message>"``, or just the message when the
         error is not attached to a specific field (an empty ``loc``).
     """
-    loc = ".".join(str(part) for part in error["loc"])
+    names = [str(part) for part in error["loc"]]
+    loc = ".".join(names)
+    if error["type"] == "missing" and names in removed:
+        return f"{loc}: This setting is required, so its field cannot be empty. Nothing was saved."
     return f"{loc}: {error['msg']}" if loc else error["msg"]
 
 
@@ -455,6 +491,10 @@ def handle_validate_and_write(
     Without it, and if the file or the free name changed since the user saw the
     warning, the result is a failure and nothing is written. See ADR-0016.
 
+    Settings in ``remove`` are removed from the file, and the rest is validated
+    without them. If one of them is required, or has another value than the user
+    saw, the result is a failure and nothing is written. See ADR-0018.
+
     Args:
         payload: The raw MQTT message payload received on the Config Owner's
             ``validate_and_write`` request topic.
@@ -497,6 +537,12 @@ def handle_validate_and_write(
     if refusal := _refuse_replacement(config_path, file_error, request.keep_invalid_file_as):
         return _failure_payload(request, [refusal])
 
+    if refusals := _refuse_removals(current, request):
+        return _failure_payload(request, refusals)
+    removed = [s.path for s in request.remove if find_setting(current, s.path) is not MISSING]
+    for path in removed:
+        current = settings_without(current, path)
+
     if apply_env_overrides is not None:
         current = apply_env_overrides(current)
     merged = dict(current)
@@ -505,7 +551,7 @@ def handle_validate_and_write(
     try:
         validated = model.model_validate(merged)
     except ValidationError as exc:
-        return _failure_payload(request, [_format_validation_error(error) for error in exc.errors()])
+        return _failure_payload(request, [_format_validation_error(error, removed) for error in exc.errors()])
 
     coerced_values = coerced_submission(validated.model_dump(mode="json"), request.values)
     if request.keep_invalid_file_as is not None:
@@ -518,7 +564,9 @@ def handle_validate_and_write(
             )
     else:
         try:
-            write_yaml_preserving_comments(config_path, coerced_values, model)
+            write_yaml_preserving_comments(config_path, coerced_values, model, removed)
+        except SettingNotRemovableError as exc:
+            return _failure_payload(request, [str(exc)])
         except RoundTripError as exc:
             # ruamel.yaml is stricter than PyYAML, which read the file above.
             return _failure_payload(
@@ -537,6 +585,36 @@ def _failure_payload(request: ValidateAndWriteRequest, errors: list[str]) -> byt
     return validate_and_write_result_payload(
         ValidateAndWriteResult(request_id=request.request_id, success=False, errors=errors)
     )
+
+
+def _refuse_removals(current: dict[str, Any], request: ValidateAndWriteRequest) -> list[str]:
+    """Say which settings must not be removed, given the settings in the file.
+
+    Args:
+        current: The settings in the file, before anything else is applied.
+        request: The request with the settings to remove.
+
+    Returns:
+        One message per setting, or an empty list if all can go. A setting that
+        is not in the file is no reason to refuse.
+    """
+    refusals = []
+    for setting in request.remove:
+        name = ".".join(setting.path)
+        value = find_setting(current, setting.path)
+        if find_setting(request.values, setting.path) is not MISSING:
+            refusals.append(f"{name}: The request both sets and removes this setting. Nothing was saved.")
+        elif value is not MISSING and _as_sent(value) != _as_sent(setting.shown):
+            refusals.append(
+                f"{name}: The file has another value for this setting than the page showed, so it "
+                "was not removed. Nothing was saved."
+            )
+    return refusals
+
+
+def _as_sent(value: Any) -> str:
+    """Return a value as the Config Editor receives it, for example a date as text."""
+    return json.dumps(json.loads(to_json(value, inf_nan_mode="null")), sort_keys=True)
 
 
 def _refuse_replacement(

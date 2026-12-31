@@ -18,6 +18,7 @@ import json
 import logging
 import threading
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,7 @@ from mimirheim_shared.config_service import (
     Descriptor,
     GetCurrentValuesRequest,
     GetCurrentValuesResult,
+    RemovedSetting,
     RestartRequest,
     RestartResponse,
     ValidateAndWriteRequest,
@@ -333,6 +335,7 @@ class ConfigEditorMqttClient(MqttDaemon):
         values: dict[str, Any],
         timeout: float = 10.0,
         keep_invalid_file_as: str | None = None,
+        remove: Sequence[RemovedSetting] = (),
     ) -> ValidateAndWriteResult:
         """Publishes a validate_and_write request and blocks until the Config Owner replies.
 
@@ -350,6 +353,8 @@ class ConfigEditorMqttClient(MqttDaemon):
             timeout: Seconds to wait for a response before giving up.
             keep_invalid_file_as: The name for the old file, if the user chose
                 to replace a file that is not valid YAML.
+            remove: The settings to remove from the file. Only for a Config
+                Owner whose Descriptor has `can_remove_settings`.
 
         Returns:
             The Config Owner's `ValidateAndWriteResult`.
@@ -364,7 +369,10 @@ class ConfigEditorMqttClient(MqttDaemon):
 
         try:
             request = ValidateAndWriteRequest(
-                request_id=request_id, values=values, keep_invalid_file_as=keep_invalid_file_as
+                request_id=request_id,
+                values=values,
+                keep_invalid_file_as=keep_invalid_file_as,
+                remove=list(remove),
             )
             self._client.publish(
                 validate_and_write_request_topic(owner_id),

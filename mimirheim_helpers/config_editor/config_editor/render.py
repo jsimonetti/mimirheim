@@ -89,12 +89,21 @@ class TopicHint:
     Attributes:
         template: The topic with placeholders for other settings, as the
             Config Owner sent it (mimirheim_shared ADR-0017).
-        saved: The topic in the Config Owner's file, or None. A save leaves
-            out an empty field, so the file then keeps this topic.
+        saved: The topic in the file of a Config Owner that cannot remove it,
+            or None. An older Config Owner keeps this topic when the field is
+            emptied (ADR-0018).
     """
 
     template: str
     saved: str | None
+
+
+def can_remove_settings(descriptor: Descriptor) -> bool:
+    """Return whether a Config Owner can remove a setting from its file.
+
+    An older one cannot, and refuses a message that asks for it (ADR-0018).
+    """
+    return descriptor.json_schema.get("can_remove_settings") is True
 
 
 def topic_hint(
@@ -111,6 +120,8 @@ def topic_hint(
     Returns:
         The hint, or None.
     """
+    if can_remove_settings(descriptor):
+        saved_values = None
     path = field_name.split(".")
     templates: dict[str, str] = descriptor.json_schema.get("default_topics", {})
     template = next((text for pattern, text in templates.items() if _fits(pattern, path)), None)
@@ -243,6 +254,9 @@ class RenderedField:
     # HTML step for a "number" input_type: "1" for an integer field, an
     # explicit multipleOf when the model declares one, otherwise "any".
     step: str | None = None
+    # The value that the program uses if the setting is not in the file, from
+    # the JSON Schema. None if there is none.
+    default: Any = None
 
 
 @dataclass(frozen=True)
@@ -419,6 +433,7 @@ def _build_groups(
         field_name = f"{name_prefix}.{name}" if name_prefix else name
         field_schema = _resolve_schema(properties.get(name, {}), defs)
         rendered = _build_field(field_name, spec, values.get(name), field_schema, defs)
+        rendered = replace(rendered, default=properties.get(name, {}).get("default"))
         # Built regardless of Conditional Visibility (rather than omitted, as
         # before ticket 09): owner.html renders a currently-hidden field
         # inside a <fieldset disabled>, the same native-HTML "a disabled

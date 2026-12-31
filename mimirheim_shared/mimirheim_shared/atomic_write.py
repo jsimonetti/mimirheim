@@ -19,6 +19,7 @@ import logging
 import os
 import stat
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -26,6 +27,7 @@ from pydantic import BaseModel
 from ruamel.yaml import YAML
 
 from mimirheim_shared.field_shape import FieldShape, derive_field_shape, nested_model_of
+from mimirheim_shared.remove_settings import document_without
 
 logger = logging.getLogger(__name__)
 
@@ -134,7 +136,10 @@ def _read_access_list(file: Path | int) -> bytes | None:
 
 
 def write_yaml_preserving_comments(
-    file_path: Path, values: dict[str, Any], model: type[BaseModel] | None = None
+    file_path: Path,
+    values: dict[str, Any],
+    model: type[BaseModel] | None = None,
+    removed: Sequence[Sequence[str]] = (),
 ) -> None:
     """Atomically overlay ``values`` onto the YAML file at ``file_path``.
 
@@ -154,8 +159,11 @@ def write_yaml_preserving_comments(
         model: The Config Owner's validation model, passed through to
             ``overlay_values`` so a Named Collection field is replaced
             wholesale rather than merged key by key. See ``overlay_values``.
+        removed: The paths of settings to remove from the file (ADR-0018).
 
     Raises:
+        SettingNotRemovableError: If one of ``removed`` cannot be removed
+            without changing something else. The file is left untouched.
         OSError: If writing the temp file or renaming it over ``file_path``
             fails. The original file is left untouched and the temp file is
             removed.
@@ -170,6 +178,8 @@ def write_yaml_preserving_comments(
         document = {}
 
     overlay_values(document, values, model)
+    if removed:
+        document = document_without(document, removed, _yaml)
 
     fd, tmp_name = tempfile.mkstemp(dir=file_path.parent, suffix=".tmp")
     tmp_path = Path(tmp_name)

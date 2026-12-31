@@ -29,6 +29,7 @@ def test_form_spec_builds_into_a_descriptor() -> None:
     assert descriptor.owner_id == "nordpool"
     assert descriptor.form_spec == resolve_field_shapes(NordpoolConfig, NORDPOOL_CONFIG_FORM_SPEC)
     assert descriptor.json_schema == NordpoolConfig.model_json_schema() | {
+        "can_remove_settings": True,
         "default_topics": default_topic_templates(NordpoolConfig)
     }
 

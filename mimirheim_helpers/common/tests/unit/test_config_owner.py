@@ -102,7 +102,7 @@ class TestOnConnect:
         descriptor = Descriptor.model_validate_json(descriptor_call.kwargs["payload"])
         assert descriptor.owner_id == "toy-helper"
         assert descriptor.display_name == "Toy Helper"
-        assert descriptor.json_schema == _ToyHelperConfig.model_json_schema()
+        assert descriptor.json_schema == _ToyHelperConfig.model_json_schema() | {"can_remove_settings": True}
         assert descriptor.form_spec == resolve_field_shapes(_ToyHelperConfig, _TOY_FORM_SPEC)
 
     def test_publishes_operational_state_by_default(self, tmp_path: Path) -> None:

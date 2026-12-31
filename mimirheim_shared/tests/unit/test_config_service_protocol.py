@@ -120,7 +120,7 @@ def test_build_descriptor_carries_schema_and_form_spec() -> None:
     assert isinstance(descriptor, Descriptor)
     assert descriptor.owner_id == "toy-owner"
     assert descriptor.display_name == "Toy Owner"
-    assert descriptor.json_schema == _ToyModel.model_json_schema()
+    assert descriptor.json_schema == _ToyModel.model_json_schema() | {"can_remove_settings": True}
     # build_descriptor resolves each field's effective Field Shape onto the
     # FormSpec it publishes (see resolve_field_shapes); the raw, unresolved
     # _TOY_FORM_SPEC no longer compares equal to what crosses the wire.

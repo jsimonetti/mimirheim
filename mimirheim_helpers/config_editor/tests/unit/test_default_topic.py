@@ -84,15 +84,40 @@ def test_other_fields_get_no_hint(server: ConfigEditorServer) -> None:
     assert 'data-topic-field="mqtt.host"' not in _open(server)
 
 
-def test_the_saved_topic_is_included_because_an_emptied_field_keeps_it(server: ConfigEditorServer) -> None:
-    assert _hint(_open(server), "pv_arrays.roof.topic_forecast")["data-saved-topic"] == "own/topic"
+def test_an_emptied_field_means_the_default_topic(server: ConfigEditorServer) -> None:
+    """A save removes the topic, so the hint does not mention the one in the file."""
+    assert "data-saved-topic" not in _hint(_open(server), "pv_arrays.roof.topic_forecast")
+
+
+def test_an_emptied_setting_in_a_topic_means_its_default(server: ConfigEditorServer) -> None:
+    tag = re.search(r'<input[^>]*name="mqtt.topic_prefix"[^>]*>', _open(server))
+    assert tag is not None
+    assert 'data-when-empty="mimir"' in tag[0]
+
+
+def test_an_older_program_keeps_the_saved_topic(
+    server: ConfigEditorServer, registry: ConfigOwnerRegistry
+) -> None:
+    _make_older(registry)
+    page = _open(server)
+
+    assert _hint(page, "pv_arrays.roof.topic_forecast")["data-saved-topic"] == "own/topic"
+    assert "data-when-empty" not in page
+
+
+def _make_older(registry: ConfigOwnerRegistry) -> None:
+    """Make the program one that cannot remove settings."""
+    descriptor = registry.get("core")
+    assert descriptor is not None
+    del descriptor.json_schema["can_remove_settings"]
 
 
 @pytest.mark.parametrize("success", [True, False])
-def test_after_a_save_the_saved_topic_comes_from_the_file(
-    server: ConfigEditorServer, client: MagicMock, success: bool
+def test_after_a_save_the_saved_topic_of_an_older_program_comes_from_the_file(
+    server: ConfigEditorServer, registry: ConfigOwnerRegistry, client: MagicMock, success: bool
 ) -> None:
     """The form holds what was entered, which is not what the program has."""
+    _make_older(registry)
     client.submit_validate_and_write.return_value = ValidateAndWriteResult(
         request_id="r", success=success, errors=[] if success else ["wrong"]
     )
