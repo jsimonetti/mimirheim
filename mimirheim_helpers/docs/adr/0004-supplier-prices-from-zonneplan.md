@@ -11,6 +11,7 @@ Zonneplan is a Dutch supplier with dynamic prices. Its app interface returns the
 
 - **The daemon handles the login.** It sends the email and looks for the click in the background until the link expires. Then it fetches the prices without another trigger. No command inside the container is required. (Changed on 2026-12-31. Before, it looked for 30 seconds and after that only when a trigger arrived, so a later click was usually missed.)
 - **One login at a time.** While a login is pending, a trigger does nothing and no second email is sent. An expired login is not repeated by itself, because nobody may be there to read the emails. The next trigger starts a new one.
+- **Only a refused token leads to a new login.** HTTP 400 or 401 on the renewal counts as refused, whatever the body says. Everything else counts as an outage: no connection, a timeout, any other error status, or an answer without a token. The helper then keeps the token, sends no email and does not use the expired access token. The next trigger tries again. (Added on 2026-12-31. Before, every failure sent an email.)
 - **The login state is stored in files.** The token and the pending login survive a restart only if they are on a Docker volume.
 - **A failed login never stops the daemon.** The last published prices stay on the broker.
 - **The export price is a formula.** The interface has no export price per hour. The formula can use the price with and without tax.
@@ -28,4 +29,5 @@ Zonneplan is a Dutch supplier with dynamic prices. Its app interface returns the
 ## Known limitations
 
 - The login email is valid for about five minutes. The daemon stops looking after four, to leave time for the token exchange. A click after that has no effect.
+- A status such as 403 or 404 does not tell whether the token is bad, so it counts as an outage. A firewall or a changed address is a likelier cause, and a login does not solve those. If Zonneplan refused a token that way, no email would follow until the user deletes the token file. The log names the status on each trigger.
 - The rate limits of the interface are not known. The helper does not use conditional requests.

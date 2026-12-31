@@ -13,9 +13,10 @@ On each trigger ``_run_cycle`` does the following:
 
 1. Load the token from disk.
 2. If the token has expired, attempt a refresh via the refresh token.
-3. If refresh fails (or no token exists), start ``BackgroundLogin``, which sends
-   a login email. The user must click a link in their inbox; no CLI or exec is
-   required.
+3. If Zonneplan refuses the refresh token (or no token exists), start
+   ``BackgroundLogin``, which sends a login email. The user must click a link in
+   their inbox; no CLI or exec is required. If the refresh fails for another
+   reason, such as an outage, keep the token and end the cycle.
 4. With a token, fetch prices and publish.
 
 After the email the cycle ends. A background thread looks for the click until the
@@ -186,9 +187,18 @@ class ZonneplanPricesDaemon(HelperDaemon):
                 token = api_client.refresh_token(token["refresh_token"])
                 save_token(self._token_path, token)
                 logger.info("Token refreshed successfully.")
-            except AuthError:
+            except FetchError as exc:
+                # The refresh token may still be good, so a new login would bother
+                # the user for nothing. The expired access token is of no use.
                 logger.warning(
-                    "Zonneplan token refresh failed — will re-authenticate."
+                    "Could not renew the Zonneplan token: %s. Keeping the token, no "
+                    "login email is sent. The next trigger tries again.",
+                    exc,
+                )
+                return None
+            except AuthError as exc:
+                logger.warning(
+                    "Zonneplan refused the stored token: %s. A new login is needed.", exc
                 )
                 token = None
 
