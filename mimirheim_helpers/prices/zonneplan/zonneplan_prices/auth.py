@@ -47,9 +47,9 @@ LOGIN_THREAD_NAME = "zonneplan-login"
 # user clicks the link, long enough not to hammer the Zonneplan API.
 _POLL_INTERVAL_SECONDS = 2
 
-# How often a one-time password is offered. A connection can fail once, but
-# repeating a refused password until the link expires could block the account.
-_MAX_EXCHANGE_ATTEMPTS = 3
+# After how many refusals of the one-time password the login ends. Repeating a
+# refused password until the link expires could block the account. Outages do not count.
+_MAX_REFUSALS = 3
 
 # How long a shutdown waits for the thread, in seconds. The thread notices the
 # stop at once, unless it is in the middle of an HTTP call.
@@ -224,23 +224,25 @@ class BackgroundLogin:
         Returns:
             The token after a click, otherwise None.
         """
-        failed_exchanges = 0
+        refusals = 0
         failing = False
         while (seconds_left := deadline - self._clock.monotonic()) > 0:
             try:
                 token = self._client.poll_activation(pending["uuid"], pending["email"])
             except FetchError as exc:
-                # A short outage must not cost the user a new email. Only the
-                # first failure in a row is logged, not one every two seconds.
+                # An outage must not cost the user a new email, before or after the
+                # click. If the answer to an exchange was lost, the password may be
+                # used up. Zonneplan then refuses it, or the link expires here.
+                # Only the first failure in a row is logged, not one every two seconds.
                 if not failing:
                     logger.warning(
-                        "Could not check the Zonneplan login, will keep trying: %s", exc
+                        "Could not complete the Zonneplan login, will keep trying: %s", exc
                     )
                 failing = True
             except AuthError as exc:
-                failed_exchanges += 1
+                refusals += 1
                 logger.warning("Zonneplan did not return a token: %s", exc)
-                if failed_exchanges == _MAX_EXCHANGE_ATTEMPTS:
+                if refusals == _MAX_REFUSALS:
                     self._give_up("Zonneplan refused the login after the click.")
                     return None
             else:
@@ -249,7 +251,7 @@ class BackgroundLogin:
                     return token
             if self._clock.wait(self._stop, min(_POLL_INTERVAL_SECONDS, seconds_left)):
                 return None
-        self._give_up("The Zonneplan login link expired without a click.")
+        self._give_up("The Zonneplan login link expired before the login was complete.")
         return None
 
     def _give_up(self, reason: str) -> None:
