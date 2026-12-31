@@ -65,6 +65,9 @@ GAP_SEEDS = [1994]
 # With a battery and panels, this household had no schedule under minimize_consumption:
 # CBC broke a bound by the whole margin on the lowest import.
 MARGIN_SEEDS = [90165]
+# An older CBC called a plan optimal that was 1.7 percent too expensive for this
+# household with a hybrid inverter.
+WRONG_PROOF_SEEDS = [201846]
 # Plans that gain less than 0.10 EUR over their idle schedule, but not over the naive
 # baseline: the first gains clearly less than nothing, the others only move heat.
 # The last three are balanced. The plan of 1250 gains nothing but imports less, and
@@ -100,7 +103,8 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
             chosen = metafunc.config.getoption("seeds")
             seeds = list(fixed if chosen is None else chosen)
             if metafunc.function is test_a_battery_with_panels_equals_a_hybrid_inverter:
-                seeds += [seed for seed in GAP_SEEDS + MARGIN_SEEDS if seed not in seeds]
+                extra = GAP_SEEDS + MARGIN_SEEDS + WRONG_PROOF_SEEDS
+                seeds += [seed for seed in extra if seed not in seeds]
             if metafunc.function is test_a_plan_with_a_small_gain_is_carried_out_only_for_a_reason:
                 seeds += [seed for seed in GAIN_SEEDS if seed not in seeds]
             metafunc.parametrize(name, seeds, ids=lambda seed: f"seed-{seed}")
