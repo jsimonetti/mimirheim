@@ -53,7 +53,7 @@ Adds the trigger-driven cycle the data-input helpers share:
 - A retain guard. The broker replays retained messages on every subscribe, and a replayed trigger is a past request, not a new one.
 - A five-second debounce.
 - Rate-limit suppression: return a `CycleResult` with `suppress_until` set and every trigger is dropped until that UTC time passes.
-- Per-cycle stats to `stats_topic`, when configured.
+- Per-cycle stats to `stats_topic`, when configured. The PV learner has two kinds of run and adds `/train` and `/infer` to it.
 - HA discovery on connect and on the HA birth message.
 
 Subclasses implement one method, `_run_cycle(client)`, and set `TOOL_NAME`.

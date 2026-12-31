@@ -268,6 +268,8 @@ class MqttDaemon:
         start_ts: datetime,
         duration_s: float,
         result: CycleResult,
+        *,
+        topic: str | None = None,
     ) -> None:
         """Publish a per-cycle statistics payload to ``stats_topic``.
 
@@ -275,7 +277,7 @@ class MqttDaemon:
         is a retained QoS-1 JSON message suitable for consumption by HA
         MQTT sensors published via ``publish_trigger_discovery``.
 
-        Does nothing if ``config.stats_topic`` is absent or ``None``.
+        Does nothing if there is no topic to publish to.
 
         Args:
             start_ts: UTC datetime at which the cycle started. Used as the
@@ -284,8 +286,10 @@ class MqttDaemon:
             result: The ``CycleResult`` returned (or constructed on exception).
                 Provides ``success``, ``horizon_hours``, ``exit_code``, and
                 ``exit_message`` fields.
+            topic: Topic for a daemon with more than one kind of run. Defaults
+                to ``config.stats_topic``, which may be absent or ``None``.
         """
-        stats_topic: str | None = getattr(self._config, "stats_topic", None)
+        stats_topic: str | None = topic or getattr(self._config, "stats_topic", None)
         if stats_topic is None:
             return
         payload = {

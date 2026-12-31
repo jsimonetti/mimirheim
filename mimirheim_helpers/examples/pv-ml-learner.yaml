@@ -144,14 +144,16 @@ training:
 #   discovery_prefix: homeassistant
 #   device_name: MIMIRHEIM PV ML Learner
 
-# Optional. When set, the daemon publishes a JSON stats payload to this MQTT
-# topic after every cycle (success or failure). The payload contains:
+# Optional. When set, the daemon publishes a JSON stats payload after every
+# triggered cycle (success or failure): on this topic with /train added for
+# training, and with /infer added for prediction. Nothing is published on the
+# topic itself, and a retained message on it is removed. The payload contains:
 #   ts            — ISO-8601 UTC timestamp at which the cycle started
 #   success       — true on success, false if an unhandled exception occurred
 #   duration_s    — wall-clock seconds the cycle took
 #   horizon_hours — hours of forecast data published (null if not applicable)
 #   exit_code     — reserved, always null
 #   exit_message  — reserved, always null
-# When ha_discovery is also enabled, four HA sensor entities are registered
-# under the same device as the trigger buttons.
+# When ha_discovery is also enabled, four HA sensor entities are registered for
+# training and four for prediction, under the same device as the trigger buttons.
 # stats_topic: mimir/input/tools/pv_ml_learner/stats

@@ -320,8 +320,8 @@ class PvLearnerConfig(BaseModel):
         storage: Path for the shared SQLite database.
         training: Training and inference trigger topic configuration.
         ha_discovery: HA MQTT discovery configuration.
-        stats_topic: Optional MQTT topic where per-cycle run statistics are
-            published after every training or inference cycle.
+        stats_topic: Optional base topic for run statistics. See
+            ``train_stats_topic`` and ``inference_stats_topic``.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -354,7 +354,12 @@ class PvLearnerConfig(BaseModel):
     ha_discovery: HaDiscoveryConfig = Field(default_factory=HaDiscoveryConfig)
     stats_topic: str | None = Field(
         default=None,
-        description="MQTT topic where per-cycle run statistics are published."
+        description=(
+            "Base topic for run statistics. Every triggered training run is reported on "
+            "'{stats_topic}/train' and every triggered prediction on '{stats_topic}/infer'. "
+            "Nothing is published on the base topic itself, and a retained message "
+            "on it is removed, so do not share it with another program."
+        )
     )
 
     @model_validator(mode="after")
@@ -375,6 +380,43 @@ class PvLearnerConfig(BaseModel):
                 arr.output_topic = _topics.pv_forecast_topic(p, key)
         if self.mimir_trigger_topic is None:
             self.mimir_trigger_topic = _topics.trigger_topic(p)
+        return self
+
+    @property
+    def train_stats_topic(self) -> str | None:
+        """Topic for the statistics of training runs, or None when not configured."""
+        if self.stats_topic is None:
+            return None
+        return f"{self.stats_topic}/train"
+
+    @property
+    def inference_stats_topic(self) -> str | None:
+        """Topic for the statistics of predictions, or None when not configured."""
+        if self.stats_topic is None:
+            return None
+        return f"{self.stats_topic}/infer"
+
+    # Pydantic runs these validators in the order in which they are defined. This
+    # one needs the trigger topics that _derive_mimir_topics fills in.
+    @model_validator(mode="after")
+    def _stats_must_not_trigger_a_run(self) -> "PvLearnerConfig":
+        """Refuse a ``stats_topic`` that makes the daemon trigger itself.
+
+        With ``stats_topic: mimir/input/tools/pv_ml_learner`` the statistics of a
+        training run would arrive on the default training trigger and start the
+        next training run, without end.
+        """
+        published = {self.stats_topic, self.train_stats_topic, self.inference_stats_topic}
+        for trigger in (
+            self.training.train_trigger_topic,
+            self.training.inference_trigger_topic,
+        ):
+            if trigger in published:
+                raise ValueError(
+                    f"stats_topic {self.stats_topic!r} makes the run statistics "
+                    f"use the trigger topic {trigger!r}. Choose another stats_topic, "
+                    f"for example '{self.stats_topic}/stats'."
+                )
         return self
 
     @model_validator(mode="after")
