@@ -182,7 +182,7 @@ def _cut_lines(text: str, path: Sequence[str]) -> str | None:
     assert key is not None
 
     lines = text.split("\n")
-    first, last = key.start_mark.line, max(key.end_mark.line, _last_line(value))
+    first, last = key.start_mark.line, max(key.end_mark.line, last_line(value))
     if len(parent.value) == 1 and section_key is not None:
         # `section:` without anything below it would have no value.
         place = section_key.end_mark
@@ -192,15 +192,18 @@ def _cut_lines(text: str, path: Sequence[str]) -> str | None:
     return "\n".join(lines[:first] + lines[last + 1 :])
 
 
-def _last_line(node: Any) -> int:
+def last_line(node: Any) -> int:
     """Return the last line with content of a value.
 
     The end that PyYAML gives for a list or section below its name is where the
     next setting starts, after the comments in between.
+
+    Args:
+        node: The value, as ``yaml.compose`` returns it.
     """
     if isinstance(node, yaml.CollectionNode) and not node.flow_style:
         children = node.value if isinstance(node, yaml.SequenceNode) else [n for pair in node.value for n in pair]
-        return max([node.start_mark.line, *map(_last_line, children)])
+        return max([node.start_mark.line, *map(last_line, children)])
     # A text block with `|` ends at the start of the line after it.
     ends_before = isinstance(node, yaml.ScalarNode) and node.style in ("|", ">")
     line: int = node.end_mark.line

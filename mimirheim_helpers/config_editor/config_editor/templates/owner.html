@@ -600,7 +600,7 @@
     // singularized -- plus the lowest free integer suffix among current
     // sibling names (e.g. "batteries" -> "battery_2"). An Ordered
     // Collection has no name to generate; a new entry is simply appended at
-    // the next index.
+    // the next index (entry-name.js).
     function singularizeBaseName(fieldName) {
       var lastSegment = fieldName.split(".").pop();
       if (lastSegment.endsWith("ies")) return lastSegment.slice(0, -3) + "y";
@@ -658,7 +658,7 @@
       var siblingKeys = siblingEntryKeys(entriesContainer);
       var newKey = shape === "named_collection"
         ? nextUniqueEntryName(collectionName, siblingKeys)
-        : String(siblingKeys.length);
+        : entryName.nextNumber(siblingKeys);
 
       var clone = template.content.cloneNode(true);
       var newEntryFieldset = clone.querySelector("[data-entry]");
@@ -666,6 +666,8 @@
       rewriteEntryPrefix(clone, collectionName + ".__new__", collectionName + "." + newKey);
       var nameInput = newEntryFieldset.querySelector("[data-entry-name-input]");
       if (nameInput) nameInput.value = newKey;
+      var legend = newEntryFieldset.querySelector(":scope > [data-entry-header] > legend");
+      if (legend) legend.textContent = "#" + (Number(newKey) + 1);
 
       entriesContainer.appendChild(clone);
 

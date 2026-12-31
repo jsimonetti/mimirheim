@@ -5,9 +5,8 @@ utility to persist a validated set of Candidate Values to its configuration
 file. It is not reimplemented per Config Owner.
 
 It merges nested mappings key by key so that comments on sibling keys
-survive an update to one field, but it does not attempt the same for
-list-valued fields: a list in the incoming values replaces the existing
-list outright, rather than being merged item by item.
+survive an update to one field. A list in the incoming values replaces the
+existing list. ``update_lists`` keeps the comments of that list where it can.
 
 A file that is replaced keeps its owner, group and mode, because it can hold a
 password. ``copy_permissions`` does that, and ``config_repair`` uses it too.
@@ -23,12 +22,14 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
+import yaml
 from pydantic import BaseModel
 from ruamel.yaml import YAML
 
 from mimirheim_shared.field_shape import FieldShape, derive_field_shape, nested_model_of
 from mimirheim_shared.remove_settings import SettingNotRemovableError, document_without
-from mimirheim_shared.rename_entries import Rename, document_renamed
+from mimirheim_shared.rename_entries import Rename, document_renamed, settings_renamed
+from mimirheim_shared.update_lists import document_with_lists, has_settings
 
 logger = logging.getLogger(__name__)
 
@@ -186,15 +187,17 @@ def write_yaml_preserving_comments(
     round_trip = _new_yaml()
     exists = file_path.exists()
     if exists:
-        with file_path.open("r") as fh:
-            document = round_trip.load(fh)
+        text = file_path.read_text()
+        document = round_trip.load(text)
+        settings = yaml.safe_load(text)
         if document is None:
-            document = {}
+            document, settings = {}, {}
     else:
-        document = {}
+        document, settings = {}, {}
 
     if renamed:
         document = document_renamed(document, renamed, round_trip)
+        settings = settings_renamed(settings, renamed)
     for path in list(_stale_entries(document, values, model)):
         try:
             document = document_without(document, [path], round_trip)
@@ -202,7 +205,8 @@ def write_yaml_preserving_comments(
             # Linked to another part of the file. overlay_values removes it, and
             # with it the comment above the next entry.
             continue
-    overlay_values(document, values, model)
+    overlay_values(settings, values, model)
+    document = _with_values(document, values, model, settings, round_trip)
     if removed:
         document = document_without(document, removed, round_trip)
 
@@ -218,6 +222,27 @@ def write_yaml_preserving_comments(
         # Not only OSError: the copy can hold a password, so it never stays.
         tmp_path.unlink(missing_ok=True)
         raise
+
+
+def _with_values(
+    document: Any,
+    values: dict[str, Any],
+    model: type[BaseModel] | None,
+    settings: dict[str, Any],
+    round_trip: YAML,
+) -> Any:
+    """Return the document with ``values``, and with the comments of its lists if possible.
+
+    ``settings`` is what a program must read from the result. A document with the
+    comments of its lists is used only if that is so (ADR-0015).
+    """
+    with_comments, other_values = document_with_lists(document, values, round_trip)
+    overlay_values(with_comments, other_values, model)
+    if with_comments is not document:
+        if has_settings(with_comments, settings, round_trip):
+            return with_comments
+        overlay_values(document, values, model)
+    return document
 
 
 def _stale_entries(
