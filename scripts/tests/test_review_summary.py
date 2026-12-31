@@ -22,6 +22,8 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "tests/validator/rules/grid.py",
         "mimirheim/devices/specs/heating.md",
         "mimirheim/core/objective.py",
+        "scripts/import_boundaries.py",
+        "scripts/type_baseline.txt",
     ):
         _write(tmp_path, path, "old line\n")
     _commit(tmp_path)
@@ -65,6 +67,23 @@ def test_each_kind_of_change_is_listed(repo: Path) -> None:
 
 def test_a_change_without_any_of_these_says_so(repo: Path) -> None:
     _write(repo, "mimirheim/core/objective.py", "new line\n")
+    _commit(repo)
+    assert "None: no spec" in review_summary.build_summary("main", "change")
+
+
+def test_a_relaxed_check_is_listed_with_its_diff(repo: Path) -> None:
+    _write(repo, "scripts/type_baseline.txt", "old line\naccepted error\n")
+    _write(repo, "scripts/import_boundaries.py", "old line\nnew exception\n")
+    _commit(repo)
+    summary = review_summary.build_summary("main", "change")
+    assert "### Relaxed checks" in summary
+    assert "<code>scripts/type_baseline.txt</code> changed" in summary
+    assert "\n+accepted error" in summary
+    assert "\n+new exception" in summary
+
+
+def test_a_fixed_type_error_is_not_listed(repo: Path) -> None:
+    _write(repo, "scripts/type_baseline.txt", "")
     _commit(repo)
     assert "None: no spec" in review_summary.build_summary("main", "change")
 
