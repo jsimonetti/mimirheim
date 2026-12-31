@@ -2451,8 +2451,8 @@ class DeferrableLoadConfig(BaseModel):
             after each solve cycle. An automation can subscribe to this topic
             to program the appliance at the optimal time. The value is the
             UTC datetime of the first nonzero-setpoint step in the schedule
-            for this load. When the load is in running or committed state (no
-            binary optimisation occurred), nothing is published.
+            for this load. An empty message clears the topic when the schedule
+            has no run. Nothing is published in running or committed state.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -2494,8 +2494,9 @@ class DeferrableLoadConfig(BaseModel):
         description=(
             "Optional MQTT topic to which mimirheim publishes the solver-recommended start "
             "datetime (ISO 8601 UTC, retained) after each solve. The value is the UTC "
-            "datetime of the first nonzero-setpoint step for this load. Only published "
-            "when the load is in binary scheduling state (not running/committed)."
+            "datetime of the first nonzero-setpoint step for this load. An empty message "
+            "clears the topic when the schedule has no run for the load. Nothing is published "
+            "while the load is running or has a committed start."
         ),
     )
 

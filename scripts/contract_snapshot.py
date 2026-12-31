@@ -719,6 +719,9 @@ def read_contract() -> Contract:
         work_dir = Path(temporary)
         full = _FULL | {"reporting": {"enabled": True, "dump_dir": str(work_dir / "dumps")}}
         recorder.add(_run_main(_MINIMAL, _inputs(), work_dir), _MINIMAL, always=True)
+        # Without a window, the recommended start of an appliance is cleared.
+        no_window = {key: text for key, text in _inputs().items() if "window" not in key}
+        recorder.add(_run_main(_MINIMAL, no_window, work_dir), _MINIMAL, always=True)
         # Without inputs, the trigger is answered with an error status.
         recorder.add(_run_main(_MINIMAL, None, work_dir), _MINIMAL, always=True)
         # An invalid configuration makes the program wait for a corrected one.

@@ -114,7 +114,8 @@
       "name": "{deferrable_loads} recommended start",
       "platform": "sensor",
       "state_topic": "{prefix}/output/deferrable/{deferrable_loads}/recommended_start",
-      "unique_id": "{client_id}_{deferrable_loads}_recommended_start"
+      "unique_id": "{client_id}_{deferrable_loads}_recommended_start",
+      "value_template": "{{ value or none }}"
     },
     "{client_id}_{deferrable_loads}_setpoint_kw": {
       "device_class": "power",
