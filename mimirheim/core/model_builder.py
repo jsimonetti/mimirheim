@@ -64,10 +64,9 @@ def _probe_care_targets(
     retried next cycle).
 
     See README.md's "Periodic full charge (`soc_ratchet`)" section for the
-    user-facing policy behaviour, and IMPLEMENTATION_DETAILS.md §8, subsection
-    "Full-charge target probe (two-phase witness solve)", for why this asks
-    the solver instead of computing reachability directly and why the
-    objective sums per-battery gaps rather than total stored energy.
+    user-facing policy behaviour, and ADR 0011, "Details of the extra solve",
+    for why this asks the solver instead of computing reachability directly and
+    why the objective sums per-battery gaps rather than total stored energy.
 
     Args:
         ctx: The solve context, with every constraint already added —
@@ -323,8 +322,8 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     # shared_mode[t]: direction of all devices of one type in step t, 1 for
     # charging and 0 for discharging. It prevents the loss of one device
     # charging while another discharges. Runs before add_variables, so that a
-    # device given a shared binary does not also create its own. See
-    # IMPLEMENTATION_DETAILS.md §8, subsection "Anti-roundtrip direction binary".
+    # device given a shared binary does not also create its own. See ADR 0004,
+    # "A shared direction".
     for device_class in DEVICE_CLASSES.values():
         sharing = [
             device
@@ -467,8 +466,8 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     # For each time step, the solver has chosen setpoints for every device,
     # which each device reads into a DeviceSetpoint. Closed-loop device variables (steps the arbitration layer will
     # later mark zero_exchange_active) are deliberately NOT suppressed here —
-    # see IMPLEMENTATION_DETAILS.md §9, subsection "Why the solver does not
-    # zero out closed-loop device variables".
+    # see ADR 0008, "The solver still plans the power of the controlled
+    # device".
     schedule = [
         ScheduleStep(
             t=t,

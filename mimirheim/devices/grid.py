@@ -9,8 +9,8 @@ The Grid device is architecturally different from battery, EV, and load devices:
 - It has no MQTT runtime inputs — its physical limits come entirely from config.
 
 A physical grid connection cannot simultaneously import and export; see
-IMPLEMENTATION_DETAILS.md §8, subsection "Grid device", for the single-binary
-direction encoding used to enforce this and why one binary suffices instead of two.
+ADR 0004, "One device or the grid", for the single-binary direction encoding
+used to enforce this and why one binary suffices instead of two.
 
 This module does not import from ``mimirheim.io`` or ``mimirheim.config`` beyond accepting a
 ``GridConfig`` argument at construction. It does not import ``python-mip`` directly;
@@ -93,7 +93,7 @@ class Grid:
         grid_dir[t])`` and ``export_[t] <= export_limit_kw * grid_dir[t]``.
         Together they force whichever direction ``grid_dir[t]`` does not
         select to zero, with no separate mutual-exclusion constraint needed —
-        see IMPLEMENTATION_DETAILS.md §8, subsection "Grid device".
+        see ADR 0004, "One device or the grid".
 
         Args:
             ctx: The current solve context.

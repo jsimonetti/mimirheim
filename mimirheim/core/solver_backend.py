@@ -185,10 +185,9 @@ class SolverBackend(Protocol):
         A SOS2 constraint specifies that at most two adjacent variables (in the
         order defined by their weights) may be nonzero simultaneously, used to
         enforce piecewise-linear interpolation along one segment of a curve at
-        a time. See IMPLEMENTATION_DETAILS.md §2, subsection "SOS2
-        implementation", for the binary-auxiliary-variable emulation this
-        Protocol method requires (since not every backend exposes SOS2
-        natively) and the concrete constraint shapes.
+        a time. See ADR 0001, "SOS2", for the binary-auxiliary-variable
+        emulation this Protocol method requires (since not every backend
+        exposes SOS2 natively) and the concrete constraint shapes.
 
         Args:
             variables: Solver variable objects to include in the SOS2 constraint.
@@ -285,9 +284,8 @@ class CBCSolverBackend:
         # The solution of the last solve(), if it found one.
         self._plan: _Plan | None = None
         # Tuning parameters below (gap tolerance, feasibility emphasis,
-        # threads, rounding heuristic): see IMPLEMENTATION_DETAILS.md §2,
-        # subsection "CBC tuning parameters", for the benchmark data behind
-        # each value.
+        # threads, rounding heuristic): see ADR 0001, "Decision" and "Details
+        # of the settings", for the benchmark data behind each value.
         self._m.max_mip_gap = _GAP
         self._m.emphasis = mip.SearchEmphasis.FEASIBILITY
         # For CBC, 1 means a worker thread and a main thread that waits for it,
@@ -380,8 +378,8 @@ class CBCSolverBackend:
         mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md.
 
         CBC can also stop too early, at a plan that is further from the best
-        than ``_GAP``. It then goes on in the time that is left. See
-        IMPLEMENTATION_DETAILS.md §2, subsection "CBC tuning parameters".
+        than ``_GAP``. It then goes on in the time that is left. See ADR 0001,
+        "Going on when CBC stops too early".
 
         The values of all attempts are compared with the model. Values that
         break it are logged as an error and discarded.
@@ -475,8 +473,8 @@ class CBCSolverBackend:
         self._m.preprocess = 1 if preprocess else 0
         # Before solving, CBC narrows the range of each variable, in rounds. After
         # more rounds than there are variables, it takes slow progress for a proof
-        # that no solution exists, which is wrong. This limit stops it before that.
-        # See IMPLEMENTATION_DETAILS.md §2, subsection "CBC tuning parameters".
+        # that no solution exists, which is wrong. This limit stops it before
+        # that. See ADR 0001, "The limit on tightening".
         rounds = max(1, min(_MAX_TIGHTENING_ROUNDS, self._m.num_cols))
         cbclib.Cbc_setParameter(
             self._m.solver._model, b"boundPropMaxRounds", str(rounds).encode()
@@ -564,10 +562,10 @@ class CBCSolverBackend:
     def add_sos2(self, variables: list[Any], weights: list[float]) -> None:
         """Enforce SOS2 adjacency on ``variables`` via binary auxiliary variables.
 
-        See IMPLEMENTATION_DETAILS.md §2, subsection "SOS2 implementation",
-        for the constraint derivation. Relies only on ``self.add_var`` and
-        ``self.add_constraint``, both defined by the ``SolverBackend``
-        Protocol, so any future backend can inherit or copy it unchanged.
+        See ADR 0001, "SOS2", for the constraint derivation. Relies only on
+        ``self.add_var`` and ``self.add_constraint``, both defined by the
+        ``SolverBackend`` Protocol, so any future backend can inherit or copy
+        it unchanged.
 
         Args:
             variables: List of solver variable handles to constrain. Must

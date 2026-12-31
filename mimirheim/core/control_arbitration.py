@@ -85,8 +85,8 @@ def _best_candidate(candidates: list[_Candidate]) -> _Candidate:
     equal when it is within the tolerance of the one before it. Two
     scores that differ only by rounding are therefore always kept or dropped
     together, whatever the scores of the other devices are, and the order of
-    ``candidates`` has no influence. See IMPLEMENTATION_DETAILS.md §9,
-    subsection "Equal devices".
+    ``candidates`` has no influence. See ADR 0008, "How equal devices are
+    compared".
 
     Args:
         candidates: Eligible devices. Must not be empty.
@@ -180,9 +180,8 @@ def assign_control_authority(
     """Assign closed-loop enforcer authority to at most one device per step.
 
     Implements the four-level scoring cascade, hysteresis, minimum dwell, and
-    loadbalance-suppression rules documented in full in
-    IMPLEMENTATION_DETAILS.md §9, subsections "Enforcer selection" and
-    "Loadbalance suppression".
+    loadbalance-suppression rules ARB-01 to ARB-17 of
+    ``mimirheim/docs/specs/closed-loop-enforcer.md``. ADR 0008 has the reasons.
 
     This function is a pure transformation: it creates new objects and does
     not mutate the input SolveResult, ScheduleStep, or DeviceSetpoint instances.
@@ -272,8 +271,8 @@ def assign_control_authority(
                 current_enforcer = None
                 dwell_remaining = 0
 
-            # Dwell takes priority over switch_delta hysteresis; see
-            # IMPLEMENTATION_DETAILS.md §9 for why both exist.
+            # Dwell takes priority over switch_delta hysteresis; see ARB-15 and
+            # ARB-16 in mimirheim/docs/specs/closed-loop-enforcer.md.
             if current is not None and dwell_remaining > 0:
                 dwell_remaining -= 1
                 enforcer_name: str | None = current.name
@@ -339,8 +338,8 @@ def assign_control_authority(
                     updates["zero_exchange_active"] = is_enforcer
                 if name in connected:
                     # Suppressed while this EV or a battery is the enforcer;
-                    # see IMPLEMENTATION_DETAILS.md §9, subsection
-                    # "Loadbalance suppression".
+                    # see ARB-02 in
+                    # mimirheim/docs/specs/closed-loop-enforcer.md.
                     updates["loadbalance_active"] = (
                         connected[name]
                         and not is_enforcer

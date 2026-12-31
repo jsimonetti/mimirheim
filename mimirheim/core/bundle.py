@@ -307,7 +307,8 @@ class SolveBundle(BaseModel):
     so another kind of collection must not be a list.
 
     ``model_dump()`` of this object is the canonical format for debug dump
-    input files and golden file input files (see IMPLEMENTATION_DETAILS §4, §5).
+    input files and golden file input files. See ``debug_dump`` in
+    ``mimirheim/core/model_builder.py`` and ``tests/golden.py``.
 
     Attributes:
         strategy: Active optimisation strategy name. Populated from the
@@ -759,7 +760,7 @@ class SolveResult(BaseModel):
 
     ``model_dump()`` of this object is the payload of the
     ``mimir/strategy/schedule`` MQTT topic. The golden files of the scenario
-    tests record its outcome (see IMPLEMENTATION_DETAILS §4).
+    tests record its outcome (see ``tests/golden.py``).
 
     Attributes:
         strategy: The strategy that was active during this solve.

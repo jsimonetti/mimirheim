@@ -53,7 +53,8 @@ container's s6 service invokes it the same way.
 
 Before writing any code, read:
 - `README.md` in this directory — external behaviour, configuration schema, MQTT topics, output format, confidence decay, API tiers.
-- `IMPLEMENTATION_DETAILS.md` in the repo root — the mimirheim architectural conventions this tool follows.
+- `mimirheim_helpers/docs/adr/` in the repo root - decisions about the helpers.
+- `mimirheim/docs/adr/0014-validated-models-at-the-edges.md` and `mimirheim/docs/adr/0015-one-solve-at-a-time-and-keep-the-last-schedule.md` - the mimirheim conventions this tool follows (Pydantic models, fault resilience).
 
 The wiki provides supplementary user-facing documentation for this tool:
 - [wiki/Helpers/PV-Fetcher.md](../../../wiki/Helpers/PV-Fetcher.md) — setup guide, array configuration, scheduling, limitations.

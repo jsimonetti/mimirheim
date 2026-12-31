@@ -266,8 +266,7 @@ def merge_price_sources(
             ]
 
         # Highest confidence wins; ties broken by lowest source index (config
-        # priority order). See IMPLEMENTATION_DETAILS.md §7, subsection
-        # "Multi-source price merge".
+        # priority order). See ADR 0012.
         _, winner = min(candidates, key=lambda pair: (-pair[1].confidence, pair[0]))
 
         imports.append(winner.import_eur_per_kwh)

@@ -18,7 +18,7 @@ The prose has drifted from the code, and most past solver bugs passed the test s
 
 Automated checks are the primary authority on correctness. Prose is secondary.
 
-1. **One check command.** It runs types, lint, module boundaries, and tests, and its output is short. A core tier finishes in under 10 seconds and runs after every edit. The full tier finishes in under 60 seconds and runs before every commit. Solver expressions are typed `Any`, so the type checker does not verify the MILP model.
+1. **One check command.** It runs types, lint, module boundaries, and tests, and its output is short. A core tier finishes in under 10 seconds and runs after every edit. The full tier finishes in under 60 seconds on a machine with 4 cores or more (maintainer, 2026-12-31), and runs before every commit. Solver expressions are typed `Any`, so the type checker does not verify the MILP model.
 2. **Rule IDs.** Every behavior rule has an ID (for example `EV-03`) in the spec of its module, and its test carries the same ID. The test must have been shown to fail when the rule is broken. This is piloted on one device before CI enforces it elsewhere.
 3. **Independent checks on solved schedules.** They share no code with the MILP model and run over generated households and golden scenarios:
    - Physical: the schedule obeys the physical rules, compared with the household inputs and not only with the devices present in the schedule.

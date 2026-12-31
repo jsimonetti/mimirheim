@@ -2,7 +2,7 @@
 
 Status: binding once merged to `main` (ADR-0001).
 
-Which device holds the grid exchange at zero by itself in a step (`zero_exchange_active`), and when a car charger balances the load (`loadbalance_active`). Both are decided after the solve, per step. The rules were in section 9 of the former IMPLEMENTATION_DETAILS. ADR 0008 of mimirheim has the reasons.
+Which device holds the grid exchange at zero by itself in a step (`zero_exchange_active`), and when a car charger balances the load (`loadbalance_active`). Both are decided after the solve, per step. ADR 0008 of mimirheim has the reasons.
 
 - **Not here:** the planned power, which this choice never changes; topics and payloads, which are in `docs/contract/`.
 - **Words:** a step is 15 minutes. "Room to take up" is how much more power a device can take from the house: by charging more, discharging less or, for panels, producing less. "Room to supply" is the opposite. "The margin" is `headroom_margin_kw`. "The exchange" is the larger of the planned import and export of the step.

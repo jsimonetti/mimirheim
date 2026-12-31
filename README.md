@@ -928,7 +928,7 @@ capability is enabled. A disabled capability means the topic is present in the
 config but never published. `hybrid_inverters.{name}.outputs.exchange_mode` is
 the exception: it is not derived and must be set explicitly.
 
-See IMPLEMENTATION_DETAILS §14 for the derivation mechanics and override pattern.
+ADR 0009 in `mimirheim/docs/adr/` records why topics are derived this way.
 
 ---
 

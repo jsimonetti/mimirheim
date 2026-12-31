@@ -64,7 +64,8 @@ Operational State, `get_current_values`, `validate_and_write`,
 `restart_request`) and runs none of its own function. Use the config
 editor (`ENABLE_CONFIG_EDITOR=true`) to write a corrected file, then
 restart the service so it picks the change up — no Config Owner reloads
-its configuration while running. See IMPLEMENTATION_DETAILS.md.
+its configuration while running. ADR 0011 in
+`mimirheim_shared/docs/adr/` has the reasons.
 
 The one broker-settings variable every service needs regardless — from its
 own YAML or from `MQTT_HOST`/`MQTT_PORT`/etc. — is `mqtt.host`: without a

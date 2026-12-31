@@ -1,6 +1,6 @@
 # Preservation ledger
 
-This ledger records what happened to every section of the retired plans (`plans/`) and of `IMPLEMENTATION_DETAILS/`, so that nothing of value is lost when those files are removed. The git tag `plans-archive` marks a commit that contains every plan in its final form; read one with `git show plans-archive:plans/done/<file>`. The rows of a removed document stay here as history. It is a record for the maintainer and for the agents that remove the files, not a description of the software.
+This ledger records what happened to every section of the retired plans (`plans/`) and of `IMPLEMENTATION_DETAILS/`, so that nothing of value is lost when those files are removed. The git tag `plans-archive` marks a commit that contains every plan in its final form; read one with `git show plans-archive:plans/done/<file>`. The tag `implementation-details-archive` does the same for IMPLEMENTATION_DETAILS: `git show implementation-details-archive:IMPLEMENTATION_DETAILS/<file>`. The rows of a removed document stay here as history. It is a record for the maintainer and for the agents that remove the files, not a description of the software.
 
 Check it with `uv run python scripts/check_preservation_ledger.py`. The script fails when a section has no row, and lists the open sections of a group with `--group`. A section key is its heading with the headings above it.
 
@@ -201,7 +201,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
 | Implementation > mimirheim/core/model_builder.py | in-code | `mimirheim/core/model_builder.py::def build_and_solve` |
 | Implementation > Scenario input files | in-code | `README.md::Battery does not cycle; no economic incentive to do so` |
-| Implementation > Golden file workflow | in-code | `CLAUDE.md::Golden file discipline` |
+| Implementation > Golden file workflow | in-code | `CLAUDE.md::Goldens change only after an intended change` |
 | Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
 | Done | obsolete | Instruction to move the plan file. |
 
@@ -1655,7 +1655,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Test layers > Layer 2 — Solver regression tests with golden files | in-code | `tests/scenarios/test_scenarios.py::Adding a scenario`; generated households: `tests/generated/households.py::What valid means` |
 | Test layers > Layer 3 — MQTT integration tests (in-process broker) | adr | `docs/adr/0004-test-layers.md::amqtt` |
 | Golden file format | in-code | `tests/golden.py::What a golden cannot detect` |
-| Test directory layout | obsolete | Directory listing. It is repeated in the project structure of `CLAUDE.md`, and the docstrings of the test files say what each does. |
+| Test directory layout | obsolete | Directory listing. `CLAUDE.md` has a shorter one, and the docstrings of the test files say what each does. |
 | CI matrix | adr | `docs/adr/0004-test-layers.md::All layers run on every pull request` |
 
 ### IMPLEMENTATION_DETAILS/05_debug_solve_dump.md
@@ -1790,7 +1790,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 
 ## References to IMPLEMENTATION_DETAILS
 
-Every place outside `CLAUDE.md` that refers to IMPLEMENTATION_DETAILS, with what the reference becomes when the files are removed (ticket 27). Line numbers are those of the commit that added this table. "ADR" is one of `mimirheim/docs/adr/` unless a path is given, and "Spec" is in `mimirheim/docs/specs/`. The check script does not read this table. ADRs and specs that only say where their text came from are left out, and can stay as they are.
+Every place outside `CLAUDE.md` that referred to IMPLEMENTATION_DETAILS, with what the reference became before the files were removed (ticket 27). Line numbers are those of the commit that added this table. "ADR" is one of `mimirheim/docs/adr/` unless a path is given, and "Spec" is in `mimirheim/docs/specs/`. The check script does not read this table. ADRs that only say where their text came from are left out, and stay as they are.
 
 | Place | Refers to section | New target |
 |---|---|---|
@@ -1870,8 +1870,8 @@ Every place outside `CLAUDE.md` that refers to IMPLEMENTATION_DETAILS, with what
 | `mimirheim_helpers/pv/open-meteo/AGENTS.md`:60 | - | ADR 0014 and ADR 0015 |
 | `mimirheim_helpers/reporter/AGENTS.md`:18 | - | ADR 0014 and ADR 0015 |
 | `mimirheim_helpers/scheduler/AGENTS.md`:17 | - | ADR 0014 and ADR 0015 |
-| `scripts/check_preservation_ledger.py`:4 | - | The script goes with the ledger check, or its glob keeps only the retired documents. Ticket 27 decides. |
-| `scripts/check_preservation_ledger.py`:37 | - | The script goes with the ledger check, or its glob keeps only the retired documents. Ticket 27 decides. |
+| `scripts/check_preservation_ledger.py`:4 | - | The script reads the names of the documents from the ledger. |
+| `scripts/check_preservation_ledger.py`:37 | - | The script reads the names of the documents from the ledger. |
 | `tests/unit/test_preservation_ledger.py`:6 | - | Same as the script it tests. |
 | `tests/unit/test_preservation_ledger.py`:51 | - | Same as the script it tests. |
 | `tests/unit/test_preservation_ledger.py`:62 | - | Same as the script it tests. |

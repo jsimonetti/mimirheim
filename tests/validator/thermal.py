@@ -1,8 +1,8 @@
 """Physics that rules for boilers and heat pumps can use.
 
-Restated from IMPLEMENTATION_DETAILS section 8, "Thermal boiler and DHW tank
-dynamics" and "Building thermal model (BTM)", and from the docstrings of the
-configuration models, without reference to the device classes. Holds no rules.
+Restated from ADR 0007 of mimirheim, "The tank" and "The building", and from
+the docstrings of the configuration models, without reference to the device
+classes. Holds no rules.
 """
 
 from collections.abc import Iterator, Sequence

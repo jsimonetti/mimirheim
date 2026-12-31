@@ -4,11 +4,11 @@ The schedule publishes the AC power and the state of charge. What the panels
 and the battery do on the DC side are the unpublished values ``pv_kw``,
 ``charge_kw`` and ``discharge_kw``, all in kW at the DC bus.
 
-Restated from IMPLEMENTATION_DETAILS section 8, "Hybrid inverter DC bus power
-balance", and the docstring of ``HybridInverterConfig``. HI-05 and HI-06 restate
-the ``reduce_*`` and ``min_*_kw`` fields of README, "hybrid_inverters", and the
-schema. They limit the battery at the DC bus, not the AC power, which also
-carries what the panels give.
+Restated from ADR 0005 of mimirheim, "The DC bus of a hybrid inverter", and the
+docstring of ``HybridInverterConfig``. HI-05 and HI-06 restate the ``reduce_*``
+and ``min_*_kw`` fields of README, "hybrid_inverters", and the schema. They
+limit the battery at the DC bus, not the AC power, which also carries what the
+panels give.
 """
 
 from collections.abc import Iterator

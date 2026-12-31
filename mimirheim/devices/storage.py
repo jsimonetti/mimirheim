@@ -203,8 +203,8 @@ def bound_tolerance_kwh(capacity_kwh: float, headroom_margin_kw: float) -> float
     The energy to sustain ``headroom_margin_kw`` for one step, and at least
     0.1 % of capacity, so solver rounding does not make a full or empty
     battery eligible when the margin is 0. ``near_bounds`` adds
-    ``ROUNDING_TOLERANCE``, for a SoC exactly at this distance. See
-    IMPLEMENTATION_DETAILS.md §9, subsection "Battery eligibility".
+    ``ROUNDING_TOLERANCE``, for a SoC exactly at this distance. See ADR 0008,
+    "Near full or empty is measured in energy".
 
     Args:
         capacity_kwh: Usable capacity in kWh.

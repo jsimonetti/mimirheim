@@ -35,8 +35,7 @@ trigger a solve. This decouples data ingestion from solve scheduling.
 Thread safety:
     All public methods acquire ``_lock`` before touching shared state. The lock
     is held only long enough to update or read ``_entries`` — never during a
-    solve. This matches the concurrency model described in
-    ``IMPLEMENTATION_DETAILS §11``.
+    solve. This matches the concurrency model described in ADR 0015.
 
 This module imports from ``mimirheim.core`` and ``mimirheim.config`` but never from
 ``mimirheim.io``.

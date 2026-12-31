@@ -95,8 +95,7 @@ class Battery:
         # Populated only when optimal_lower_soc_kwh > min_soc_kwh.
         self._soc_low: dict[int, Any] = {}
         # active[t]: idle-state binary, populated only when a minimum power
-        # floor needs an explicit rest state. See IMPLEMENTATION_DETAILS.md
-        # §8, subsection "Idle-state binary (active[t])".
+        # floor needs an explicit rest state. See ADR 0004, "The idle state".
         self._active: dict[int, Any] = {}
         # True when build_and_solve handed this battery a system-wide direction
         # binary instead of letting it create its own. Set by set_external_mode,
@@ -290,9 +289,9 @@ class Battery:
                 self._soc_low[t] = ctx.solver.add_var(lb=0.0, ub=soc_low_ub)
 
         # active[t] is added only when a minimum power floor needs an explicit
-        # idle state; see IMPLEMENTATION_DETAILS.md §8, subsection "Idle-state
-        # binary (active[t])" for the full reasoning, including why a shared
-        # mode[t] lowers the bar from "both floors set" to "either floor set".
+        # idle state; see ADR 0004, "The idle state", for the full reasoning,
+        # including why a shared mode[t] lowers the bar from "both floors set"
+        # to "either floor set".
         floors = (
             self.config.min_charge_kw is not None,
             self.config.min_discharge_kw is not None,
@@ -456,9 +455,8 @@ class Battery:
 
             # Minimum operating power floors (min_charge_kw / min_discharge_kw):
             # some hardware cannot safely run below a power threshold. See
-            # IMPLEMENTATION_DETAILS.md §8, subsection "Idle-state binary
-            # (active[t])" for why mode[t] alone cannot express this and for
-            # the four-state constraint shape implemented below.
+            # ADR 0004, "The idle state", for why mode[t] alone cannot express
+            # this and for the four-state constraint shape implemented below.
             if t in self._active:
                 ctx.solver.add_constraint(
                     self.charge_ac_kw(t) <= max_charge_kw * self._active[t]
@@ -519,8 +517,8 @@ class Battery:
 
         # Power derating near SOC extremes: linear charge/discharge power
         # reduction near full/empty, evaluated against start-of-step SOC. See
-        # IMPLEMENTATION_DETAILS.md §8, subsection "Power derating near SOC
-        # extremes" for the two-point derivation and why start-of-step SOC.
+        # ADR 0005, "Reduced power near full and near empty", for the two
+        # points and why start-of-step SOC.
 
         charge_line = charge_ceiling_line(
             max_charge_kw,
@@ -583,9 +581,9 @@ class Battery:
         not known until the builder has probed the model for one.
 
         See README.md's "Periodic full charge (`soc_ratchet`)" section for the
-        user-facing policy behaviour, and IMPLEMENTATION_DETAILS.md §8,
-        subsection "SOC ratchet floor clamp", for why the floor is clamped to
-        the current SOC and the known limitation that follows from it.
+        user-facing policy behaviour, and ADR 0011, "The raised minimum", for
+        why the floor is clamped to the current SOC and the known limitation
+        that follows from it.
 
         Args:
             ctx: The current solve context.
@@ -641,9 +639,8 @@ class Battery:
         The caller — ``model_builder._probe_care_targets`` — is responsible
         for passing a ``step``, ``target_kwh`` and ``hold_steps`` the model can
         actually deliver, read off a witness trajectory the solver has already
-        produced; this method does not re-check reachability. See
-        IMPLEMENTATION_DETAILS.md §8, subsection "Full-charge target probe
-        (two-phase witness solve)", for why reachability is only ever
+        produced; this method does not re-check reachability. See ADR 0011,
+        "Details of the extra solve", for why reachability is only ever
         estimated by the solver, and README.md's "Periodic full charge
         (`soc_ratchet`)" section for the boundaries-vs-intervals distinction
         between ``boundaries`` and ``hold_steps``.
@@ -673,8 +670,7 @@ class Battery:
 
         Called by ``build_and_solve`` when two or more batteries are present,
         to prevent an anti-roundtrip loss by forcing all batteries to share one
-        charge/discharge direction binary. See IMPLEMENTATION_DETAILS.md §8,
-        subsection "Anti-roundtrip direction binary".
+        charge/discharge direction binary. See ADR 0004, "A shared direction".
 
         Must be called before ``add_variables``, which skips creating a
         per-device binary for any step already present in ``self.mode``.
@@ -846,9 +842,9 @@ class Battery:
         """Return how much more power the battery can absorb, where it can regulate both ways.
 
         A battery that cannot move ``margin_kw`` in both directions is ruled
-        out, and so is the hold of a periodic full charge. With a margin of 0, a
-        full or empty battery is still ruled out. See IMPLEMENTATION_DETAILS.md
-        §9, subsections "Battery eligibility" and "Protected holds".
+        out, and so is the hold of a periodic full charge. With a margin of 0,
+        a full or empty battery is still ruled out. See ARB-08 to ARB-12 in
+        ``mimirheim/docs/specs/closed-loop-enforcer.md``.
         """
         inputs = bundle.battery_inputs.get(self.name)
         measured_kwh = inputs.soc_kwh if inputs is not None else None

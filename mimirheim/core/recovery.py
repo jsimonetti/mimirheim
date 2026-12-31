@@ -9,7 +9,7 @@ such a device by the best that it can do on its own, step by step, and
 
 A state that starts inside its range is not touched: it gets no extra variables
 or constraints, so its limits stay hard and the solve time does not change. See
-IMPLEMENTATION_DETAILS.md §8, subsection "Recovery from outside a range".
+ADR 0013.
 
 This module is shared by the device classes and called by the model builder. It
 knows nothing about any type of device, reads no configuration and does no I/O.
