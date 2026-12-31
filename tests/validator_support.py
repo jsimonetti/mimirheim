@@ -111,7 +111,8 @@ def idle_version(case: Case) -> Case:
     case the solved schedule is what is published, and what is validated.
 
     ``balanced`` never idles a plan that imports less, so its plans are idled as
-    those of ``minimize_cost``.
+    those of ``minimize_cost``. The returned case has the threshold and the
+    strategy that were used.
     """
     config = case.config.model_copy(
         update={
@@ -122,8 +123,8 @@ def idle_version(case: Case) -> Case:
     if inputs.strategy == "balanced":
         inputs = inputs.model_copy(update={"strategy": "minimize_cost"})
     return Case(
-        config=case.config,
-        bundle=case.bundle,
+        config=config,
+        bundle=inputs,
         result=apply_gain_threshold(case.result, inputs, config),
         internals=case.internals,
         solved=case.result,

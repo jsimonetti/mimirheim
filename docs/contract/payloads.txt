@@ -186,6 +186,7 @@ model ValidateAndWriteRequest  values: object; required
 {prefix}/status/last_solve  sends .generated_at: UTC time ending in +00:00
 {prefix}/status/last_solve  sends .grid_export_kwh: number
 {prefix}/status/last_solve  sends .grid_import_kwh: number
+{prefix}/status/last_solve  sends .idle_cost_eur: null or number
 {prefix}/status/last_solve  sends .naive_cost_eur: number
 {prefix}/status/last_solve  sends .optimised_cost_eur: number
 {prefix}/status/last_solve  sends .self_sufficiency_pct: number
@@ -241,7 +242,9 @@ model ValidateAndWriteRequest  values: object; required
 {prefix}/strategy/schedule  sends .battery_care.{name}.hours_since_full: number
 {prefix}/strategy/schedule  sends .battery_care.{name}.last_full_utc: UTC time ending in Z
 {prefix}/strategy/schedule  sends .deferrable_recommended_starts.{name}: UTC time ending in Z
+{prefix}/strategy/schedule  sends .deferrable_recommended_starts: empty object
 {prefix}/strategy/schedule  sends .dispatch_suppressed: boolean
+{prefix}/strategy/schedule  sends .idle_cost_eur: null or number
 {prefix}/strategy/schedule  sends .naive_cost_eur: number
 {prefix}/strategy/schedule  sends .objective_value: number
 {prefix}/strategy/schedule  sends .optimised_cost_eur: number

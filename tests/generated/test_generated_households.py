@@ -42,7 +42,12 @@ from tests.generated.variants import (
 )
 from tests.validator import Case, Violation, validate
 from tests.validator.rules.balance import DEVICE_SECTIONS
-from tests.validator.rules.costs import grid_cost_eur, imports_less, recomputed_costs
+from tests.validator.rules.costs import (
+    grid_cost_eur,
+    idle_schedule,
+    imports_less,
+    recomputed_costs,
+)
 from tests.validator.engine import STEP_HOURS
 from tests.validator.thermal import steps_that_water_needs
 from tests.validator_support import arbitrated, idle_version, solve
@@ -297,7 +302,8 @@ def test_a_plan_with_a_small_gain_is_carried_out_only_for_a_reason(seed: int) ->
     """It is work with a deadline, or its idle schedule would break a rule.
 
     Under ``balanced`` it is also reason enough that the plan imports less.
-    ACC-02 checks the opposite: that an idled plan had a small gain.
+    ACC-02 checks the opposite: that an idled plan had a small gain. The cost of
+    idling is reported exactly when there is no such reason, and ACC-03 checks its value.
     """
     household = generate(seed)
     if household.bundle.strategy == "minimize_consumption" or _has_scheduled_work(household):
@@ -315,13 +321,18 @@ def test_a_plan_with_a_small_gain_is_carried_out_only_for_a_reason(seed: int) ->
     excused = excused_rules(household)
     problems = [str(v) for v in validate(published) if v.rule not in excused]
     assert not problems, _report(seed, problems)
-    if published.result.dispatch_suppressed:
-        return
-
-    if any(care.enforced_target_kwh for care in solved.result.battery_care.values()):
-        return  # A full charge that is due is never idled, also when the battery is full.
 
     idle = _with_storage_at_rest(solved)
+    # A full charge that is due is never idled, also when the battery is full.
+    full_charge = any(care.enforced_target_kwh for care in solved.result.battery_care.values())
+    may_idle = not full_charge and not validate(idle, skip=("ACC",))
+    has_cost = published.result.idle_cost_eur is not None
+    assert has_cost == may_idle, _report(
+        seed, [f"idling is {'' if may_idle else 'not '}an option, but idle_cost_eur says otherwise"]
+    )
+    if published.result.dispatch_suppressed or not may_idle:
+        return
+
     costs = recomputed_costs(solved)
     gain = grid_cost_eur(household.bundle, idle.result.schedule) - costs.optimised + costs.credit
     moves = any(
@@ -332,46 +343,16 @@ def test_a_plan_with_a_small_gain_is_carried_out_only_for_a_reason(seed: int) ->
     wanted = household.bundle.strategy == "balanced" and imports_less(
         solved.result.schedule, idle.result.schedule
     )
-    if gain < _GAIN_THRESHOLD - 1e-6 and moves and not wanted:
-        assert validate(idle, skip=("ACC",)), _report(
-            seed, [f"the plan gains {gain:.4f} EUR over idling and is carried out"]
-        )
+    assert gain >= _GAIN_THRESHOLD - 1e-6 or not moves or wanted, _report(
+        seed, [f"the plan gains {gain:.4f} EUR over idling and is carried out"]
+    )
 
 
 def _with_storage_at_rest(solved: Case) -> Case:
-    """Return the idle schedule of a plan, also when the product code would not idle it.
-
-    It is worked out from the inputs. A hybrid inverter delivers what its panels
-    give: the forecast, clipped to 0 and its peak, after the loss of the inverter.
-    """
-    config, bundle = solved.config, solved.bundle
-    charge_kwh = {n: i.soc_kwh for n, i in bundle.battery_inputs.items()}
-    charge_kwh |= {n: i.soc_kwh for n, i in bundle.hybrid_inverter_inputs.items()}
-    charge_kwh |= {n: i.soc_kwh for n, i in bundle.ev_inputs.items() if i.available}
-    storage = [*config.batteries, *config.ev_chargers, *config.hybrid_inverters]
-    steps = []
-    for step in solved.result.schedule:
-        devices = dict(step.devices)
-        for name in storage:
-            power_kw = 0.0
-            if name in config.hybrid_inverters:
-                hybrid = config.hybrid_inverters[name]
-                sun_kw = bundle.hybrid_inverter_inputs[name].pv_forecast_kw[step.t]
-                power_kw = min(max(0.0, sun_kw), hybrid.max_pv_kw) * hybrid.inverter_efficiency
-            devices[name] = devices[name].model_copy(
-                update={"kw": power_kw, "soc_kwh": charge_kwh.get(name)}
-            )
-        net_kw = sum(d.kw for d in devices.values())
-        steps.append(
-            step.model_copy(
-                update={
-                    "devices": devices,
-                    "grid_import_kw": max(0.0, -net_kw),
-                    "grid_export_kw": max(0.0, net_kw),
-                }
-            )
-        )
-    result = solved.result.model_copy(update={"schedule": steps, "dispatch_suppressed": True})
+    """Return the idle schedule of a plan, also when the product code would not idle it."""
+    result = solved.result.model_copy(
+        update={"schedule": idle_schedule(solved), "dispatch_suppressed": True}
+    )
     return replace(solved, result=result, solved=solved.result)
 
 

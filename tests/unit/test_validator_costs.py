@@ -1,4 +1,4 @@
-"""Tests for the ACC rule of the validator: the three reported costs.
+"""Tests for the ACC rules of the validator: the reported costs.
 
 The household below has every device type, and its costs are worked out by hand
 per device. That shows two things: the validator arrives at the same totals, and
@@ -9,6 +9,7 @@ Four steps of a quarter hour. Import costs 0.40, 0.40, 0.20 and 0.20 EUR/kWh,
 baseline, so the total is the sum of what each device adds.
 """
 
+import math
 from datetime import timedelta
 from typing import Any
 
@@ -16,7 +17,7 @@ import pytest
 
 from tests.validator import Case, assert_valid
 from tests.validator.rules.balance import DEVICE_SECTIONS
-from tests.validator.rules.costs import Costs, grid_cost_eur, recomputed_costs
+from tests.validator.rules.costs import Costs, grid_cost_eur, idle_schedule, recomputed_costs
 from tests.validator_support import (
     T0,
     assert_costs_break,
@@ -230,12 +231,17 @@ def _idle_case() -> Case:
     house = ("static_load", [-4.0, -4.0], None)
     costs = {"naive_cost_eur": 0.60, "optimised_cost_eur": 0.24, "soc_credit_eur": -0.27}
     return Case(
-        config=household(static_loads={"house": {}}, batteries=_CONFIG["batteries"]),
+        config=household(
+            static_loads={"house": {}},
+            batteries=_CONFIG["batteries"],
+            objectives={"min_dispatch_gain_eur": 0.10},
+        ),
         bundle=bundle(2, prices=[0.40, 0.20], load=4.0, battery_inputs={"bat": {"soc_kwh": 5.0}}),
         result=schedule(
             [4.0, 4.0],
             {"house": house, "bat": ("battery", [0.0, 0.0], [5.0, 5.0])},
             dispatch_suppressed=True,
+            idle_cost_eur=0.60,
             **costs,
         ),
         # 1 kWh from the cells gives the house 0.9 kWh, which is 3.6 kW in step 0.
@@ -355,7 +361,6 @@ def test_acc_02_an_idled_plan_that_reaches_the_threshold_is_reported() -> None:
 def test_acc_02_only_balanced_keeps_a_plan_that_imports_less() -> None:
     """The gain of 0.09 EUR is too small, but the plan imports 1.1 kWh instead of 2 kWh."""
     case = _idle_case()
-    case.config.objectives.min_dispatch_gain_eur = 0.10
     assert not cost_violations(case)
 
     case.bundle.strategy = "balanced"
@@ -382,8 +387,61 @@ def test_acc_02_balanced_needs_the_threshold_when_the_import_is_the_same() -> No
 def test_acc_02_minimize_consumption_is_never_idled() -> None:
     case = _idle_case()
     case.bundle.strategy = "minimize_consumption"
-    case.config.objectives.min_dispatch_gain_eur = 0.10
+    case.result.idle_cost_eur = None
     assert_costs_break(case, "ACC-02", step=None, field="a plan of minimize_consumption is never idled")
+
+
+@pytest.mark.parametrize("idled", [True, False])
+@pytest.mark.parametrize("wrong", [0.24, math.nan])
+def test_acc_03_a_wrong_cost_of_idling_is_reported(idled: bool, wrong: float) -> None:
+    """With the battery at rest the 4 kW house pays 0.40 + 0.20 EUR/kWh for 1 kWh each."""
+    case = _idle_case()
+    case.config.objectives.min_dispatch_gain_eur = 0.10 if idled else 0.05
+    if not idled:
+        assert case.solved is not None
+        carried_out = case.solved.model_copy(update={"idle_cost_eur": 0.60})
+        case = Case(case.config, case.bundle, carried_out)
+    assert not cost_violations(case)
+
+    case.result.idle_cost_eur = wrong
+    assert_costs_break(case, "ACC-03", step=None, field="idle_cost_eur is")
+
+
+def test_acc_03_the_panels_of_a_hybrid_inverter_deliver_while_idling() -> None:
+    """2 kW of sun gives 1.8 kW, so a 4 kW house buys 0.55 kWh in a step at 0.40 EUR/kWh."""
+    config = household(
+        static_loads={"house": {}},
+        hybrid_inverters={"device": _CONFIG["hybrid_inverters"]["hybrid"]},
+    )
+    sun = {"device": {"soc_kwh": 5.0, "pv_forecast_kw": [2.0]}}
+    devices = {"house": ("static_load", [-4.0], None), "device": ("hybrid_inverter", [4.0], [4.0])}
+    case = Case(
+        config,
+        bundle(1, prices=0.40, load=4.0, hybrid_inverter_inputs=sun),
+        schedule([0.0], devices),
+    )
+    assert grid_cost_eur(case.bundle, idle_schedule(case)) == pytest.approx(0.22)
+
+
+def test_acc_03_an_idled_plan_needs_the_cost_of_idling() -> None:
+    case = _idle_case()
+    case.result.idle_cost_eur = None
+    assert_costs_break(case, "ACC-03", step=None, field="idle_cost_eur is missing")
+
+
+@pytest.mark.parametrize(("strategy", "threshold"), [("minimize_consumption", 0.1), ("balanced", 0.0)])
+def test_acc_03_there_is_no_cost_of_idling_without_a_comparison(
+    strategy: str, threshold: float
+) -> None:
+    case = _idle_case()
+    assert case.solved is not None
+    case.bundle.strategy = strategy
+    case.config.objectives.min_dispatch_gain_eur = threshold
+    case = Case(case.config, case.bundle, case.solved)
+    assert not cost_violations(case)
+
+    case.result.idle_cost_eur = 0.60
+    assert_costs_break(case, "ACC-03", step=None, field="idle_cost_eur is 0.600000 EUR, but no plan is idled")
 
 
 def test_storage_without_a_final_charge_is_reported() -> None:
