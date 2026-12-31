@@ -40,22 +40,44 @@ def possible_power(case: Case, power_kw: Sequence[float], most_kw: float) -> lis
     ]
 
 
+def without_short_runs(power_kw: Sequence[float], minimum_steps: int) -> list[float]:
+    """Return the power with each run shorter than the minimum left out.
+
+    A run that lasts until the end of the horizon stays, because it can
+    continue after it. The result is a plan that a heat pump can carry out.
+    """
+    kept = list(power_kw)
+    start = 0
+    for t, kw in enumerate(power_kw):
+        if kw > TOLERANCE:
+            continue
+        if t - start < minimum_steps:
+            kept[start:t] = [0.0] * (t - start)
+        start = t + 1
+    return kept
+
+
 def _outside(value: float, low: float, high: float) -> bool:
     return not low - _TEMPERATURE_TOLERANCE <= value <= high + _TEMPERATURE_TOLERANCE
 
 
 def steps_that_water_needs(config: CombiHeatPumpConfig, start_c: float, steps: int) -> int:
-    """Return in how many steps a combined heat pump must heat its tank.
+    """Return in how many steps a combined heat pump must heat its tank."""
+    return sum(water_as_late_as_allowed(config, start_c, steps))
 
-    Heating as late as possible needs the fewest steps: only when the tank
-    would otherwise end a step below ``min_temp_c``.
+
+def water_as_late_as_allowed(config: CombiHeatPumpConfig, start_c: float, steps: int) -> list[bool]:
+    """Return in which steps a combined heat pump heats its tank when it waits as long as it may.
+
+    That needs the fewest steps: only when the tank would otherwise end a step
+    below ``min_temp_c``.
     """
     rise = config.elec_power_kw * config.cop_dhw * STEP_HOURS / (config.volume_liters * KWH_PER_LITRE_K)
-    needed, temperature = 0, start_c
+    needed, temperature = [], start_c
     for _ in range(steps):
         temperature -= config.cooling_rate_k_per_hour * STEP_HOURS
-        if temperature < config.min_temp_c - _ROUNDING_K:
-            needed += 1
+        needed.append(temperature < config.min_temp_c - _ROUNDING_K)
+        if needed[-1]:
             temperature += rise
     return needed
 
@@ -148,6 +170,70 @@ def room_findings(
         if problem:
             yield Finding(f"room temperature of {problem} C", t, device)
         before = after
+
+
+def room_shortfall(
+    building: BuildingThermalConfig,
+    start_c: float,
+    outdoor_c: Sequence[float],
+    heat_kw: Sequence[float],
+) -> float:
+    """Return how far a room lies outside its comfort band, added up over all steps, in K."""
+    total, indoor = 0.0, start_c
+    for kw, outside in zip(heat_kw, outdoor_c, strict=False):
+        indoor = _room_after(building, indoor, outside, kw)
+        total += max(0.0, building.comfort_min_c - indoor, indoor - building.comfort_max_c)
+    return total
+
+
+def room_is_too_warm(
+    building: BuildingThermalConfig,
+    start_c: float,
+    outdoor_c: Sequence[float],
+    heat_kw: Sequence[float],
+) -> list[bool]:
+    """Return per step whether the room ends it above ``comfort_max_c``."""
+    too_warm, indoor = [], start_c
+    for kw, outside in zip(heat_kw, outdoor_c, strict=False):
+        indoor = _room_after(building, indoor, outside, kw)
+        too_warm.append(indoor > building.comfort_max_c + _TEMPERATURE_TOLERANCE)
+    return too_warm
+
+
+def _room_after(
+    building: BuildingThermalConfig, before_c: float, outdoor_c: float, heat_kw: float
+) -> float:
+    lost_kw = building.heat_loss_coeff_kw_per_k * (before_c - outdoor_c)
+    return before_c + (heat_kw - lost_kw) * STEP_HOURS / building.thermal_capacity_kwh_per_k
+
+
+def heat_as_soon_as_it_fits(
+    building: BuildingThermalConfig,
+    start_c: float,
+    outdoor_c: Sequence[float],
+    possible_heat_kw: Sequence[float],
+    lowest_heat_kw: float | None,
+) -> list[float]:
+    """Return a simple plan that keeps a room as warm as it may be, without looking ahead.
+
+    Args:
+        building: The thermal model of the building.
+        start_c: Measured indoor temperature at the start of the horizon.
+        outdoor_c: Forecast of the outdoor temperature per step.
+        possible_heat_kw: The most heat that the heat pump could give in each step.
+        lowest_heat_kw: The least heat that it gives when it runs, if it can run
+            at any power above that. None if it is on or off.
+    """
+    plan, indoor = [], start_c
+    for most_kw, outside in zip(possible_heat_kw, outdoor_c, strict=False):
+        at_rest = _room_after(building, indoor, outside, 0.0)
+        room_kw = (building.comfort_max_c - at_rest) * building.thermal_capacity_kwh_per_k / STEP_HOURS
+        kw = most_kw if most_kw <= room_kw else 0.0
+        if lowest_heat_kw is not None and lowest_heat_kw <= room_kw < most_kw:
+            kw = room_kw
+        plan.append(kw)
+        indoor = _room_after(building, indoor, outside, kw)
+    return plan
 
 
 def tank_is_full(

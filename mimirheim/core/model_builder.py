@@ -47,6 +47,11 @@ _CARE_EPS_KWH = 1e-6
 # which a device starts outside its range, or has too high a demand, uses it.
 _RECOVERY_SHARE = 0.1
 
+# The same for a cycle in which a limit cannot be kept. That solve looks for the
+# exact optimum, so it gets more. The full charge can take a third after it, and
+# minimize_consumption needs half for its last solve.
+_SHORTFALL_SHARE = 0.25
+
 
 def _probe_care_targets(
     ctx: ModelContext,
@@ -114,15 +119,16 @@ def _probe_care_targets(
 
     if status == "infeasible":
         # No witness, so nothing is imposed. Either the model is already
-        # unsatisfiable for reasons unrelated to this policy — in which case
-        # the caller's solve will report that — or the probe ran out of time,
-        # which says nothing about what is reachable.
-        logger.warning(
+        # unsatisfiable for reasons unrelated to this policy, in which case the
+        # caller's solve will report that, or the probe ran out of time, which
+        # says nothing about what is reachable.
+        proved = ctx.solver.last_status_proved_infeasible
+        logger.log(
+            # A second attempt may still give a schedule, with its own warning.
+            logging.INFO if proved else logging.WARNING,
             "Full-charge probe produced no trajectory (%s); leaving the target "
             "unenforced for %s.",
-            "model is infeasible"
-            if ctx.solver.last_status_proved_infeasible
-            else "no solution within the probe budget",
+            "model is infeasible" if proved else "no solution within the probe budget",
             ", ".join(store.name for store, *_ in due),
         )
         return elapsed
@@ -263,12 +269,18 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     configuration, constructs a linear programme, solves it, and returns the
     optimal schedule.
 
+    When a limit that a user sets cannot be kept, such as a comfort band in
+    severe frost, the first attempt finds no schedule. A second one then lets
+    those limits give way, by as little as possible. The first attempt has only
+    hard limits, so a limit that can be kept is kept at any price. See ADR 0013,
+    "A limit that cannot be kept".
+
     The function does not read from MQTT, write files, or change its inputs.
     Callers are responsible for obtaining the inputs and acting on the result.
     Logging is allowed here, but must never affect the result. The clock may
     only be read for the solver's time budget.
 
-    Steps:
+    Steps of an attempt:
         1. Derive ``horizon`` from the length of ``bundle.horizon_prices``. A
            step is always 15 minutes.
         2. Create a fresh ``CBCSolverBackend`` and ``ModelContext``.
@@ -306,11 +318,47 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
             (e.g. a device named in ``bundle.battery_inputs`` has no matching
             entry in ``config.batteries``).
     """
+    started = time.monotonic()
+    result, proved = _attempt(bundle, config, limits_may_give=False)
+    left = config.solver.time_limit_seconds - (time.monotonic() - started)
+    if result.solve_status != "infeasible" or left <= 0.0:
+        return result
+    solver_config = config.solver.model_copy(update={"time_limit_seconds": left})
+    second, _ = _attempt(
+        bundle,
+        config.model_copy(update={"solver": solver_config}),
+        limits_may_give=True,
+        needs_proof=not proved,
+    )
+    return second
+
+
+def _attempt(
+    bundle: SolveBundle,
+    config: MimirheimConfig,
+    *,
+    limits_may_give: bool,
+    needs_proof: bool = False,
+) -> tuple[SolveResult, bool]:
+    """Build the model and solve it once, see ``build_and_solve``.
+
+    Args:
+        bundle: The inputs of ``build_and_solve``.
+        config: The configuration, with the time that this attempt may take.
+        limits_may_give: Whether the comfort band, the heat demand and the
+            departure target may be missed, by as little as possible.
+        needs_proof: Whether to accept only shortfalls that are proven to be the
+            smallest. For when the first attempt ran out of time: every limit
+            might be possible then, and a shortfall without proof needless.
+
+    Returns:
+        The result, and whether an infeasible one is proven to be so.
+    """
     horizon = len(bundle.horizon_prices)
     dt = STEP_HOURS
 
     solver = CBCSolverBackend(threads=config.solver.threads)
-    ctx = ModelContext(solver=solver, horizon=horizon, dt=dt)
+    ctx = ModelContext(solver=solver, horizon=horizon, dt=dt, limits_may_give=limits_may_give)
 
     # --- Instantiate all devices ---
     grid = Grid(config=config.grid)
@@ -373,15 +421,25 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     # Devices that start outside their range, or are asked for too much heat,
     # get as close as the household allows. This comes before the full-charge
     # target, which must fit the schedules that are left.
-    recovery_budget = config.solver.time_limit_seconds * _RECOVERY_SHARE
+    share = _SHORTFALL_SHARE if limits_may_give else _RECOVERY_SHARE
+    recovery_budget = config.solver.time_limit_seconds * share
     started = time.monotonic()
-    settle_shortfalls(ctx, recovery_budget)
+    settled = settle_shortfalls(ctx, recovery_budget)
     # CBC now and then takes 10 seconds longer than it may. That must not use up
     # the time for the schedule itself.
     probe_seconds = min(time.monotonic() - started, recovery_budget) if ctx.shortfalls else 0.0
 
     fully_charging = [device for device in all_devices if isinstance(device, ChargesFully)]
-    probe_seconds += _probe_care_targets(ctx, fully_charging, config)
+    # Whether to give up. The second attempt has no use without a limit that can
+    # give way, or without a plan that shows by how much. The first one always
+    # goes on: now and then CBC claims a proof that is wrong.
+    hopeless = limits_may_give and (
+        not ctx.shortfalls
+        or settled == "infeasible"
+        or (needs_proof and settled != "optimal")
+    )
+    if not hopeless:
+        probe_seconds += _probe_care_targets(ctx, fully_charging, config)
 
     # Carried on the result so the publisher can put the floor and the
     # last-full timestamp on a retained topic. That topic is also where the
@@ -394,6 +452,9 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
         care_status = store.care_status()
         if care_status is not None:
             battery_care[store.name] = care_status
+
+    if hopeless:
+        return _no_schedule(bundle, battery_care), solver.last_status_proved_infeasible
 
     # --- Objective ---
     # build() returns the solver budget left for the solve below. Most
@@ -445,19 +506,9 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
         strategy_degraded = True
 
     if status == "infeasible":
-        return SolveResult(
-            strategy=bundle.strategy,
-            strategy_degraded=strategy_degraded,
-            solve_time_utc=bundle.solve_time_utc,
-            objective_value=0.0,
-            solve_status="infeasible",
-            schedule=[],
-            # The policy state is true whether or not a schedule came out, and
-            # it is the only copy of the last-measured-full timestamp. Dropping
-            # it here would mean a full charge observed just before an
-            # infeasible cycle never reaches the broker, and a restart would
-            # re-arm a policy that had just been satisfied.
-            battery_care=battery_care,
+        return (
+            _no_schedule(bundle, battery_care, strategy_degraded),
+            solver.last_status_proved_infeasible,
         )
 
     obj_val = ctx.solver.objective_value()
@@ -493,7 +544,7 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
             if start_step is not None:
                 recommended_starts[device.name] = bundle.solve_time_utc + start_step * STEP
 
-    return SolveResult(
+    result = SolveResult(
         strategy=bundle.strategy,
         strategy_degraded=strategy_degraded,
         # The single time origin for this result. Every consumer that maps a
@@ -509,6 +560,29 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
         soc_credit_eur=_compute_soc_credit(bundle, ctx, all_devices),
         schedule=schedule,
         deferrable_recommended_starts=recommended_starts,
+        battery_care=battery_care,
+    )
+    return result, False
+
+
+def _no_schedule(
+    bundle: SolveBundle,
+    battery_care: dict[str, BatteryCareStatus],
+    strategy_degraded: bool = False,
+) -> SolveResult:
+    """Return the result of a cycle without a schedule."""
+    return SolveResult(
+        strategy=bundle.strategy,
+        strategy_degraded=strategy_degraded,
+        solve_time_utc=bundle.solve_time_utc,
+        objective_value=0.0,
+        solve_status="infeasible",
+        schedule=[],
+        # The policy state is true whether or not a schedule came out, and
+        # it is the only copy of the last-measured-full timestamp. Dropping
+        # it here would mean a full charge observed just before an
+        # infeasible cycle never reaches the broker, and a restart would
+        # re-arm a policy that had just been satisfied.
         battery_care=battery_care,
     )
 

@@ -103,7 +103,7 @@ When no building thermal model is configured, the space heating heat pump uses a
 
 $$\sum_{t=0}^{H-1} p^{hp}[t] \cdot \text{COP}_{sh} \cdot \Delta t \ge Q^{sh}$$
 
-where $p^{hp}[t]$ is the electrical input power of the heat pump at step $t$. The solver is free to choose which steps the heat pump runs, subject to any minimum run-time constraints. This is a hard constraint: the optimiser chooses when to heat, not whether to. It moves operation to the cheapest steps that still meet the total demand. When the demand is more than the heat pump can deliver within the horizon, the solver plans as much heat as possible and mimirheim logs a warning. A combined heat pump then heats water only as far as the tank needs, and spends the other steps on the house.
+where $p^{hp}[t]$ is the electrical input power of the heat pump at step $t$. The solver is free to choose which steps the heat pump runs, subject to any minimum run-time constraints. This is a hard constraint: the optimiser chooses when to heat, not whether to. It moves operation to the cheapest steps that still meet the total demand. When the demand is more than the heat pump can deliver within the horizon, or than fits beside the rest of the house, the solver plans as much heat as possible and mimirheim logs a warning. A combined heat pump then heats water only as far as the tank needs, and spends the other steps on the house.
 
 ### Building thermal model (BTM)
 
@@ -127,15 +127,23 @@ The comfort band imposes hard bounds on $T_{in}[t]$:
 
 $$T_{min} \le T_{in}[t] \le T_{max} \quad \forall\, t$$
 
-The solver optimises the HP schedule to minimise energy cost while keeping indoor temperature within the configured comfort range. The BTM enables pre-heating: running the HP when electricity is cheap to store heat in the building fabric for later hours.
+The solver optimises the HP schedule to minimise energy cost while keeping indoor temperature within the configured comfort range. When nothing can keep it there, see [Limits that cannot be kept](#limits-that-cannot-be-kept). The BTM enables pre-heating: running the HP when electricity is cheap to store heat in the building fabric for later hours.
 
 ### Measured states outside their range
 
-A tank can be hotter than its setpoint, a room colder than its comfort band, and a battery emptier than `min_soc_kwh`. The schedule then brings that state back to its range as fast as the device can, whatever the prices are and with any strategy. It is slower only where the rest of the house is in the way, for example when the grid connection cannot carry more. Once the state is back, the limits are hard again. A state that starts inside its range never leaves it, so a heat pump that is too weak to keep a comfortable room comfortable still has no schedule.
+A tank can be hotter than its setpoint, a room colder than its comfort band, and a battery emptier than `min_soc_kwh`. The schedule then brings that state back to its range as fast as the device can, whatever the prices are and with any strategy. It is slower only where the rest of the house is in the way, for example when the grid connection cannot carry more. Once the state is back, the limits are hard again.
 
 - A tank above `setpoint_c` or a room above `comfort_max_c` only cools down. The device stays off until heat fits again, and in warm weather a room can stay too warm.
 - A battery, hybrid inverter or connected EV below `min_soc_kwh` charges at full power, also from the grid. Above `capacity_kwh` it discharges. An EV that cannot discharge stays where it is.
 - When a device cannot win against the losses, for example a small heat pump in severe frost, it gives all that it can.
+
+### Limits that cannot be kept
+
+Sometimes no schedule can keep a limit: a heat pump is too weak for severe frost, or the grid connection cannot carry a heat demand or the charging of a car before it leaves. The comfort band, the heat demand and the departure target may then be missed, by as little as possible, and mimirheim logs a warning with the device, the limit and the shortfall. A limit that can be kept is still kept, whatever it costs.
+
+When a connection is too small for several devices together, the smallest total shortfall in kWh decides which one falls short. A heat pump gives several kWh of heat for each kWh of electricity, so it usually goes before a car.
+
+Other limits stay hard. A tank that starts in its range but cannot be kept there, or a load above the import limit, still gives no schedule.
 
 ### Objective
 
@@ -382,7 +390,7 @@ or a JSON object that also carries the departure target:
 
 Set `unit: percent` in config to publish a percentage (0–100); mimirheim converts using `capacity_kwh`. The conversion applies to `soc` only — `target_soc_kwh` is always in kWh.
 
-When both `target_soc_kwh` and `window_latest` are present, the SOC must reach the target by the deadline (hard constraint). A target beyond what the charger can physically deliver within the window is clamped to the deliverable energy with a warning, which forces flat-out charging instead of failing the whole solve.
+When both `target_soc_kwh` and `window_latest` are present, the SOC must reach the target by the deadline (hard constraint). A target beyond what the charger can physically deliver within the window is clamped to the deliverable energy with a warning, which forces flat-out charging instead of failing the whole solve. When the grid connection is the limit, the car leaves with as much as fits, also with a warning.
 
 The window bounds dispatch as well as the target: no charging is scheduled in a step starting before `window_earliest`, and no charging or V2H discharge is scheduled after `window_latest` — the vehicle has left. Because these topics are retained, a `window_latest` that has already passed is treated as an expired window rather than a permanent departure, so a stale value cannot disable the charger; publish a fresh window for the next trip.
 
@@ -907,7 +915,7 @@ The departure target is supplied at runtime via the EV state MQTT payload (not c
 
 | MQTT field | Type | Description |
 |---|---|---|
-| `target_soc_kwh` | float ≥ 0 or null | Required SOC at departure (hard constraint). Omit or set null when no trip is planned. |
+| `target_soc_kwh` | float ≥ 0 or null | Required SOC at departure (hard constraint, see [Limits that cannot be kept](#limits-that-cannot-be-kept)). Omit or set null when no trip is planned. |
 | `window_latest` | ISO 8601 UTC datetime or null | Departure deadline by which `target_soc_kwh` must be reached. |
 
 A target that the charger cannot reach by the deadline is lowered to the highest SOC that it can reach, with a warning in the log. A target that can be reached by charging alone is met in full.

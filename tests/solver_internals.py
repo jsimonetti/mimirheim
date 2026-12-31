@@ -52,7 +52,7 @@ def solve_with_internals(
 
 
 def call_with_internals(solve: Callable[[], SolveResult]) -> tuple[SolveResult, Internals]:
-    """Call ``solve``, which must solve one model, and also return the unpublished values.
+    """Call ``solve``, which must solve one household, and also return the unpublished values.
 
     Returns:
         The unchanged result, and the values by device name and quantity, with
@@ -60,11 +60,14 @@ def call_with_internals(solve: Callable[[], SolveResult]) -> tuple[SolveResult, 
     """
     with _recorded_devices() as devices:
         result = solve()
-    if not result.schedule:
+    if not result.schedule or not devices:
         return result, {}
+    # When a limit cannot be kept, a second model gives the schedule.
+    _, last = devices[-1]
     return result, {
         (device.name, quantity): [ctx.solver.var_value(read(device, t)) for t in ctx.T]
         for device, ctx in devices
+        if ctx is last
         for quantity, read in _QUANTITIES[type(device)].items()
     }
 

@@ -8,19 +8,29 @@ depend on what heats it.
 """
 
 from collections.abc import Iterator
+from dataclasses import dataclass
 
 from mimirheim.config.schema import BuildingThermalConfig, CombiHeatPumpConfig, SpaceHeatingConfig
 from mimirheim.core.bundle import CombiHeatPumpInputs, SpaceHeatingInputs
 from tests.validator.engine import STEP_HOURS, TOLERANCE, Case, Finding, rule
 from tests.validator.thermal import (
     KWH_PER_LITRE_K,
+    heat_as_soon_as_it_fits,
     off_or_rated,
     possible_power,
     room_findings,
+    room_is_too_warm,
+    room_shortfall,
     short_runs,
     staged_heat_kw,
     starts_outside,
+    water_as_late_as_allowed,
+    without_short_runs,
 )
+
+# Allowed deviation of the shortfall of a room, in K for each step. The solver
+# minimises the total, which it proves to about a thousandth.
+_SHORTFALL_TOLERANCE_K = 1e-3
 
 
 def _heat_pumps(
@@ -96,8 +106,32 @@ def heat_demand_is_met(case: Case) -> Iterator[Finding]:
         needed = inputs.heat_needed_kwh
         if _out_of_reach(needed, _possible_heat_kw(case, config, power)):
             continue  # SH-05
+        if _heat_that_fits(case, config, power) < needed - TOLERANCE:
+            continue  # SH-13
         if heat < needed - TOLERANCE:
             yield Finding(f"gives {heat:.4f} kWh of heat, but needs {needed:.4f} kWh", device=name)
+
+
+def _heat_that_fits(case: Case, config: SpaceHeatingConfig, power: list[float]) -> float:
+    """Return heat in kWh that the heat pump can give while the other devices keep their plan.
+
+    That is its best in every step in which the connection has room, without
+    the runs that would be too short. A better plan may exist, never a worse one.
+    """
+    heat = _possible_heat_kw(case, config, power)
+    return sum(without_short_runs(heat, config.min_run_steps)) * STEP_HOURS
+
+
+@rule("SH-13")
+def demand_that_does_not_fit_gets_what_fits(case: Case) -> Iterator[Finding]:
+    """When the rest of the house is in the way of a demand, the heat is what fits."""
+    for name, config, inputs, power in _degree_days(case):
+        heat = sum(_heat_kw(config, power)) * STEP_HOURS
+        if _out_of_reach(inputs.heat_needed_kwh, _possible_heat_kw(case, config, power)):
+            continue  # SH-05
+        fits = _heat_that_fits(case, config, power)
+        if heat < fits - TOLERANCE and fits < inputs.heat_needed_kwh - TOLERANCE:
+            yield Finding(f"gives {heat:.4f} kWh of heat, but {fits:.4f} kWh fits", device=name)
 
 
 @rule("SH-04")
@@ -115,7 +149,7 @@ def demand_out_of_reach_gets_all_heat(case: Case) -> Iterator[Finding]:
     for name, config, inputs, power in _degree_days(case):
         heat = sum(_heat_kw(config, power)) * STEP_HOURS
         at_best = _possible_heat_kw(case, config, power)
-        possible = sum(at_best) * STEP_HOURS
+        possible = _heat_that_fits(case, config, power)
         if _out_of_reach(inputs.heat_needed_kwh, at_best) and heat < possible - TOLERANCE:
             yield Finding(f"gives {heat:.4f} kWh of heat, but can give {possible:.4f} kWh", device=name)
 
@@ -148,44 +182,149 @@ def heat_pump_runs_for_its_minimum(case: Case) -> Iterator[Finding]:
         yield from short_runs(name, power, config.min_run_steps)
 
 
-def _rooms(
-    case: Case,
-) -> Iterator[tuple[str, BuildingThermalConfig, float | None, list[float] | None, list[float], list[float]]]:
-    """Yield what ``room_findings`` needs for each room, whatever heats it."""
+@dataclass(frozen=True)
+class _Room:
+    """A room with a building model, whatever heats it. Lists have one value per step.
+
+    Attributes:
+        name: Name of the heat pump.
+        building: The thermal model.
+        start_c: Measured temperature at the start of the horizon.
+        outdoor_c: Forecast of the outdoor temperature.
+        heat_kw: Heat that the schedule gives the room.
+        possible_kw: The most heat that it could get in each step, after water
+            that is needed in that step.
+        plans: Other ways to divide the steps of the heat pump: the most heat for
+            the room in each step, and whether the step is used for water.
+        lowest_kw: The least heat of a heat pump with stages. None if it is on or off.
+        minimum_steps: The minimum run.
+    """
+
+    name: str
+    building: BuildingThermalConfig
+    start_c: float | None
+    outdoor_c: list[float] | None
+    heat_kw: list[float]
+    possible_kw: list[float]
+    plans: list[tuple[list[float], list[bool]]]
+    lowest_kw: float | None
+    minimum_steps: int
+
+    def starts_outside(self) -> bool:
+        return self.start_c is not None and starts_outside(self.building, self.start_c)
+
+    def findings(self) -> Iterator[Finding]:
+        return room_findings(
+            self.building, self.name, self.start_c, self.outdoor_c, self.heat_kw, self.possible_kw
+        )
+
+    def shortfalls(self) -> tuple[float, float]:
+        """Return how far the room lies outside its band, in K over all steps, and what is possible.
+
+        What is possible comes from a simple plan: heat as soon as that fits,
+        while every other device keeps to the schedule. The house can carry that
+        plan out, so a schedule may do better but never worse. When the simple
+        plan stays in the band, the band can be kept. It can also be possible
+        when the simple plan fails, which tests find by trying every schedule.
+        """
+        if self.start_c is None or self.outdoor_c is None or self.starts_outside():
+            return 0.0, 0.0
+        missed = room_shortfall(self.building, self.start_c, self.outdoor_c, self.heat_kw)
+        possible = missed
+        for most_kw, water in self.plans:
+            simple = heat_as_soon_as_it_fits(
+                self.building, self.start_c, self.outdoor_c, most_kw, self.lowest_kw
+            )
+            if not any(water):
+                simple = without_short_runs(simple, self.minimum_steps)
+            both = [max(kw, float(w)) for kw, w in zip(simple, water, strict=True)]
+            if without_short_runs(both, self.minimum_steps) == both:
+                shortfall = room_shortfall(self.building, self.start_c, self.outdoor_c, simple)
+                possible = min(possible, shortfall)
+        return missed, possible
+
+
+def _rooms(case: Case) -> Iterator[_Room]:
     for name, config, inputs, power in _heat_pumps(case):
         if config.building_thermal is not None:
-            yield (
+            stages = config.stages
+            possible = _possible_heat_kw(case, config, power)
+            yield _Room(
                 name,
                 config.building_thermal,
                 inputs.current_indoor_temp_c,
                 inputs.outdoor_temp_forecast_c,
                 _heat_kw(config, power),
-                _possible_heat_kw(case, config, power),
+                possible,
+                [(possible, [False] * len(power))],
+                stages[1].elec_kw * stages[1].cop if stages is not None else None,
+                config.min_run_steps,
             )
     for name, combi in case.config.combi_heat_pumps.items():
         if combi.building_thermal is not None and name in case.bundle.combi_hp_inputs:
             state = case.bundle.combi_hp_inputs[name]
-            yield (
+            water = case.internal(name, "hot_water_kw")
+            space = case.internal(name, "space_heating_kw")
+            total = [w + s for w, s in zip(water, space, strict=True)]
+            most = possible_power(case, total, combi.elec_power_kw)
+            # Water when the schedule heats it, or as late as allowed if the
+            # connection has room for that.
+            late = water_as_late_as_allowed(combi, state.current_temp_c, len(total))
+            divisions = [[kw > TOLERANCE for kw in water]]
+            if all(kw > TOLERANCE for kw, w in zip(most, late, strict=True) if w):
+                divisions.append(late)
+            yield _Room(
                 name,
                 combi.building_thermal,
                 state.current_indoor_temp_c,
                 state.outdoor_temp_forecast_c,
-                [kw * combi.cop_sh for kw in case.internal(name, "space_heating_kw")],
+                [kw * combi.cop_sh for kw in space],
                 _possible_space_heat_kw(case, name, combi, state),
+                [
+                    ([kw * combi.cop_sh * (not w) for kw, w in zip(most, used, strict=True)], used)
+                    for used in divisions
+                ],
+                None,
+                combi.min_run_steps,
             )
 
 
 @rule("BTM-01")
 def room_stays_comfortable(case: Case) -> Iterator[Finding]:
-    """A room that starts between ``comfort_min_c`` and ``comfort_max_c`` stays there."""
-    for name, building, start_c, outdoor_c, heat_kw, possible_kw in _rooms(case):
-        if start_c is None or not starts_outside(building, start_c):
-            yield from room_findings(building, name, start_c, outdoor_c, heat_kw, possible_kw)
+    """A room that starts between ``comfort_min_c`` and ``comfort_max_c`` stays there.
+
+    When that is impossible, BTM-08 applies.
+    """
+    for room in _rooms(case):
+        _, possible = room.shortfalls()
+        if not room.starts_outside() and possible <= _SHORTFALL_TOLERANCE_K:
+            yield from room.findings()
+
+
+@rule("BTM-08")
+def room_misses_its_band_by_as_little_as_possible(case: Case) -> Iterator[Finding]:
+    """A band that cannot be kept is missed by as little as possible, and not by heating."""
+    for room in _rooms(case):
+        missed, possible = room.shortfalls()
+        if possible <= _SHORTFALL_TOLERANCE_K:
+            continue  # BTM-01, or BTM-02
+        if missed > possible + _SHORTFALL_TOLERANCE_K * len(room.heat_kw):
+            yield Finding(
+                f"the room is outside its band by {missed:.4f} K over all steps, and "
+                f"{possible:.4f} K is possible",
+                device=room.name,
+            )
+        assert room.start_c is not None and room.outdoor_c is not None
+        # Whether the heat of the step itself made or kept the room too warm.
+        too_warm = room_is_too_warm(room.building, room.start_c, room.outdoor_c, room.heat_kw)
+        for t, kw in enumerate(room.heat_kw):
+            if kw > TOLERANCE and too_warm[t]:
+                yield Finding(f"heats a room that is too warm with {kw:.4f} kW", t, room.name)
 
 
 @rule("BTM-02")
 def room_returns_to_comfort(case: Case) -> Iterator[Finding]:
     """A room that starts outside its comfort band returns as fast as it can, and stays there."""
-    for name, building, start_c, outdoor_c, heat_kw, possible_kw in _rooms(case):
-        if start_c is not None and starts_outside(building, start_c):
-            yield from room_findings(building, name, start_c, outdoor_c, heat_kw, possible_kw)
+    for room in _rooms(case):
+        if room.starts_outside():
+            yield from room.findings()

@@ -345,6 +345,7 @@ class CombiHeatPumpDevice:
                 for free in self._steps_free_for_house(ctx, inputs)
             ],
             cop=cfg.cop_sh,
+            heats=lambda t: self._sh_mode[t],
         )
         add_building_thermal_constraints(
             ctx,
@@ -413,9 +414,10 @@ class CombiHeatPumpDevice:
         gain = ctx.dt * cfg.elec_power_kw * cfg.cop_sh / btm.thermal_capacity_kwh_per_k
 
         # coldest[t]: the lowest temperature after step t that is possible. For a
-        # room that starts below its comfort band that is the one without heat.
+        # room that starts below its comfort band, or that may leave it, that is the
+        # one without heat.
         coldest = [btm.comfort_min_c for _ in ctx.T]
-        if indoor < btm.comfort_min_c:
+        if indoor < btm.comfort_min_c or ctx.limits_may_give:
             for t in ctx.T:
                 indoor = kept * indoor + lost * outdoor[t]
                 coldest[t] = min(indoor, btm.comfort_min_c)

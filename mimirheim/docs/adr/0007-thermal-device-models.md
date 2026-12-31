@@ -37,7 +37,7 @@ The daily demand moves heating to cheap hours. Only the building model can heat 
 - The building is one zone with one temperature.
 - A combined heat pump supports on/off control only, not power stages.
 - The setpoints of boilers and space heating heat pumps contain only the power, and no on/off value.
-- The comfort range is a hard limit. A tank or room that is measured outside its range returns to it as fast as possible first. A room that starts inside and cannot be kept there still leaves the house without a schedule.
+- The comfort range is a hard limit. A tank or room that is measured outside its range returns to it as fast as possible first. A room that starts inside and cannot be kept there leaves its band by as little as possible (ADR 0013). A tank that starts inside and cannot be kept there still leaves the house without a schedule.
 
 ## The tank
 

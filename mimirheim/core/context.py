@@ -5,8 +5,8 @@ start of each solve in ``build_and_solve()`` and passed to every device and
 objective builder method.
 
 ``ModelContext`` holds the solver instance, the time index range, the time step
-duration, and the shortfalls that devices declare while they recover (see
-``mimirheim.core.recovery``). It deliberately does not carry
+duration, and the shortfalls that devices declare when they cannot keep to a
+limit (see ``mimirheim.core.recovery``). It deliberately does not carry
 ``SolveBundle`` or ``MimirheimConfig`` — those are passed explicitly at each call site
 so the data flow remains visible in the model-building code.
 
@@ -28,11 +28,16 @@ class Shortfall:
         amounts: Solver variables, all zero or more, in the unit of the device.
         kwh_per_unit: Weight of one unit in kWh, so that degrees and kWh of
             different devices can be added up.
+        limit: The limit that is not kept, in words for the user, such as "the
+            heat demand of 9.0 kWh". None when another message covers it.
+        unit: Unit of the amounts, for the same message.
     """
 
     device: str
     amounts: list[Any]
     kwh_per_unit: float
+    limit: str | None = None
+    unit: str = ""
 
 
 class ModelContext:
@@ -58,9 +63,20 @@ class ModelContext:
             deliver what is asked, allow themselves to miss. Empty in a normal
             solve. ``core.recovery.settle_shortfalls`` makes them as small as
             possible before the real objective is set.
+        limits_may_give: Whether devices may miss a limit that a user sets, such
+            as a comfort band. False in the first attempt of every solve. True
+            only in the second one, after the first found no schedule. See
+            ADR 0013, "A limit that cannot be kept".
     """
 
-    def __init__(self, solver: SolverBackend, horizon: int, dt: float) -> None:
+    def __init__(
+        self,
+        solver: SolverBackend,
+        horizon: int,
+        dt: float,
+        *,
+        limits_may_give: bool = False,
+    ) -> None:
         """Initialise the context for a single solve horizon.
 
         Args:
@@ -72,8 +88,10 @@ class ModelContext:
                 equal ``len(bundle.horizon_prices)``.
             dt: Duration of each time step in hours (e.g. ``0.25`` for
                 quarter-hourly steps).
+            limits_may_give: See the class.
         """
         self.solver = solver
         self.T = range(horizon)
         self.dt = dt
         self.shortfalls: list[Shortfall] = []
+        self.limits_may_give = limits_may_give

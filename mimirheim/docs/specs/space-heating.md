@@ -1,6 +1,6 @@
 # Spec: space heating and the building model
 
-Status: binding once merged to `main` (ADR-0001), except the rules under "Not decided". This is the pilot of rule IDs.
+Status: binding once merged to `main` (ADR-0001). This is the pilot of rule IDs.
 
 What a space heating heat pump (`space_heating_hps`) does in a plan: the SH rules. How a room with `building_thermal` behaves: the BTM rules, which also hold for a combined heat pump.
 
@@ -24,6 +24,7 @@ What a space heating heat pump (`space_heating_hps`) does in a plan: the SH rule
 | SH-10 | The configuration has either `elec_power_kw` and `cop`, or `stages`. Anything else is rejected. | README, "Space heating heat pump" |
 | SH-11 | The first stage has a power of 0, and each next stage has more power than the one before. Anything else is rejected. | Description of `HeatingStage.elec_kw` |
 | SH-12 | The heat has no upper limit. With any demand above zero, the heat pump runs in every step in which that earns money. | Decision: confirmed as the code does it |
+| SH-13 | A demand that the heat pump can meet, but not together with the rest of the house, counts as out of reach too. An example is a grid connection that is too small. The schedule gives as much of the heat as fits, and one warning names the heat pump, the demand and the heat that is missing. A demand that fits is met in full, whatever it costs. | Decision: a limit that cannot be kept must not cost the house its schedule |
 | SH-14 | A saving below `min_dispatch_gain_eur` does not stop the heat pump, while it does stop a battery. | Decision: confirmed as the code does it |
 | BTM-01 | A room that starts from `comfort_min_c` to `comfort_max_c` is in that band at the end of every step. | README, "Building thermal model (BTM)" |
 | BTM-02 | A room that starts outside the band returns as fast as possible, whatever the prices: the heat pump runs at its best in a cold room and is off in a warm one. It is slower only where the rest of the house is in the way. Once back, the room stays in the band. | Decision: a state outside its range must recover. README, "Measured states outside their range" |
@@ -32,15 +33,7 @@ What a space heating heat pump (`space_heating_hps`) does in a plan: the SH rule
 | BTM-05 | A room that starts outside the band and cannot return, or cannot stay there, does not cost the house its schedule. In frost the heat pump gives all it can, and in hot weather it stays off. | Decision: a state outside its range must recover. README, "Measured states outside their range" |
 | BTM-06 | Heat that is in the room at the end of the horizon has no value. | ADR 0007 of mimirheim |
 | BTM-07 | A building that would lose all its heat within one step (0.25 h x `heat_loss_coeff_kw_per_k` >= `thermal_capacity_kwh_per_k`) is rejected in the configuration. | README, "Building thermal model (BTM)" |
+| BTM-08 | Only when no schedule keeps a room that starts inside the band there, it may leave the band. The number of degrees outside the band, added up over all steps, is then as small as possible, and a warning names the heat pump, the limit and the largest deviation. The heat pump never heats in a step that ends above `comfort_max_c`, also not to prepare for frost. This is the exception to BTM-01. | Decision: a limit that cannot be kept must not cost the house its schedule |
 | BTM-09 | When the tank and the room of a combined heat pump are both too cold, hot water comes first. The room gets every step that the tank can spare. | Decision: confirmed as the code does it |
 | BTM-10 | Without a measured indoor temperature, or with an outdoor forecast shorter than the horizon, the solve is refused with an error that names the heat pump. | Decision: confirmed as the code does it |
 | BTM-11 | A comfort band whose `comfort_min_c` is not below its `comfort_max_c` is rejected. | Decision: confirmed as the code does it |
-
-## Not decided
-
-The code does this today. The maintainer has decided that it changes, so these rules are not binding.
-
-| ID | Rule | Source |
-|---|---|---|
-| SH-13 | A demand that the heat pump can meet but the grid connection cannot leaves the whole house without a schedule. | From the code. The maintainer has decided that this changes, in a later ticket |
-| BTM-08 | A room that starts inside the band but cannot be kept there leaves the whole house without a schedule. | From the code. The maintainer has decided that this changes, in a later ticket |

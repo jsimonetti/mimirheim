@@ -31,6 +31,7 @@ from typing import Any, ClassVar
 from mimirheim.config.schema import EvConfig, max_power_kw
 from mimirheim.core.bundle import DeviceSetpoint, DeviceType, EvInputs, SolveBundle, SolveResult
 from mimirheim.core.context import ModelContext
+from mimirheim.core.recovery import allow_shortfall
 from mimirheim.core.steps import first_step_from, last_step_by
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.derating import ceiling_kw, charge_ceiling_line
@@ -577,13 +578,23 @@ class EvDevice:
 
         # Target SOC window constraint: a hard lower bound on soc[window_step],
         # not a penalty, because a partially-charged vehicle that cannot
-        # complete a journey is a safety failure, not a cost inefficiency. If
-        # unreachable the solve goes infeasible rather than silently falling
-        # short. Only applied when both fields are present; otherwise the
+        # complete a journey is a safety failure, not a cost inefficiency.
+        # Only applied when both fields are present; otherwise the
         # solver charges opportunistically based on price and terminal value.
         if window_step is not None and inputs.target_soc_kwh is not None:
+            missing: Any = 0.0
+            if ctx.limits_may_give:
+                # missing: charge in kWh that the car leaves short, when for example
+                # the connection cannot carry the charger. ADR 0013.
+                [missing] = allow_shortfall(
+                    ctx,
+                    device=self.name,
+                    limit=f"a charge of {inputs.target_soc_kwh:.2f} kWh at departure",
+                    unit="kWh",
+                    most=[inputs.target_soc_kwh],
+                )
             ctx.solver.add_constraint(
-                self.soc[window_step] >= inputs.target_soc_kwh
+                self.soc[window_step] >= inputs.target_soc_kwh - missing
             )
 
     def set_external_mode(self, mode_vars: dict[int, Any]) -> None:

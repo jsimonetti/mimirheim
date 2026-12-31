@@ -10,6 +10,7 @@ The hand-written car holds 20 kWh, has 2 kWh as its minimum, and moves at most
 horizon starts at 12:00.
 """
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -283,6 +284,18 @@ def test_ev_04_a_car_that_leaves_just_after_the_horizon_needs_its_target() -> No
     assert check(_case(5.0, [5.0, 7.0], state=_leaves(7.0, 44))) == []
     case = _case(5.0, [5.0, 6.0], state=_leaves(7.0, 44))
     assert_breaks(case, "EV-04", step=1, device="car")
+
+
+def test_ev_04_a_connection_that_is_full_excuses_a_target_that_is_missed() -> None:
+    # 5 kW gives 1.25 kWh in a step. The charger alone could give 2 kWh.
+    def case(power: list[float]) -> Case:
+        soc = [5.0 - power[0] / 4.0, 5.0 - sum(power) / 4.0]
+        made = _case(5.0, soc, power, _leaves(8.0, 30))
+        grid = made.config.grid.model_copy(update={"import_limit_kw": 5.0})
+        return replace(made, config=made.config.model_copy(update={"grid": grid}))
+
+    assert check(case([-5.0, -5.0])) == []
+    assert_breaks(case([-5.0, -4.0]), "EV-04", step=1, device="car")
 
 
 def test_ev_04_a_car_may_not_leave_with_less_than_it_had() -> None:
@@ -582,7 +595,11 @@ def test_the_highest_reachable_charge(
     assert_valid(solved(reachable))
     if reachable < capacity:
         if not config.discharge_segments:
-            assert solved(reachable + 0.01).result.solve_status == "infeasible"
+            # The solver finds no more either, when it may miss the target.
+            short = solved(reachable + 0.01)
+            assert short.result.schedule[steps - 1].devices["car"].soc_kwh == pytest.approx(
+                reachable, abs=1e-3
+            )
         # The validator still accepts a schedule for a target out of reach.
         met = solved(reachable)
         cars = {"car": met.bundle.ev_inputs["car"].model_copy(update={"target_soc_kwh": capacity})}

@@ -289,6 +289,7 @@ class SpaceHeatingDevice:
             outdoor_temp_forecast_c=inputs.outdoor_temp_forecast_c,
             most_heat_kw=[most_heat_kw] * len(ctx.T),
             cop=cop,
+            heats=lambda t: self._hp_on[t],
         )
         add_building_thermal_constraints(
             ctx,

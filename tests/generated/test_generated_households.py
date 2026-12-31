@@ -11,8 +11,8 @@ fixed set, for instance after a change to the solver model::
     uv run pytest tests/generated --seeds 1000:3000
 
 The second takes several minutes, because now and then a household needs up to
-half a minute. Each seed gives two households: a normal one, and one whose
-devices start outside their range. Split the range over several terminals to use more cores. On a
+half a minute. Each seed gives three households: a normal one, one whose
+devices start outside their range, and one that is asked for too much. Split the range over several terminals to use more cores. On a
 busy machine BAT-08 can fail because the solver ran out of time; the log then
 says "did not prove its limit within the budget".
 """
@@ -25,7 +25,7 @@ from dataclasses import replace
 import pytest
 
 from mimirheim.core.bundle import SolveBundle, SolveResult
-from tests.generated.households import STRATEGIES, Household, generate
+from tests.generated.households import STRATEGIES, Household, ask_too_much, generate
 from tests.generated.known_faults import (
     KNOWN_FAULTS,
     KnownFault,
@@ -57,6 +57,10 @@ GAP_SEEDS = [1994]
 # With a battery and panels, this household had no schedule under minimize_consumption:
 # CBC broke a bound by the whole margin on the lowest import.
 MARGIN_SEEDS = [90165]
+# Households that are asked for more than they can give. Together they miss every kind
+# of limit that may be missed, and every one of them is solved quickly.
+DEMANDING_SEEDS = [8, 13, 16, 31, 33, 49, 52, 62, 96, 97, 118, 119, 120, 171, 178, 218, 245, 290]
+DEMANDING_SEEDS += [302, 310]
 # Households whose devices start outside their range. Together they have every kind
 # of state outside its range, and every one of them is solved quickly.
 OUTSIDE_SEEDS = [1, 4, 5, 6, 9, 11, 19, 20, 29, 30, 61, 62, 64, 66, 72]
@@ -74,6 +78,7 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
         ("seed", SEEDS),
         ("relation_seed", RELATION_SEEDS),
         ("outside_seed", OUTSIDE_SEEDS),
+        ("demanding_seed", DEMANDING_SEEDS),
     ):
         if name in metafunc.fixturenames:
             chosen = metafunc.config.getoption("seeds")
@@ -83,13 +88,13 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
             metafunc.parametrize(name, seeds, ids=lambda seed: f"seed-{seed}")
 
 
-def _report(seed: int, problems: list[str], outside: bool = False) -> str:
+def _report(seed: int, problems: list[str], kind: str = "") -> str:
     """Return a failure message that says how to reproduce it."""
     return "\n".join(
         [
             f"household {seed}: {len(problems)} problems. "
             f"Repeat with: uv run pytest tests/generated --seeds {seed}",
-            f"Show it with: uv run python -m tests.generated.households {seed}{' outside' * outside}",
+            f"Show it with: uv run python -m tests.generated.households {seed}{kind}",
             *problems[:10],
         ]
     )
@@ -140,6 +145,42 @@ def _outside(household: Household) -> Iterator[str]:
                 yield "demand"
 
 
+def test_a_household_that_is_asked_too_much_gets_a_valid_schedule(demanding_seed: int) -> None:
+    household = ask_too_much(generate(demanding_seed))
+    excused = excused_rules(household)
+    problems = [v for v in _violations(household) if v.rule not in excused]
+    assert not problems, _report(demanding_seed, list(map(str, problems)), " too much")
+
+
+def test_a_limit_that_can_be_kept_beside_a_lost_one_is_kept_exactly(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The room of household 469 cannot be kept, but its car can have its charge.
+
+    Within the usual gap of the solver, the car would leave 0.01 kWh short.
+    """
+    household = ask_too_much(generate(469))
+    solve(household.config, household.bundle)
+    [warning] = [r.getMessage() for r in caplog.records if "cannot be kept" in r.getMessage()]
+    assert warning.startswith("combi: a room temperature")
+
+
+def test_every_limit_that_may_be_missed_is_missed(caplog: pytest.LogCaptureFixture) -> None:
+    for seed in DEMANDING_SEEDS:
+        household = ask_too_much(generate(seed))
+        solve(household.config, household.bundle)
+    warnings = [r.getMessage() for r in caplog.records if "cannot be kept" in r.getMessage()]
+    for device, limit in (
+        ("car", "a charge of"),
+        ("heat_pump", "the heat demand"),
+        ("heat_pump", "a room temperature of at least"),
+        ("heat_pump", "a room temperature of at most"),
+        ("combi", "the heat demand"),
+        ("combi", "a room temperature of at least"),
+    ):
+        assert any(w.startswith(device) and limit in w for w in warnings), (device, limit)
+
+
 def _violations(household: Household) -> list[Violation]:
     """Solve a household and return what its schedule and its idle schedule break."""
     solved = solve(household.config, household.bundle)
@@ -178,7 +219,7 @@ def test_the_plan_brings_every_device_back_into_its_range() -> None:
     for seed in range(300):
         household = generate(seed, outside=True)
         problems = [str(v) for v in validate(household.plan, skip=("ACC",)) if v.rule != "BAT-08"]
-        assert not problems, _report(seed, problems, outside=True)
+        assert not problems, _report(seed, problems, " outside")
 
 
 def test_every_kind_of_state_outside_its_range_occurs() -> None:
@@ -194,7 +235,7 @@ def test_every_kind_of_state_outside_its_range_occurs() -> None:
 
 def test_a_household_outside_its_ranges_gets_a_valid_schedule(outside_seed: int) -> None:
     problems = _violations(generate(outside_seed, outside=True))
-    assert not problems, _report(outside_seed, list(map(str, problems)), outside=True)
+    assert not problems, _report(outside_seed, list(map(str, problems)), " outside")
 
 
 def test_a_valid_household_gets_a_valid_schedule(seed: int) -> None:

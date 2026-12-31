@@ -26,6 +26,12 @@ Then most devices start outside theirs, or have a higher heat demand than they
 can meet, and the plan brings them back as fast as the device can. To look at
 such a household, add the word ``outside`` to the command above.
 
+``ask_too_much`` changes a household so that its plan may no longer be good
+enough: more heat, a fuller car, or a room that has to be warmer in colder
+weather. The plan still proves that a schedule exists, because such a limit may
+be missed when nothing can keep it. Whether that is so is not known here; the
+validator judges it. Add the words ``too much`` to the command to look at one.
+
 This module uses no solver or device code (``scripts/import_boundaries.py``).
 """
 
@@ -177,6 +183,98 @@ def generate(seed: int, *, outside: bool = False) -> Household:
         ],
     )
     return Household(seed, config, bundle, Case(config, bundle, plan, draft.internals))
+
+
+def ask_too_much(household: Household) -> Household:
+    """Return the household with demands that its plan does not meet.
+
+    The connection is usually no wider than the plan needs.
+    So some demands are out of reach, and others only take a better plan.
+
+    Args:
+        household: A household whose devices start in their range.
+    """
+    rng = random.Random(f"too much {household.seed}")
+    bundle, config, plan = household.bundle, household.config, household.plan.result
+
+    cars = {}
+    for name, car in bundle.ev_inputs.items():
+        capacity = config.ev_chargers[name].capacity_kwh
+        if car.window_latest is not None:
+            missing = max(0.0, capacity - car.soc_kwh)
+            target = car.soc_kwh + _floor(missing * rng.choice((0.1, 0.3, 1.0)))
+            car = car.model_copy(update={"target_soc_kwh": max(target, car.target_soc_kwh or 0.0)})
+        cars[name] = car
+
+    rooms: dict[str, Any] = {}
+    states: dict[str, Any] = {}
+    for section, name_of_inputs in (
+        ("space_heating_hps", "space_heating_inputs"),
+        ("combi_heat_pumps", "combi_hp_inputs"),
+    ):
+        rooms[section], states[name_of_inputs] = {}, {}
+        for name, heat_pump in getattr(config, section).items():
+            state = getattr(bundle, name_of_inputs)[name]
+            room = heat_pump.building_thermal
+            if room is None:
+                more = _ceil(state.heat_needed_kwh * rng.uniform(1.0, 3.0))
+                state = state.model_copy(update={"heat_needed_kwh": more})
+            else:
+                start = state.current_indoor_temp_c
+                lowest = _floor(rng.uniform(room.comfort_min_c, start), 2)
+                room = room.model_copy(update={"comfort_min_c": lowest})
+                # Now and then a heat wave instead. Then the combined heat pump
+                # of the plan would heat a warm room, so it only gets frost.
+                heat_wave = section == "space_heating_hps" and rng.random() < 0.3
+                change = rng.uniform(15.0, 30.0) if heat_wave else -rng.uniform(0.0, 40.0)
+                outdoor = [round(c + change, 3) for c in state.outdoor_temp_forecast_c]
+                state = state.model_copy(update={"outdoor_temp_forecast_c": outdoor})
+                heat_pump = heat_pump.model_copy(update={"building_thermal": room})
+            rooms[section][name] = heat_pump
+            states[name_of_inputs][name] = state
+
+    # The start of an appliance can be read in two ways, which takes some room.
+    if not config.deferrable_loads and rng.random() < 0.7:
+        peak = _ceil(max(step.grid_import_kw for step in plan.schedule), 2)
+        rooms["grid"] = config.grid.model_copy(update={"import_limit_kw": peak})
+        if config.static_loads:
+            plan, load = _use_up_the_connection(rng, plan, peak, min(config.static_loads))
+            forecasts = bundle.static_load_forecasts | {min(config.static_loads): load}
+            states["static_load_forecasts"] = forecasts
+            states["base_load_forecast"] = [
+                sum(kw) for kw in zip(*forecasts.values(), strict=True)
+            ]
+    config = config.model_copy(update=rooms)
+    bundle = bundle.model_copy(update=states | {"ev_inputs": cars})
+    return Household(
+        household.seed, config, bundle, Case(config, bundle, plan, household.plan.internals)
+    )
+
+
+def _use_up_the_connection(
+    rng: random.Random, plan: SolveResult, limit_kw: float, load: str
+) -> tuple[SolveResult, list[float]]:
+    """Let a load take what the plan leaves of the connection, in about half of the steps.
+
+    Returns:
+        The plan with that load, and the power of the load in each step.
+    """
+    schedule = []
+    for step in plan.schedule:
+        spare = limit_kw - step.grid_import_kw if step.grid_export_kw == 0.0 else 0.0
+        extra = _floor(spare) if rng.random() < 0.5 else 0.0
+        setpoint = step.devices[load]
+        more = setpoint.model_copy(update={"kw": setpoint.kw - extra})
+        schedule.append(
+            step.model_copy(
+                update={
+                    "grid_import_kw": step.grid_import_kw + extra,
+                    "devices": step.devices | {load: more},
+                }
+            )
+        )
+    power = [-step.devices[load].kw for step in schedule]
+    return plan.model_copy(update={"schedule": schedule}), power
 
 
 # --- The household as a whole -------------------------------------------------
@@ -960,4 +1058,5 @@ def describe(household: Household) -> Iterator[str]:
 
 
 if __name__ == "__main__":
-    print("\n".join(describe(generate(int(sys.argv[1]), outside="outside" in sys.argv))))
+    chosen = generate(int(sys.argv[1]), outside="outside" in sys.argv)
+    print("\n".join(describe(ask_too_much(chosen) if "much" in sys.argv else chosen)))
