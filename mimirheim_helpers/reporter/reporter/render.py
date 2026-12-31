@@ -480,6 +480,37 @@ def _render_summary_html(inp: dict, out: dict, schedule: list[dict]) -> str:
             f"</tr>"
         )
 
+    if eco.idle_cost_eur is None or eco.gain_eur is None:
+        # A suppressed plan was compared, so then only the record is missing.
+        idling = row(
+            "Gain vs idling",
+            "not recorded" if dispatch_sup else "not compared",
+            tooltip=(
+                "There is no cost of an idle schedule to compare the plan with. Either idling "
+                "was not an option: no minimum gain is set, the strategy is "
+                "minimize_consumption, something had to run, or idling would exceed a grid "
+                "limit. Or this solve is from before mimirheim recorded that cost."
+            ),
+        )
+    else:
+        idling = row(
+            "Cost of idling",
+            f"{eco.idle_cost_eur:.4f} €",
+            tooltip=(
+                "What the same period costs with batteries, hybrid inverters and cars at "
+                "rest, and everything else as in the plan."
+            ),
+        ) + row(
+            "Gain vs idling",
+            f"{eco.gain_eur:.4f} €",
+            tooltip=(
+                "Cost of idling minus effective cost: what the use of storage earns. "
+                "mimirheim compares this with the configured minimum gain, and suppresses the "
+                "plan if it is lower. The balanced strategy still carries out a plan that "
+                "imports less than idling, and a plan that uses no storage is never suppressed."
+            ),
+        )
+
     left = (
         "<table class='summary-tbl'>"
         "<thead><tr><th colspan='2'>Economic summary</th></tr></thead>"
@@ -496,14 +527,25 @@ def _render_summary_html(inp: dict, out: dict, schedule: list[dict]) -> str:
                 "mimirheim discards it and publishes an idle schedule "
                 "(storage at rest) instead. "
                 "'yes' means this solve cycle was below that threshold. The gain is counted "
-                "against the idle schedule, not against the naive cost below."
+                "against the idle schedule, see 'Gain vs idling' below, and not against the "
+                "naive cost."
             ),
         )
         + row("Naive cost", f"{naive:.4f} €")
         + row("Raw optimised", f"{raw_opt:.4f} €")
         + row("SOC credit", f"{credit:.4f} €")
         + row("Effective cost", f"{effective:.4f} €")
-        + row("Saving vs naive", f"{saving:.4f} €", highlight=saving > 0)
+        + row(
+            "Saving vs naive",
+            f"{saving:.4f} €",
+            highlight=saving > 0,
+            tooltip=(
+                "Naive cost minus effective cost: what the plan saves compared with a house "
+                "that optimises nothing. Part of it can come from heat, a car or an appliance "
+                "that runs at a better time."
+            ),
+        )
+        + idling
         + "</tbody></table>"
     )
 

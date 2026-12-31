@@ -119,3 +119,12 @@ def test_a_report_about_an_idle_schedule_misses_no_charge(
         for name in ("bat", "car", "hyb")
     }
     assert charges == {"bat": [5.0] * 4, "car": [20.0] * 4, "hyb": [6.0] * 4}
+
+
+def test_the_report_shows_the_gain_that_mimirheim_compared(
+    idle_dump: tuple[dict[str, Any], dict[str, Any]],
+) -> None:
+    """Idling imports 1.2 kW for an hour at 0.30 EUR/kWh, and the plan in the dump costs nothing."""
+    page = build_report_html(*idle_dump)
+    for label in ("Cost of idling", "Gain vs idling"):
+        assert re.search(rf'{label}</td><td class="val">0\.3600 €</td>', page), label

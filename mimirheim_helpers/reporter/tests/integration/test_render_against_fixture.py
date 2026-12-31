@@ -10,6 +10,7 @@ import copy
 import re
 from pathlib import Path
 
+import pytest
 
 from reporter.household import build_household_html
 from reporter.render import build_report_html
@@ -102,14 +103,58 @@ def test_reports_accept_a_combined_heat_pump_with_and_without_mode(
     assert _reports(inp, old) != _reports(inp, fixture_out)
 
 
-def test_the_cost_of_idling_in_a_dump_changes_no_report(
+def _summary(inp: dict, out: dict) -> dict[str, str]:
+    """Return the value of each row in the summary tables, by its label."""
+    page = build_report_html(inp, out)
+    rows = re.findall(r'<td class="lbl"[^>]*>(.*?)</td><td class="val">(.*?)</td>', page)
+    return {label: value for label, value in rows}
+
+
+_COSTS = {"naive_cost_eur": 3.0, "optimised_cost_eur": 1.0, "soc_credit_eur": -0.5}
+
+
+@pytest.mark.parametrize(
+    ("idle_cost_eur", "gain"),
+    [
+        pytest.param(1.53, "0.0300 €", id="gain"),
+        pytest.param(1.4, "-0.1000 €", id="idling is cheaper"),
+        pytest.param(1.49999999, "0.0000 €", id="no minus sign for zero"),
+        # A house can earn exactly nothing by idling. That is a cost, not a missing one.
+        pytest.param(0.0, "-1.5000 €", id="idling costs nothing"),
+    ],
+)
+def test_the_summary_shows_the_gain_over_idling_beside_the_saving(
+    fixture_inp: dict, fixture_out: dict, idle_cost_eur: float, gain: str
+) -> None:
+    """The plan costs 1.00, and uses up 0.50 of stored energy."""
+    summary = _summary(fixture_inp, fixture_out | _COSTS | {"idle_cost_eur": idle_cost_eur})
+    assert summary["Cost of idling"] == f"{idle_cost_eur:.4f} €"
+    assert summary["Gain vs idling"] == gain
+    assert summary["Saving vs naive"] == "1.5000 €"
+
+
+@pytest.mark.parametrize("idle_cost", [{}, {"idle_cost_eur": None}], ids=["absent", "null"])
+@pytest.mark.parametrize(
+    ("suppressed", "text"),
+    # An idled plan was compared. Its dump is from before the cost was in it.
+    [(False, "not compared"), (True, "not recorded")],
+)
+def test_the_summary_says_so_when_there_is_no_cost_of_idling(
+    fixture_inp: dict, fixture_out: dict, idle_cost: dict, suppressed: bool, text: str
+) -> None:
+    assert "idle_cost_eur" not in fixture_out
+    out = fixture_out | _COSTS | {"dispatch_suppressed": suppressed} | idle_cost
+    summary = _summary(fixture_inp, out)
+    assert summary["Gain vs idling"] == text
+    assert "Cost of idling" not in summary
+
+
+def test_the_cost_of_idling_does_not_change_the_household_report(
     fixture_inp: dict, fixture_out: dict
 ) -> None:
-    """Dumps from before ``idle_cost_eur``, and dumps where it is null, do not have it."""
-    assert "idle_cost_eur" not in fixture_out
-    new = fixture_out | {"idle_cost_eur": 1.5}
-
-    assert _reports(fixture_inp, new) == _reports(fixture_inp, fixture_out)
+    _, old = _reports(fixture_inp, fixture_out)
+    _, new = _reports(fixture_inp, fixture_out | {"idle_cost_eur": 1.5})
+    assert new == old
 
 
 def _reports(inp: dict, out: dict) -> list[str]:
