@@ -992,7 +992,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Properties to add > `HybridInverterConfig` | in-code | `tests/unit/test_config_schema.py::def test_hybrid_has_exchange_mode_output_true_when_cap_and_topic_set` |
 | Callers to update | obsolete | Heading without text of its own; its subsections have their own rows. |
 | Callers to update > `mimirheim/io/mqtt_publisher.py` | in-code | `mimirheim/io/device_outputs.py::config.has_exchange_mode_output` |
-| Callers to update > `mimirheim/io/ha_discovery.py` | ticket | Built, except that discovery has no entity for the hybrid inverter. Ticket 29: Show the hybrid inverter's exchange mode in Home Assistant. |
+| Callers to update > `mimirheim/io/ha_discovery.py` | in-code | `mimirheim/io/device_outputs.py::yield from _exchange_mode_entity(name, config)` |
 | TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |
 | TDD workflow > Step 1 — Confirm baseline | obsolete | Commands and checks for finished work, all covered by the test suite. |
 | TDD workflow > Step 2 — Write tests (red) | in-code | `tests/unit/test_config_schema.py::class TestOutputCapabilityProperties` |

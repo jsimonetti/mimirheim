@@ -1050,7 +1050,7 @@ Discovery payloads are published retained on every broker connection. The follow
 | `{device_name} Strategy` | select | `{prefix}/input/strategy` | `strategy` | - |
 | `{device_name} {name} setpoint` | sensor (power) | `{prefix}/device/{name}/setpoint` | `kw` | `forecast` — array of `{kw, ts}` per step (storage devices: also `soc_kwh`) |
 
-The last row is repeated for every configured device across all device sections. Depending on the configuration there are also entities for deferrable load windows and start times, for the control topics of PV arrays, batteries and EV chargers, and for the external inputs of hybrid inverters and heat pumps. The exchange mode of a hybrid inverter has no entity.
+The last row is repeated for every configured device across all device sections. Depending on the configuration there are also entities for deferrable load windows and start times, for the control topics of PV arrays, batteries, hybrid inverters and EV chargers, and for the external inputs of hybrid inverters and heat pumps. A combi heat pump also has a sensor `{name} mode`, which shows the [`mode`](#combi-heat-pump-mode) from its setpoint topic. The sensor is `unknown` while the retained setpoint comes from an older version without `mode`.
 
 All entities use `outputs.availability` as their `availability_topic`, so they appear as unavailable in HA when mimirheim is offline.
 
