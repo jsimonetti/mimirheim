@@ -930,6 +930,48 @@ def test_hybrid_inverter_wear_cost_penalises_selection() -> None:
     assert result.schedule[0].devices["hi"].zero_exchange_active is False
 
 
+@pytest.mark.rule("ARB-04")
+@pytest.mark.parametrize(
+    ("battery_wear", "car_wear", "winner"),
+    [
+        (0.02, 0.05, "bat"),
+        (0.05, 0.02, "car"),
+        (0.05, 0.05, "bat"),  # Equal, so the type decides.
+    ],
+)
+def test_the_lowest_wear_cost_wins_between_a_battery_and_a_car(
+    battery_wear: float, car_wear: float, winner: str
+) -> None:
+    """Both have the same efficiency and, when idle, the same headroom."""
+    segments = [{"power_max_kw": 5.0, "efficiency": 0.95}]
+    storage = {"capacity_kwh": 20.0, "charge_segments": segments, "discharge_segments": segments}
+    raw = _minimal_config_dict()
+    raw["batteries"] = {
+        "bat": storage
+        | {"wear_cost_eur_per_kwh": battery_wear, "capabilities": {"zero_exchange": True}}
+    }
+    raw["ev_chargers"] = {
+        "car": storage
+        | {"wear_cost_eur_per_kwh": car_wear, "capabilities": {"zero_exchange": True, "v2h": True}}
+    }
+    step = _step(
+        t=0,
+        grid_import_kw=0.0,
+        grid_export_kw=0.0,
+        devices={
+            "bat": DeviceSetpoint(kw=0.0, type="battery", zero_exchange_active=False),
+            "car": DeviceSetpoint(kw=0.0, type="ev_charger", zero_exchange_active=False),
+        },
+    )
+
+    result = assign_control_authority(
+        _result([step]), _minimal_bundle(ev_name="car"), MimirheimConfig.model_validate(raw)
+    )
+
+    setpoints = result.schedule[0].devices
+    assert [name for name, sp in setpoints.items() if sp.zero_exchange_active] == [winner]
+
+
 
 # ---------------------------------------------------------------------------
 # EV with both zero_exchange and loadbalance, when it is NOT the enforcer

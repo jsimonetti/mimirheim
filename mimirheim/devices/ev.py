@@ -761,8 +761,8 @@ class EvDevice:
 
     @property
     def enforcer_wear_eur_per_kwh(self) -> float:
-        """Zero: arbitration does not count the wear cost of a car."""
-        return 0.0
+        """The wear cost of the battery of the car."""
+        return self.config.wear_cost_eur_per_kwh
 
     def enforcer_headroom_kw(
         self, result: SolveResult, bundle: SolveBundle, margin_kw: float
