@@ -32,14 +32,19 @@ The module does not import from ``mimirheim.io``. The demand value is passed as 
 through ``ModelContext.solver``.
 """
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from typing import Any, ClassVar
 
 from mimirheim.config.schema import BuildingThermalConfig, HeatingStage, SpaceHeatingConfig
-from mimirheim.core.building_thermal import add_building_thermal_constraints, allow_room_recovery
+from mimirheim.core.building_thermal import (
+    add_building_thermal_constraints,
+    allow_room_recovery,
+    room_store,
+)
 from mimirheim.core.bundle import DeviceSetpoint, DeviceType, SolveBundle, SpaceHeatingInputs
 from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import reachable_demand
+from mimirheim.core.start_plan import StartPlan, demand_store, simple_plan
 from mimirheim.devices.baseline import from_first_step
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.inputs import require_inputs
@@ -74,6 +79,7 @@ class SpaceHeatingDevice:
     setpoint_type: ClassVar[DeviceType] = "space_heating_hp"
     baseline_total: ClassVar[HouseholdTotal | None] = None
     is_load: ClassVar[bool] = True
+    takes_what_is_left: ClassVar[bool] = False
 
     def __init__(self, name: str, config: SpaceHeatingConfig) -> None:
         """Initialise the SpaceHeatingDevice.
@@ -356,6 +362,47 @@ class SpaceHeatingDevice:
                 for s in range(1, len(stages))
             )
             >= required
+        )
+
+    def start_plan(
+        self, ctx: ModelContext, bundle: SolveBundle, spare_kw: Sequence[float]
+    ) -> StartPlan:
+        """Return a plan that heats as soon as a whole run fits.
+
+        With power stages it uses the stage with the most heat. Only on or off is
+        suggested, so the solver still chooses the stage.
+        """
+        cfg = self.config
+        inputs = bundle.space_heating_inputs[self.name]
+        if cfg.stages is not None:
+            best = max(cfg.stages, key=lambda stage: stage.elec_kw * stage.cop)
+            power_kw, cop = best.elec_kw, best.cop
+        else:
+            assert cfg.elec_power_kw is not None and cfg.cop is not None
+            power_kw, cop = cfg.elec_power_kw, cfg.cop
+        if cfg.building_thermal is not None:
+            # _add_btm_constraints has already raised if an input is missing.
+            indoor, outdoor = inputs.current_indoor_temp_c, inputs.outdoor_temp_forecast_c
+            assert indoor is not None and outdoor is not None
+            store = room_store(
+                cfg.building_thermal,
+                ctx.dt,
+                heat_kw=power_kw * cop,
+                current_indoor_temp_c=indoor,
+                outdoor_temp_forecast_c=outdoor,
+            )
+        else:
+            store = demand_store(inputs.heat_needed_kwh, power_kw * cop * ctx.dt, cfg.min_run_steps)
+        plan = simple_plan(
+            [store],
+            power_kw=power_kw,
+            spare_kw=spare_kw,
+            min_run_steps=cfg.min_run_steps,
+            may_stop_when_full=False,
+        )
+        return StartPlan(
+            values=[(self._hp_on[t], float(plan[t] is not None)) for t in ctx.T],
+            power_kw=[0.0 if heated is None else power_kw for heated in plan],
         )
 
     def net_power(self, t: int) -> Any:

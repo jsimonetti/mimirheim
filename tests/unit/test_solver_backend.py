@@ -1,6 +1,8 @@
 """Unit tests for mimirheim/core/solver_backend.py — SolverBackend Protocol and CBCSolverBackend."""
 
 import random
+import subprocess
+import sys
 import time
 from collections.abc import Callable, Container, Iterator
 from contextlib import contextmanager
@@ -551,3 +553,16 @@ def test_going_on_does_not_change_the_gap_of_the_next_solve() -> None:
         backend.solve()
     model = runs.call_args.args[0]
     assert (model.max_mip_gap, model.max_mip_gap_abs) == (5e-3, pytest.approx(1e-10))
+
+
+def test_deleting_a_model_needs_no_lookup_in_the_library() -> None:
+    """A lookup takes a lock, and a model can be deleted while that lock is held.
+
+    The process then hangs. Another process, because this one has deleted models.
+    """
+    code = (
+        "import mimirheim.core.solver_backend\n"
+        "from mip.cbc import cbclib\n"
+        "assert 'Cbc_deleteModel' in vars(cbclib)\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True, timeout=60)

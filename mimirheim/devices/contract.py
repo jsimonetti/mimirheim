@@ -22,7 +22,7 @@ file, and creates its own devices with ``create_devices``. So a device answers
 these from its configuration and the bundle.
 
 What only some types do is in a Protocol of its own: ``SharesDirection``,
-``ChoosesStart`` and ``ChargesFully``. A class takes part by having the members,
+``ChoosesStart``, ``SuggestsStart`` and ``ChargesFully``. A class takes part by having the members,
 and central code finds it with ``isinstance``. More are in the core modules that
 use them: ``Enforcer`` and ``LoadBalancer`` in ``mimirheim.core.enforcement``,
 and ``StoresCharge`` in ``mimirheim.core.post_process``. ``test_device_type_lists.py``
@@ -36,13 +36,14 @@ What this module does not do:
     - Describe what a device sends or receives over MQTT.
 """
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Any, ClassVar, Literal, Protocol, runtime_checkable
 
 from mimirheim.core.battery_care import CarePlan, CareTarget
 from mimirheim.core.bundle import BatteryCareStatus, DeviceSetpoint, DeviceType, SolveBundle
 from mimirheim.core.context import ModelContext
+from mimirheim.core.start_plan import StartPlan
 
 # The fields of ``SolveBundle`` that hold a total for the whole household.
 type HouseholdTotal = Literal["pv_forecast", "base_load_forecast"]
@@ -200,6 +201,32 @@ class ChoosesStart(Protocol):
 
         None if this solve did not plan a run, for example because the device
         is already running.
+        """
+
+
+@runtime_checkable
+class SuggestsStart(Protocol):
+    """A device that can make a simple plan of its own, without a solver.
+
+    Attributes:
+        takes_what_is_left: Whether it can use any power, such as a car. It then plans
+            after the devices that need their full power for a whole run.
+    """
+
+    takes_what_is_left: ClassVar[bool]
+
+    def start_plan(
+        self, ctx: ModelContext, bundle: SolveBundle, spare_kw: Sequence[float]
+    ) -> StartPlan:
+        """Return a plan without regard to prices, as a start for the solver.
+
+        ``build_and_solve`` asks for it only after the first attempt ran out of
+        time. The constraints of this device have been added by then.
+
+        Args:
+            ctx: The current solve context.
+            bundle: The runtime inputs of this solve.
+            spare_kw: What the grid connection has left for this device in each step.
         """
 
 

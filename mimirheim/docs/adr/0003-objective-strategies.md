@@ -101,7 +101,7 @@ Not measured: planning again during the day, `balanced` and `minimize_consumptio
 3. The lowest import, only with `minimize_consumption`.
 4. The schedule itself.
 
-When this gives no schedule, the same solves follow once more, in the time that is left, with limits that may be missed (ADR 0013, "A limit that cannot be kept"). The first of them then finds the smallest shortfall.
+When this gives no schedule, the same solves follow once more, in the time that is left (at least a third of the limit), with limits that may be missed (ADR 0013, "A limit that cannot be kept"). The first of them then finds the smallest shortfall.
 
 **When the lowest import is not proven.** If the third solve finds no plan, there is no volume to keep, and the last solve looks at cost alone. If it stops at the time limit, the volume that it found is kept, although a lower one may exist. In both cases the schedule is published under the requested strategy, with `strategy_degraded` set.
 

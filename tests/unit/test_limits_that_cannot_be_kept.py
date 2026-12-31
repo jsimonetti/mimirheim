@@ -21,12 +21,14 @@ from __future__ import annotations
 
 import itertools
 import logging
+import time
 from collections.abc import Sequence
 from datetime import timedelta
 from typing import Any
 
 import pytest
 
+from mimirheim.core.bundle import DeferrableWindow
 from mimirheim.core.solver_backend import CBCSolverBackend
 from tests.validator import Case, assert_valid
 from tests.validator_support import T0, arbitrated, bundle, household, solve
@@ -372,17 +374,123 @@ def test_the_smallest_total_shortfall_decides_which_device_falls_short(
 # --- When the time runs out ---------------------------------------------------
 
 
-@pytest.mark.parametrize("proved", [True, False])
-def test_an_unproven_shortfall_needs_a_proof_that_some_limit_must_give(
-    proved: bool, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+class _TimedSolver:
+    """Replaces the clock and the time that the solver takes, so that no test depends on it.
+
+    CBC does the real work. A solve then counts as if it took ``seconds`` of its limit,
+    and its status is changed by ``answer``. The solves of the first attempt are those of
+    the first backend.
+    """
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, answer: Any) -> None:
+        self.now = 0.0
+        self.limits: list[tuple[int, float]] = []  # attempt and time limit of each solve
+        backends: list[CBCSolverBackend] = []
+        real = CBCSolverBackend.solve
+
+        def solve(backend: CBCSolverBackend, time_limit_seconds: float = 59.0, **options: Any) -> str:
+            if backend not in backends:
+                backends.append(backend)
+            attempt = len(backends)
+            self.limits.append((attempt, time_limit_seconds))
+            status, seconds = answer(
+                attempt, real(backend, 59.0, **options), time_limit_seconds, options
+            )
+            self.now += seconds
+            if status == "infeasible":
+                backend.last_status_proved_infeasible = False
+            return status
+
+        monkeypatch.setattr(CBCSolverBackend, "solve", solve)
+        monkeypatch.setattr(time, "monotonic", lambda: self.now)
+
+    def attempts(self) -> list[int]:
+        return sorted({attempt for attempt, _ in self.limits})
+
+
+def _first_runs_out(attempt: int, status: str, limit: float, options: Any) -> tuple[str, float]:
+    """Use up every limit. The first attempt finds nothing, the second proves nothing."""
+    return ("infeasible" if attempt == 1 else "feasible"), limit
+
+
+@pytest.mark.rule("BTM-12")
+@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption", "balanced"])
+@pytest.mark.parametrize("limit", [0.1, 59.0, 1e15])
+def test_a_first_attempt_that_runs_out_of_time_leaves_some_for_the_second(
+    limit: float, strategy: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Without that, every limit might still be possible, and missing one would be wrong."""
+    solver = _TimedSolver(monkeypatch, _first_runs_out)
+    case = _house(
+        [0.30] * 4,
+        heat_pump=_HEAT_PUMP,
+        outdoor=[-20.0] * 4,
+        strategy=strategy,
+        sections={"solver": {"threads": 1, "time_limit_seconds": limit}},
+    )
+    assert _drawn(case) == [2.0] * 4
+    assert solver.attempts() == [1, 2]
+    assert solver.now <= limit * (1 + 1e-9)
+    warning = next(w for w in _warnings(caplog) if "19 C" in w)
+    assert "hp" in warning
+    assert "no proof that it cannot be kept" in warning
+
+
+@pytest.mark.rule("SH-15")
+def test_a_heat_demand_without_a_proof_gives_a_schedule_and_says_so(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _TimedSolver(monkeypatch, _first_runs_out)
+    case = _house([0.30] * 6, heat_pump=_HEAT_PUMP, needed=9.0, import_kw=3.0, load=[1.0, 2.5] * 3)
+    assert _drawn(case) == [2.0, 0.0] * 3
+    [warning] = _warnings(caplog)
+    assert "9.0 kWh" in warning and "no proof that it cannot be kept" in warning
+
+
+@pytest.mark.parametrize("sure", [True, False])
+def test_a_plan_of_the_first_attempt_is_used_also_without_a_proof(
+    sure: bool, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """It keeps every limit, so there is nothing that a second attempt could add."""
+    solver = _TimedSolver(
+        monkeypatch, lambda attempt, status, limit, options: (status if sure else "feasible", limit)
+    )
+    case = _house([0.30] * 8, heat_pump=_HEAT_PUMP, outdoor=[10.0] * 8)
+    assert case.result.solve_status == ("optimal" if sure else "feasible")
+    assert solver.attempts() == [1]
+    assert all(19.0 - 1e-3 <= temp for temp in _room(_drawn(case), [10.0] * 8, 20.0))
+    assert not _warnings(caplog)
+
+
+@pytest.mark.parametrize("outdoor", [-20.0, 10.0])
+def test_the_second_attempt_can_give_the_proof_that_the_first_could_not(
+    outdoor: float, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The smallest shortfall shows whether the limit can be kept, so the warning is sure too."""
+    _TimedSolver(
+        monkeypatch,
+        lambda attempt, status, limit, options: (
+            "infeasible" if attempt == 1 else status,
+            limit if attempt == 1 else 0.0,
+        ),
+    )
+    case = _house([0.30] * 8, heat_pump=_HEAT_PUMP, outdoor=[outdoor] * 8)
+    assert_valid(case)
+    warnings = _warnings(caplog)
+    if outdoor < 0.0:
+        [warning] = warnings
+        assert "as little as the house allows" in warning and "no proof" not in warning
+    else:
+        assert not warnings
+
+
+def test_a_shortfall_without_a_proof_that_it_is_the_smallest_says_so(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The first attempt proves that a limit must give way, and the second runs out of time."""
     real = CBCSolverBackend.solve
 
     def out_of_time(self: CBCSolverBackend, limit: float = 59.0, **options: Any) -> str:
         status = real(self, limit, **options)
-        if status == "infeasible":
-            self.last_status_proved_infeasible = proved
         return "feasible" if options.get("exact") else status
 
     monkeypatch.setattr(
@@ -393,10 +501,31 @@ def test_an_unproven_shortfall_needs_a_proof_that_some_limit_must_give(
         ),
     )
     case = _house([0.30] * 4, heat_pump=_HEAT_PUMP, outdoor=[-20.0] * 4)
-    assert bool(case.result.schedule) == proved
-    if proved:
-        [warning] = _warnings(caplog)
-        assert "no proof" in warning
+    assert case.result.schedule
+    [warning] = _warnings(caplog)
+    assert "no proof that this is the least possible" in warning
+
+
+@pytest.mark.rule("DL-08")
+def test_an_appliance_without_a_proof_starts_late_and_the_warning_says_so(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    solver = _TimedSolver(monkeypatch, _first_runs_out)
+    case = _house(
+        [0.30] * 8,
+        import_kw=3.0,
+        load=[2.5] * 4 + [0.0] * 4,
+        sections={"deferrable_loads": {"washer": {"power_profile": [2.0, 2.0]}}},
+        deferrable_windows={
+            "washer": DeferrableWindow(earliest=T0, latest=T0 + timedelta(minutes=45))
+        },
+    )
+    assert _drawn(case, "washer") == [0.0] * 4 + [2.0] * 2 + [0.0] * 2
+    assert solver.attempts() == [1, 2]
+    assert solver.now <= 59.0 * (1 + 1e-9)
+    [warning] = _warnings(caplog)
+    assert "washer" in warning and "no proof that it cannot be kept" in warning
+    assert "as soon as it fits" not in warning
 
 
 # --- What still gives no schedule ---------------------------------------------

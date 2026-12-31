@@ -275,8 +275,9 @@ class SolverConfig(BaseModel):
             "solver returns its best incumbent instead of a proven optimum. "
             "Also the longest a solve can block the next trigger, because the "
             "solve loop is single-threaded. The minimize_consumption strategy "
-            "splits this budget across its two phases. Default 59 s, which "
-            "fits inside a 60-second cycle."
+            "splits this budget across its two phases. A third is kept for "
+            "a second attempt, which may miss limits that the first could not "
+            "keep in time. Default 59 s, which fits inside a 60-second cycle."
         ),
     )
 

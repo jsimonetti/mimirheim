@@ -23,6 +23,11 @@ from typing import Any
 from mimirheim.config.schema import BuildingThermalConfig
 from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import allow_recovery, allow_shortfall
+from mimirheim.core.start_plan import HeatStore
+
+# Slack in degrees below the top of the band for a start plan, so that rounding in
+# the solver does not reject it.
+_START_SLACK_K = 1e-6
 
 
 def share_lost_per_step(btm: BuildingThermalConfig, dt: float) -> float:
@@ -36,6 +41,34 @@ def share_lost_per_step(btm: BuildingThermalConfig, dt: float) -> float:
         dt: Length of a step in hours.
     """
     return dt * btm.heat_loss_coeff_kw_per_k / btm.thermal_capacity_kwh_per_k
+
+
+def room_store(
+    btm: BuildingThermalConfig,
+    dt: float,
+    *,
+    heat_kw: float,
+    current_indoor_temp_c: float,
+    outdoor_temp_forecast_c: Sequence[float],
+) -> HeatStore:
+    """Describe the room to ``simple_plan``, with the dynamics of this module.
+
+    Args:
+        btm: The building thermal configuration.
+        dt: Length of a step in hours.
+        heat_kw: The heat that the room gets in a step in which it is heated.
+        current_indoor_temp_c: Measured indoor temperature now.
+        outdoor_temp_forecast_c: Outdoor temperature for each step.
+    """
+    lost = share_lost_per_step(btm, dt)
+    gain = heat_kw * dt / btm.thermal_capacity_kwh_per_k
+    return HeatStore(
+        start=current_indoor_temp_c,
+        most=btm.comfort_max_c - _START_SLACK_K,
+        after=lambda t, temp, heated: (
+            (1.0 - lost) * temp + lost * outdoor_temp_forecast_c[t] + gain * heated
+        ),
+    )
 
 
 def allow_room_recovery(

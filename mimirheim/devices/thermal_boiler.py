@@ -20,6 +20,7 @@ from mimirheim.config.schema import CombiHeatPumpConfig, ThermalBoilerConfig
 from mimirheim.core.bundle import DeviceSetpoint, DeviceType, SolveBundle, ThermalBoilerInputs
 from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import allow_recovery, allow_shortfall
+from mimirheim.core.start_plan import HeatStore, StartPlan, simple_plan
 from mimirheim.devices.baseline import from_first_step
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.inputs import require_inputs
@@ -49,6 +50,26 @@ def tank_rise_k(config: ThermalBoilerConfig | CombiHeatPumpConfig, cop: float, d
         dt: Length of a step in hours.
     """
     return config.elec_power_kw * cop * dt / tank_kwh_per_k(config)
+
+
+def tank_store(
+    config: ThermalBoilerConfig | CombiHeatPumpConfig, cop: float, current_temp_c: float, dt: float
+) -> HeatStore:
+    """Describe the tank to ``simple_plan``.
+
+    Args:
+        config: The device that heats the tank.
+        cop: Its coefficient of performance for heating water.
+        current_temp_c: Measured temperature at the start of the horizon.
+        dt: Length of a step in hours.
+    """
+    cool = config.cooling_rate_k_per_hour * dt
+    rise = tank_rise_k(config, cop, dt)
+    return HeatStore(
+        start=current_temp_c,
+        most=config.setpoint_c + TEMP_SLACK_K / 2,
+        after=lambda t, temp, heated: temp - cool + rise * heated,
+    )
 
 
 def reachable_tank_range(
@@ -264,6 +285,7 @@ class ThermalBoilerDevice:
     setpoint_type: ClassVar[DeviceType] = "thermal_boiler"
     baseline_total: ClassVar[HouseholdTotal | None] = None
     is_load: ClassVar[bool] = True
+    takes_what_is_left: ClassVar[bool] = False
 
     def __init__(self, name: str, config: ThermalBoilerConfig) -> None:
         """Initialise the ThermalBoilerDevice.
@@ -374,6 +396,24 @@ class ThermalBoilerDevice:
         # tank and the end of the horizon may cut a run short.
         full = tank_full_condition(ctx, cfg, self._T_tank, reachable, inputs.current_temp_c)
         add_min_run(ctx, self._heater_on, cfg.min_run_steps, [full])
+
+    def start_plan(
+        self, ctx: ModelContext, bundle: SolveBundle, spare_kw: Sequence[float]
+    ) -> StartPlan:
+        """Return a plan that heats the tank as soon as a step of heat fits."""
+        cfg = self.config
+        temp = bundle.thermal_boiler_inputs[self.name].current_temp_c
+        plan = simple_plan(
+            [tank_store(cfg, cfg.cop, temp, ctx.dt)],
+            power_kw=cfg.elec_power_kw,
+            spare_kw=spare_kw,
+            min_run_steps=cfg.min_run_steps,
+            may_stop_when_full=True,
+        )
+        return StartPlan(
+            values=[(self._heater_on[t], float(plan[t] is not None)) for t in ctx.T],
+            power_kw=[0.0 if heated is None else cfg.elec_power_kw for heated in plan],
+        )
 
     def net_power(self, t: int) -> Any:
         """Net AC power drawn from the home bus at step t, in kW.

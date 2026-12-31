@@ -32,7 +32,13 @@ from mimirheim.core.objective import ObjectiveBuilder
 from mimirheim.core.recovery import settle_shortfalls
 from mimirheim.core.solver_backend import CBCSolverBackend
 from mimirheim.core.steps import STEP, STEP_HOURS
-from mimirheim.devices.contract import ChargesFully, ChoosesStart, Device, SharesDirection
+from mimirheim.devices.contract import (
+    ChargesFully,
+    ChoosesStart,
+    Device,
+    SharesDirection,
+    SuggestsStart,
+)
 from mimirheim.devices.grid import Grid
 from mimirheim.devices.registry import DEVICE_CLASSES
 
@@ -47,10 +53,20 @@ _CARE_EPS_KWH = 1e-6
 # which a device starts outside its range, or has too high a demand, uses it.
 _RECOVERY_SHARE = 0.1
 
-# The same for a cycle in which a limit cannot be kept. That solve looks for the
-# exact optimum, so it gets more. The full charge can take a third after it, and
-# minimize_consumption needs half for its last solve.
+# Share of the time limit that the first attempt leaves for the second one, for when
+# it finds no plan and no proof that there is none. See ADR 0013, "When the time
+# runs out", for the measurements behind it.
+_SECOND_ATTEMPT_SHARE = 1.0 / 3.0
+
+# The same as _RECOVERY_SHARE for a cycle in which a limit cannot be kept. That solve
+# looks for the exact optimum, so it gets more. The full charge can take a third after
+# it, and minimize_consumption needs half for its last solve.
 _SHORTFALL_SHARE = 0.25
+
+# The same when the first attempt gave no proof. That solve then begins with a simple
+# plan and is usually done in a second, but on a slow computer a quarter is too short
+# for that second. See ADR 0013, "A start for the solver".
+_SHORTFALL_SHARE_WITH_START = 0.4
 
 
 def _probe_care_targets(
@@ -272,8 +288,10 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     When a limit that a user sets cannot be kept, such as a comfort band in
     severe frost, the first attempt finds no schedule. A second one then lets
     those limits give way, by as little as possible. The first attempt has only
-    hard limits, so a limit that can be kept is kept at any price. See ADR 0013,
-    "A limit that cannot be kept".
+    hard limits, so a limit that can be kept is kept at any price. Part of the
+    time limit is kept for the second attempt. When the first runs out of time
+    without a plan, a limit that could be kept may therefore be missed. See ADR
+    0013, "A limit that cannot be kept" and "When the time runs out".
 
     The function does not read from MQTT, write files, or change its inputs.
     Callers are responsible for obtaining the inputs and acting on the result.
@@ -318,24 +336,29 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
             (e.g. a device named in ``bundle.battery_inputs`` has no matching
             entry in ``config.batteries``).
     """
+    limit = config.solver.time_limit_seconds
     started = time.monotonic()
-    result, proved = _attempt(bundle, config, limits_may_give=False)
-    left = config.solver.time_limit_seconds - (time.monotonic() - started)
+    first_config = _with_time_limit(config, limit * (1.0 - _SECOND_ATTEMPT_SHARE))
+    result, proved = _attempt(bundle, first_config, limits_may_give=False)
+    # What the first attempt did not use is for the second one as well.
+    left = limit - (time.monotonic() - started)
     if result.solve_status != "infeasible":
         return result
     if left <= 0.0:
         _log_what_exceeds_the_connection(bundle, config)
         return result
-    solver_config = config.solver.model_copy(update={"time_limit_seconds": left})
     second, _ = _attempt(
-        bundle,
-        config.model_copy(update={"solver": solver_config}),
-        limits_may_give=True,
-        needs_proof=not proved,
+        bundle, _with_time_limit(config, left), limits_may_give=True, must_give=proved
     )
     if second.solve_status == "infeasible":
         _log_what_exceeds_the_connection(bundle, config)
     return second
+
+
+def _with_time_limit(config: MimirheimConfig, seconds: float) -> MimirheimConfig:
+    """Return the configuration with another time limit for the solver."""
+    solver = config.solver.model_copy(update={"time_limit_seconds": seconds})
+    return config.model_copy(update={"solver": solver})
 
 
 def _log_what_exceeds_the_connection(bundle: SolveBundle, config: MimirheimConfig) -> None:
@@ -409,7 +432,7 @@ def _attempt(
     config: MimirheimConfig,
     *,
     limits_may_give: bool,
-    needs_proof: bool = False,
+    must_give: bool = True,
 ) -> tuple[SolveResult, bool]:
     """Build the model and solve it once, see ``build_and_solve``.
 
@@ -419,9 +442,8 @@ def _attempt(
         limits_may_give: Whether the comfort band, the lowest temperature of a
             tank, the heat demand, the departure target and the window of an
             appliance may be missed, by as little as possible.
-        needs_proof: Whether to accept only shortfalls that are proven to be the
-            smallest. For when the first attempt ran out of time: every limit
-            might be possible then, and a shortfall without proof needless.
+        must_give: Whether the first attempt proved that not every limit can be
+            kept. Only for the text of the warnings.
 
     Returns:
         The result, and whether an infeasible one is proven to be so.
@@ -493,10 +515,16 @@ def _attempt(
     # Devices that start outside their range, or are asked for too much heat,
     # get as close as the household allows. This comes before the full-charge
     # target, which must fit the schedules that are left.
-    share = _SHORTFALL_SHARE if limits_may_give else _RECOVERY_SHARE
+    share = _RECOVERY_SHARE
+    if limits_may_give:
+        share = _SHORTFALL_SHARE if must_give else _SHORTFALL_SHARE_WITH_START
     recovery_budget = config.solver.time_limit_seconds * share
     started = time.monotonic()
-    settled = settle_shortfalls(ctx, recovery_budget)
+    if limits_may_give and not must_give:
+        # The first attempt found nothing and proved nothing, so the search itself may
+        # be the problem. Each later solve goes on from the solution before it.
+        solver.suggest_start(_simple_start(ctx, grid, all_devices, bundle, config))
+    settled = settle_shortfalls(ctx, recovery_budget, must_give=must_give)
     # CBC now and then takes 10 seconds longer than it may. That must not use up
     # the time for the schedule itself.
     may_miss = bool(ctx.shortfalls or ctx.overruns)
@@ -506,11 +534,7 @@ def _attempt(
     # Whether to give up. The second attempt has no use without a limit that can
     # give way, or without a plan that shows by how much. The first one always
     # goes on: now and then CBC claims a proof that is wrong.
-    hopeless = limits_may_give and (
-        not may_miss
-        or settled == "infeasible"
-        or (needs_proof and settled != "optimal")
-    )
+    hopeless = limits_may_give and (not may_miss or settled == "infeasible")
     if not hopeless:
         probe_seconds += _probe_care_targets(ctx, fully_charging, config)
 
@@ -543,7 +567,7 @@ def _attempt(
     # is left rather than the full allowance. Floored just above zero rather
     # than at a whole second, so a cycle configured with a short budget is not
     # silently given several times what it asked for. The floor is still a
-    # floor: a time_limit_seconds below 1 ms would overrun it, which is not a
+    # floor: a time_limit_seconds of some milliseconds would overrun it, which is not a
     # configuration worth contorting this arithmetic for.
     solve_budget_seconds = max(1e-3, solve_budget_seconds - probe_seconds)
 
@@ -636,6 +660,47 @@ def _attempt(
         battery_care=battery_care,
     )
     return result, False
+
+
+def _simple_start(
+    ctx: ModelContext,
+    grid: Grid,
+    devices: Sequence[Device],
+    bundle: SolveBundle,
+    config: MimirheimConfig,
+) -> list[tuple[Any, float]]:
+    """Let the devices make a simple plan, one after the other, as a start for the solver.
+
+    Each gets what the grid connection has left after the loads whose power is no
+    decision, and after the devices before it. Batteries stay out of it.
+
+    Args:
+        ctx: The current solve context, with the constraints of all devices.
+        grid: The grid connection.
+        devices: All devices in the model.
+        bundle: The runtime inputs of this solve.
+        config: Static configuration, for the limits of the connection.
+
+    Returns:
+        Yes/no variables with their suggested values.
+    """
+    limit_kw = config.grid.import_limit_kw
+    if config.constraints.max_import_kw is not None:
+        limit_kw = min(limit_kw, config.constraints.max_import_kw)
+    spare_kw = []
+    for t in ctx.T:
+        # A number is a power that is no decision. An expression is one that is.
+        powers = [device.net_power(t) for device in devices]
+        fixed_kw = sum(kw for kw in powers if isinstance(kw, (int, float)))
+        spare_kw.append(limit_kw + fixed_kw)
+    values: list[tuple[Any, float]] = []
+    planning = [d for d in devices if isinstance(d, SuggestsStart)]
+    for device in sorted(planning, key=lambda d: d.takes_what_is_left):
+        plan = device.start_plan(ctx, bundle, spare_kw)
+        values += plan.values
+        spare_kw = [left - used for left, used in zip(spare_kw, plan.power_kw, strict=True)]
+    # What is not left is what the house draws, or delivers when it is negative.
+    return values + grid.start_values([limit_kw - left for left in spare_kw])
 
 
 def _no_schedule(
