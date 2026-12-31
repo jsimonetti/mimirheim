@@ -312,6 +312,20 @@ def test_the_smallest_total_shortfall_decides_between_a_tank_and_a_car(
     assert "tank" in for_tank and "0.50 C" in for_tank
 
 
+def test_a_tank_counts_in_electricity_and_not_in_heat() -> None:
+    """The same tank with a heat pump of 1 kW: a degree is now 0.25 kWh of electricity.
+
+    A step of heat takes 0.25 kWh from the car. The total shortfall is 0.75 kWh without
+    heat, 0.125 + 0.25 with one step, and 0.5 for the car with two. In heat, half a
+    degree would count for 0.5 kWh, and two steps would be better than one.
+    """
+    car = {"soc_kwh": 10.0, "target_soc_kwh": 14.0}
+    heat_pump = {"elec_power_kw": 1.0, "cop": 4.0}
+    case = _house(heat_pump, [0.30] * 4, start=50.5, car=car, import_kw=4.0)
+    assert sum(_on(case)[:2]) == sum(_on(case)) == 1
+    assert _charged(case) == pytest.approx(3.75, abs=1e-3)
+
+
 def test_a_combi_heats_the_house_while_the_heat_does_not_fit_in_its_tank() -> None:
     """The tank is lost in every step, but that is no reason to leave the house cold.
 

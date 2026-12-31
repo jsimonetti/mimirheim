@@ -50,7 +50,7 @@ A boiler or the tank of a combined heat pump can start warm enough and still not
 
 - **Heat never takes a tank above `setpoint_c`.** Nothing else limits the temperature: `setpoint_c` is the only upper limit that the configuration has, and a real thermostat stops there. Example: a tank of 100 litres at 50.2 C has a range of 50 to 50.5 C, and a step at 4 kW adds 8.6 C. Heating at once would give almost 59 C. The plan instead lets the tank cool to about 42 C, where a whole step fits. ADR 0007 has rejected heating above the setpoint before.
 - **For a combined heat pump, hot water comes first.** The house gets no heat in a step that leaves the tank too cold while a step of heat would fit. The smallest total alone would let the water get too cold in frost, also when the heat pump can keep it warm, because a cold house can use the same electricity.
-- **One extra row per step keeps the solve short.** The heater runs for whole steps, so a tank that is too cold lacks at least a certain number of degrees, and one more step of heat then takes away all of them. The row says so. Without it, the solver counts on a part of a step, as in ADR 0007, "Which temperatures a tank can reach". It removes no schedule.
+- **One extra row per step shortens the slow solves.** The heater runs for whole steps, so a tank that is too cold lacks at least a certain number of degrees, and one more step of heat then takes away all of them. The row says so. Without it, the solver counts on a part of a step, as in ADR 0007, "Which temperatures a tank can reach". It removes no schedule. At 72 hours, a boiler with a minimum run took 6 seconds with the row and 18 without it, and cases that take a few seconds became up to 2 seconds slower.
 
 ## Rejected options
 
