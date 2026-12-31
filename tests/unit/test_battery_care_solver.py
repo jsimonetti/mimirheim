@@ -683,14 +683,15 @@ def test_the_probe_leaves_the_budget_to_the_real_solve() -> None:
     with patch.object(CBCSolverBackend, "solve", _record):
         build_and_solve(bundle, config)
 
-    # One probe solve capped at a third of the cycle, one real solve with what
-    # the probe did not spend. The probe's allowance is a ceiling, not a cost,
+    # A third of the cycle is kept for a second attempt, which leaves 4 s.
+    # One probe solve capped at a third of that, one real solve with what the
+    # probe did not spend. The probe's allowance is a ceiling, not a cost,
     # so what matters is that the real solve's budget was reduced by the time
     # actually consumed and the two cannot overrun the cycle between them.
     assert len(budgets) == 2
-    assert budgets[0] == pytest.approx(2.0)
-    assert budgets[1] < 6.0, "the probe's time was not deducted"
-    assert budgets[1] > 5.0, "a fast probe should not eat the solve's budget"
+    assert budgets[0] == pytest.approx(4.0 / 3.0)
+    assert budgets[1] < 4.0, "the probe's time was not deducted"
+    assert budgets[1] > 3.0, "a fast probe should not eat the solve's budget"
 
 
 def test_the_probe_respects_the_grid_import_cap() -> None:

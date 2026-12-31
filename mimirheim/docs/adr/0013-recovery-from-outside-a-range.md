@@ -2,7 +2,7 @@
 
 Status: accepted
 Date: 2026-12-30 (recorded; taken over from IMPLEMENTATION_DETAILS)
-Extended: 2026-12-31, with limits that cannot be kept and appliances that do not fit
+Extended: 2026-12-31, with limits that cannot be kept, what happens when the time runs out, and appliances that do not fit
 
 ## Context
 
@@ -40,9 +40,35 @@ A device can also start inside its range and still be unable to keep a limit: a 
 - **That solve looks for the exact optimum.** The usual gap of 0.5 percent is a share of the total. Beside a room that is far too cold, it would allow a car to leave a little short for no reason.
 - **Heat never makes a room too warm.** The band may be exceeded only in steps without heat, so only by the weather. Otherwise the plan would overheat a room before a cold night, and give up a limit that can be kept.
 - **The total is in kWh, and it decides which device falls short** when they do not fit together. A heat demand counts in heat and a car in charge. A room counts in the electricity that it takes to make up for the missing degrees, again for each step in which it is outside its band. A tank counts in the same way. Example: a house has 4 kW for two hours, for a heat pump of 2 kW with a COP of 4 that needs all that time, and for a car that needs 3 kW. A kWh of electricity gives the house 4 kWh of heat and the car 1 kWh of charge. So the heat demand is met, and the car leaves 2 kWh short. In general a heat pump goes before a car, and a room that stays cold for hours goes before both.
-- **Without time there is no schedule.** When the first attempt uses up the time limit without a plan and without a proof that there is none, nothing is known about the limits. The second attempt then usually has no time either. When it has, its shortfall counts only with a proof that it is the smallest. After a proof that not every limit can be kept, a shortfall without such a proof is accepted, and the warning says so.
+- **A limit that can be kept may be missed in one case**: when the first attempt runs out of time without a plan and without a proof that there is none. See "When the time runs out".
 
 Each limit that is missed gives a warning with the device, the limit and the shortfall.
+
+## When the time runs out
+
+The solver can need longer than the time limit to find a schedule, or to prove that there is none. The first attempt therefore gets two thirds of `solver.time_limit_seconds`, and the second one the rest, plus what the first did not use. The maintainer accepts the price: a limit that could be kept is then sometimes missed.
+
+- **The second attempt runs only when the first has no plan.** A plan of the first attempt keeps every limit, so it is used, also when it is not proven to be the best.
+- **The warning says what is known.** "Cannot be kept" needs a proof: from the first attempt, or from the solve for the smallest shortfall when that is proven to be the smallest. Without either, the warning says that the limit "is not kept" and that the time limit left no proof that it cannot be. The same holds for the window of an appliance.
+- **The shortfall can be much larger than needed.** The solve for the smallest one gets a quarter of the second attempt, about 5 seconds, and with an appliance its own solve comes out of that. In the houses below it never ended with a proof.
+
+Example of the last two: the 72-hour benchmark `worst_case_72h`, with a room of 10 kWh/K that loses 0.25 kW/K, a band of 19 to 22 C, and a heat pump of 8 kW with a minimum run of 4 steps. One run warms the room by 2.8 C, almost the whole band. The solver finds no schedule in 59 seconds, and nor in 500. The second attempt gives one that is 1 to 6 C too cold. Yet a simple thermostat keeps this room in its band, and the rest of the house has a schedule beside it: checked at 10, 5, 0 and -15 C outside. So here the search fails, and not the house.
+
+The share was chosen from these measurements, with one thread and six solves at a time. "Slow households" are the 33 of 342 random households of 24, 48 and 72 hours that take longer than 12 seconds. "Rooms" are eight variants of the example: 5 weather and heat pump combinations, two of them also with `minimize_consumption` and one with `balanced`. None of the eight had a schedule before. A limit of 20 seconds stands for a computer that is three times as slow.
+
+| Share for the second attempt | 15 % | 25 % | 33 % | 50 % |
+|---|---|---|---|---|
+| Slow households without a schedule | 0 | 0 | 0 | - |
+| Slow households with other costs | 2 | 6 | 7 | - |
+| Of these more than 1 % worse, more than 1 % better | 1 and 0 | 3 and 0 | 3 and 1 | - |
+| Slow households no longer proven to be optimal | 0 | 3 | 3 | - |
+| Rooms with a schedule, limit of 59 s | 8 | 8 | 8 | - |
+| Largest deviation of the room, limit of 59 s | 1.8 to 6.2 C | 1.8 to 19.5 C | 1.0 to 6.2 C | - |
+| Longest solve, limit of 59 s | 59.5 s | 60.0 s | 59.5 s | - |
+| Rooms with a schedule, limit of 20 s | - | 2 | 8 | 8 |
+| Largest deviation of the room, limit of 20 s | - | 7.7 to 11.9 C | 7.7 to 25.9 C | 1.8 to 25.9 C |
+
+A third is the smallest share tried that gives a schedule on a slow computer too, and it costs ordinary households hardly more than a quarter. On a slow computer those schedules are poor: the tank of the boiler is too cold as well, in two of the eight by 40 C. The excess of up to 1 second is the time to build the second model, and CBC stopping a little late; both also occurred before. The households that finish in the time of the first attempt get the same model. With a share of a third, 21 of the 22 that take 5 to 44 seconds got the same plan, each in a process of its own. The other one needed 35 seconds before, which is more than the search without preprocessing now gets (31.5 seconds). CBC can choose another plan when the computer is busy, or after other solves in the same process, also without this change.
 
 ## A tank that cannot stay warm
 
@@ -58,7 +84,7 @@ An appliance (`deferrable_loads`) can need more power than the connection has le
 
 - **A window gives way last.** A solve of its own comes before the one for the smallest total. It lets every other limit give way first, so a window is missed only if the run does not fit even with the heat pump off and the car waiting. A house that already got a schedule in the second attempt therefore keeps every appliance in its window.
 - **Why the window is not in the total.** The total compares kWh, and a late run lacks none. Any number for the delay would be the weight of a penalty that somebody has to choose. The price of this order is that a room can get colder, or a car can leave with less, where a dishwasher that waits an hour would have prevented it.
-- **Starting late comes before leaving out.** That solve first leaves out as few appliances as possible, and then makes the total delay in steps as small as possible. Costs play no part in either. Within the window the later solves still choose the cheapest start.
+- **Starting late comes before leaving out.** That solve first leaves out as few appliances as possible, and then makes the total delay in steps as small as possible. Costs play no part in either. Without a proof from the solver, the warning says so, see "When the time runs out". Within the window the later solves still choose the cheapest start.
 - **An appliance with a published start does not move.** It draws its power whatever the plan says, and the automation has already programmed a later start. It counts as a load.
 - **The connection stays hard.** Loads, panels that cannot be limited and appliances with a published start can need more than it carries. A plan that ignores this would trip a fuse. There is no schedule then, and a warning names the devices, the limit and the time at which it is exceeded the most.
 - **Nothing is published as the start of an appliance that is left out**, the same as for a window without room for a run. See the limitations below.
@@ -77,4 +103,5 @@ An appliance (`deferrable_loads`) can need more power than the connection has le
 - The recommended start of an earlier solve stays on its topic when an appliance is left out. An automation that acts on it can start the appliance when there is no room.
 - A tank that could stay warm can still be too cold, when keeping it warm would cost another device a larger shortfall. In 900 random households that were asked too much, this happened in four. The smallest total decides, as between a room and a car. A combined heat pump can also skip heating its tank ahead of a time without room on the connection, when its house is too cold.
 - The cooling rate of a tank is constant, so a plan can show water colder than its surroundings when a tank gets no heat for days.
-- It can take the solver longer than the time limit to find out that no schedule exists. That happens when the limits can be kept on average, but not with whole steps and minimum runs over a long horizon. The house then has no schedule either.
+- When the first attempt runs out of time, a limit that could be kept can be missed, and by far more than needed. See "When the time runs out". The solver fails there for a heat pump whose minimum run warms a room by almost its whole band.
+- A household without any limit that may be missed gains nothing from the time that is reserved for the second attempt.

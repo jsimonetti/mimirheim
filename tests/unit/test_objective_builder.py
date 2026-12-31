@@ -721,7 +721,10 @@ def test_minimize_consumption_splits_the_budget_across_both_phases() -> None:
 
 
 def test_configured_time_limit_is_honoured_by_the_final_solve() -> None:
-    """build_and_solve must pass the configured budget to the solver."""
+    """build_and_solve must pass the configured budget to the solver.
+
+    A third of it is kept for a second attempt, see ADR 0013.
+    """
     from unittest.mock import patch
 
     from mimirheim.core import model_builder
@@ -741,7 +744,7 @@ def test_configured_time_limit_is_honoured_by_the_final_solve() -> None:
         bundle.battery_inputs["bat"] = _battery_inputs()
         model_builder.build_and_solve(bundle, config)
 
-    assert recorded == [12.5]
+    assert recorded == [pytest.approx(12.5 * 2 / 3)]
 
 
 def test_solver_time_limit_defaults_to_59_seconds() -> None:

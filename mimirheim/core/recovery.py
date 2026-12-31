@@ -207,7 +207,30 @@ def reachable_demand(
     return most_kwh - missing
 
 
-def settle_shortfalls(ctx: ModelContext, time_limit_seconds: float) -> str:
+def _what_is_proven(*, smallest: bool, must_give: bool) -> tuple[str, str]:
+    """Return the words of a warning that say what is certain about a limit that is missed.
+
+    Args:
+        smallest: Whether no schedule misses less. That is a proof as well that
+            the limit cannot be kept.
+        must_give: Whether it is proven that not every limit can be kept.
+
+    Returns:
+        What to say of the limit, and the end of the message.
+    """
+    if smallest:
+        return "cannot be kept", ", as little as the house allows"
+    if must_give:
+        return (
+            "cannot be kept",
+            ". The time limit left no proof that this is the least possible",
+        )
+    return "is not kept", ". The time limit left no proof that it cannot be kept"
+
+
+def settle_shortfalls(
+    ctx: ModelContext, time_limit_seconds: float, *, must_give: bool = True
+) -> str:
     """Make all shortfalls as small as the household allows, and fix them there.
 
     Appliances that may run after their window come first, in a solve of their
@@ -221,6 +244,9 @@ def settle_shortfalls(ctx: ModelContext, time_limit_seconds: float) -> str:
     Args:
         ctx: The current solve context.
         time_limit_seconds: Time budget for this solve.
+        must_give: Whether it is proven that not every limit can be kept. Without
+            that proof, a warning about a limit says so, unless this solve finds
+            the smallest shortfall, which is a proof as well.
 
     Returns:
         The status of that solve, or ``"optimal"`` when there was nothing to
@@ -231,7 +257,7 @@ def settle_shortfalls(ctx: ModelContext, time_limit_seconds: float) -> str:
     windows = "optimal"
     if ctx.overruns:
         started = time.monotonic()
-        windows = _settle_overruns(ctx, time_limit_seconds / 2)
+        windows = _settle_overruns(ctx, time_limit_seconds / 2, must_give=must_give)
         time_limit_seconds -= min(time.monotonic() - started, time_limit_seconds / 2)
     if not ctx.shortfalls or windows == "infeasible":
         return windows
@@ -267,16 +293,18 @@ def settle_shortfalls(ctx: ModelContext, time_limit_seconds: float) -> str:
             ctx.solver.add_constraint(amount <= value + _SETTLED_SLACK)
         if shortfall.limit is not None:
             if max(values) > _WORTH_A_WARNING:
+                claim, proof = _what_is_proven(
+                    smallest=status == windows == "optimal", must_give=must_give
+                )
                 logger.warning(
-                    "%s: %s cannot be kept. The schedule misses it by %s%.2f %s%s.",
+                    "%s: %s %s. The schedule misses it by %s%.2f %s%s.",
                     shortfall.device,
                     shortfall.limit,
+                    claim,
                     "up to " if len(values) > 1 else "",
                     max(values),
                     shortfall.unit,
-                    ", as little as the house allows"
-                    if status == "optimal"
-                    else ". The time limit left no proof that this is the least possible",
+                    proof,
                 )
         elif max(values) > _SETTLED_SLACK:
             logger.info(
@@ -287,12 +315,13 @@ def settle_shortfalls(ctx: ModelContext, time_limit_seconds: float) -> str:
     return windows if status == "optimal" else status
 
 
-def _settle_overruns(ctx: ModelContext, time_limit_seconds: float) -> str:
+def _settle_overruns(ctx: ModelContext, time_limit_seconds: float, *, must_give: bool) -> str:
     """Leave out as few appliances as possible, start the rest as soon as possible, and fix that.
 
     Args:
         ctx: The current solve context, with ``ctx.limits_may_give``.
         time_limit_seconds: Time budget for this solve.
+        must_give: See ``settle_shortfalls``.
 
     Returns:
         The status of that solve. After ``"infeasible"`` nothing is fixed.
@@ -321,11 +350,16 @@ def _settle_overruns(ctx: ModelContext, time_limit_seconds: float) -> str:
         )
         for overrun in ctx.overruns
     ]
-    proof = (
-        ""
-        if status == "optimal"
-        else " The time limit left no proof that the house has nothing better."
-    )
+    claim, _ = _what_is_proven(smallest=status == "optimal", must_give=must_give)
+    # What a delay and a missing run mean, and what is not proven about them.
+    if claim == "cannot be kept":
+        soonest = ", as soon as it fits"
+        no_later_start = ", and a later start within the horizon does not fit either"
+        doubt = " The time limit left no proof that the house has nothing better."
+    else:
+        soonest = no_later_start = ""
+        doubt = " The time limit left no proof that it cannot be kept."
+    proof = "" if status == "optimal" else doubt
     for overrun, (left_out, late) in zip(ctx.overruns, settled, strict=True):
         ctx.solver.add_constraint(overrun.left_out <= left_out)
         if overrun.late_starts:
@@ -335,19 +369,22 @@ def _settle_overruns(ctx: ModelContext, time_limit_seconds: float) -> str:
         ends = overrun.latest.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
         if left_out:
             logger.warning(
-                "%s: the window that ends at %s cannot be kept, and a later start within the "
-                "horizon does not fit either. The schedule leaves it out.%s",
+                "%s: the window that ends at %s %s%s. The schedule leaves it out.%s",
                 overrun.device,
                 ends,
+                claim,
+                no_later_start,
                 proof,
             )
         elif late:
             logger.warning(
-                "%s: the window that ends at %s cannot be kept. The schedule starts it %.0f "
-                "minutes later than the window allows, as soon as it fits.%s",
+                "%s: the window that ends at %s %s. The schedule starts it %.0f "
+                "minutes later than the window allows%s.%s",
                 overrun.device,
                 ends,
+                claim,
                 late * ctx.dt * 60,
+                soonest,
                 proof,
             )
     return status

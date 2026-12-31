@@ -296,10 +296,10 @@ def test_a_lost_window_does_not_give_away_another_limit() -> None:
 
 
 @pytest.mark.parametrize("proved", [True, False])
-def test_a_late_run_without_proof_needs_a_proof_that_the_first_attempt_must_fail(
+def test_the_warning_about_a_late_run_says_what_is_not_proven(
     proved: bool, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Without that, the window might still be possible, and missing it would be wrong."""
+    """Without a proof from either attempt, the window might still be possible."""
     real = CBCSolverBackend.solve
 
     def out_of_time(self: CBCSolverBackend, limit: float = 59.0, *, exact: bool = False) -> str:
@@ -316,10 +316,10 @@ def test_a_late_run_without_proof_needs_a_proof_that_the_first_attempt_must_fail
         ),
     )
     case = _house([2.0] * 5 + [0.5] * 5, {"dishwasher": (0, 4)})
-    assert bool(case.result.schedule) == proved
-    if proved:
-        [warning] = _logged(caplog)
-        assert "no proof" in warning
+    assert case.result.schedule
+    [warning] = _logged(caplog)
+    assert ("cannot be kept. The schedule" in warning) == proved
+    assert "no proof" in warning
 
 
 # --- What cannot move still gives no schedule ---------------------------------
