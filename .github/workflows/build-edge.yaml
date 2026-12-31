@@ -125,7 +125,8 @@ jobs:
       contents: read
     uses: ./.github/workflows/deploy-hassio.yaml
     with:
-      edge_version: ${{ needs.build-and-push-image.outputs.version }}
+      addon: mimirheim-edge
+      version: ${{ needs.build-and-push-image.outputs.version }}
       revision: ${{ needs.build-and-push-image.outputs.revision }}
     secrets:
       HASSIO_APPS_DEPLOY_KEY: ${{ secrets.HASSIO_APPS_DEPLOY_KEY }}

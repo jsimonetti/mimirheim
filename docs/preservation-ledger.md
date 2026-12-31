@@ -1306,7 +1306,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Step 6 — Per-service enable/disable and config-editor ingress > 6.3 — Config-editor: ingress and IP allowlist | adr | `mimirheim_helpers/docs/adr/0009-config-editor-is-a-small-server-without-login.md::In the Home Assistant add-on, Home Assistant does the login` |
 | Step 7 — Shared image, dual-channel tag strategy | adr | `docs/adr/0002-one-image-for-docker-and-home-assistant.md::There is a stable and an edge version` |
 | Step 8 — GitHub Actions CI/CD | obsolete | Heading without text of its own; its subsections have their own rows. |
-| Step 8 — GitHub Actions CI/CD > `hioo/.github/workflows/deploy-hassio.yaml` — subtree push to `hassio-addons` | in-code | `.github/workflows/deploy-hassio.yaml::publish_dir: ./hassio-repository` |
+| Step 8 — GitHub Actions CI/CD > `hioo/.github/workflows/deploy-hassio.yaml` — subtree push to `hassio-addons` | in-code | `.github/workflows/deploy-hassio.yaml::cp -r "hassio-repository/$ADDON" publish/` |
 | Step 8 — GitHub Actions CI/CD > `hassio-repository/.github/workflows/builder.yaml` — dispatcher | obsolete | Build workflows for the add-on repository. They were not needed, because the image is built in this repository by build-edge.yaml and build-release.yaml. |
 | Step 8 — GitHub Actions CI/CD > `hassio-repository/.github/workflows/build-app.yaml` — reusable per-app builder | obsolete | Build workflows for the add-on repository. They were not needed, because the image is built in this repository by build-edge.yaml and build-release.yaml. |
 | Step 9 — Version management | in-code | The release workflow writes the version: `.github/workflows/build-release.yaml::hassio-repository/mimirheim/config.yaml` |
