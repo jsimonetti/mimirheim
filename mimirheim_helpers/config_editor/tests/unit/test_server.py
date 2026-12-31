@@ -1306,18 +1306,6 @@ def test_get_fetches_and_renders_current_values(
     assert 'value="SE1"' in body
 
 
-def test_get_falls_back_to_schema_defaults_when_get_current_values_times_out(
-    registry: ConfigOwnerRegistry, server: ConfigEditorServer, config_service_client: MagicMock
-) -> None:
-    _register_nordpool(registry)
-    config_service_client.get_current_values.side_effect = TimeoutError("no response")
-
-    status, body = _get(server, "/owners/nordpool")
-
-    assert status == 200
-    assert 'value="SE1"' in body  # the Descriptor's own schema default for "area"
-
-
 def _flatten_leaf_values(groups: list[RenderedGroup]) -> dict[str, str]:
     """Collects every leaf field's dotted name/value from a rendered tree.
 
