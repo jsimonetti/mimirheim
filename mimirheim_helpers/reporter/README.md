@@ -21,7 +21,7 @@ It is the only helper that produces nothing mimirheim consumes. Every other help
 
 ## 1. Purpose
 
-When `reporting.enabled` is set in the mimirheim configuration, mimirheim writes a dump file pair after every successful solve — `{ts}_input.json` and `{ts}_output.json` — and publishes a small JSON pointer to an MQTT topic. This tool turns those pairs into reports:
+When `reporting.enabled` is set in the mimirheim configuration, mimirheim writes a dump file pair (`{ts}_input.json` and `{ts}_output.json`) after every solve that returns a result, and publishes a small JSON pointer to an MQTT topic. That includes a solve that found no schedule. This tool turns those pairs into reports:
 
 1. A notification arrives naming a new dump pair.
 2. Both files are read and rendered into `{ts}_report.html`.
@@ -110,7 +110,7 @@ Everything lands in `output_dir`:
 | File | Written | Purpose |
 | --- | --- | --- |
 | `{ts}_report.html` | per solve | The report. Self-contained apart from `plotly.min.js` |
-| `household.html` | each solve (stable name) | The household view: a plain-language "what is our house doing today" page for non-technical readers, with tabs for tomorrow and the day after when the plan reaches them. Overwritten each solve, no Plotly |
+| `household.html` | each solve with a schedule (stable name) | The household view: a plain-language "what is our house doing today" page for non-technical readers, with tabs for tomorrow and the day after when the plan reaches them. A solve without a schedule leaves it as it is. No Plotly |
 | `inventory.js` | on every change | The report list, consumed by `index.html` |
 | `index.html` | once, if absent | The index page. Customise freely; it is not overwritten |
 | `index.css` | once, if absent | Its stylesheet |
@@ -138,7 +138,7 @@ Assigning to a global rather than serving JSON is deliberate: `inventory.py` sta
 
 The `{ts}_report.html` files are the technical report: Plotly flows, per-device SOC, the full data table — what an operator needs to see *why* the solver decided what it did. `household.html` is the opposite audience. It answers one question in plain words — *"what is our house doing with electricity today, and is it smart?"* — with a savings headline, a "right now" card, a colour-coded plan timeline, a friendly price chart, practical tips (when to run the laundry, when to avoid), an hourly flow picture, and a day-in-numbers summary. It has an NL/EN toggle and loads no Plotly.
 
-Unlike the per-solve reports, it is written to **one stable filename** reflecting the newest solve, so it has a bookmarkable URL. It self-refreshes every few minutes, which makes it suitable for a kitchen tablet or a framed panel, and keeps the chosen day and language across the refresh. Set `reporting.household_enabled: false` to turn it off (it is on by default).
+Unlike the per-solve reports, it is written to **one stable filename** reflecting the newest solve that has a schedule, so it has a bookmarkable URL. After a failed solve it keeps showing the last good plan. It self-refreshes every few minutes, which makes it suitable for a kitchen tablet or a framed panel, and keeps the chosen day and language across the refresh. Set `reporting.household_enabled: false` to turn it off (it is on by default).
 
 The plan is split at the reporter's local midnight into **Today**, **Tomorrow** and **The day after**, as far as the plan reaches. A later day gets its tab once at least three hours of it are planned; one the plan stops inside says where ("until 17:00"), and a day priced from predicted rather than confirmed prices (a price step below confidence 1.0, such as from the epexpredictor helper) is marked as a forecast. **Today** covers the whole day, not only what is left of it: its earlier quarter hours come from the first step of each plan made earlier today, read from `dump_dir`, so they are what was planned at the time, not metered. The savings card says how much of the day's saving is still to come.
 

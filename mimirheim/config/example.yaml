@@ -639,7 +639,7 @@ debug:
 # Reporting
 # ---------------------------------------------------------------------------
 # Controls whether mimirheim writes reporting-purpose dump files and publishes a
-# dump-available notification to MQTT after each successful solve.
+# dump-available notification to MQTT after each solve that returns a result.
 #
 # This section is independent of debug: above. Setting debug.enabled: false
 # does not suppress reporting. A production deployment typically runs with

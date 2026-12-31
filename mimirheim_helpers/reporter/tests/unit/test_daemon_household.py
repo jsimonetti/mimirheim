@@ -127,6 +127,74 @@ def test_refresh_household_latest_picks_newest(
     assert d["summary"]["solve"] == "2026-04-03T16:45:00Z"
 
 
+def _dump(dump_dir: Path, ts: str, inp: dict, out: dict) -> MagicMock:
+    """Write a dump pair as mimirheim does and return the message that announces it."""
+    safe_ts = ts.replace(":", "-")
+    input_path = dump_dir / f"{safe_ts}_input.json"
+    output_path = dump_dir / f"{safe_ts}_output.json"
+    input_path.write_text(json.dumps(dict(inp, triggered_at_utc=ts)))
+    output_path.write_text(json.dumps(out))
+    payload = {"ts": ts, "input_path": str(input_path), "output_path": str(output_path)}
+    return MagicMock(payload=json.dumps(payload).encode())
+
+
+def _shown_solve(output_dir: Path) -> str:
+    """The time of the solve that the household page shows."""
+    return _embedded_payload((output_dir / "household.html").read_text())["summary"]["solve"]
+
+
+@pytest.fixture
+def failed_out(fixture_out: dict) -> dict:
+    """The result of a solve that found no schedule."""
+    return dict(fixture_out, solve_status="infeasible", schedule=[])
+
+
+def test_a_failed_solve_leaves_the_household_page_as_it_is(
+    tmp_path: Path, fixture_inp: dict, fixture_out: dict, failed_out: dict
+) -> None:
+    """The technical report of the failed solve is still written, and the next
+    good plan replaces the page again."""
+    daemon = _daemon(tmp_path)
+    daemon._reporter_config.max_reports = 0
+    daemon._on_notification(_dump(tmp_path, "2026-04-03T15:30:00Z", fixture_inp, fixture_out))
+    good_page = (tmp_path / "household.html").read_bytes()
+
+    daemon._on_notification(_dump(tmp_path, "2026-04-03T15:45:00Z", fixture_inp, failed_out))
+
+    assert (tmp_path / "household.html").read_bytes() == good_page
+    assert (tmp_path / "2026-04-03T15-45-00Z_report.html").exists()
+
+    daemon._on_notification(_dump(tmp_path, "2026-04-03T16:00:00Z", fixture_inp, fixture_out))
+    assert _shown_solve(tmp_path) == "2026-04-03T16:00:00Z"
+
+
+def test_startup_refresh_shows_the_newest_plan_before_failed_solves(
+    tmp_path: Path, fixture_inp: dict, fixture_out: dict, failed_out: dict
+) -> None:
+    """The reporter may have missed a good plan that failed solves followed."""
+    for ts, out in (
+        ("2026-04-03T15:30:00Z", fixture_out),
+        ("2026-04-03T15:45:00Z", fixture_out),
+        ("2026-04-03T16:00:00Z", failed_out),
+        ("2026-04-03T16:15:00Z", failed_out),
+    ):
+        _dump(tmp_path, ts, fixture_inp, out)
+
+    _daemon(tmp_path)._refresh_household_latest()
+
+    assert _shown_solve(tmp_path) == "2026-04-03T15:45:00Z"
+
+
+def test_startup_refresh_without_any_plan_writes_no_page(
+    tmp_path: Path, fixture_inp: dict, failed_out: dict
+) -> None:
+    _dump(tmp_path, "2026-04-03T16:00:00Z", fixture_inp, failed_out)
+
+    _daemon(tmp_path)._refresh_household_latest()
+
+    assert not (tmp_path / "household.html").exists()
+
+
 @pytest.fixture
 def amsterdam(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Run the reporter in Europe/Amsterdam, whatever the machine's zone."""
