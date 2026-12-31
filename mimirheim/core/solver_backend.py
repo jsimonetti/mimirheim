@@ -58,10 +58,10 @@ class _Plan:
     objective: float
     bound: float
 
-    def is_close_enough(self) -> bool:
-        """Return whether the objective is proven to be as close to the best as promised."""
+    def is_close_enough(self, gap: float) -> bool:
+        """Return whether the objective is proven to be within this share of the best."""
         largest = max(abs(self.objective), abs(self.bound))
-        return abs(self.objective - self.bound) <= max(_GAP * largest, _NEGLIGIBLE_GAP)
+        return abs(self.objective - self.bound) <= max(gap * largest, _NEGLIGIBLE_GAP)
 
 
 # How often CBC may tighten the bounds of the variables before it solves. This
@@ -139,7 +139,7 @@ class SolverBackend(Protocol):
         """
         ...
 
-    def solve(self, time_limit_seconds: float = 59.0) -> str:
+    def solve(self, time_limit_seconds: float = 59.0, *, exact: bool = False) -> str:
         """Run the solver and return the solution status as a string.
 
         A time limit prevents the solver from blocking the re-solve loop
@@ -153,6 +153,8 @@ class SolverBackend(Protocol):
         Args:
             time_limit_seconds: Maximum wall-clock time to spend solving.
                 Defaults to 59 seconds to fit inside a 60-second solve cycle.
+            exact: Whether ``"optimal"`` must mean the best solution itself.
+                Otherwise it may be a small share of the objective away from it.
 
         Returns:
             One of:
@@ -286,7 +288,8 @@ class CBCSolverBackend:
         # Tuning parameters below (gap tolerance, feasibility emphasis,
         # threads, rounding heuristic): see ADR 0001, "Decision" and "Details
         # of the settings", for the benchmark data behind each value.
-        self._m.max_mip_gap = _GAP
+        self._gap = _GAP
+        self._m.max_mip_gap = self._gap
         self._m.emphasis = mip.SearchEmphasis.FEASIBILITY
         # For CBC, 1 means a worker thread and a main thread that waits for it,
         # which now and then takes 10 seconds. 0 means no worker thread.
@@ -354,7 +357,7 @@ class CBCSolverBackend:
             return
         self._m.objective = mip.maximize(expr)
 
-    def solve(self, time_limit_seconds: float = 59.0) -> str:
+    def solve(self, time_limit_seconds: float = 59.0, *, exact: bool = False) -> str:
         """Run CBC and return the solve status.
 
         Calls ``model.optimize(max_seconds=time_limit_seconds)``, then maps
@@ -386,11 +389,15 @@ class CBCSolverBackend:
 
         Args:
             time_limit_seconds: Wall-clock time budget for all attempts together.
+            exact: Whether to look for the best solution itself, instead of one
+                within ``_GAP`` of it.
 
         Returns:
             ``"optimal"``, ``"feasible"``, or ``"infeasible"``.
         """
         started = time.monotonic()
+        self._gap = 0.0 if exact else _GAP
+        self._m.max_mip_gap = self._gap
         status = self._attempt(time_limit_seconds * _FIRST_ATTEMPT_SHARE, preprocess=False)
         if status == "optimal":
             return self._close_gap(time_limit_seconds - (time.monotonic() - started))
@@ -418,7 +425,7 @@ class CBCSolverBackend:
         """
         first = self._plan
         assert first is not None
-        if first.is_close_enough():
+        if first.is_close_enough(self._gap):
             return "optimal"
 
         best = first
@@ -430,21 +437,21 @@ class CBCSolverBackend:
             smallest = min(ends) if first.objective * first.bound > 0.0 else 0.0
             usual_amount = self._m.max_mip_gap_abs
             self._m.max_mip_gap = 0.0
-            self._m.max_mip_gap_abs = max(_GAP * smallest, _NEGLIGIBLE_GAP)
+            self._m.max_mip_gap_abs = max(self._gap * smallest, _NEGLIGIBLE_GAP)
             self._attempt(time_limit_seconds, preprocess=False)
-            self._m.max_mip_gap = _GAP
+            self._m.max_mip_gap = self._gap
             self._m.max_mip_gap_abs = usual_amount
             # There is a plan, so a proof that there is none would be wrong.
             self.last_status_proved_infeasible = False
             if self._plan is not None:
                 best = self._better(first, self._plan)
         self._plan = best
-        if best.is_close_enough():
+        if best.is_close_enough(self._gap):
             return "optimal"
         logger.warning(
             "No proof within the time limit that the plan is within %g percent of the "
             "best: its objective is %.4f, and the best possible one may be %.4f.",
-            100 * _GAP,
+            100 * self._gap,
             best.objective,
             best.bound,
         )

@@ -13,6 +13,7 @@ from datetime import timedelta
 from mimirheim.config.schema import EvConfig
 from mimirheim.core.bundle import EvInputs
 from tests.validator.engine import STEP_HOURS, TOLERANCE, Case, Finding, rule
+from tests.validator.ranges import spare_kw
 from tests.validator.storage import (
     StorageStep,
     cell_power_range_kw,
@@ -231,18 +232,62 @@ def _reachable_kwh(charger: _Charger, last_step: int) -> float:
     return soc
 
 
+def _kwh_that_fits(case: Case, charger: _Charger, last_step: int) -> float:
+    """Return a charge that the car can have at ``last_step`` while all else stays as planned.
+
+    In each step it charges with its own power and what the connection has left,
+    or rests when that is below its minimum. This is a plan that the house
+    can carry out, so a schedule may leave the car with more, but not with less.
+    """
+    config = charger.config
+    v2h = [name for name, other in case.config.ev_chargers.items() if other.discharge_segments]
+    soc = charger.inputs.soc_kwh
+    for step in storage_steps(case, charger.name, charger.inputs.soc_kwh):
+        if step.t > last_step:
+            break
+        planned = case.result.schedule[step.t].devices
+        others_discharge = charger.name in v2h and any(
+            planned[name].kw > TOLERANCE for name in v2h if name in planned
+        )
+        limit = _charge_limit_kw(config, soc)
+        # What the connection leaves for the car if it stops discharging, too. Below
+        # zero, the house cannot do without its discharge.
+        left = step.charge_kw - step.discharge_kw + max(0.0, spare_kw(case, step.t, "import"))
+        kw = min(limit, left)
+        if left < -TOLERANCE:
+            _, drawn = cell_power_range_kw(
+                step.discharge_kw, config.discharge_segments, None, charging=False
+            )
+            soc -= drawn * STEP_HOURS
+            continue
+        if others_discharge or kw <= 0.0 or not charger.may_charge(step.t):
+            continue
+        # Only as much as the car has room for.
+        _, stored = cell_power_range_kw(kw, config.charge_segments, None, charging=True)
+        room = (config.capacity_kwh - soc) / STEP_HOURS
+        if room <= 0.0:
+            continue
+        if stored > room:
+            kw, stored = kw * room / stored, room
+        if limit >= (config.min_charge_kw or 0.0) > kw + TOLERANCE:
+            continue
+        soc += stored * STEP_HOURS
+    return soc
+
+
 @rule("EV-04")
 def departure_target_is_met(case: Case) -> Iterator[Finding]:
     """The car leaves with its target charge, or as close to it as it can get.
 
-    Only the charger limits what is reachable. A grid connection that is too
-    small for the target gives no schedule at all, which BAL-02 reports.
+    The charger limits what is reachable, and so does the rest of the house, for
+    instance on a grid connection that is too small.
     """
     for charger in _chargers(case):
         target, last = charger.inputs.target_soc_kwh, charger.last_step
         if not charger.inputs.available or target is None or last is None:
             continue
         required = min(target, _reachable_kwh(charger, last))
+        required = min(required, _kwh_that_fits(case, charger, last))
         for step in storage_steps(case, charger.name, charger.inputs.soc_kwh):
             if (
                 step.t == last

@@ -216,6 +216,44 @@ def test_sh_05_a_demand_out_of_reach_takes_all_the_heat_there_is() -> None:
     assert_breaks(_heat_pump([2.0, 0.0], 4.0, _ON_OFF), "SH-01", step=None, device="dev")
 
 
+def _on_connection(case: Case, import_limit_kw: float) -> Case:
+    """Return the same schedule in a house with another connection."""
+    grid = case.config.grid.model_copy(update={"import_limit_kw": import_limit_kw})
+    return replace(case, config=case.config.model_copy(update={"grid": grid}))
+
+
+def test_sh_13_a_demand_that_does_not_fit_gets_what_fits() -> None:
+    # The heat pump of 2 kW gives 2 kWh in a step. Nothing fits on 1 kW.
+    idle = _heat_pump([0.0, 0.0, 0.0], 5.0, _ON_OFF)
+    assert_breaks(idle, "SH-01", step=None, device="dev")
+    assert check(_on_connection(idle, 1.0)) == []
+
+
+def test_sh_13_not_all_that_fits_is_given() -> None:
+    """In step 0 a load leaves no room, so two of the three steps fit."""
+
+    def case(kw: list[float]) -> Case:
+        config, inputs = _inputs("space_heating_hp", 3, _ON_OFF, {"heat_needed_kwh": 5.0})
+        config = household(
+            grid={"import_limit_kw": 3.0, "export_limit_kw": 3.0},
+            space_heating_hps={"dev": _ON_OFF},
+            static_loads={"load": {}},
+        )
+        load = [2.0, 1.0, 1.0]
+        devices = {
+            "dev": ("space_heating_hp", [-p for p in kw], None),
+            "load": ("static_load", [-p for p in load], None),
+        }
+        return Case(
+            config=config,
+            bundle=inputs.model_copy(update={"base_load_forecast": load}),
+            result=schedule([a + b for a, b in zip(kw, load, strict=True)], devices),
+        )
+
+    assert check(case([0.0, 2.0, 2.0])) == []
+    assert_breaks(case([0.0, 2.0, 0.0]), "SH-13", step=None, device="dev")
+
+
 def test_sh_01_interpolates_the_heat_between_stages() -> None:
     # Halfway 2 and 5 kW it gives (8 + 15) / 2 = 11.5 kW, so 2.875 kWh. Using
     # the average COP would give 12.25 kW.
@@ -295,6 +333,25 @@ def test_btm_01_counts_the_heat_of_a_stage() -> None:
     state["current_indoor_temp_c"] = 20.2
     case = _case("space_heating_hp", [5.0], config, state)
     assert_breaks(case, "BTM-01", step=0, device="dev")
+
+
+def test_btm_08_a_room_misses_its_band_by_as_little_as_possible() -> None:
+    # A step of heat adds 2 C. At -20 C the room loses 4 C in the first step.
+    frost = {"outdoor_temp_forecast_c": [-20.0] * 3}
+    assert check(_room([4.0] * 3, 20.0, **frost)) == []
+    assert_breaks(_room([4.0, 0.0, 4.0], 20.0, **frost), "BTM-08", step=None, device="dev")
+    # At 41 C it gains 2.1 C in the first step. Without heat it is then too warm.
+    hot = {"outdoor_temp_forecast_c": [41.0] * 3}
+    assert check(_room([0.0] * 3, 20.0, **hot)) == []
+    assert_breaks(_room([0.0, 0.0, 4.0], 20.0, **hot), "BTM-08", step=None, device="dev")
+
+
+def test_btm_08_a_room_is_not_overheated_before_frost() -> None:
+    """That would make up for frost, but it breaks a limit that can be kept."""
+    frost = {"outdoor_temp_forecast_c": [20.0, 20.0, -60.0, -60.0]}
+    # 21.0 C is the most that fits: one step of heat from 20 C would give 22 C.
+    assert check(_room([0.0, 0.0, 4.0, 4.0], 20.0, **frost)) == []
+    assert_breaks(_room([4.0, 0.0, 4.0, 4.0], 20.0, **frost), "BTM-08", step=0, device="dev")
 
 
 def test_btm_02_a_room_outside_its_band_must_recover() -> None:
@@ -403,6 +460,12 @@ def test_chp_02_a_demand_out_of_reach_takes_all_steps_that_water_does_not_need()
     assert_breaks(lazy, "CHP-02", step=None, device="dev")
 
 
+def test_chp_02_a_demand_that_does_not_fit_gets_what_fits() -> None:
+    idle = _combi([0.0, 0.0], [0.0, 0.0], needed=3.0)
+    assert_breaks(idle, "CHP-02", step=None, device="dev")
+    assert check(_on_connection(idle, 1.0)) == []
+
+
 def test_btm_02_the_house_waits_only_for_water_that_is_needed() -> None:
     cold = {"indoor": 15.0, "elec_power_kw": 4.0, "building_thermal": _HOUSE}
     assert check(_combi([4.0, 0.0], [0.0, 4.0], start=50.0, **cold)) == []
@@ -412,9 +475,7 @@ def test_btm_02_the_house_waits_only_for_water_that_is_needed() -> None:
 def test_a_heater_waits_when_the_connection_is_full() -> None:
     case = _boiler([0.0, 0.0], 45.0)
     assert_breaks(case, "TB-02", step=0, device="dev")
-    grid = case.config.grid.model_copy(update={"import_limit_kw": 3.0})
-    full = replace(case, config=case.config.model_copy(update={"grid": grid}))
-    assert check(full) == []
+    assert check(_on_connection(case, 3.0)) == []
 
 
 def test_chp_02_heats_the_house_without_heat_demand() -> None:

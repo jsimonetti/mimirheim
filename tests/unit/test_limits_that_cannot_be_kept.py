@@ -1,0 +1,412 @@
+"""Tests for limits that a household cannot keep, although its devices start in range.
+
+A room that a heat pump cannot hold in frost, and a heat demand or departure
+target that the connection cannot carry, must not cost the house its schedule.
+The schedule then comes as close to the limit as possible. A limit that can be
+kept is still kept, whatever that costs.
+
+Every case goes through ``build_and_solve``. What is possible is worked out by
+hand in the comments, or found by trying every schedule there is, without a
+solver.
+
+The numbers can be followed by hand:
+
+- The heat pump gives 8 kW of heat at 2 kW, so 2 kWh in a step.
+- The house holds 2 kWh per degree, so a step of heat adds 1 C. Each step it
+  loses a tenth of the difference with outside.
+- The charger gives 4 kW without losses, so 1 kWh in a step.
+"""
+
+from __future__ import annotations
+
+import itertools
+import logging
+from collections.abc import Sequence
+from datetime import timedelta
+from typing import Any
+
+import pytest
+
+from mimirheim.core.solver_backend import CBCSolverBackend
+from tests.validator import Case, assert_valid
+from tests.validator_support import T0, arbitrated, bundle, household, solve
+
+_HEAT_PUMP = {"elec_power_kw": 2.0, "cop": 4.0, "min_run_steps": 0}
+_STAGED = {
+    "stages": [
+        {"elec_kw": 0.0, "cop": 0.0},
+        {"elec_kw": 1.0, "cop": 4.0},
+        {"elec_kw": 2.0, "cop": 4.0},
+    ],
+    "min_run_steps": 0,
+}
+_COMBI = {
+    "elec_power_kw": 2.0,
+    "cop_dhw": 2.0,
+    "cop_sh": 4.0,
+    "min_run_steps": 0,
+    "volume_liters": 3600 / 4.186,
+    "setpoint_c": 60.0,
+    "min_temp_c": 50.0,
+    "cooling_rate_k_per_hour": 2.0,
+}
+_HOUSE = {
+    "thermal_capacity_kwh_per_k": 2.0,
+    "heat_loss_coeff_kw_per_k": 0.8,
+    "comfort_min_c": 19.0,
+    "comfort_max_c": 21.0,
+}
+_CAR = {"capacity_kwh": 40.0, "charge_segments": [{"power_max_kw": 4.0, "efficiency": 1.0}]}
+
+# So high that a penalty with a fixed weight would lose from it.
+_EXTREME = 1e5
+
+every_heat_pump = pytest.mark.parametrize(
+    "config", [_HEAT_PUMP, _STAGED, _COMBI], ids=["on-off", "staged", "combi"]
+)
+
+
+def _house(
+    prices: Sequence[float],
+    *,
+    heat_pump: dict[str, Any] | None = None,
+    needed: float = 0.0,
+    outdoor: Sequence[float] | None = None,
+    indoor: float = 20.0,
+    car: dict[str, Any] | None = None,
+    import_kw: float = 10.0,
+    strategy: str = "minimize_cost",
+    sections: dict[str, Any] | None = None,
+    **inputs: Any,
+) -> Case:
+    """Solve a house with a heat pump ``hp``, a car ``car``, or both.
+
+    With ``outdoor`` the heat pump has a building model. ``car`` is the state
+    of the car; it leaves at the end of the horizon unless that says otherwise.
+    """
+    sections = {"solver": {"threads": 1}, "static_loads": {"load": {}}} | (sections or {})
+    sections["grid"] = {"import_limit_kw": import_kw, "export_limit_kw": 10.0}
+    if heat_pump is not None:
+        state: dict[str, Any] = {"heat_needed_kwh": needed}
+        kind, field = "space_heating_hps", "space_heating_inputs"
+        if "cop_dhw" in heat_pump:
+            kind, field = "combi_heat_pumps", "combi_hp_inputs"
+            state["current_temp_c"] = 58.0
+        if outdoor is not None:
+            heat_pump = heat_pump | {"building_thermal": _HOUSE}
+            state |= {"current_indoor_temp_c": indoor, "outdoor_temp_forecast_c": list(outdoor)}
+        sections[kind] = {"hp": heat_pump}
+        inputs[field] = {"hp": state}
+    if car is not None:
+        sections["ev_chargers"] = {"car": _CAR}
+        leaves = {"window_latest": T0 + timedelta(minutes=15 * len(prices)), "available": True}
+        inputs["ev_inputs"] = {"car": leaves | car}
+    return solve(
+        household(**sections),
+        bundle(
+            len(prices),
+            prices=list(prices),
+            export_prices=[price - 0.02 for price in prices],
+            strategy=strategy,
+            **inputs,
+        ),
+    )
+
+
+def _drawn(case: Case, device: str = "hp") -> list[float]:
+    """Return the power that a device draws in each step, rounded."""
+    return [round(-setpoint.kw, 3) + 0.0 for _, setpoint in case.setpoints(device)]
+
+
+def _room(heat_kwh: Sequence[float], outdoor: Sequence[float], indoor: float) -> list[float]:
+    """Return the room temperature after each step."""
+    temperatures = []
+    for heat, outside in zip(heat_kwh, outdoor, strict=True):
+        indoor += 0.1 * (outside - indoor) + heat / 2.0
+        temperatures.append(indoor)
+    return temperatures
+
+
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+# --- Each case gives a schedule, and a warning --------------------------------
+
+
+@pytest.mark.rule("BTM-08")
+@every_heat_pump
+def test_a_room_that_frost_cools_gets_all_the_heat(
+    config: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    # At -20 C the room loses 4 C in the first step, and a step of heat adds 1 C.
+    case = _house([0.30] * 6, heat_pump=config, outdoor=[-20.0] * 6)
+    assert _drawn(case) == [2.0] * 6
+    assert_valid(case)
+    # 20 C falls to 17.0, 14.3, 11.87, 9.683, 7.7147 and 5.9432 C.
+    [warning] = _warnings(caplog)
+    assert "hp" in warning and "19 C" in warning and "13.06 C" in warning
+
+
+@pytest.mark.rule("BTM-08")
+@every_heat_pump
+def test_a_room_that_the_weather_heats_stays_as_cool_as_possible(
+    config: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    # Running earns money, but the room is already too warm without it.
+    case = _house([-0.30] * 4, heat_pump=config, outdoor=[40.0] * 4)
+    if "cop_dhw" in config:
+        assert max(case.internal("hp", "space_heating_kw")) == pytest.approx(0.0)
+    else:
+        assert _drawn(case) == [0.0] * 4
+    assert_valid(case)
+    # 20 C rises to 22.0, 23.8, 25.42 and 26.878 C.
+    [warning] = _warnings(caplog)
+    assert "hp" in warning and "21 C" in warning and "5.88 C" in warning
+
+
+@pytest.mark.rule("SH-13")
+@pytest.mark.parametrize("config", [_HEAT_PUMP, _STAGED], ids=["on-off", "staged"])
+def test_a_demand_that_the_connection_cannot_carry_gets_what_fits(
+    config: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    # The load leaves room for the heat pump in three of the six steps: 6 kWh.
+    case = _house([0.30] * 6, heat_pump=config, needed=9.0, import_kw=3.0, load=[1.0, 2.5] * 3)
+    # The 0.5 kW that is left in the other steps is below the lowest stage.
+    assert _drawn(case) == [2.0, 0.0] * 3
+    assert_valid(case)
+    [warning] = _warnings(caplog)
+    assert "hp" in warning and "9.0 kWh" in warning and "3.00 kWh" in warning
+
+
+def test_a_combi_demand_that_the_connection_cannot_carry_gets_what_fits() -> None:
+    case = _house([0.30] * 6, heat_pump=_COMBI, needed=9.0, import_kw=3.0, load=[1.0, 2.5] * 3)
+    assert _drawn(case) == [2.0, 0.0] * 3
+    assert_valid(case)
+
+
+def test_a_car_that_the_connection_cannot_charge_leaves_as_full_as_possible(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # 3 kW is left for the car: 0.75 kWh in each of the eight steps.
+    case = _house(
+        [0.30] * 8, car={"soc_kwh": 10.0, "target_soc_kwh": 18.0}, import_kw=5.0, load=2.0
+    )
+    assert _drawn(case, "car") == [3.0] * 8
+    assert_valid(arbitrated(case))
+    [warning] = _warnings(caplog)
+    assert "car" in warning and "18.00 kWh" in warning and "2.00 kWh" in warning
+
+
+@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption", "balanced"])
+def test_every_strategy_comes_equally_close(
+    strategy: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    case = _house(
+        [_EXTREME, 0.30, _EXTREME, 0.10],
+        heat_pump=_HEAT_PUMP,
+        outdoor=[-20.0] * 4,
+        strategy=strategy,
+    )
+    assert _drawn(case) == [2.0] * 4
+    assert not case.result.strategy_degraded
+    assert len(_warnings(caplog)) == 1
+
+
+def test_a_room_that_started_too_warm_is_heated_when_frost_follows() -> None:
+    case = _house([0.30] * 6, heat_pump=_HEAT_PUMP, outdoor=[-40.0] * 6, indoor=22.0)
+    # 22 C falls to 15.8 C without heat, so also heat in step 0 does not pass 21 C.
+    assert _drawn(case) == [2.0] * 6
+    assert_valid(case)
+
+
+def test_the_battery_helps_the_heat_pump_to_come_closer() -> None:
+    # The connection has room for the load only. The battery holds two steps of heat.
+    battery = {
+        "capacity_kwh": 1.0,
+        "charge_segments": [{"power_max_kw": 4.0, "efficiency": 1.0}],
+        "discharge_segments": [{"power_max_kw": 4.0, "efficiency": 1.0}],
+    }
+    case = _house(
+        [0.30] * 6,
+        heat_pump=_HEAT_PUMP,
+        needed=8.0,
+        import_kw=1.0,
+        load=1.0,
+        sections={"batteries": {"battery": battery}},
+        battery_inputs={"battery": {"soc_kwh": 1.0}},
+    )
+    assert sorted(_drawn(case)) == [0.0] * 4 + [2.0] * 2
+    assert_valid(arbitrated(case))
+
+
+# --- The smallest shortfall, compared with every schedule there is ------------
+
+
+def _runs_are_long_enough(on: Sequence[int], minimum: int) -> bool:
+    """Return whether each run lasts for the minimum, or until the end."""
+    start = None
+    for t, step in enumerate([*on, 1]):
+        if step and start is None:
+            start = t
+        elif not step and start is not None:
+            if t - start < minimum:
+                return False
+            start = None
+    return True
+
+
+@pytest.mark.rule("BTM-08")
+@pytest.mark.parametrize("minimum", [0, 3])
+@pytest.mark.parametrize(
+    ("outdoor", "blocked"),
+    [
+        ([10.0, 10.0, 10.0, -30.0, -30.0, 0.0, 10.0, 10.0], ()),  # frost comes later: heat first
+        ([5.0] * 8, (2, 3, 6)),  # mild, but the connection is full in three steps
+        ([-5.0, -5.0, 45.0, 45.0, 45.0, -5.0, -30.0, 5.0], (1,)),  # too cold and too warm
+    ],
+    ids=["frost-later", "full-connection", "both-limits"],
+)
+def test_no_schedule_keeps_the_room_closer_to_its_band(
+    outdoor: list[float], blocked: tuple[int, ...], minimum: int
+) -> None:
+    prices = [0.50, -0.20, 0.90, 0.05, 3.00, 0.10, -0.40, 0.20]
+    load = [2.5 if t in blocked else 0.5 for t in range(8)]
+
+    def outside_band(on: Sequence[int]) -> float:
+        room = _room([2.0 * step for step in on], outdoor, 20.0)
+        if any(step and temp > 21.0 + 1e-9 for step, temp in zip(on, room, strict=True)):
+            return float("inf")  # heating may never make the room too warm
+        return sum(max(19.0 - temp, temp - 21.0, 0.0) for temp in room)
+
+    least = min(
+        outside_band(on)
+        for on in itertools.product((0, 1), repeat=8)
+        if _runs_are_long_enough(on, minimum) and not any(on[t] for t in blocked)
+    )
+    assert least > 0.01, "every limit can be kept, so this shows nothing"
+
+    config = _HEAT_PUMP | {"min_run_steps": minimum}
+    case = _house(prices, heat_pump=config, outdoor=outdoor, import_kw=3.0, load=load)
+    assert outside_band([int(kw > 0) for kw in _drawn(case)]) == pytest.approx(least, abs=1e-3)
+    assert_valid(case)
+
+
+# --- A limit that can be kept is kept, whatever it costs ----------------------
+
+
+@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption", "balanced"])
+@pytest.mark.parametrize("price", [_EXTREME, -_EXTREME])
+def test_no_price_buys_off_a_limit_that_can_be_kept(
+    price: float, strategy: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The room needs heat at the high price, and must not get too much at the low one."""
+    case = _house(
+        [price] * 8,
+        heat_pump=_HEAT_PUMP,
+        outdoor=[10.0] * 8,
+        car={"soc_kwh": 10.0, "target_soc_kwh": 14.0},
+        strategy=strategy,
+    )
+    # A step at 2 kW gives 2 kWh of heat, so the heat in kWh is the power in kW.
+    room = _room(_drawn(case), [10.0] * 8, 20.0)
+    assert all(19.0 - 1e-3 <= temp <= 21.0 + 1e-3 for temp in room)
+    assert sum(_drawn(case, "car")) / 4.0 >= 4.0 - 1e-3
+    assert_valid(arbitrated(case))
+    assert not _warnings(caplog)
+
+
+@pytest.mark.parametrize("price", [_EXTREME, -_EXTREME])
+def test_one_lost_limit_does_not_give_away_another(price: float) -> None:
+    """The room cannot be kept, but the car can still have all of its charge."""
+    case = _house(
+        [price] * 8,
+        heat_pump=_HEAT_PUMP,
+        outdoor=[-20.0] * 8,
+        car={"soc_kwh": 10.0, "target_soc_kwh": 18.0},
+    )
+    assert _drawn(case) == [2.0] * 8
+    assert _drawn(case, "car") == [4.0] * 8
+
+
+def test_a_large_shortfall_does_not_hide_a_small_one() -> None:
+    """The shortfall that the solver may leave is no share of the total.
+
+    In this frost the room misses about 2000 C over all steps, of which half a
+    percent, the usual gap, is more than the whole charge that the car needs.
+    """
+    case = _house(
+        [_EXTREME] * 16,
+        heat_pump=_HEAT_PUMP,
+        outdoor=[-200.0] * 16,
+        car={"soc_kwh": 10.0, "target_soc_kwh": 13.0},
+    )
+    assert sum(_drawn(case, "car")) / 4.0 == pytest.approx(3.0, abs=1e-3)
+
+
+# --- Several devices that do not fit together ---------------------------------
+
+
+def test_the_smallest_total_shortfall_decides_which_device_falls_short(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """4 kW is too little for a heat pump of 2 kW and a car that needs 3 kW.
+
+    A step at 2 kW gives the house 2 kWh of heat, and the car 0.5 kWh. So the
+    house gets all of its demand, and the car the rest.
+    """
+    case = _house(
+        [0.30] * 8,
+        heat_pump=_HEAT_PUMP,
+        needed=16.0,
+        car={"soc_kwh": 10.0, "target_soc_kwh": 16.0},
+        import_kw=4.0,
+    )
+    assert _drawn(case) == [2.0] * 8
+    assert _drawn(case, "car") == [2.0] * 8
+    assert_valid(arbitrated(case))
+    [warning] = _warnings(caplog)
+    assert "car" in warning and "2.00 kWh" in warning
+
+
+# --- When the time runs out ---------------------------------------------------
+
+
+@pytest.mark.parametrize("proved", [True, False])
+def test_an_unproven_shortfall_needs_a_proof_that_some_limit_must_give(
+    proved: bool, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Without that, every limit might still be possible, and missing one would be wrong."""
+    real = CBCSolverBackend.solve
+
+    def out_of_time(self: CBCSolverBackend, limit: float = 59.0, **options: Any) -> str:
+        status = real(self, limit, **options)
+        if status == "infeasible":
+            self.last_status_proved_infeasible = proved
+        return "feasible" if options.get("exact") else status
+
+    monkeypatch.setattr(
+        CBCSolverBackend,
+        "solve",
+        lambda self, time_limit_seconds=59.0, **options: out_of_time(
+            self, time_limit_seconds, **options
+        ),
+    )
+    case = _house([0.30] * 4, heat_pump=_HEAT_PUMP, outdoor=[-20.0] * 4)
+    assert bool(case.result.schedule) == proved
+    if proved:
+        [warning] = _warnings(caplog)
+        assert "no proof" in warning
+
+
+# --- What still gives no schedule ---------------------------------------------
+
+
+def test_a_load_that_the_connection_cannot_carry_still_gives_no_schedule(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """No plan changes that, and the warnings about limits would only mislead."""
+    case = _house([0.30] * 4, heat_pump=_HEAT_PUMP, outdoor=[-20.0] * 4, import_kw=1.0, load=2.0)
+    assert case.result.solve_status == "infeasible"
+    assert case.result.schedule == []
+    assert not _warnings(caplog)

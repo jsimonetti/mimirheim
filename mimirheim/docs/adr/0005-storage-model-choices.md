@@ -57,9 +57,9 @@ The target is a hard minimum for the charge at the last step before departure. A
 
 With `min_charge_kw`, that is not always what charging at full power gives. Each step stores at least the minimum, and a step that would go past `capacity_kwh` cannot be made, so the last bit can be out of reach. Example: at exactly 8 kW, without losses, a car at 15 kWh reaches 17 and 19 kWh, but not its capacity of 20 kWh. The calculation therefore counts charging steps. A number of steps is possible when they fit below the capacity with each at its minimum. Each can then also be larger, so the highest charge after that number of steps is that of full power, up to the capacity. Where the taper lifts the minimum, a step of any size fits.
 
-**Discharging first is not counted** (decided by the maintainer on 2026-12-30). A car with V2H could make room for one more step that way. That needs a load or export that takes the energy, and other cars must allow the direction. Where they do not, a target that counts on it leaves the house without a schedule. Such a car may instead leave short, by at most one step at minimum power.
+**Discharging first is not counted** (decided by the maintainer on 2026-12-30). A car with V2H could make room for one more step that way. That needs a load or export that takes the energy, and other cars must allow the direction. Where they do not, a target that counts on it cannot be met. Such a car may instead leave short, by at most one step at minimum power.
 
-**Known limitation.** Only the charger is considered. A grid connection that is too small for the target still leaves the house without a schedule.
+**Only the charger is considered here.** When the grid connection is too small for the target, the solve finds out, and the car leaves with as much as fits. See ADR 0013, "A limit that cannot be kept".
 
 ## A car that is not plugged in
 

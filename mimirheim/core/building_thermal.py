@@ -22,7 +22,7 @@ from typing import Any
 
 from mimirheim.config.schema import BuildingThermalConfig
 from mimirheim.core.context import ModelContext
-from mimirheim.core.recovery import allow_recovery
+from mimirheim.core.recovery import allow_recovery, allow_shortfall
 
 
 def share_lost_per_step(btm: BuildingThermalConfig, dt: float) -> float:
@@ -48,8 +48,12 @@ def allow_room_recovery(
     outdoor_temp_forecast_c: list[float] | None,
     most_heat_kw: Sequence[float],
     cop: float,
+    heats: Callable[[int], Any],
 ) -> dict[int, Any]:
-    """Return the real indoor temperature, which may start outside the comfort band.
+    """Return the real indoor temperature, which may lie outside the comfort band.
+
+    It does when the room starts there. With ``ctx.limits_may_give`` it also may
+    when the room starts inside, but only as far as nothing can prevent.
 
     Args:
         ctx: The current solve context.
@@ -60,6 +64,8 @@ def allow_room_recovery(
         outdoor_temp_forecast_c: Outdoor temperature for each step.
         most_heat_kw: The most heat that the heat pump can give in each step.
         cop: Coefficient of performance at that power.
+        heats: Returns the yes/no variable that is 1 when the heat pump heats the
+            room in a step.
 
     Returns:
         The temperature at the end of each step, see ``allow_recovery``.
@@ -78,7 +84,8 @@ def allow_room_recovery(
         gain = heat_kw * ctx.dt / btm.thermal_capacity_kwh_per_k
         return (1.0 - lost) * temp + lost * outdoor[t] + gain
 
-    return allow_recovery(
+    kwh_per_k = btm.thermal_capacity_kwh_per_k / cop
+    real = allow_recovery(
         ctx,
         device=device_name,
         state=indoor_temp,
@@ -86,9 +93,48 @@ def allow_room_recovery(
         low=btm.comfort_min_c,
         high=btm.comfort_max_c,
         best=best,
-        kwh_per_unit=btm.thermal_capacity_kwh_per_k / cop,
+        kwh_per_unit=kwh_per_k,
         always_possible=not too_cold,
     )
+    if not ctx.limits_may_give:
+        return real
+
+    if not too_cold:  # allow_recovery already lets a room that starts too cold be colder
+        # below[t]: how many degrees the room is colder than the band after step t,
+        # because frost or the rest of the house leaves it too little heat.
+        below = allow_shortfall(
+            ctx,
+            device=device_name,
+            limit=f"a room temperature of at least {btm.comfort_min_c:g} C",
+            unit="C",
+            most=[1e30] * len(ctx.T),
+            kwh_per_unit=kwh_per_k,
+        )
+        real = {t: real[t] - below[t] for t in ctx.T}
+
+    # excess[t]: how far the weather alone can take a room above the band, if it
+    # is at the top of the band before. Zero unless it is warmer outside than that.
+    excess = []
+    hottest = max(start, btm.comfort_max_c)
+    for t in ctx.T:
+        hottest = max(btm.comfort_max_c, (1.0 - lost) * hottest + lost * outdoor[t])
+        excess.append(hottest - btm.comfort_max_c)
+    if max(excess) > 0.0:
+        # above[t]: how many degrees the room is warmer than the band after step t.
+        above = allow_shortfall(
+            ctx,
+            device=device_name,
+            limit=f"a room temperature of at most {btm.comfort_max_c:g} C",
+            unit="C",
+            most=excess,
+            kwh_per_unit=kwh_per_k,
+        )
+        for t in ctx.T:
+            # No heat in a step that ends too warm. Otherwise the plan could overheat
+            # the room before a cold night, and break a limit that can be kept.
+            ctx.solver.add_constraint(above[t] <= excess[t] * (1 - heats(t)))
+        real = {t: real[t] + above[t] for t in ctx.T}
+    return real
 
 
 def add_building_thermal_constraints(

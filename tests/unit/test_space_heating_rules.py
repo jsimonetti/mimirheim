@@ -212,10 +212,13 @@ def test_a_small_demand_does_not_limit_the_heat(config: dict[str, Any]) -> None:
 
 @pytest.mark.rule("SH-13")
 @both_modes
-def test_a_demand_that_the_connection_cannot_carry_gives_no_schedule(config: dict[str, Any]) -> None:
+def test_a_demand_that_the_connection_cannot_carry_does_not_cost_the_schedule(
+    config: dict[str, Any],
+) -> None:
     grid = {"import_limit_kw": 1.0, "export_limit_kw": 1.0}
     case = _solve(config, [0.30] * 4, needed=2.0, grid=grid)
-    assert case.result.solve_status == "infeasible"
+    assert _drawn(case) == [0.0] * 4
+    assert_valid(case)
 
 
 @pytest.mark.rule("SH-14")
@@ -279,11 +282,11 @@ def test_heat_left_in_the_room_has_no_value(config: dict[str, Any]) -> None:
 
 @pytest.mark.rule("BTM-08")
 @both_modes
-def test_a_room_that_cannot_be_kept_warm_gives_no_schedule(config: dict[str, Any]) -> None:
+def test_a_room_that_cannot_be_kept_warm_gets_all_the_heat(config: dict[str, Any]) -> None:
     # At -90 C outside the room loses 11 C in a step.
     case = _solve(config | _HOUSE, [0.30] * 2, outdoor_temp_forecast_c=[-90.0] * 2)
-    assert case.result.solve_status == "infeasible"
-    assert case.result.schedule == []
+    assert _drawn(case) == [2.0 if config is _ON_OFF else 5.0] * 2
+    assert_valid(case)
 
 
 @pytest.mark.rule("BTM-10")

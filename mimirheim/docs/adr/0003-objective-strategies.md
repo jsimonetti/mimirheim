@@ -41,12 +41,14 @@ A kWh in the cells saves less than a kWh of import, so it is worth the average i
 
 ## The solves of one cycle
 
-`build_and_solve` is one call with one result, but it can solve up to four times. In this order, all within `solver.time_limit_seconds`:
+`build_and_solve` is one call with one result, but it can solve several times. In this order, all within `solver.time_limit_seconds`:
 
 1. Recovery, when a measured state is outside its range (ADR 0013).
 2. The full charge of a battery, when one is due (ADR 0011).
 3. The lowest import, only with `minimize_consumption`.
 4. The schedule itself.
+
+When this gives no schedule, the same solves follow once more, in the time that is left, with limits that may be missed (ADR 0013, "A limit that cannot be kept"). The first of them then finds the smallest shortfall.
 
 **When the lowest import is not proven.** If the third solve finds no plan, there is no volume to keep, and the last solve looks at cost alone. If it stops at the time limit, the volume that it found is kept, although a lower one may exist. In both cases the schedule is published under the requested strategy, with `strategy_degraded` set.
 

@@ -422,9 +422,14 @@ class ObjectiveBuilder:
             # cost-optimal schedule is a better answer than a crash. The
             # strategy's volume guarantee is lost for this cycle; that is
             # already lost the moment phase 1 cannot answer.
-            logger.warning(
+            logger.log(
+                # With a proof there is no schedule either way. A second attempt may
+                # still give one, with its own warning.
+                logging.INFO
+                if ctx.solver.last_status_proved_infeasible
+                else logging.WARNING,
                 "minimize_consumption phase 1 produced no solution; skipping "
-                "the import-volume lock and solving for cost alone this cycle."
+                "the import-volume lock and solving for cost alone this cycle.",
             )
             # The schedule that comes out is cost-optimal, not volume-optimal,
             # and the two genuinely differ: with a cheap early tariff the cost

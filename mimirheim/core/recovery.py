@@ -1,4 +1,4 @@
-"""Lets a device return to its range when its measured state lies outside it.
+"""Lets a device miss a limit that it cannot keep, by as little as possible.
 
 A tank above its setpoint, a cold room or a battery below its minimum cannot be
 inside its range at the end of the first step. With only the normal limits the
@@ -8,8 +8,11 @@ such a device by the best that it can do on its own, step by step, and
 ``reachable_demand`` does the same for a heat demand that is too high.
 
 A state that starts inside its range is not touched: it gets no extra variables
-or constraints, so its limits stay hard and the solve time does not change. See
-ADR 0013.
+or constraints, so its limits stay hard and the solve time does not change. Only
+when that gives no schedule at all, ``build_and_solve`` builds the model again
+with ``ctx.limits_may_give``. ``allow_shortfall`` then lets a comfort band, a heat
+demand or a departure target give way, and ``settle_shortfalls`` keeps that as
+small as possible. See ADR 0013.
 
 This module is shared by the device classes and called by the model builder. It
 knows nothing about any type of device, reads no configuration and does no I/O.
@@ -18,7 +21,7 @@ knows nothing about any type of device, reads no configuration and does no I/O.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from mimirheim.core.context import ModelContext, Shortfall
@@ -33,6 +36,9 @@ _AT_LIMIT = 1e-9
 # constraints to about 1e-6 each, and those errors add up over the steps. With
 # 1e-6 here, it sometimes found no schedule in a later solve.
 _SETTLED_SLACK = 1e-5
+
+# A shortfall below this is rounding: 1 Wh, or a thousandth of a degree.
+_WORTH_A_WARNING = 1e-3
 
 
 def allow_recovery(
@@ -102,6 +108,40 @@ def allow_recovery(
     return real
 
 
+def allow_shortfall(
+    ctx: ModelContext,
+    *,
+    device: str,
+    limit: str,
+    unit: str,
+    most: Sequence[float],
+    kwh_per_unit: float = 1.0,
+) -> list[Any]:
+    """Let a device miss a limit, by as little as the household allows.
+
+    Call this only when ``ctx.limits_may_give``. The device adds the returned
+    amounts to its side of the limit.
+
+    Args:
+        ctx: The current solve context.
+        device: Name of the device, for the log.
+        limit: The limit in words for the user, see ``Shortfall``.
+        unit: Unit of the amounts.
+        most: The highest amount that can be needed. One value for a limit that
+            applies once, or one per step.
+        kwh_per_unit: Energy in kWh for one unit.
+
+    Returns:
+        How far the device stays behind the limit: one solver variable for each
+        value in ``most``.
+    """
+    # missing: how far the device is from its limit, in ``unit``. Zero or more, so
+    # that keeping one limit with room to spare cannot make up for another.
+    missing = [ctx.solver.add_var(lb=0.0, ub=amount) for amount in most]
+    ctx.shortfalls.append(Shortfall(device, missing, kwh_per_unit, limit, unit))
+    return missing
+
+
 def reachable_demand(
     ctx: ModelContext, *, device: str, needed_kwh: float, most_kwh: float
 ) -> Any:
@@ -115,17 +155,25 @@ def reachable_demand(
 
     Returns:
         ``needed_kwh`` when that is within reach. Otherwise a solver expression
-        that is ``most_kwh``, or less when the rest of the house needs that.
+        that is ``most_kwh``, or less when the rest of the house needs that. With
+        ``ctx.limits_may_give`` it can also be less than ``needed_kwh``.
     """
     if needed_kwh <= most_kwh + _SETTLED_SLACK:
-        return min(needed_kwh, most_kwh)
-    logger.warning(
-        "%s: the heat demand of %.1f kWh is out of reach. The heat pump can deliver at most "
-        "%.1f kWh within the horizon, so that is what is planned.",
-        device,
-        needed_kwh,
-        most_kwh,
-    )
+        required = min(needed_kwh, most_kwh)
+        if not ctx.limits_may_give:
+            return required
+        limit = f"the heat demand of {needed_kwh:.1f} kWh"
+        [missing] = allow_shortfall(ctx, device=device, limit=limit, unit="kWh", most=[required])
+        return required - missing
+    # The first attempt of the same solve has logged this already.
+    if not ctx.limits_may_give:
+        logger.warning(
+            "%s: the heat demand of %.1f kWh is out of reach. The heat pump can deliver at most "
+            "%.1f kWh within the horizon, so that is what is planned.",
+            device,
+            needed_kwh,
+            most_kwh,
+        )
     # missing: heat in kWh that even most_kwh is short of, when for example the
     # connection cannot carry the heat pump in every step.
     missing = ctx.solver.add_var(lb=0.0, ub=most_kwh)
@@ -133,7 +181,7 @@ def reachable_demand(
     return most_kwh - missing
 
 
-def settle_shortfalls(ctx: ModelContext, time_limit_seconds: float) -> None:
+def settle_shortfalls(ctx: ModelContext, time_limit_seconds: float) -> str:
     """Make all shortfalls as small as the household allows, and fix them there.
 
     Solves the model once for the smallest total shortfall, without any costs.
@@ -144,17 +192,32 @@ def settle_shortfalls(ctx: ModelContext, time_limit_seconds: float) -> None:
     Args:
         ctx: The current solve context.
         time_limit_seconds: Time budget for this solve.
+
+    Returns:
+        The status of that solve, or ``"optimal"`` when there was nothing to
+        settle. After ``"infeasible"`` a model with ``ctx.limits_may_give`` must be
+        given up: nothing keeps its shortfalls small.
     """
     if not ctx.shortfalls:
-        return
+        return "optimal"
     total: Any = 0.0
     for shortfall in ctx.shortfalls:
         for amount in shortfall.amounts:
             total = total + shortfall.kwh_per_unit * amount
     ctx.solver.set_objective_minimize(total)
-    found = ctx.solver.solve(time_limit_seconds=time_limit_seconds) != "infeasible"
+    # exact: the usual gap is a share of the total. Beside one large shortfall it
+    # would allow a needless one for a limit that can be kept.
+    if ctx.limits_may_give:
+        status = ctx.solver.solve(time_limit_seconds=time_limit_seconds, exact=True)
+    else:
+        status = ctx.solver.solve(time_limit_seconds=time_limit_seconds)
+    found = status != "infeasible"
+    if not found and ctx.limits_may_give:
+        return status
     if not found:
-        logger.warning(
+        logger.log(
+            # A second attempt may still give a schedule, with its own warning.
+            logging.INFO if ctx.solver.last_status_proved_infeasible else logging.WARNING,
             "Found no schedule while looking for the fastest recovery of %s; requiring the best "
             "that each device can do.",
             ", ".join(s.device for s in ctx.shortfalls),
@@ -167,9 +230,23 @@ def settle_shortfalls(ctx: ModelContext, time_limit_seconds: float) -> None:
     for shortfall, values in zip(ctx.shortfalls, settled, strict=True):
         for amount, value in zip(shortfall.amounts, values, strict=True):
             ctx.solver.add_constraint(amount <= value + _SETTLED_SLACK)
-        if max(values) > _SETTLED_SLACK:
+        if shortfall.limit is not None:
+            if max(values) > _WORTH_A_WARNING:
+                logger.warning(
+                    "%s: %s cannot be kept. The schedule misses it by %s%.2f %s%s.",
+                    shortfall.device,
+                    shortfall.limit,
+                    "up to " if len(values) > 1 else "",
+                    max(values),
+                    shortfall.unit,
+                    ", as little as the house allows"
+                    if status == "optimal"
+                    else ". The time limit left no proof that this is the least possible",
+                )
+        elif max(values) > _SETTLED_SLACK:
             logger.info(
                 "%s recovers more slowly, or delivers less, than it could on its own, because "
                 "of the rest of the house.",
                 shortfall.device,
             )
+    return status

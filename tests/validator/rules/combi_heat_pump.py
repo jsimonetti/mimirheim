@@ -22,6 +22,7 @@ from tests.validator.thermal import (
     steps_that_water_needs,
     tank_findings,
     tank_is_full,
+    without_short_runs,
 )
 
 
@@ -67,8 +68,9 @@ def tank_and_heat_demand_are_met(case: Case) -> Iterator[Finding]:
     (``CombiHeatPumpInputs``), so then there is none. With a building model the
     demand is ignored.
 
-    A demand can be more than the unit can give within the horizon. Hot water
-    comes first, and all steps that it does not need then heat the house.
+    A demand can be more than the unit can give within the horizon, or than fits
+    on the connection beside the other devices. Hot water comes first, and all
+    other steps in which the unit can run then heat the house.
     """
     for name, config, inputs in _heat_pumps(case):
         water = case.internal(name, "hot_water_kw")
@@ -92,9 +94,14 @@ def tank_and_heat_demand_are_met(case: Case) -> Iterator[Finding]:
         steps = len(space)
         free_steps = steps - steps_that_water_needs(config, inputs.current_temp_c, steps)
         required = inputs.heat_needed_kwh
-        if required > free_steps * config.elec_power_kw * config.cop_sh * STEP_HOURS:
-            blocked = sum(kw < config.elec_power_kw - TOLERANCE for kw in possible)
-            required = (free_steps - blocked) * config.elec_power_kw * config.cop_sh * STEP_HOURS
+        # Without room on the connection, or in a run that would be too short, the
+        # unit cannot run, so the heat of those steps is not asked for either.
+        runs = without_short_runs(
+            [kw * (kw >= config.elec_power_kw - TOLERANCE) for kw in possible], config.min_run_steps
+        )
+        blocked = sum(kw <= TOLERANCE for kw in runs)
+        fits = (free_steps - blocked) * config.elec_power_kw * config.cop_sh * STEP_HOURS
+        required = min(required, max(0.0, fits))
         if heat < required - TOLERANCE:
             yield Finding(
                 f"gives {heat:.4f} kWh of heat, but needs {required:.4f} kWh", device=name
