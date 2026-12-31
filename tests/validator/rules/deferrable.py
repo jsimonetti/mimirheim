@@ -1,12 +1,18 @@
-"""Rules for deferrable loads: DL-01 and DL-02.
+"""Rules for deferrable loads: DL-01 to DL-04.
 
 A run is one pass through ``power_profile``. It is placed by the step in which
 it starts, which is negative for a run that began before the solve. DL-01 asks
 whether the power looks like one run at all, DL-02 whether that run is where it
-may be.
+may be. A run that does not fit on the grid connection may be late or left out.
+DL-03 asks whether it could have started sooner, DL-04 whether it had to be left out.
 
-Restated from README, "Deferrable load" and "Deferrable start time", and the
-docstring of ``DeferrableLoadConfig``.
+What fits is judged with simple plans, see ``_Room``. The house can carry those
+out, so a schedule may do better but never worse. An appliance can also fit when
+the simple plans fail, for example with a battery that is charged for it. Tests
+find that by trying every start.
+
+Restated from the spec of deferrable loads, README, "Deferrable load" and
+"Deferrable start time", and the docstring of ``DeferrableLoadConfig``.
 """
 
 from collections.abc import Iterator
@@ -14,9 +20,13 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from tests.validator.engine import STEP_HOURS, TOLERANCE, Case, Finding, rule
+from tests.validator.forecasts import own_forecast
 
 # Times are compared in steps. This is about a millisecond.
 _TIME_TOLERANCE = 1e-6
+
+# How far a simple plan may be above a limit in kW. Only float error.
+_ROUNDING_KW = 1e-9
 
 
 @dataclass(frozen=True)
@@ -68,9 +78,16 @@ class _Load:
             and start + len(self.profile) <= latest + _TIME_TOLERANCE
         )
 
-    def must_run(self) -> bool:
-        """Return whether some complete run fits both the window and the horizon."""
-        return any(self.fits_window(s) for s in range(len(self.drawn) - len(self.profile) + 1))
+    def starts_in_window(self) -> list[int]:
+        """Return the starts of which the run is inside both the window and the horizon."""
+        return [s for s in range(len(self.drawn) - len(self.profile) + 1) if self.fits_window(s)]
+
+    def late_starts(self) -> list[int]:
+        """Return the starts after the window, if a run could have been in the window."""
+        in_time = self.starts_in_window()
+        if not in_time:
+            return []
+        return list(range(in_time[-1] + 1, len(self.drawn) - len(self.profile) + 1))
 
     def follows_commitment(self, start: int) -> bool:
         """Return whether ``start`` is a boundary of the step with the published start.
@@ -83,6 +100,75 @@ class _Load:
         # All starts beyond the horizon look the same: no power.
         committed = min(max(self.committed, first), last)
         return abs(start - committed) < 1 - _TIME_TOLERANCE
+
+
+@dataclass(frozen=True)
+class _Room:
+    """What the grid connection has left for one appliance, judged with simple plans.
+
+    In the first, the rest of the house does what the schedule says. In the others,
+    everything that has a choice is off, except that the panels which can be limited
+    give all or nothing, whichever fits in a step. Other appliances stay where they
+    are scheduled. A battery that rests, a cold room and a car that leaves with too
+    little are always possible, because those limits give way before a window does.
+
+    All lists have the import in kW per step without this appliance. Negative is export.
+
+    Attributes:
+        as_scheduled: The rest of the house follows the schedule.
+        panels_on: Only the loads and all panels.
+        panels_off: Only the loads and the panels that cannot be limited.
+        lowest: Minus the export limit in kW.
+        highest: The import limit in kW.
+    """
+
+    as_scheduled: list[float]
+    panels_on: list[float]
+    panels_off: list[float]
+    lowest: float
+    highest: float
+
+    def fits(self, load: _Load, start: int) -> bool:
+        """Return whether some simple plan has room for a run from ``start``."""
+        run = [0.0] * len(load.drawn)
+        run[start : start + len(load.profile)] = load.profile
+
+        def within(import_kw: float) -> bool:
+            return self.lowest - _ROUNDING_KW <= import_kw <= self.highest + _ROUNDING_KW
+
+        return all(within(a + b) for a, b in zip(self.as_scheduled, run, strict=True)) or all(
+            within(on + kw) or within(off + kw)
+            for on, off, kw in zip(self.panels_on, self.panels_off, run, strict=True)
+        )
+
+
+def _room(case: Case, load: _Load) -> _Room:
+    config, schedule = case.config, case.result.schedule
+    others = [n for n in [*config.static_loads, *config.deferrable_loads] if n != load.name]
+    panels_off = [-sum(step.devices[n].kw for n in others if n in step.devices) for step in schedule]
+    panels_on = list(panels_off)
+    for name, panels in config.pv_arrays.items():
+        forecast = own_forecast(
+            name, case.bundle.pv_forecasts, case.bundle.pv_forecast, len(config.pv_arrays)
+        )
+        most_kw = min([panels.max_power_kw, *(panels.production_stages or [])[-1:]])
+        can = panels.capabilities
+        fixed = not (can.power_limit or can.on_off or panels.production_stages)
+        for t in range(len(schedule)):
+            available = min(most_kw, max(0.0, forecast[t]))
+            panels_on[t] -= available
+            panels_off[t] -= available if fixed else 0.0
+    grid, caps = config.grid, config.constraints
+    return _Room(
+        as_scheduled=[
+            step.grid_import_kw - step.grid_export_kw - kw
+            for step, kw in zip(schedule, load.drawn, strict=True)
+        ],
+        panels_on=panels_on,
+        panels_off=panels_off,
+        lowest=-min(kw for kw in (grid.export_limit_kw, caps.max_export_kw) if kw is not None),
+        highest=min(kw for kw in (grid.import_limit_kw, caps.max_import_kw) if kw is not None),
+    )
 
 
 def _loads(case: Case) -> Iterator[_Load]:
@@ -111,13 +197,15 @@ def _loads(case: Case) -> Iterator[_Load]:
 def one_run_follows_the_profile(case: Case) -> Iterator[Finding]:
     """The load makes one complete, unbroken run with the power of its profile.
 
-    It makes none when no complete run fits, or when there is no window. A run
-    with a published start may lie partly outside the horizon.
+    It makes none when there is no window, or when its window or the grid
+    connection has no room for a run. DL-04 judges a run after the window. A run with a
+    published start may lie partly outside the horizon.
     """
     for load in _loads(case):
         idle = all(abs(kw) <= TOLERANCE for kw in load.drawn)
         if idle and load.committed is None:
-            if load.must_run():
+            starts = load.starts_in_window()
+            if starts and any(_room(case, load).fits(load, s) for s in starts):
                 yield Finding("does not run, though its window has room for a run", device=load.name)
         elif not load.placements():
             yield Finding(
@@ -132,7 +220,8 @@ def one_run_follows_the_profile(case: Case) -> Iterator[Finding]:
 def the_run_is_where_it_may_be(case: Case) -> Iterator[Finding]:
     """The run starts and ends inside the window, or follows the published start.
 
-    A published start takes the place of the window until that run has ended.
+    A published start takes the place of the window until that run has ended. A run
+    starts after the window only if the grid connection has no room for it inside.
     """
     for load in _loads(case):
         placements = load.placements()
@@ -148,6 +237,16 @@ def the_run_is_where_it_may_be(case: Case) -> Iterator[Finding]:
                     load.name,
                 )
         elif not any(load.fits_window(s) for s in placements):
+            if placements[0] in load.late_starts():
+                room = _room(case, load)
+                fitting = [s for s in load.starts_in_window() if room.fits(load, s)]
+                if fitting:
+                    yield Finding(
+                        f"runs after its window, but a run from step {fitting[0]} fits",
+                        placements[0],
+                        load.name,
+                    )
+                continue
             allowed = "it has no window"
             if load.window is not None:
                 allowed = f"its window is from step {load.window[0]:g} to {load.window[1]:g}"
@@ -157,3 +256,42 @@ def the_run_is_where_it_may_be(case: Case) -> Iterator[Finding]:
                 max(0, placements[0]),
                 load.name,
             )
+
+
+@rule("DL-03")
+def a_late_run_starts_as_soon_as_it_fits(case: Case) -> Iterator[Finding]:
+    """A run after the window starts in the first step in which it fits."""
+    for load in _loads(case):
+        placements = load.placements()
+        idle = all(abs(kw) <= TOLERANCE for kw in load.drawn)
+        late = load.late_starts()
+        if load.committed is not None or idle or not placements or placements[0] not in late:
+            continue
+        room = _room(case, load)
+        for start in late[: late.index(placements[0])]:
+            if room.fits(load, start):
+                yield Finding(
+                    f"starts after its window, and not in step {start}, where it fits",
+                    placements[0],
+                    load.name,
+                )
+                break
+
+
+@rule("DL-04")
+def only_a_run_that_fits_nowhere_is_left_out(case: Case) -> Iterator[Finding]:
+    """An appliance is left out only if its run does not fit after its window either."""
+    for load in _loads(case):
+        if load.committed is not None or any(abs(kw) > TOLERANCE for kw in load.drawn):
+            continue
+        room = _room(case, load) if load.late_starts() else None
+        for start in load.late_starts():
+            # DL-01 reports a run that fits inside the window.
+            if room and room.fits(load, start) and not any(
+                room.fits(load, s) for s in load.starts_in_window()
+            ):
+                yield Finding(
+                    f"is left out, though a run after its window fits from step {start}",
+                    device=load.name,
+                )
+                break

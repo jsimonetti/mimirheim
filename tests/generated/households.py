@@ -32,6 +32,10 @@ weather, or a tank that has to be warmer or cools faster. The plan still proves 
 be missed when nothing can keep it. Whether that is so is not known here; the
 validator judges it. Add the words ``too much`` to the command to look at one.
 
+``crowd`` adds one or two appliances that often do not fit on the connection. The
+plan leaves them out, and still proves that a schedule exists. Add the word
+``crowded`` to the command to look at one.
+
 This module uses no solver or device code (``scripts/import_boundaries.py``).
 """
 
@@ -47,11 +51,18 @@ from typing import Any
 
 from mimirheim.config.schema import (
     BatteryConfig,
+    DeferrableLoadConfig,
     EvConfig,
     HeatingStage,
     MimirheimConfig,
 )
-from mimirheim.core.bundle import DeviceSetpoint, ScheduleStep, SolveBundle, SolveResult
+from mimirheim.core.bundle import (
+    DeferrableWindow,
+    DeviceSetpoint,
+    ScheduleStep,
+    SolveBundle,
+    SolveResult,
+)
 from tests.validator.engine import STEP_HOURS, Case
 from tests.validator.storage import cell_power_range_kw, derated_limit_kw, max_power_kw
 from tests.validator.thermal import KWH_PER_LITRE_K, staged_heat_kw
@@ -283,6 +294,47 @@ def _ask_too_much_of_tanks(household: Household, sections: dict[str, Any]) -> No
                     faster = tank.cooling_rate_k_per_hour * rng.uniform(1.0, 5.0)
                     change["cooling_rate_k_per_hour"] = round(faster, 1)
             sections[section][name] = tank.model_copy(update=change)
+
+
+def crowd(household: Household) -> Household:
+    """Return the household with appliances that ask for much of its connection.
+
+    Half of the households are asked for too much first. Each new appliance has a
+    window with room for its run. Its power is up to a quarter above the import
+    limit. So some fit in their window, some only later and some never.
+
+    Args:
+        household: A household whose devices start in their range.
+    """
+    rng = random.Random(f"crowded {household.seed}")
+    if rng.random() < 0.5:
+        household = ask_too_much(household)
+    config, bundle, plan = household.config, household.bundle, household.plan.result
+    steps = len(plan.schedule)
+    limit = min(config.grid.import_limit_kw, config.constraints.max_import_kw or math.inf)
+    loads = dict(config.deferrable_loads)
+    windows = dict(bundle.deferrable_windows)
+    schedule = plan.schedule
+    for i in range(rng.randint(1, 2)):
+        name = f"extra_{i}"
+        # Above zero, also on a connection without import.
+        powers = [max(0.1, round(limit * rng.uniform(0.2, 1.25), 2)) for _ in range(rng.randint(1, 4))]
+        loads[name] = DeferrableLoadConfig(power_profile=powers)
+        opens = rng.randint(0, steps - len(powers))
+        ends = opens + len(powers) + rng.choice((0, 0, 1, 3))
+        windows[name] = DeferrableWindow(
+            earliest=_T0 + opens * _STEP, latest=_T0 + ends * _STEP
+        )
+        off = DeviceSetpoint(kw=0.0, type="deferrable_load")
+        schedule = [
+            step.model_copy(update={"devices": step.devices | {name: off}}) for step in schedule
+        ]
+    config = config.model_copy(update={"deferrable_loads": loads})
+    bundle = bundle.model_copy(update={"deferrable_windows": windows})
+    plan = plan.model_copy(update={"schedule": schedule})
+    return Household(
+        household.seed, config, bundle, Case(config, bundle, plan, household.plan.internals)
+    )
 
 
 def _use_up_the_connection(
@@ -1093,4 +1145,8 @@ def describe(household: Household) -> Iterator[str]:
 
 if __name__ == "__main__":
     chosen = generate(int(sys.argv[1]), outside="outside" in sys.argv)
-    print("\n".join(describe(ask_too_much(chosen) if "much" in sys.argv else chosen)))
+    if "much" in sys.argv:
+        chosen = ask_too_much(chosen)
+    elif "crowded" in sys.argv:
+        chosen = crowd(chosen)
+    print("\n".join(describe(chosen)))
