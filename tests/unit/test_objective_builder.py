@@ -1,4 +1,4 @@
-"""Unit tests for mimirheim/core/objective.py and mimirheim/core/confidence.py.
+"""Unit tests for mimirheim/core/objective.py.
 
 All tests must fail before the implementation exists (TDD). Tests use a real
 solver with T=4, dt=0.25, a Grid device, and a Battery device.
@@ -73,7 +73,6 @@ def _bundle(
     strategy: str = "minimize_cost",
     prices: list[float] | None = None,
     export_prices: list[float] | None = None,
-    confidence: list[float] | None = None,
     pv: list[float] | None = None,
 ) -> SolveBundle:
     # SolveBundle requires min_length=96. Tests use a 4-step horizon so only
@@ -94,7 +93,7 @@ def _bundle(
         solve_time_utc=datetime.now(UTC),
         horizon_prices=_pad(prices, 0.25),
         horizon_export_prices=_pad(export_prices, 0.05),
-        horizon_confidence=_pad(confidence, 1.0),
+        horizon_confidence=[1.0] * n,
         pv_forecast=_pad(pv, 0.0),
         base_load_forecast=[0.0] * n,
     )
@@ -205,29 +204,6 @@ def test_balanced_lies_between_extremes() -> None:
         f"balanced={import_bal:.4f} not between cost={import_cost:.4f} "
         f"and consumption={import_cons:.4f}"
     )
-
-
-def test_confidence_zero_makes_step_economically_neutral() -> None:
-    """A zero-confidence step should not contribute to the import cost objective."""
-    ctx = ModelContext(solver=CBCSolverBackend(), horizon=4, dt=0.25)
-    grid, bat = _build_devices(ctx, _battery_inputs(soc_kwh=0.0))
-
-    for t in ctx.T:
-        ctx.solver.add_constraint(grid.net_power(t) + bat.net_power(t) == 0)
-
-    # Step 0 is free (confidence=0); step 1 costs 0.20; rest cost 0.20.
-    # With confidence[0]=0 the solver should treat step 0 as free — no preference
-    # between step 0 and other steps, as neither has economic weight from confidence.
-    bundle = _bundle(
-        prices=[0.001, 0.20, 0.20, 0.20],
-        confidence=[0.0, 1.0, 1.0, 1.0],
-    )
-    config = _make_config()
-    ObjectiveBuilder().build(ctx, [bat], grid, bundle, config)
-    status = ctx.solver.solve()
-    assert status in ("optimal", "feasible")
-    # The objective value should not blow up; confidence 0 removes the price signal.
-    # Check just that the solve completes without error.
 
 
 def test_wear_cost_added_from_devices() -> None:

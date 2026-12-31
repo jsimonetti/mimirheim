@@ -427,7 +427,7 @@ class ThermalBoilerDevice:
 
         That is the heat above ``min_temp_c``, divided by the COP:
 
-            (T_tank[t] − min_temp_c) × tank_kwh_per_k / cop
+            (T_tank[T−1] − min_temp_c) × tank_kwh_per_k / cop
 
         In electricity it has the same unit as the charge of a battery, so the
         objective can value both at the average import price, whatever the COP.
@@ -440,8 +440,8 @@ class ThermalBoilerDevice:
         """
         # The factor is computed first: kWh of electricity per degree.
         factor = tank_kwh_per_k(self.config) / self.config.cop
-        kwh = [(self._T_tank[t] - self.config.min_temp_c) * factor for t in ctx.T]
-        return StoredEnergy(kwh, initial_kwh=None, output_efficiency=1.0)
+        final_kwh = (self._T_tank[ctx.T[-1]] - self.config.min_temp_c) * factor
+        return StoredEnergy(final_kwh, initial_kwh=None, output_efficiency=1.0)
 
     def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
         """Return the electricity of the plan, used at full power from the first step."""

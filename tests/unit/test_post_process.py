@@ -382,36 +382,30 @@ def test_balanced_may_pay_for_self_sufficiency() -> None:
 
 
 def test_a_plan_that_costs_more_than_idling_is_idled() -> None:
-    """The plan buys 1 kWh at 0.40 EUR and uses it a step later instead of buying at 0.38.
+    """The empty battery takes 0.9 kWh from the grid only to reach its preferred charge.
 
-    The first price has a confidence of 0.5, so the solver expects one between
-    0.40 and the average of 0.245. At the prices as they are, it loses 0.02 EUR.
-    The house takes the whole connection in the cheap steps, so nothing is
-    stored there.
+    At a price that never changes, 1 kWh of import costs 0.30 EUR, and 0.9 x 0.9
+    of it comes back, worth 0.243 EUR. The penalty for a low charge is not money,
+    so the gain is -0.057 EUR.
     """
+    segment = [{"power_max_kw": 4.0, "efficiency": 0.9}]
     config = household(
-        static_loads={"house": {}},
         batteries={
             "bat": {
-                "capacity_kwh": 1.0,
-                "charge_segments": [{"power_max_kw": 4.0, "efficiency": 1.0}],
-                "discharge_segments": [{"power_max_kw": 4.0, "efficiency": 1.0}],
+                "capacity_kwh": 10.0,
+                "charge_segments": segment,
+                "discharge_segments": segment,
+                "optimal_lower_soc_kwh": 0.9,
+                "soc_low_penalty_eur_per_kwh_h": 1.0,
             }
         },
         objectives={"min_dispatch_gain_eur": 0.10},
     )
-    inputs = bundle(
-        4,
-        prices=[0.40, 0.38, 0.10, 0.10],
-        load=[0.0, 4.0, 10.0, 10.0],
-        horizon_confidence=[0.5, 1.0, 1.0, 1.0],
-        battery_inputs={"bat": {"soc_kwh": 0.0}},
-    )
-    case = solve(config, inputs)
+    case = solve(config, bundle(4, prices=0.30, battery_inputs={"bat": {"soc_kwh": 0.0}}))
     gain = grid_cost_eur(case.bundle, idle_version(case).result.schedule) - (
         case.result.optimised_cost_eur - case.result.soc_credit_eur
     )
-    assert gain == pytest.approx(-0.02)
+    assert gain == pytest.approx(-0.057)
 
     assert apply_gain_threshold(case.result, case.bundle, case.config).dispatch_suppressed
 

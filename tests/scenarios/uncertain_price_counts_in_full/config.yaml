@@ -1,13 +1,13 @@
-# Protects: a price with a confidence below 1.0 weighs less in the decision, but not in the reported costs.
+# Protects: a price with a confidence below 1.0 counts in full, in the decision and in the reported costs.
 #
 # One step is 15 minutes, so 4 kW during one step is 1 kWh. Amounts are in EUR.
 # The battery holds 1 kWh, enough for one step. What it holds is worth the average price, 0.4375.
-# Using it in step 0, at 0.55 and certain, gains 0.55 - 0.4375 = 0.1125. Using it in step 3, at 0.60
-# with a confidence of 0.5, gains 0.5 x (0.60 - 0.4375) = 0.08125. So the battery is used in step 0.
+# Using it in step 3, at 0.60 with a confidence of 0.5, gains 0.60 - 0.4375 = 0.1625. Using it in
+# step 0, at 0.55 and certain, gains 0.55 - 0.4375 = 0.1125. So the battery is used in step 3.
 # Charging again loses half, so 1 kWh would cost 0.60, which is 0.1625 more than it is worth.
-# Net:   1 kWh x (0.30 + 0.30 + 0.60) = 1.20, plus 1 kWh less in the battery at 0.4375.
-#        Together 1.6375. With full confidence, using it in step 3 would give 1.5875
-# Objective: 4 x (0.30 + 0.30 + 0.5 x 0.60) = 3.60
+# Net:   1 kWh x (0.55 + 0.30 + 0.30) = 1.15, plus 1 kWh less in the battery at 0.4375.
+#        Together 1.5875. Weighted by the confidence, step 0 would win, with 1.6375
+# Objective: 4 x (0.55 + 0.30 + 0.30) = 4.60
 # Naive: 1 kWh x 1.75 (sum of the prices) = 1.75
 
 mqtt:

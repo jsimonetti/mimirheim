@@ -27,8 +27,8 @@ _DEFAULT_PRICE_INTERVAL = "quarter_hourly"
 # hours of that are real day-ahead data; the rest is an increasingly
 # speculative model prediction. 72 hours mirrors the open-meteo PV helper's
 # forecast_days=3 default: enough to meaningfully extend past a same-day
-# Nordpool/supplier horizon without requesting a full week of low-confidence
-# data by default.
+# Nordpool/supplier horizon without requesting a full week of less accurate
+# predictions by default.
 _DEFAULT_HORIZON_HOURS = 72
 
 _AREA_CODES = Literal[
@@ -122,12 +122,14 @@ class EpexPredictorApiConfig(BaseModel):
 class ConfidenceDecayConfig(BaseModel):
     """Confidence values assigned to forecast steps by how far ahead they are.
 
+    mimirheim uses them only to choose between price sources: the highest
+    confidence supplies the price of a step. It plans with the predicted price
+    itself, so a low value does not make the plan more careful.
+
     The four band fields have identical shape and identical starting
     defaults to the open-meteo PV helper's ``ConfidenceDecayConfig``, per
-    explicit instruction: these numbers describe how much a
-    day-or-more-ahead forecast can generally be trusted, not anything
-    specific to weather or price. Anchored to fetch time, not to the API's
-    own ``knownUntil`` real/predicted boundary (see
+    explicit instruction. They are not a measured accuracy. Anchored to
+    fetch time, not to the API's own ``knownUntil`` real/predicted boundary (see
     ``mimirheim_helpers/docs/adr/0005-predicted-prices-from-epexpredictor.md``
     for the reasoning). ``known_until_confidence`` is an addition
     specific to this helper, with no PV equivalent, layered on top of that

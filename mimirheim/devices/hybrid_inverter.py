@@ -461,7 +461,7 @@ class HybridInverterDevice:
         of every horizon.
         """
         return StoredEnergy(
-            [self.soc[t] for t in ctx.T],
+            self.soc[ctx.T[-1]],
             self._initial_soc_kwh,
             self.config.battery_discharge_efficiency * self.config.inverter_efficiency,
         )

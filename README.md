@@ -151,16 +151,15 @@ The limits of the grid connection stay hard. A load above the import limit, or p
 
 ### Objective
 
-$$\max \sum_{t=0}^{H-1} c[t] \cdot \left( p^{ex}[t] \cdot x^{ex}[t] - p^{im}[t] \cdot x^{im}[t] \right) - \sum_{t,d} \delta_d \cdot \bigl(p^{charge}_d[t] + p^{discharge}_d[t]\bigr)$$
+$$\max \sum_{t=0}^{H-1} \left( p^{ex}[t] \cdot x^{ex}[t] - p^{im}[t] \cdot x^{im}[t] \right) - \sum_{t,d} \delta_d \cdot \bigl(p^{charge}_d[t] + p^{discharge}_d[t]\bigr)$$
 
 Where:
-- $c[t]$ — per-step price confidence (1.0 for certain prices, <1.0 for forecasts)
 - $x^{ex}[t], x^{im}[t]$ — export/import prices in EUR/kWh
 - $\delta_d$ — battery/EV wear cost per kWh throughput. For a hybrid inverter only its battery counts, not the panel power that goes straight to the house or the grid
 
-Energy that is left in storage at the end also has a value: the average import price, after the losses of taking it out. Of that value, the part that is stored in step $t$ counts for $c[t]$, see [Section 5](#5-confidence-model).
+Energy that is left in storage at the end also has a value: the average import price, after the losses of taking it out.
 
-Confidence is applied to revenue, cost and the value of stored energy, never to constraints or wear. Physical feasibility always holds regardless of forecast confidence.
+Prices count as published. The confidence of a price has no influence on the plan, see [Section 5](#5-confidence-model).
 
 ### Solver
 
@@ -290,17 +289,16 @@ A limit applies to the plan. The real consumption differs from the forecast with
 
 ## 5. Confidence Model
 
-Confidence is a per-step floating-point value in `[0.0, 1.0]` supplied externally in the prices payload. mimirheim does not compute or decay confidence internally.
+Confidence is a value between `0.0` and `1.0` that a price source gives to each step. It does one thing: when several sources have a price for the same step, the source with the highest confidence supplies it. mimirheim does not compute or change the confidence.
 
 | Value | Meaning |
 |---|---|
-| `1.0` | Guaranteed. Published day-ahead prices. |
-| `0.7` | Reasonably likely. Near-term PV forecast. |
-| `0.3` | Speculative. ML-predicted prices 36 h ahead. |
+| `1.0` | Certain. Published day-ahead prices. |
+| Lower | A prediction. The less certain, the lower. |
 
-A step with `confidence: 0.3` counts for 30% in the objective: the cost of import, the revenue of export, and the value of the energy that is stored or used up in that step. So a price that stays the same is never a reason to charge or empty a battery, however uncertain it is. When the battery can be used in only one of two steps, an uncertain step has to be better by more than a certain one. The solver then expects a price between the published one and the average of the horizon.
+**The plan does not depend on the confidence.** mimirheim calculates with the price as it was published, also when that is a prediction. A low confidence does not make mimirheim more careful. If a source predicts prices that are too extreme, correct them in the source, for example in the price formula of the helper. [ADR 0003](mimirheim/docs/adr/0003-objective-strategies.md) has the reasons.
 
-This holds for energy that is stored: in batteries, hybrid inverters, cars that can discharge, and water tanks. A car that can only charge, the heat for a house and an appliance have to run anyway. They still move to an uncertain step too easily, because its price counts for less.
+With one source, the confidence therefore changes nothing in the plan. The report marks a day with a confidence below `1.0` as a forecast.
 
 `inputs.prices` accepts a list of topics, in priority order, instead of a single topic (a bare string is coerced to a one-element list). Each topic is resampled independently to the 15-minute solver grid; the results are then merged step by step, taking whichever source reports the highest confidence for that step, with earlier list entries winning ties. A source only competes for a given step if that step falls within the source's own real timestamp range — a shorter-horizon source is never held forward past its last known timestamp to outrank a longer-horizon one. This lets a lower-confidence predictive source extend the usable horizon beyond a shorter, higher-confidence source (e.g. day-ahead prices) without ever being able to override it while it has real data.
 
@@ -333,7 +331,7 @@ steps:
 
 - At least one step covering the current time is required.
 - `ts` is an ISO 8601 UTC datetime marking the start of that price period.
-- `confidence` is optional per step; defaults to 1.0.
+- `confidence` is optional per step; defaults to 1.0. It only chooses between price sources, see [Section 5](#5-confidence-model).
 - Steps can be at any resolution (typically hourly from day-ahead markets). mimirheim resamples them to the 15-minute solver grid using a step function: the price for a given `ts` applies until the next timestamp in the array.
 - The planning horizon ends at the last `ts` in the array. Steps with `ts` before `solve_start` (now, floored to the nearest 15-minute boundary) are ignored.
 
@@ -686,7 +684,7 @@ On success:
 }
 ```
 
-The costs, in EUR over the whole horizon, at the published prices without their confidence:
+The costs, in EUR over the whole horizon, at the published prices:
 
 - `naive_cost_eur` is what the same horizon costs without optimisation. Batteries do nothing, and flexible loads do not wait for a better price. A car that can only charge takes the energy of the plan at full power, from the first step or from `window_earliest`. A scheduled deferrable load starts when its window opens. Heat pumps and boilers use the electricity of the plan at full power from the first step.
 - `optimised_cost_eur` is what the plan costs on the grid: import minus export.
@@ -1179,7 +1177,7 @@ uv run pytest tests/scenarios/ --update-golden  # update golden files after an i
 | `battery_with_efficiency_curve` | A battery with an efficiency curve loses more at low power, also between two points of the curve |
 | `battery_slows_down_near_its_limits` | Derating: a battery charges slower when almost full and discharges slower when almost empty |
 | `battery_periodic_full_charge` | The periodic full charge fills the battery before its deadline and holds it full, although that costs money |
-| `uncertain_price_counts_less` | A price with a confidence below 1.0 weighs less in the decision, but not in the reported costs |
+| `uncertain_price_counts_in_full` | A price with a confidence below 1.0 counts in full, in the decision and in the reported costs |
 | `strategy_minimize_consumption` | The minimize_consumption strategy first imports as little as possible, and only then as cheaply as possible |
 | `strategy_balanced` | The balanced strategy weighs import against cost, and lands between the other two strategies |
 

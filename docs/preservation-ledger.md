@@ -179,7 +179,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Files to create | obsolete | File list for finished work. |
 | Tests first | in-code | `tests/unit/test_objective_builder.py::def test_balanced_lies_between_extremes` |
 | Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
-| Implementation > mimirheim/core/confidence.py | in-code | `mimirheim/core/confidence.py::def weight_by_confidence` |
+| Implementation > mimirheim/core/confidence.py | adr | Prices count as published since ticket 97: `mimirheim/docs/adr/0003-objective-strategies.md::Uncertain prices`. |
 | Implementation > mimirheim/core/objective.py | in-code | `mimirheim/core/objective.py::class ObjectiveBuilder` |
 | Implementation > mimirheim/core/objective.py > minimize_cost | in-code | `mimirheim/core/objective.py::def _minimize_cost` |
 | Implementation > mimirheim/core/objective.py > minimize_consumption | adr | `mimirheim/docs/adr/0003-objective-strategies.md`. The second phase described here was replaced in plan 17. |

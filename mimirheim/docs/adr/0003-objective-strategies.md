@@ -10,13 +10,12 @@ A user chooses between lowest cost, lowest grid import, and a mix. Several detai
 
 ## Decision
 
-- **Confidence scales the cost of energy, not the cost of wear.** A step with an uncertain forecast counts for less. Wear happens whatever the forecast was.
+- **Prices count as published.** The confidence of a price only chooses between price sources (ADR 0012). See "Uncertain prices".
 - **`minimize_consumption` solves twice.** The first solve finds the lowest possible import volume. The second keeps that volume, with a margin of 0.00001, and minimises the full cost objective. The margin prevents rounding differences between the two solves from making the second one infeasible.
 - **The value of stored energy counts only in the second solve.** In the first it would reward charging from the grid, which is what that solve must avoid.
 - **`balanced` uses total import as its self-sufficiency term**, with weights that are normalised to a sum of 1.
 - **Power caps are constraints, not costs.** They hold under every strategy.
 - **Energy left at the end of the horizon is worth the average import price, after the loss of taking it out of the battery.** That is the best estimate of the import that it will save. Without this value the solver empties every battery at the end of the horizon.
-- **The confidence counts for the value of stored energy too.** Energy that is stored in a step counts with the confidence of that step. See "Stored energy and confidence".
 - **`exchange_shaping_weight` adds a small cost on all grid exchange**, off by default. With flat prices many schedules cost the same, and this prefers the one with the least exchange. Around 0.0001 EUR/kWh is low enough not to influence real price differences.
 
 ## Rejected options
@@ -35,77 +34,63 @@ The objective is in EUR/h: the cost of energy enters it as price times power (EU
 
 ## Stored energy counts after losses
 
-A kWh in the cells saves less than a kWh of import, so it is worth the average import price times the efficiency of taking it out. `soc_credit_eur` uses the same value. The objective therefore equals the reported net cost plus wear, penalties and confidence, apart from a constant and the value of heat. With the full price, which was used before, the plan stored panel power that was worth more when used at once. The consequences:
+A kWh in the cells saves less than a kWh of import, so it is worth the average import price times the efficiency of taking it out. `soc_credit_eur` uses the same value. The objective therefore equals the reported net cost plus wear and penalties, apart from a constant and the value of heat. With the full price, which was used before, the plan stored panel power that was worth more when used at once. The consequences:
 
 - A store serves the house whenever the import price is above the average of the horizon.
 - At a constant price, using and keeping stored energy are worth the same. Without `wear_cost_eur_per_kwh` the solver may choose either. Where the efficiency depends on the power, it does use the store, at its most efficient power, because the value is based on the average efficiency. A wear cost or `min_dispatch_gain_eur` prevents such cycles.
 
-## Stored energy and confidence
+## Uncertain prices
 
-Added: 2026-12-31. Until then the cost of import was multiplied by the confidence of its step, but the energy that it stored kept its full value. An uncertain price then looked cheap, and the solver bought energy that was not worth its price.
+Added: 2026-12-31. It replaces two earlier rules, described below.
 
-**The rule.** The value of stored energy is the average import price times the efficiency of taking it out, times the sum over the steps of confidence times change in charge. Energy taken out counts the same way. With one confidence for the whole horizon this is that confidence times the old value, and with 1.0 it is the old value.
+**The rule.** The solver calculates with every price as it was published, whatever its confidence. The same holds for the value of stored energy, the gain threshold and all reported costs. The confidence only decides which source supplies the price of a step (ADR 0012).
 
-**What it means.** Per step, cost and value are multiplied by the same number, so whether it pays to store or use a kWh in a step does not depend on the confidence of that step. The confidence decides only when a battery has to choose between steps, because it is full, empty or at its maximum power. Apart from losses the solver then expects a price between the published one and the average: at 0.40 EUR/kWh with a confidence of 0.5 and an average of 0.30, it expects 0.35.
+**Why.** Import and export used to count for confidence times price. That did not make mimirheim careful. It made an uncertain step look cheap. Example: 0.25 EUR/kWh now, and 0.30 with a confidence of 0.5 later. Later counted as 0.15, so a car, a heat pump and an appliance all waited, and paid 0.30.
 
-**Example 1, certain and then uncertain.** The price is 0.30 EUR/kWh in four steps, with a confidence of 1.0, 1.0, 0.5 and 0.5. A battery has an efficiency of 0.95 each way, so a kWh of import becomes 0.9025 kWh for the house. All amounts are per kWh of import in the last two steps, where it counts as 0.5 x 0.30 = 0.150 EUR.
+**The earlier rules.**
 
-| Option | A kWh for the house is worth | Bought energy is worth | Result |
+- At first only import and export were weighted, and stored energy kept its full value. The solver then bought energy in uncertain steps that was not worth its price.
+- After that, stored energy was weighted with the confidence of its step (#282). That corrected batteries and tanks, but not work that has to run.
+
+**Are predicted prices right on average?** That decides which rule is best. 52 forecasts of EpexPredictor for Belgium, from 20 October to 31 December 2026, were compared with the later real prices. If a forecast lies 10 ct from the average of the horizon, the real price lies on average `b` x 10 ct from it. A `b` of 1 means right on average.
+
+| Hours ahead | Default confidence | b | 95% interval | Typical error, ct/kWh |
+|---|---|---|---|---|
+| 24-48 | 0.55 | 0.83 | 0.63 to 1.19 | 3.52 |
+| 48-72 | 0.35 | 0.83 | 0.62 to 1.20 | 4.09 |
+
+- **A `b` of 1 fits the data.** The default confidences are too low to be a `b`, and `b` does not fall with the distance, as they do.
+- **The published forecast chose the cheapest hours.** For a load of 1 to 24 hours within 72 hours, the old weighting paid 0.98 to 2.61 ct/kWh more, and the expected price (see "Rejected") 0.29 to 0.99 more. This was a sort by price, not a run of mimirheim.
+
+**Limits of this evidence.**
+
+- It covers one source, one country and 10 weeks in autumn and early winter. Days with much sun and negative prices are missing. For the Netherlands there is no archive, only the similar errors in the backtest of the project.
+- Six days in November and December carry half of the weight. With an average of 24 hours instead of the horizon, `b` is about 0.7, and 0.55 can then not be excluded for 24 to 48 hours.
+- Forecasts for less than 24 hours ahead were not in the data.
+- The forecasts were 1.4 to 1.6 ct/kWh too high.
+- Nearly all of them are from before the project changed its model on 2026-12-30.
+
+**Effect on plans.** 60 random houses of 48 hours with a battery, panels, a load, a car that can only charge, a heat pump and an appliance, and 60 with only a battery, panels and a load, with `minimize_cost`. The table gives the cost compared with the rule of #282, in EUR for all 60 houses together, with one standard error. Negative is cheaper. "Predicted" has the default confidences of EpexPredictor, "day-ahead" has 1.0 for the first 24 to 34 hours. "If the forecast is right" counts at the published prices. "If prices move to the average" takes the confidence as the part of the difference from the average that comes true, which is the assumption that favours the rejected rule.
+
+| Houses | Confidence | If the forecast is right | If prices move to the average |
 |---|---|---|---|
-| Old rule: the average price | 0.300 | 0.271 | Buys at a loss |
-| Average of price times confidence | 0.225 | 0.203 | Buys at a loss |
-| Average price weighted by confidence | 0.300 | 0.271 | Buys at a loss |
-| **Confidence per step (chosen)** | 0.150 in these steps | 0.135 | Does not buy |
+| With work | predicted | -27.29 +- 3.54 | -30.19 +- 4.56 |
+| With work | day-ahead | -54.82 +- 6.13 | -63.74 +- 7.42 |
+| Only a battery | predicted | -5.21 +- 1.10 | -1.90 +- 0.63 |
+| Only a battery | day-ahead | -5.21 +- 0.81 | -1.21 +- 0.54 |
 
-**Example 2, the same prices, and export pays 0.20 EUR/kWh.** The confidence is 1.0 in the first step and 0.1 in the other three. The average of price times confidence is 0.0975, so in the first step the solver sells energy for 0.20 that costs 0.30 to buy back. No single value can prevent both faults: here it has to be above 0.20 to keep the charge, and below 0.1 x 0.30 / 0.9025 = 0.033 to prevent buying in the uncertain steps. The value per step does prevent both.
+Not measured: planning again during the day, `balanced` and `minimize_consumption` over 48 hours, and real houses.
 
-**What price helpers send.** Nordpool and Zonneplan always send 1.0. EpexPredictor by default sends 0.90 for the first 6 hours, 0.75 up to 24 hours, 0.55 up to 48 hours and 0.35 after that. So in practice the near steps are the more certain ones, as in the examples.
+**What follows.**
 
-**Measurements.** Differences with the old rule, added up over all households, with a confidence of 1.0 and then lower ("day-ahead"), of EpexPredictor alone ("predicted"), or random between 0 and 1. The 400 generated households (seeds 1000 to 1399) last 2 to 4 hours, so their first half has the higher confidence and their second half 0.75. The 60 houses of 48 hours have a battery, panels and a load, and the confidence of the helpers at each hour. "Money" is the grid cost at the published prices, with the energy left in storage at the full average price, also that in tanks. "At the new value" values that energy by the chosen rule. Negative is cheaper. "At a loss" is the number of plans that cost more than idling, of those that may be idled.
+- With a confidence of 1.0 everywhere nothing changes. The model for the solver is the same as before in 300 random households with each strategy and in 23 golden scenarios.
+- A low confidence does not make mimirheim careful. Whoever publishes prices that are too extreme has to correct the prices themselves.
+- A plan can rely on a prediction that proves wrong. A new plan corrects that only for the steps that are still to come.
 
-| Houses | Strategy | Confidence | Option | Plans changed | Money, EUR | At the new value, EUR | Import, kWh | Charge at the end, kWh | At a loss, before and after |
-|---|---|---|---|---|---|---|---|---|---|
-| 400 of 2-4 h | `minimize_cost` | day-ahead | Average of price times confidence | 175 of 400 | -7.59 | -18.02 | -142 | -250 | 4, 2 |
-| 400 of 2-4 h | `minimize_cost` | day-ahead | Average weighted by confidence | 64 of 400 | -0.17 | -0.33 | -2 | 0 | 4, 3 |
-| 400 of 2-4 h | `minimize_cost` | day-ahead | **Per step (chosen)** | 241 of 400 | -11.76 | -37.96 | -196 | -293 | 4, 0 |
-| 400 of 2-4 h | `minimize_cost` | predicted | Average of price times confidence | 189 of 400 | -11.00 | -27.76 | -198 | -338 | 0, 1 |
-| 400 of 2-4 h | `minimize_cost` | predicted | Average weighted by confidence | 44 of 400 | -0.32 | -0.49 | -3 | -1 | 0, 0 |
-| 400 of 2-4 h | `minimize_cost` | predicted | **Per step (chosen)** | 243 of 400 | -12.22 | -36.93 | -235 | -376 | 0, 0 |
-| 400 of 2-4 h | `minimize_cost` | random | Average of price times confidence | 224 of 400 | -35.73 | -121.52 | -485 | -745 | 22, 14 |
-| 400 of 2-4 h | `minimize_cost` | random | Average weighted by confidence | 79 of 400 | -0.09 | -0.92 | -11 | -8 | 22, 23 |
-| 400 of 2-4 h | `minimize_cost` | random | **Per step (chosen)** | 299 of 400 | -79.02 | -274.45 | -711 | -876 | 22, 1 |
-| 400 of 2-4 h | `balanced` | day-ahead | **Per step (chosen)** | 176 of 400 | 2.33 | -6.78 | -23 | -42 | - |
-| 400 of 2-4 h | `balanced` | predicted | **Per step (chosen)** | 175 of 400 | 1.69 | -4.41 | -26 | -49 | - |
-| 400 of 2-4 h | `balanced` | random | **Per step (chosen)** | 240 of 400 | 6.98 | -50.67 | -76 | -157 | - |
-| 400 of 2-4 h | `minimize_consumption` | day-ahead | **Per step (chosen)** | 165 of 400 | -5.73 | -17.11 | -0 | -111 | - |
-| 400 of 2-4 h | `minimize_consumption` | predicted | **Per step (chosen)** | 169 of 400 | -7.25 | -18.01 | -0 | -165 | - |
-| 400 of 2-4 h | `minimize_consumption` | random | **Per step (chosen)** | 228 of 400 | -18.59 | -81.87 | -1 | -309 | - |
-| 60 of 48 h | `minimize_cost` | day-ahead | Average of price times confidence | 9 of 60 | -2.64 | -5.14 | -22 | -26 | 0, 0 |
-| 60 of 48 h | `minimize_cost` | day-ahead | Average weighted by confidence | 0 of 60 | 0.00 | 0.00 | 0 | 0 | 0, 0 |
-| 60 of 48 h | `minimize_cost` | day-ahead | **Per step (chosen)** | 59 of 60 | -20.06 | -92.44 | -185 | -371 | 0, 0 |
-| 60 of 48 h | `minimize_cost` | predicted | Average of price times confidence | 31 of 60 | -9.33 | -21.78 | -95 | -126 | 0, 0 |
-| 60 of 48 h | `minimize_cost` | predicted | Average weighted by confidence | 0 of 60 | 0.00 | 0.00 | 0 | 0 | 0, 0 |
-| 60 of 48 h | `minimize_cost` | predicted | **Per step (chosen)** | 60 of 60 | -14.16 | -59.10 | -240 | -379 | 0, 0 |
-| 60 of 48 h | `minimize_cost` | random | Average of price times confidence | 51 of 60 | -2.90 | -20.68 | -132 | -233 | 55, 54 |
-| 60 of 48 h | `minimize_cost` | random | Average weighted by confidence | 1 of 60 | 0.00 | 0.00 | 0 | 0 | 55, 55 |
-| 60 of 48 h | `minimize_cost` | random | **Per step (chosen)** | 60 of 60 | -240.82 | -858.83 | -2211 | -336 | 55, 1 |
-| 40 of 48 h | `balanced` | day-ahead | **Per step (chosen)** | 37 of 40 | -0.94 | -11.07 | 2 | -0 | - |
-| 40 of 48 h | `balanced` | predicted | **Per step (chosen)** | 31 of 40 | 1.10 | -2.84 | 0 | -0 | - |
+**Rejected.**
 
-- With `minimize_cost`, the plans become cheaper in total, but not each of them: a certain small gain still goes before an uncertain larger one. That is what the confidence is for.
-- Two plans still cost more than idling. Both have random confidences, some near 0. The solver may also buy at an uncertain 0.40 to use it at a certain 0.38, because it expects less than 0.40. The gain threshold can idle such a plan.
-- With `balanced`, the plans of a few hours import less and cost a little more, which is what the strategy pays for. Over 48 hours the import stays the same, and the cost goes down 0.94 EUR or up 1.10 for 40 houses together. Its value of stored energy is not multiplied by the weight of the cost, unlike the prices. That was so before and did not change.
-- The charge at the end is lower, because energy is no longer bought only for its value at the end.
-- With a confidence of 1.0 in every step the model for the solver is the same as before, so no plan changes.
-
-**The reported `soc_credit_eur` does not count the confidence.** All reported costs are money at the published prices, and the gain threshold and the saving add them up. With the confidence in only one of them, the sum would again compare a full price with a reduced value. The gain, `idle_cost_eur - optimised_cost_eur + soc_credit_eur`, would then no longer be money: in the 400 short households with predicted prices, `minimize_cost` and a threshold of 0.10 EUR, 3 more plans would be idled although they gain at least that.
-
-**Known limits.**
-
-- In a step with a confidence of 0 nothing counts, so the solver may do anything there, also use up stored energy. A wear cost prevents most of that.
-- A car that can only charge, the heat of a house and an appliance have no stored value to weigh. Their work is moved to an uncertain step because it looks cheap: with 0.25 EUR/kWh now and 0.30 at a confidence of 0.5 later, the car charges later. That is a different fault, in the cost of import itself, and still open.
-
-**Rejected.** The first two options in the table, and replacing every price by the expected price, `confidence x price + (1 - confidence) x average`. The last one is the same as the chosen rule apart from losses, and also solves the second known limit. But it changes what the confidence means for every device, and it was not clearly better for storage: over 48 hours it saved 5.52 EUR instead of 14.16 with predicted prices, 15.50 instead of 20.06 with day-ahead prices, and 269 instead of 241 with random confidences.
+- **The expected price**, `confidence x price + (1 - confidence) x average`, for import and export. It is the best rule if the confidence says how much of the difference from the average comes true. With the default confidences the data contradict that. With confidences of about 0.8 it fits, but is then almost the same as the published price. In 60 houses with only a battery it costs 8.65 EUR more than the rule of #282 with predicted prices and 4.56 with day-ahead prices, if the forecast is right. If prices move to the average, it saves 2.96 and 2.13.
+- **The expected price only for work that has to run.** It needs a term per device, and it counts too much for a car that charges from the sun.
 
 ## The solves of one cycle
 
@@ -146,7 +131,7 @@ Added: 2026-12-31. `min_dispatch_gain_eur` prevents that storage works for a gai
 
 **The gain counts against the idle schedule**, which is what replaces the plan. The baseline also lets heat and cars wait for nothing, so their timing counted as a gain of the battery, although the idle schedule keeps it. Example: a heat pump that moves 1 kWh from 0.60 to 0.10 EUR/kWh saves 0.50 EUR over the baseline. A small battery beside it that saves 0.05 EUR was used at a threshold of 0.10 EUR, and is now idle. The baseline also knows no limits, so a negative saving did not mean that idling was cheaper, and such a plan was always carried out. Against the idle schedule a negative gain does mean that.
 
-**The gain is in money at the published prices.** Wear and confidence do not count, as in the reported costs. So a plan can have a negative gain: the solver expects an uncertain price to lie closer to the average than it was published.
+**The gain is in money at the published prices.** Wear and penalties do not count, as in the reported costs. So a plan can have a negative gain, for example when it charges a battery to its preferred minimum, `optimal_lower_soc_kwh`.
 
 **`balanced` keeps a plan that imports less than its idle schedule**, whatever it gains. It pays for self-sufficiency on purpose. Example: with import at 0.25 and export at 0.24 EUR/kWh, a battery with an efficiency of 0.9 each way stores 1 kWh of sun. That costs 0.0375 EUR more than idling and imports 0.81 kWh less. A plan that imports as much or more has only money as a reason, so it needs the threshold. `minimize_consumption` is never idled.
 

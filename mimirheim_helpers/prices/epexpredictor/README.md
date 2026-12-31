@@ -4,7 +4,7 @@
 
 Unlike Nordpool, EpexPredictor is explicitly a modeled forecast, not a guaranteed source: the operator's own documentation states "There are no guarantees on availability or correctness of the data." Its response includes a `knownUntil` timestamp marking the boundary between real EPEX auction results (relayed from energy-charts.info / ENTSO-E) and the model's own predicted tail, which currently extends about a week ahead.
 
-This helper is meant to **augment** a true day-ahead source (Nordpool, a supplier feed), extending the mimirheim price horizon further into the future, at progressively lower confidence, using mimirheim's multi-source price merge (`inputs.prices` as a list of topics, merged per step by highest confidence).
+This helper is meant to **augment** a true day-ahead source (Nordpool, a supplier feed), extending the mimirheim price horizon further into the future, using mimirheim's multi-source price merge (`inputs.prices` as a list of topics, merged per step by highest confidence).
 
 ---
 
@@ -42,7 +42,7 @@ epexpredictor_prices runs as a persistent daemon and subscribes to a single MQTT
 
 ### Confidence decay is anchored to fetch time
 
-Every step's confidence is a function of how many hours ahead of the fetch it lies, exactly like the open-meteo PV helper's confidence bands:
+Every step's confidence is a function of how many hours ahead of the fetch it lies, with the same bands as the open-meteo PV helper:
 
 | Horizon | Default confidence |
 |---|---|
@@ -51,7 +51,9 @@ Every step's confidence is a function of how many hours ahead of the fetch it li
 | 24-48 h ahead | 0.55 |
 | 48+ h ahead | 0.35 |
 
-This applies regardless of whether a step falls within the API's `knownUntil` "known" (real) window or its predicted tail. One consequence: within `knownUntil`, EpexPredictor is relaying real auction data, so a step there otherwise gets the same confidence penalty as a step in the predicted tail at the same horizon distance, even though it is factually as reliable as Nordpool's own output at that step.
+**The confidence only decides which source supplies a price.** mimirheim plans with the predicted price itself, so a low confidence does not make it more careful. If this helper is the only price source, these values do not change the plan. Beside a day-ahead source with a confidence of `1.0`, every value below `1.0` has the same effect: the day-ahead price wins where there is one. The values are defaults, not a measured accuracy.
+
+This applies regardless of whether a step falls within the API's `knownUntil` "known" (real) window or its predicted tail. One consequence: within `knownUntil`, EpexPredictor is relaying real auction data, so a step there otherwise gets the same lower confidence as a step in the predicted tail at the same horizon distance, even though it is factually as reliable as Nordpool's own output at that step.
 
 ### `known_until_confidence`: treating the real portion as confirmed
 
@@ -59,7 +61,7 @@ This applies regardless of whether a step falls within the API's `knownUntil` "k
 
 Left at its default of `null` (the default), behaviour is exactly the fetch-time-only design described above: the bands apply uniformly to every step regardless of `knownUntil`.
 
-Set it to `1.0` to match Nordpool's treatment of confirmed day-ahead prices, so this helper's real steps compete on equal footing with Nordpool in the multi-source merge instead of being structurally outranked on every overlapping step.
+Set it to `1.0` to match Nordpool's treatment of confirmed day-ahead prices, so this helper's real steps compete on equal footing with Nordpool in the multi-source merge instead of being structurally outranked on every overlapping step. With equal confidence, the topic that is first in `inputs.prices` wins. The report also marks prices below `1.0` as a forecast, so with `1.0` it shows the real part as real prices.
 
 ### Price interval
 
