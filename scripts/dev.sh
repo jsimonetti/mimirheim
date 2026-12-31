@@ -106,6 +106,11 @@ if [[ ! -e "${dir}/.git" ]]; then
         git -C "${root}" worktree add -b "${branch}" "${dir}"
     fi
 fi
+# .scratch is untracked, so git does not carry it into a worktree. Link the main
+# checkout copy so that all worktrees share one set of tickets.
+if [[ -d "${root}/.scratch" && ! -e "${dir}/.scratch" && ! -L "${dir}/.scratch" ]]; then
+    ln -s "${root}/.scratch" "${dir}/.scratch"
+fi
 cd "${dir}"
 # uv run syncs without extras, so the full environment is synced explicitly.
 uv sync --all-extras --quiet
