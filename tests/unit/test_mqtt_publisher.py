@@ -485,6 +485,29 @@ def test_last_solve_status_includes_cost_fields() -> None:
     assert payload["soc_credit_eur"] == pytest.approx(0.12, abs=1e-4)
 
 
+@pytest.mark.parametrize(("cost_eur", "sent"), [(0.671234, 0.6712), (0.0, 0.0), (None, None)])
+def test_last_solve_status_has_the_cost_of_idling(
+    cost_eur: float | None, sent: float | None
+) -> None:
+    """The field is always there. Null means that idling was not an option, and 0 is a cost."""
+    mock_client = MagicMock()
+    publisher = MqttPublisher(client=mock_client, config=_make_config())
+    result = SolveResult(
+        strategy="minimize_cost",
+        objective_value=0.5,
+        solve_status="optimal",
+        idle_cost_eur=cost_eur,
+        schedule=[ScheduleStep(t=0, grid_import_kw=1.0, grid_export_kw=0.0, devices={})],
+    )
+
+    publisher.publish_last_solve_status(result=result, error=None)
+
+    (call,) = mock_client.publish.call_args_list
+    payload = json.loads(call.args[1])
+    assert "idle_cost_eur" in payload
+    assert payload["idle_cost_eur"] == sent
+
+
 def test_last_solve_status_includes_schedule_metrics_import_heavy() -> None:
     """last_solve payload includes grid kWh totals and self-sufficiency for import-heavy schedules."""
     mock_client = MagicMock()
@@ -580,6 +603,7 @@ def test_last_solve_status_error_omits_cost_fields() -> None:
     assert "naive_cost_eur" not in payload
     assert "optimised_cost_eur" not in payload
     assert "soc_credit_eur" not in payload
+    assert "idle_cost_eur" not in payload
 
 
 # ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 """The accounting rules: the three costs that a solve reports, and when they allow idling.
 
-**ACC-01** checks the three costs.
+**ACC-01** checks the three costs of the plan, and **ACC-03** the cost of idling.
 
 ``recomputed_costs`` works them out again from the inputs and the schedule and
 can be used on its own. The meaning of each value is taken from README.md
@@ -45,9 +45,15 @@ plan also imports no less than the idle schedule, and ``minimize_consumption`` i
 never idled. The other way round, a plan with a small gain that is carried out
 needs a reason; ``tests/generated`` checks that.
 
-**An idle schedule** keeps the values of the solve that it replaces. They say
-why the solve was not carried out, and are not the costs of the idle schedule.
+**An idle schedule** keeps these three values of the solve that it replaces. They
+say why the solve was not carried out, and are not the costs of the idle schedule.
 They can only be checked with the solved result in ``Case.solved``.
+
+**Idle cost** is the grid cash flow of the idle schedule, also when the plan is
+carried out. In that schedule storage is at rest, a hybrid inverter delivers what
+its panels give, and every other device does what the plan says. There is no idle
+cost when idling was not an option. The rule knows two such reasons: no threshold,
+and ``minimize_consumption``. ``tests/generated`` checks the others.
 
 The maintainer decided on these definitions in tickets 07 and 48. Whether heat in
 a tank should get a credit is still a question, in ticket 16. Change this text
@@ -186,6 +192,65 @@ def idle_only_below_the_threshold(case: Case) -> Iterator[Finding]:
             f"the plan is {gain:.6f} EUR better than idling, and the threshold is "
             f"{threshold:.6f} EUR, but it was idled"
         )
+
+
+@rule("ACC-03")
+def idle_cost_matches(case: Case) -> Iterator[Finding]:
+    """The reported cost of idling is that of the idle schedule, worked out from the inputs."""
+    result = case.result
+    threshold = case.config.objectives.min_dispatch_gain_eur
+    may_idle = case.bundle.strategy != "minimize_consumption"
+    reported = result.idle_cost_eur
+    if reported is None:
+        # Without a threshold, a test idled this household by hand.
+        if result.dispatch_suppressed and threshold > 0.0 and may_idle:
+            yield Finding("idle_cost_eur is missing, but the plan was idled")
+        return
+    if threshold <= 0.0 or not may_idle:
+        yield Finding(
+            f"idle_cost_eur is {reported:.6f} EUR, but no plan is idled with this strategy "
+            "and threshold"
+        )
+        return
+    expected = grid_cost_eur(case.bundle, idle_schedule(case))
+    if not abs(reported - expected) <= COST_TOLERANCE_EUR:
+        yield Finding(f"idle_cost_eur is {reported:.6f} EUR, but should be {expected:.6f} EUR")
+
+
+def idle_schedule(case: Case) -> list[ScheduleStep]:
+    """Return the schedule with storage at rest, for a plan or for an idle schedule.
+
+    A hybrid inverter delivers what its panels give: the forecast, clipped to 0 and
+    its peak, after the loss of the inverter.
+    """
+    config, bundle = case.config, case.bundle
+    charge_kwh = {n: i.soc_kwh for n, i in bundle.battery_inputs.items()}
+    charge_kwh |= {n: i.soc_kwh for n, i in bundle.hybrid_inverter_inputs.items()}
+    charge_kwh |= {n: i.soc_kwh for n, i in bundle.ev_inputs.items() if i.available}
+    storage = [*config.batteries, *config.ev_chargers, *config.hybrid_inverters]
+    steps = []
+    for step in case.result.schedule:
+        devices = dict(step.devices)
+        for name in storage:
+            power_kw = 0.0
+            if name in config.hybrid_inverters:
+                hybrid = config.hybrid_inverters[name]
+                sun_kw = bundle.hybrid_inverter_inputs[name].pv_forecast_kw[step.t]
+                power_kw = min(max(0.0, sun_kw), hybrid.max_pv_kw) * hybrid.inverter_efficiency
+            devices[name] = devices[name].model_copy(
+                update={"kw": power_kw, "soc_kwh": charge_kwh.get(name)}
+            )
+        net_kw = sum(d.kw for d in devices.values())
+        steps.append(
+            step.model_copy(
+                update={
+                    "devices": devices,
+                    "grid_import_kw": max(0.0, -net_kw),
+                    "grid_export_kw": max(0.0, net_kw),
+                }
+            )
+        )
+    return steps
 
 
 def _flow_cost_eur(bundle: SolveBundle, t: int, import_kw: float, export_kw: float) -> float:

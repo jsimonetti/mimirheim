@@ -18,6 +18,11 @@ from mimirheim.core.bundle import DeviceSetpoint, ScheduleStep, SolveResult
 # tests need.
 _NOT_SHOWN = {"mode"}
 
+# The dump leaves out a value that is null. In the fixture a car has to be charged, so
+# idling is not an option and there is no cost of idling. The reports do not show it.
+# ``test_render_against_fixture.py`` adds it and renders the fixture.
+_NULL_IN_FIXTURE = {"idle_cost_eur"}
+
 
 def _keys(fixture_out: dict) -> tuple[set[str], set[str], set[str]]:
     """Return the (result, step, setpoint) key unions present in the fixture."""
@@ -33,7 +38,7 @@ def _keys(fixture_out: dict) -> tuple[set[str], set[str], set[str]]:
 def test_fixture_covers_every_solve_result_field(fixture_out: dict) -> None:
     """A field the fixture lacks is a field no render test can exercise."""
     result_keys, _, _ = _keys(fixture_out)
-    missing = set(SolveResult.model_fields) - result_keys
+    missing = set(SolveResult.model_fields) - result_keys - _NULL_IN_FIXTURE
     assert not missing, (
         f"fixture is missing SolveResult field(s) {sorted(missing)}; "
         "regenerate with scripts/refresh_reporter_fixtures.py"

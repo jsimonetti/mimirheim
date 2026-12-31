@@ -833,6 +833,12 @@ class SolveResult(BaseModel):
             ``optimised_cost_eur`` to compare fairly against ``naive_cost_eur``:
             ``effective_cost = optimised_cost_eur - soc_credit_eur``.
             Zero for infeasible solves.
+        idle_cost_eur: Grid cost in EUR of the idle schedule, with storage at
+            rest, computed like ``optimised_cost_eur``. The plan gains
+            ``idle_cost_eur - optimised_cost_eur + soc_credit_eur`` over it, and
+            that is what ``min_dispatch_gain_eur`` is compared with. None when
+            idling was not an option, so that there was nothing to compare: see
+            ``mimirheim.core.post_process.apply_gain_threshold``, which sets it.
         schedule: Ordered list of ScheduleStep objects, one per time step in
             the horizon. Empty if the solve was infeasible.
         deferrable_recommended_starts: Solver-chosen start datetimes for
@@ -898,6 +904,16 @@ class SolveResult(BaseModel):
             "Estimated future value in EUR of the net change in stored energy over the "
             "horizon. avg_import_price * soc_delta_cell_kwh * avg_discharge_eff per device. "
             "Subtract from optimised_cost_eur for a fair comparison against naive_cost_eur."
+        ),
+    )
+    idle_cost_eur: float | None = Field(
+        default=None,
+        description=(
+            "Grid cost in EUR of the idle schedule, with storage at rest. The gain that is "
+            "compared with config.objectives.min_dispatch_gain_eur is idle_cost_eur - "
+            "optimised_cost_eur + soc_credit_eur. Null when idling was not an option: without "
+            "a threshold, with minimize_consumption, when work must happen, or when the idle "
+            "schedule would exceed a grid limit."
         ),
     )
     schedule: list[ScheduleStep]

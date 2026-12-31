@@ -661,6 +661,7 @@ On success:
   "naive_cost_eur": 2.8305,
   "optimised_cost_eur": 0.9758,
   "soc_credit_eur": -0.2948,
+  "idle_cost_eur": 2.6105,
   "grid_import_kwh": 14.2,
   "grid_export_kwh": 0.0,
   "self_sufficiency_pct": 38.5,
@@ -673,10 +674,11 @@ The costs, in EUR over the whole horizon:
 - `naive_cost_eur` is what the same horizon costs without optimisation. Batteries do nothing, and flexible loads do not wait for a better price. A car that can only charge takes the energy of the plan at full power, from the first step or from `window_earliest`. A scheduled deferrable load starts when its window opens. Heat pumps and boilers use the electricity of the plan at full power from the first step.
 - `optimised_cost_eur` is what the plan costs on the grid: import minus export.
 - `soc_credit_eur` is the value of the energy that the plan adds to batteries, hybrid inverters and cars that can discharge: the change in charge, times the average discharge efficiency, times the average import price. It is negative when the plan uses up stored energy. Heat in a tank gets no credit, because the baseline buys the same electricity for heat.
+- `idle_cost_eur` is what the idle schedule costs on the grid: import minus export with storage at rest. It is `null` when idling is not an option, see below.
 
 The saving is `naive_cost_eur - optimised_cost_eur + soc_credit_eur`.
 
-If the plan gains less than `objectives.min_dispatch_gain_eur`, mimirheim publishes an idle schedule and `dispatch_suppressed` is `true`. The gain is the grid cost of that idle schedule, minus `optimised_cost_eur`, plus `soc_credit_eur`. The timing of heat is no gain, because heat runs at the same time in both. A plan that costs more than idling is idled. The gain itself is only in the log, so a plan with a large saving can still be idled. If the plan uses no storage, idling would change nothing, and `dispatch_suppressed` is `false`.
+If the plan gains less than `objectives.min_dispatch_gain_eur`, mimirheim publishes an idle schedule and `dispatch_suppressed` is `true`. The gain is `idle_cost_eur - optimised_cost_eur + soc_credit_eur`. The timing of heat is no gain, because heat runs at the same time in both. A plan that costs more than idling is idled. A plan with a large saving can still be idled, because the saving is counted from `naive_cost_eur`. If the plan uses no storage, idling would change nothing, and `dispatch_suppressed` is `false`.
 
 The strategy decides whether the threshold applies:
 
@@ -684,7 +686,13 @@ The strategy decides whether the threshold applies:
 - `balanced` idles such a plan only if it does not import less than the idle schedule. A plan that imports less can cost money on purpose. A plan that empties a battery imports less too.
 - `minimize_consumption` is never idled.
 
-In an idle schedule storage is at rest, so `soc_kwh` is the measured charge in every step. That also holds for a hybrid inverter with sun: its setpoint is all that its panels give, so nothing is left to charge the battery. The three costs are then still those of the plan that was not carried out. They are not the costs of the idle schedule, while `grid_import_kwh`, `grid_export_kwh` and `self_sufficiency_pct` do describe the idle schedule.
+`idle_cost_eur` is a number, also when the plan is carried out, if mimirheim could have published an idle schedule. It is `null` when nothing was compared:
+
+- `min_dispatch_gain_eur` is 0, which is the default, or the strategy is `minimize_consumption`.
+- Something must happen: a car has a charge deadline, a deferrable load is planned, running or has a committed start, a battery is due for a full charge, or storage starts outside its range of charge.
+- The idle schedule would exceed a limit of the grid connection or a cap in `constraints`.
+
+In an idle schedule storage is at rest, so `soc_kwh` is the measured charge in every step. That also holds for a hybrid inverter with sun: its setpoint is all that its panels give, so nothing is left to charge the battery. `naive_cost_eur`, `optimised_cost_eur` and `soc_credit_eur` are then still those of the plan that was not carried out. `idle_cost_eur`, `grid_import_kwh`, `grid_export_kwh` and `self_sufficiency_pct` describe the idle schedule.
 
 On failure (infeasible, exception, a solver that hangs, or a trigger while required inputs are missing):
 ```json

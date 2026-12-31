@@ -86,3 +86,5 @@ Added: 2026-12-31. `min_dispatch_gain_eur` prevents that storage works for a gai
 - **A plan that empties a battery imports less too**, although the energy has to be bought back later. So `balanced` carries out such a plan also when it gains nothing.
 - **Rejected: money only.** It would undo what `balanced` is for.
 - **Rejected: the weighted score that the solver minimises.** It is not in EUR, and what the threshold means would depend on the weights.
+
+**`idle_cost_eur` is published only when the comparison was made.** It is null when idling is not an option, for instance without a threshold or when the idle schedule breaks a grid limit. The cost of a schedule that mimirheim could never publish would invite the question why it was not chosen. It is null and not absent, as other optional values in a payload are, so an automation can always read it. A number of 0 would be a real cost.
