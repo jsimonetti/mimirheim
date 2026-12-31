@@ -983,8 +983,12 @@ class Battery:
 
     def read_setpoint(self, ctx: ModelContext, t: int, power_kw: float) -> DeviceSetpoint:
         """Return the solved setpoint for step ``t``."""
+        # Arbitration sets the flag later. None means no such capability.
         return DeviceSetpoint(
-            kw=power_kw, type=self.setpoint_type, soc_kwh=ctx.solver.var_value(self.soc[t])
+            kw=power_kw,
+            type=self.setpoint_type,
+            zero_exchange_active=False if self.config.capabilities.zero_exchange else None,
+            soc_kwh=ctx.solver.var_value(self.soc[t]),
         )
 
     def care_status(self) -> BatteryCareStatus | None:

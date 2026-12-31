@@ -165,3 +165,37 @@ def test_only_a_battery_that_enforces_stops_load_balancing(
 def test_a_charger_without_load_balancing_gets_no_flag() -> None:
     config = household(ev_chargers={"car": STORE}, batteries={"other": BATTERY | ZERO_EXCHANGE})
     assert _balances(config, "other") is None
+
+
+@pytest.mark.parametrize("capable", [True, False])
+@pytest.mark.parametrize(
+    ("section", "device", "capabilities", "inputs"),
+    [
+        ("batteries", BATTERY, {"zero_exchange": True}, {"battery_inputs": {"x": {"soc_kwh": 5.0}}}),
+        (
+            "ev_chargers",
+            BATTERY,
+            {"zero_exchange": True, "v2h": True},
+            {"ev_inputs": {"x": {"soc_kwh": 5.0, "available": True}}},
+        ),
+        (
+            "hybrid_inverters",
+            HYBRID,
+            {"zero_exchange": True},
+            {"hybrid_inverter_inputs": {"x": {"soc_kwh": 5.0, "pv_forecast_kw": [1.0] * 4}}},
+        ),
+        ("pv_arrays", {"max_power_kw": 5.0}, {"zero_export": True}, {"pv": 1.0}),
+    ],
+)
+def test_a_solve_leaves_the_zero_exchange_flag_to_arbitration(
+    section: str,
+    device: dict[str, Any],
+    capabilities: dict[str, bool],
+    inputs: dict[str, Any],
+    capable: bool,
+) -> None:
+    """False means that the device can do it but does not. None means that it cannot."""
+    device = device | ({"capabilities": capabilities} if capable else {})
+    result = build_and_solve(bundle(4, **inputs), household(**{section: {"x": device}}))
+    expected = False if capable else None
+    assert [s.devices["x"].zero_exchange_active for s in result.schedule] == [expected] * 4
