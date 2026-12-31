@@ -44,7 +44,7 @@ The docstring at the top of each module says what it does and what it leaves out
 | `tests/` | `unit/`, `scenarios/` (goldens), `validator/` (independent rules for a schedule), `generated/` (random households), `integration/` (MQTT broker in the process), `benchmarks/` (in neither tier). Layers: `docs/adr/0004-test-layers.md` |
 | `scripts/` | The check command and its steps. `docs/contract/`: the recorded public contract |
 | `docs/agents/` | Ticket workflow, triage labels and domain documentation |
-| `docs/preservation-ledger.md` | Where the content of retired documents went. ADRs that name a plan as their source refer to those |
+| Git tags `plans-archive`, `implementation-details-archive` | Retired documents that some ADRs name as their source. Find a plan with `git ls-tree -r --name-only plans-archive plans`, and read it with `git show plans-archive:plans/done/<file>` |
 
 ## Working with the maintainer
 
