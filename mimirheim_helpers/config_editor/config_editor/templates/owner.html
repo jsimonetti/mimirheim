@@ -154,6 +154,7 @@
          "#N" legend text -- with an adjacent sibling's. Both shapes get a
          Remove control. #}
       <fieldset class="collection-entry card p-3 mb-3" data-entry="{{ entry.key }}">
+        <input type="hidden" name="{{ ENTRY_PREFIX }}{{ field.name }}.{{ entry.key }}" value="">
         <div class="d-flex justify-content-between align-items-start gap-2 mb-2" data-entry-header>
           {% if field.spec.shape == "named_collection" %}
           <div class="flex-grow-1">
@@ -216,7 +217,16 @@
       {% endif %}
     {% endmacro %}
 
+    {% macro render_shown(field) %}
+      {# The value from the file, beside the field that shows it. Without this
+         input, an empty field does not remove a setting (shown.py). It must be
+         in the same fieldsets as the field, so that both are sent or neither. #}
+      {% set value = shown(field) %}
+      {% if value is not none %}<input type="hidden" name="{{ SHOWN_PREFIX }}{{ field.name }}" value="{{ value }}">{% endif %}
+    {% endmacro %}
+
     {% macro render_field(field) %}
+    {{ render_shown(field) }}
     {% if field.entries is not none %}
       {# Named Collection (keyed), Ordered Collection (indexed), or Scalar
          List: one fieldset per existing entry, an Add control that appends
@@ -321,7 +331,7 @@
         {% if field.spec.help_text %}<p class="form-text">{{ field.spec.help_text }}</p>{% endif %}
         {% if field.spec.suggested_value is not none %}<p class="form-text suggested-value">Suggested: {{ field.spec.suggested_value }}</p>{% endif %}
         {% if field.spec.doc_link %}<a class="d-inline-block mb-2" href="{{ field.spec.doc_link }}">Learn more</a>{% endif %}
-        <input class="form-control" id="field-{{ field.name }}" name="{{ field.name }}" type="text" value="{{ field.value if field.value is not none else '' }}">
+        <input class="form-control" id="field-{{ field.name }}" name="{{ field.name }}" type="text" value="{{ field.value if field.value is not none else '' }}"{% if can_remove %} data-when-empty="{{ field.default if field.default is not none else '' }}"{% endif %}>
         {{ render_topic_hint(field) }}
       </div>
     {% endif %}
@@ -347,7 +357,7 @@
       {{ render_tab_nav(tabs) }}
     </header>
 
-    {% if success %}<div class="alert alert-success">Saved. {% if kept_as %}The old file was kept as <code>{{ kept_as }}</code>. {% endif %}A restart is required for this change to take effect.</div>{% endif %}
+    {% if success %}<div class="alert alert-success">Saved. {% if kept_as %}The old file was kept as <code>{{ kept_as }}</code>. {% endif %}{% if removed %}No longer in the file, because the field was empty: {{ removed|join(", ") }}. {% endif %}A restart is required for this change to take effect.</div>{% endif %}
     {% if restart_requested %}<div class="alert alert-success">Restart requested.</div>{% endif %}
     {% if errors %}
     <div class="alert alert-danger">
@@ -638,7 +648,7 @@
 
       var addedEntry = entriesContainer.lastElementChild;
       var focusTarget = addedEntry.querySelector("[data-entry-name-input]") ||
-        addedEntry.querySelector("input, select, textarea");
+        addedEntry.querySelector("input:not([type=hidden]), select, textarea");
       if (focusTarget) focusTarget.focus();
     });
 

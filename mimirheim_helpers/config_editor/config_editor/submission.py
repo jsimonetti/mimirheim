@@ -9,6 +9,9 @@ Descriptor's FormSpec and the flat `{name: value}` dict `server.py` parses a
 POST body into, it rebuilds the nested dict/list a Config Owner's
 `validate_and_write` expects as Candidate Values.
 
+A field that the user emptied is left out as well: `shown.emptied_settings`
+reports those, and the Config Owner removes them on a separate request field.
+
 This module does no I/O and never talks to a Config Owner itself; it only
 transforms an already-parsed form body.
 """
@@ -19,6 +22,8 @@ from typing import Any
 
 from mimirheim_shared.field_shape import FieldShape
 from mimirheim_shared.formspec import FormSpec
+
+from config_editor.shown import ENTRY_PREFIX
 
 
 def parse_submission(form_spec: FormSpec, raw: dict[str, str], name_prefix: str = "") -> dict[str, Any]:
@@ -70,14 +75,14 @@ def parse_submission(form_spec: FormSpec, raw: dict[str, str], name_prefix: str 
 
         if shape is FieldShape.NAMED_COLLECTION and spec.nested_form_spec is not None:
             entries: dict[str, Any] = {}
-            for key in sorted(_immediate_children(raw, field_name)):
+            for key in sorted(_entry_keys(raw, field_name)):
                 entries[key] = parse_submission(spec.nested_form_spec, raw, f"{field_name}.{key}")
             if entries:
                 result[name] = entries
             continue
 
         if shape is FieldShape.ORDERED_COLLECTION and spec.nested_form_spec is not None:
-            indices = sorted(int(child) for child in _immediate_children(raw, field_name))
+            indices = sorted(int(child) for child in _entry_keys(raw, field_name))
             rows = [
                 parse_submission(spec.nested_form_spec, raw, f"{field_name}.{index}")
                 for index in indices
@@ -114,6 +119,19 @@ def parse_submission(form_spec: FormSpec, raw: dict[str, str], name_prefix: str 
             result[name] = raw[field_name]
 
     return result
+
+
+def _entry_keys(raw: dict[str, str], field_name: str) -> set[str]:
+    """Return the keys or indices of the entries that a collection has on the page.
+
+    An entry of which every section is switched off sends no field, only its own
+    hidden input. Without that input the entry would look like a removed one.
+
+    Args:
+        raw: The flat submitted form dict.
+        field_name: The dotted path of the collection.
+    """
+    return _immediate_children(raw, field_name) | _immediate_children(raw, ENTRY_PREFIX + field_name)
 
 
 def _immediate_children(raw: dict[str, str], prefix: str) -> set[str]:

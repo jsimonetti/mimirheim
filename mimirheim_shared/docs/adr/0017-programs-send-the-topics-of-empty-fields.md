@@ -13,7 +13,7 @@ mimirheim and the helpers work together only if their topics match. A program de
 - **The Descriptor carries the templates in `json_schema`, under `default_topics`.** A default belongs to the validation model and not to the FormSpec (ADR-0002). `json_schema` accepts extra keys, so an older editor ignores this one. A new field in the Descriptor or in a `FieldSpec` would make an older editor refuse the whole Descriptor, and that program would disappear from its page.
 - **The page only fills in the placeholders.** It uses the values on the page, before they are saved.
 - **A prefix from the environment is already filled in.** `MQTT_PREFIX` replaces `mqtt.topic_prefix`, so the prefix on the page would be wrong.
-- **An emptied field shows the topic in the file.** A save leaves out empty fields, so the program keeps the saved topic.
+- **An emptied field shows the default topic**, because a save removes the setting (ADR-0018). For an older program, which keeps it, the page shows the topic in the file.
 
 An older program sends no templates. Its page shows no topics, as before.
 

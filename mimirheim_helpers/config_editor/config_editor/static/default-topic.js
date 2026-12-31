@@ -20,9 +20,12 @@
     });
     if (placeholder.endsWith("*")) return parts[parts.length - 1];
     var control = controlNamed(parts.join("."));
-    // A save leaves out an empty field, so the program keeps the value with
-    // which the page was opened.
-    return control ? control.value || control.defaultValue || null : null;
+    if (!control) return null;
+    if (control.value) return control.value;
+    // The program uses its default for an empty field. An older program keeps
+    // the value with which the page was opened (mimirheim_shared ADR-0018).
+    var whenEmpty = control.getAttribute("data-when-empty");
+    return (whenEmpty === null ? control.defaultValue : whenEmpty) || null;
   }
 
   function show(hint, text, topic) {
@@ -47,10 +50,11 @@
       return;
     }
 
-    // A renamed entry is a new entry for the program, without saved topics.
+    // Only for an older program, which keeps the topic. A renamed entry is a
+    // new entry for the program, without saved topics.
     var saved = hint.getAttribute("data-saved-topic");
     if (saved && fieldName === hint.getAttribute("data-topic-field")) {
-      show(hint, "Saving an empty field keeps the topic in the file:", saved);
+      show(hint, "This program is too old to remove the topic in the file:", saved);
       return;
     }
 

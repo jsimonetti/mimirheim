@@ -462,7 +462,7 @@ def test_unchecking_a_boolean_field_submits_false_rather_than_omitting_it(
 
     assert status == 200
     config_service_client.submit_validate_and_write.assert_called_once_with(
-        "ha-helper", {"enabled": "false"}, keep_invalid_file_as=None
+        "ha-helper", {"enabled": "false"}, keep_invalid_file_as=None, remove=[]
     )
 
 
@@ -479,7 +479,7 @@ def test_checking_a_boolean_field_submits_on_even_with_the_hidden_fallback_prese
 
     assert status == 200
     config_service_client.submit_validate_and_write.assert_called_once_with(
-        "ha-helper", {"enabled": "on"}, keep_invalid_file_as=None
+        "ha-helper", {"enabled": "on"}, keep_invalid_file_as=None, remove=[]
     )
 
 
@@ -881,7 +881,7 @@ def test_scalar_list_submission_rebuilds_the_list_from_indexed_bare_inputs(
 
     assert status == 200
     config_service_client.submit_validate_and_write.assert_called_once_with(
-        "scalar-list-owner", {"production_stages": ["0.0", "1.5", "3.0"]}, keep_invalid_file_as=None
+        "scalar-list-owner", {"production_stages": ["0.0", "1.5", "3.0"]}, keep_invalid_file_as=None, remove=[]
     )
 
 
@@ -1236,7 +1236,7 @@ def test_post_success_shows_confirmation_and_forwards_values(
     assert "Saved" in body
     assert "restart is required" in body
     config_service_client.submit_validate_and_write.assert_called_once_with(
-        "nordpool", {"area": "SE3"}, keep_invalid_file_as=None
+        "nordpool", {"area": "SE3"}, keep_invalid_file_as=None, remove=[]
     )
     config_service_client.submit_restart_request.assert_not_called()
 

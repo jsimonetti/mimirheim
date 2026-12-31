@@ -33,6 +33,7 @@ def test_form_spec_builds_into_a_descriptor() -> None:
         ZonneplanPricesConfig, ZONNEPLAN_PRICES_CONFIG_FORM_SPEC
     )
     assert descriptor.json_schema == ZonneplanPricesConfig.model_json_schema() | {
+        "can_remove_settings": True,
         "default_topics": default_topic_templates(ZonneplanPricesConfig)
     }
 

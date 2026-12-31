@@ -7,7 +7,7 @@ these tests cover the page and the file together. MQTT is left out.
 import html
 import re
 import urllib.parse
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +20,7 @@ from config_editor.server import ConfigEditorServer, InvalidConfigFileError
 from mimirheim_shared.config_service import (
     GetCurrentValuesRequest,
     GetCurrentValuesResult,
+    RemovedSetting,
     RestartResponse,
     ValidateAndWriteRequest,
     ValidateAndWriteResult,
@@ -54,9 +55,10 @@ class _DirectClient:
         values: dict[str, Any],
         timeout: float = 10.0,
         keep_invalid_file_as: str | None = None,
+        remove: Sequence[RemovedSetting] = (),
     ) -> ValidateAndWriteResult:
         request = ValidateAndWriteRequest(
-            request_id="r", values=values, keep_invalid_file_as=keep_invalid_file_as
+            request_id="r", values=values, keep_invalid_file_as=keep_invalid_file_as, remove=list(remove)
         )
         response = handle_validate_and_write(
             request.model_dump_json().encode(), self.config_path, ConfigEditorConfig
