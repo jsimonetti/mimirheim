@@ -48,6 +48,7 @@ import os
 import time
 import urllib.parse
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -215,6 +216,30 @@ class InvalidConfigFileError(Exception):
         self.invalid_file = invalid_file
 
 
+class UnreadableConfigFileError(Exception):
+    """A Config Owner answered that it could not read its configuration file.
+
+    The message is the reason that the Config Owner gave, for the user.
+    """
+
+
+@dataclass(frozen=True)
+class _FileState:
+    """What a Config Owner says about its configuration file.
+
+    Attributes:
+        values: The settings in the file, or None if there are none to show.
+        invalid_file: What is wrong with the file if it is not valid YAML. The
+            user can replace such a file.
+        read_error: Why the Config Owner could not read the file at all. The
+            page then offers no save.
+    """
+
+    values: dict[str, Any] | None = None
+    invalid_file: InvalidConfigFile | None = None
+    read_error: str | None = None
+
+
 class ConfigServiceClient(Protocol):
     """The one piece of MQTT behaviour `ConfigEditorServer` depends on.
 
@@ -266,6 +291,7 @@ class ConfigServiceClient(Protocol):
 
         Raises:
             InvalidConfigFileError: If the Config Owner's file is not valid YAML.
+            UnreadableConfigFileError: If the Config Owner could not read its file.
             TimeoutError: If no response arrives within `timeout` seconds.
         """
         ...
@@ -499,33 +525,36 @@ class ConfigEditorServer:
         if descriptor is None:
             return self._html_response(404, "<h1>Unknown Config Owner</h1>")
 
-        current_values, invalid_file = self._read_current_values(owner_id)
+        state = self._read_file_state(owner_id)
         return self._render_owner_page(
             descriptor,
-            values=current_values,
-            saved_values=current_values,
-            invalid_file=invalid_file,
+            values=state.values,
+            saved_values=state.values,
+            invalid_file=state.invalid_file,
+            read_error=state.read_error,
             theme=theme,
         )
 
-    def _read_current_values(self, owner_id: str) -> tuple[dict[str, Any] | None, InvalidConfigFile | None]:
+    def _read_file_state(self, owner_id: str) -> _FileState:
         """Fetches what a Config Owner has on disk, for display.
 
         Args:
             owner_id: The Config Owner's stable identifier.
 
         Returns:
-            The current values, or None if there are none to show, and what is
-            wrong with the file if it is not valid YAML. The page then shows
-            the defaults of the schema.
+            The settings, or what is wrong with the file. Nothing at all if the
+            Config Owner does not answer: the page then shows the defaults of
+            the schema.
         """
         try:
-            return self._config_service_client.get_current_values(owner_id), None
+            return _FileState(values=self._config_service_client.get_current_values(owner_id))
         except InvalidConfigFileError as exc:
-            return None, exc.invalid_file
+            return _FileState(invalid_file=exc.invalid_file)
+        except UnreadableConfigFileError as exc:
+            return _FileState(read_error=str(exc))
         except TimeoutError:
             logger.warning("Timed out fetching current values from %r; showing schema defaults.", owner_id)
-            return None, None
+            return _FileState()
 
     def _submit_owner(
         self, owner_id: str, body: bytes, *, theme: str | None
@@ -567,15 +596,13 @@ class ConfigEditorServer:
                 )
             renamed = []
         if refused:
-            current_values, invalid_file = self._read_current_values(owner_id)
             return self._render_refused_page(
                 descriptor,
                 raw,
                 values,
                 emptied,
-                current_values,
+                self._read_file_state(owner_id),
                 errors=[" ".join(refused)],
-                invalid_file=invalid_file,
                 theme=theme,
             )
 
@@ -587,22 +614,23 @@ class ConfigEditorServer:
             logger.warning("Timed out awaiting validate_and_write response from %r.", owner_id)
             errors = ["Timed out waiting for a response from this Config Owner."]
             return self._render_refused_page(
-                descriptor, raw, values, emptied, None, errors=errors, theme=theme
+                descriptor, raw, values, emptied, _FileState(), errors=errors, theme=theme
             )
 
         # What is in the file now decides which topic an empty field means. If
         # the save was refused, the file can also be the reason. The page then
         # shows the warning again, or for the first time if the file broke
         # after the page was opened.
-        current_values, invalid_file = self._read_current_values(owner_id)
+        state = self._read_file_state(owner_id)
         if result.success:
             # Shows the file and not the form, because the hidden inputs must
             # match what is shown.
             sections, fields = _names(descriptor, emptied)
             return self._render_owner_page(
                 descriptor,
-                values=values if current_values is None else current_values,
-                saved_values=current_values,
+                values=values if state.values is None else state.values,
+                saved_values=state.values,
+                read_error=state.read_error,
                 success=True,
                 kept_as=keep_as,
                 removed=fields,
@@ -610,13 +638,13 @@ class ConfigEditorServer:
                 theme=theme,
             )
 
-        if keep_as is not None and current_values is not None:
+        if keep_as is not None and state.values is not None:
             # The file was repaired by hand since the page was opened. The page
             # held defaults, so another save of it would undo the repair.
             return self._render_owner_page(
                 descriptor,
-                values=current_values,
-                saved_values=current_values,
+                values=state.values,
+                saved_values=state.values,
                 errors=result.errors,
                 theme=theme,
             )
@@ -625,9 +653,8 @@ class ConfigEditorServer:
             raw,
             values,
             emptied,
-            current_values,
+            state,
             errors=result.errors,
-            invalid_file=invalid_file,
             theme=theme,
         )
 
@@ -637,10 +664,9 @@ class ConfigEditorServer:
         raw: dict[str, str],
         values: dict[str, Any],
         emptied: list[RemovedSetting],
-        current_values: dict[str, Any] | None,
+        state: _FileState,
         *,
         errors: list[str],
-        invalid_file: InvalidConfigFile | None = None,
         theme: str | None,
     ) -> tuple[int, dict[str, str], bytes]:
         """Renders the page again after a save that wrote nothing, with what the user entered.
@@ -655,14 +681,14 @@ class ConfigEditorServer:
             raw: The submitted form.
             values: The Candidate Values from that form.
             emptied: The settings that the user emptied or switched off.
-            current_values: What the file has now, if known.
+            state: What the file has now, if known.
             errors: Why nothing was saved.
-            invalid_file: What is wrong with the file, if it is not valid YAML.
             theme: The visitor's theme cookie override.
 
         Returns:
             A three-tuple of (status, headers, body).
         """
+        current_values = state.values
         restored: list[list[str]] = []
         # The sections that stay off. Their fields get the values that the user
         # saw, although the form did not send them. Otherwise a user who switches
@@ -702,7 +728,8 @@ class ConfigEditorServer:
             raw=raw,
             stays_off=[".".join(path) for path in off],
             errors=errors,
-            invalid_file=invalid_file,
+            invalid_file=state.invalid_file,
+            read_error=state.read_error,
             theme=theme,
         )
 
@@ -738,13 +765,14 @@ class ConfigEditorServer:
         # longer be reachable; fall back to schema defaults rather than
         # surfacing a second, unrelated timeout error alongside the restart
         # confirmation.
-        current_values, invalid_file = self._read_current_values(owner_id)
+        state = self._read_file_state(owner_id)
         return self._render_owner_page(
             descriptor,
-            values=current_values,
-            saved_values=current_values,
+            values=state.values,
+            saved_values=state.values,
             restart_requested=True,
-            invalid_file=invalid_file,
+            invalid_file=state.invalid_file,
+            read_error=state.read_error,
             theme=theme,
         )
 
@@ -763,6 +791,7 @@ class ConfigEditorServer:
         stays_off: Sequence[str] = (),
         restart_requested: bool = False,
         invalid_file: InvalidConfigFile | None = None,
+        read_error: str | None = None,
         kept_as: str | None = None,
         theme: str | None = None,
     ) -> tuple[int, dict[str, str], bytes]:
@@ -781,6 +810,8 @@ class ConfigEditorServer:
             success=success,
             restart_requested=restart_requested,
             invalid_file=invalid_file,
+            read_error=read_error,
+            show_fields=read_error is None or raw is not None,
             kept_as=kept_as,
             theme=theme,
             current_path=f"/owners/{urllib.parse.quote(descriptor.owner_id)}",
@@ -869,7 +900,7 @@ class ConfigEditorServer:
 
         try:
             values = self._config_service_client.get_current_values(_REPORTER_OWNER_ID)
-        except (TimeoutError, InvalidConfigFileError) as exc:
+        except (TimeoutError, InvalidConfigFileError, UnreadableConfigFileError) as exc:
             logger.warning("Could not fetch the reporter's configuration; reports proxy unavailable: %s", exc)
             # Keep serving the last known-good section rather than blanking
             # out /reports for the rest of the TTL over one transient

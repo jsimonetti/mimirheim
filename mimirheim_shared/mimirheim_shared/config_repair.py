@@ -64,10 +64,12 @@ def read_config_file(path: Path) -> dict[str, Any]:
             settings.
         OSError: If the file exists but cannot be read.
     """
-    if not path.exists():
-        return {}
     try:
+        # Not `path.exists()`, which also says no if a directory above the file
+        # is closed. The user would see an empty configuration.
         settings = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
     except (yaml.YAMLError, ValueError, LookupError, AttributeError, RecursionError) as exc:
         # ValueError: text that is not UTF-8, or a date that does not exist.
         # LookupError and AttributeError: a value that does not fit its tag,

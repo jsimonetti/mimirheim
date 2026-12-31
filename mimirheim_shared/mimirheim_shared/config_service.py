@@ -247,6 +247,9 @@ class GetCurrentValuesResult(BaseModel):
         invalid_file: Set only if the file is not valid YAML. Left out of the
             message otherwise, because an older Config Editor refuses a
             message with a field that it does not know (ADR-0016).
+        read_error: Why the Config Owner could not read its file or send the
+            values, for example because it has no access. Holds no value from the
+            configuration. Left out of the message if there is no such error.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -254,6 +257,7 @@ class GetCurrentValuesResult(BaseModel):
     request_id: str
     values: dict[str, Any]
     invalid_file: InvalidConfigFile | None = Field(default=None, exclude_if=lambda value: value is None)
+    read_error: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def get_current_values_result_payload(result: GetCurrentValuesResult) -> bytes:
@@ -280,6 +284,10 @@ def handle_get_current_values(payload: bytes, config_path: Path) -> bytes:
     If the file is not valid YAML, the response has no values. It says what is
     wrong and under which name the file is kept if the user replaces it.
 
+    Any other error, such as a file that this process may not read, also gives a
+    response without values, with the reason. The answer and the log leave out the
+    message of an unexpected error, because it can quote a value.
+
     Args:
         payload: The raw MQTT message payload received on the Config Owner's
             ``get_current_values`` request topic.
@@ -299,6 +307,23 @@ def handle_get_current_values(payload: bytes, config_path: Path) -> bytes:
     request = GetCurrentValuesRequest.model_validate_json(payload)
 
     try:
+        return _read_values(request, config_path)
+    except Exception as exc:
+        # Broad, because the Config Editor waits for an answer.
+        logger.error("Could not read %s: %s", config_path, describe_failure(exc))
+        return get_current_values_result_payload(
+            GetCurrentValuesResult(
+                request_id=request.request_id, values={}, read_error=_explain_failed_read(exc, config_path)
+            )
+        )
+
+
+def _read_values(request: GetCurrentValuesRequest, config_path: Path) -> bytes:
+    """Read the file and return the answer.
+
+    See ``handle_get_current_values``, which also answers if this raises.
+    """
+    try:
         result = GetCurrentValuesResult(
             request_id=request.request_id, values=read_config_file(config_path)
         )
@@ -309,6 +334,26 @@ def handle_get_current_values(payload: bytes, config_path: Path) -> bytes:
             invalid_file=InvalidConfigFile(error=str(exc), keep_as=next_kept_name(config_path)),
         )
     return get_current_values_result_payload(result)
+
+
+def _explain_failure(action: str, exc: Exception, config_path: Path) -> str:
+    """Say what a program could not do with its file, without a value from the configuration."""
+    if isinstance(exc, OSError) and exc.strerror:
+        return f"The program could not {action} {config_path}: {exc.strerror}."
+    return (
+        f"The program could not {action} {config_path}, because of an unexpected error "
+        f"({type(exc).__name__}). Its log says where."
+    )
+
+
+def _explain_failed_read(exc: Exception, config_path: Path) -> str:
+    """Say why the file could not be read, with what to do about it if that is known."""
+    message = _explain_failure("read", exc, config_path)
+    if isinstance(exc, OSError) and exc.errno in (errno.EACCES, errno.EPERM):
+        message += (
+            f" The program must be allowed to read the file and to open the directory {config_path.parent}."
+        )
+    return message
 
 
 def validate_and_write_request_topic(owner_id: str) -> str:
@@ -581,13 +626,10 @@ def _explain_failed_save(exc: Exception, config_path: Path) -> str:
     Returns:
         A message for the user, with what to do about it if that is known.
     """
-    if not isinstance(exc, OSError) or not exc.strerror:
-        return (
-            f"The program could not save {config_path}, because of an unexpected error "
-            f"({type(exc).__name__}). Its log says where. Nothing was saved."
-        )
     advice = ""
-    if exc.errno == errno.EBUSY:
+    if not isinstance(exc, OSError):
+        pass
+    elif exc.errno == errno.EBUSY:
         # A file that is mounted by itself cannot be replaced by another file.
         advice = " This happens if only the file is mounted in a container. Mount its directory instead."
     elif exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS) and exc.filename != str(config_path):
@@ -595,7 +637,7 @@ def _explain_failed_save(exc: Exception, config_path: Path) -> str:
             f" The program must also be allowed to write to the directory {config_path.parent}, "
             "because it makes a new file there."
         )
-    return f"The program could not save {config_path}: {exc.strerror}. Nothing was saved.{advice}"
+    return f"{_explain_failure('save', exc, config_path)} Nothing was saved.{advice}"
 
 
 def _save(

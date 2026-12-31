@@ -1,4 +1,4 @@
-"""Tests for replacing a configuration file that is not valid YAML from the owner page.
+"""Tests for the owner page of a program with a configuration file that is not usable.
 
 The fake client passes every request to the real functions of a Config Owner, so
 these tests cover the page and the file together. MQTT is left out.
@@ -16,7 +16,7 @@ import yaml
 from config_editor.config import ConfigEditorConfig
 from config_editor.formspec import CONFIG_EDITOR_CONFIG_FORM_SPEC
 from config_editor.registry import ConfigOwnerRegistry
-from config_editor.server import ConfigEditorServer, InvalidConfigFileError
+from config_editor.server import ConfigEditorServer, InvalidConfigFileError, UnreadableConfigFileError
 from mimirheim_shared.config_service import (
     GetCurrentValuesRequest,
     GetCurrentValuesResult,
@@ -48,6 +48,8 @@ class _DirectClient:
         )
         if result.invalid_file is not None:
             raise InvalidConfigFileError(result.invalid_file)
+        if result.read_error is not None:
+            raise UnreadableConfigFileError(result.read_error)
         return result.values
 
     def submit_validate_and_write(
@@ -195,3 +197,58 @@ def _box(page: str, name: str) -> str:
     tag = re.search(rf'<input[^>]*id="field-{re.escape(name)}"[^>]*>', page)
     assert tag is not None
     return tag[0]
+
+
+@pytest.fixture
+def unreadable(config_path: Path) -> str:
+    """A directory in the place of the file. Unlike a mode, this also stops root."""
+    config_path.unlink()
+    config_path.mkdir()
+    return f"The program could not read {config_path}: Is a directory."
+
+
+def test_the_page_says_why_the_file_cannot_be_read_and_offers_no_save(
+    server: ConfigEditorServer, unreadable: str
+) -> None:
+    page = _open(server)
+
+    assert unreadable in html.unescape(page)
+    assert "Save</button>" not in page
+    assert 'id="owner-form"' not in page
+    assert "data-replace-invalid-file" not in page
+    # The defaults on the page would look like the settings of the user.
+    assert 'name="mqtt.host"' not in page
+    assert "data-restart-trigger>" in page
+
+
+def test_a_save_after_the_file_became_unreadable_keeps_the_entered_values(
+    server: ConfigEditorServer, unreadable: str
+) -> None:
+    page = _save(server, _FORM)
+
+    assert "Nothing was saved" in page
+    assert unreadable in html.unescape(page)
+    assert 'value="new-broker"' in page
+    assert "Save</button>" not in page
+    assert 'id="owner-form"' not in page
+
+
+def test_the_page_works_again_when_the_file_can_be_read(
+    server: ConfigEditorServer, config_path: Path, unreadable: str
+) -> None:
+    config_path.rmdir()
+    config_path.write_text("mqtt:\n  host: broker\n")
+
+    page = _open(server)
+
+    assert "could not read" not in page
+    assert "Save</button>" in page
+    assert 'id="owner-form"' in page
+
+
+@pytest.mark.usefixtures("unreadable")
+def test_other_pages_work_while_a_file_cannot_be_read(server: ConfigEditorServer) -> None:
+    assert server.handle_request("GET", "/reports", b"")[0] == 404
+    body = server.handle_request("POST", "/owners/editor/restart", b"")[2].decode()
+    assert "Restart requested" in body
+    assert "Save</button>" not in body

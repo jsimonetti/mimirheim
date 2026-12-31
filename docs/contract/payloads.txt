@@ -57,6 +57,7 @@ model ValidateAndWriteRequest  values: object; required
 {MQTT_PREFIX}/config-service/mimirheim-core/get_current_values/request  model GetCurrentValuesRequest
 {MQTT_PREFIX}/config-service/mimirheim-core/get_current_values/response  sends .invalid_file.error: text
 {MQTT_PREFIX}/config-service/mimirheim-core/get_current_values/response  sends .invalid_file.keep_as: "config.yaml.invalid-1"
+{MQTT_PREFIX}/config-service/mimirheim-core/get_current_values/response  sends .read_error: text
 {MQTT_PREFIX}/config-service/mimirheim-core/get_current_values/response  sends .request_id: text
 {MQTT_PREFIX}/config-service/mimirheim-core/get_current_values/response  sends .values: empty object
 {MQTT_PREFIX}/config-service/mimirheim-core/restart/request  model RestartRequest
