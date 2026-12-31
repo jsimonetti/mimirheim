@@ -30,7 +30,7 @@ FORECAST_SOLAR_API_CONFIG_FORM_SPEC = FormSpec(
             label="API key",
             description=(
                 "forecast.solar API key for a paid tier. Leave unset to use the "
-                "free anonymous tier (60 requests/hour, one-day horizon)."
+                "free anonymous tier (12 requests/hour per IP address, one-day horizon)."
             ),
             tier=Tier.EXPERT,
         ),

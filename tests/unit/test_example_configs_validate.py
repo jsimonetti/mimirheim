@@ -21,6 +21,7 @@ will still slip through. Only what YAML actually parses is checked.
 from __future__ import annotations
 
 import importlib
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -70,3 +71,27 @@ def test_every_example_file_is_covered() -> None:
         f"examples/ and this test disagree. Only on disk: "
         f"{sorted(on_disk - listed)}. Only listed: {sorted(listed - on_disk)}."
     )
+
+
+def test_the_example_schedule_triggers_no_helper_more_than_twice_an_hour() -> None:
+    """A helper calls a service with a limit on requests, 12 an hour for forecast.solar.
+
+    The example once had ``* */4 * * *`` for it: every minute of every fourth hour.
+    """
+    cron = importlib.import_module("scheduler.cron")
+    raw = yaml.safe_load((_EXAMPLES_DIR / "scheduler.yaml").read_text())
+    entries = [pair for entry in raw["schedules"] for pair in entry.items()]
+    helpers = [(expr, topic) for expr, topic in entries if "/input/tools/" in topic]
+    assert helpers
+
+    start = datetime(2026, 6, 1, tzinfo=UTC)
+    for expr, topic in helpers:
+        trigger = cron.build_trigger(expr)
+        fires: list[datetime] = []
+        now = start
+        while (fire := trigger.get_next_fire_time(None, now)) and fire < start + timedelta(days=1):
+            fires.append(fire)
+            now = fire + timedelta(seconds=1)
+        for first in fires:
+            in_an_hour = [f for f in fires if first <= f < first + timedelta(hours=1)]
+            assert len(in_an_hour) <= 2, f"{expr!r} for {topic} at {first}"

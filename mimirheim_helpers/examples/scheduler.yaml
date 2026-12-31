@@ -38,9 +38,10 @@ schedules:
   # ---------------------------------------------------------------------------
   # PV forecast (forecast.solar)
   #
-  # The free forecast.solar tier allows 60 requests per hour. With two arrays
-  # that is 2 requests per fetch cycle, so an update every 30 minutes is well
-  # within the limit (4 requests/hour).
+  # Without an API key, forecast.solar allows 12 requests per hour for each IP
+  # address. Every array takes one request per fetch. With two arrays, an update
+  # every 30 minutes takes 4 requests per hour. Six arrays are the most at this
+  # rate. A personal API key allows 60 requests per hour.
   #
   # Fetching every 30 minutes keeps the forecast fresh as cloud cover changes
   # during the day. Fetches still occur at night, but forecast.solar returns
@@ -51,7 +52,7 @@ schedules:
   # and suits the same cadence. Its free tier is far more generous, so a
   # half-hourly fetch is not close to any limit there either.
   # ---------------------------------------------------------------------------
-  - "* */4 * * *": mimir/input/tools/pv/trigger
+  - "*/30 * * * *": mimir/input/tools/pv/trigger
 
   # ---------------------------------------------------------------------------
   # Base load forecast (homeassistant baseload)
