@@ -18,7 +18,6 @@ from __future__ import annotations
 import errno
 import logging
 import os
-import stat
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -28,7 +27,7 @@ from pydantic import ValidationError
 from yaml.parser import ParserError
 from yaml.reader import ReaderError
 
-from mimirheim_shared.atomic_write import dump_yaml
+from mimirheim_shared.atomic_write import copy_permissions, dump_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -189,7 +188,6 @@ def replace_keeping_original(path: Path, values: dict[str, Any], kept_name: str)
             files that this function made are removed.
     """
     original = path.read_bytes()
-    status = path.stat()
     kept = path.with_name(kept_name)
     new: Path | None = None
     kept_is_ours = False
@@ -199,7 +197,7 @@ def replace_keeping_original(path: Path, values: dict[str, Any], kept_name: str)
         descriptor, new_name = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
         new = Path(new_name)
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            _copy_permissions(stream.fileno(), status)
+            copy_permissions(path, stream.fileno())
             dump_yaml(values, stream)
             stream.flush()
             os.fsync(stream.fileno())
@@ -208,7 +206,7 @@ def replace_keeping_original(path: Path, values: dict[str, Any], kept_name: str)
         descriptor = os.open(kept, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         kept_is_ours = True
         with os.fdopen(descriptor, "wb") as copy:
-            _copy_permissions(copy.fileno(), status)
+            copy_permissions(path, copy.fileno())
             copy.write(original)
             copy.flush()
             os.fsync(copy.fileno())
@@ -228,21 +226,6 @@ def replace_keeping_original(path: Path, values: dict[str, Any], kept_name: str)
     except OSError:
         # Both files are complete. After a power cut the old one may be back.
         logger.warning("Could not confirm that %s is on disk.", path, exc_info=True)
-
-
-def _copy_permissions(descriptor: int, status: os.stat_result) -> None:
-    """Give an open file the owner, group and mode in ``status``."""
-    current = os.fstat(descriptor)
-    if (current.st_uid, current.st_gid) != (status.st_uid, status.st_gid):
-        try:
-            os.fchown(descriptor, status.st_uid, status.st_gid)
-        except PermissionError:
-            # Only root can give a file away. The mode still protects it.
-            logger.warning("Could not give the new configuration file its old owner.")
-    # After fchown, which can clear bits of the mode. Skipped if there is
-    # nothing to do, because some network file systems refuse every change.
-    if stat.S_IMODE(os.fstat(descriptor).st_mode) != stat.S_IMODE(status.st_mode):
-        os.fchmod(descriptor, stat.S_IMODE(status.st_mode))
 
 
 def _sync_directory(directory: Path) -> None:
