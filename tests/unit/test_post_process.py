@@ -228,6 +228,13 @@ def test_balanced_carries_out_a_plan_that_imports_less_than_idling(
 def test_balanced_counts_the_change_in_charge_as_import(
     less_kwh: float, charged_kwh: float, suppressed: bool
 ) -> None:
+    out = apply_gain_threshold(
+        _importing_less(less_kwh, charged_kwh), _bundle("balanced"), _make_config(threshold=0.10)
+    )
+    assert out.dispatch_suppressed is suppressed
+
+
+def _importing_less(less_kwh: float, charged_kwh: float) -> SolveResult:
     """The plan gains no money, so only its import decides. The idle schedule imports 1 kWh."""
     result = _result(naive_cost=0.0, optimised_cost=0.20, strategy="balanced")
     battery = DeviceSetpoint(kw=-2.0, type="battery", soc_kwh=5.0 + charged_kwh)
@@ -237,11 +244,43 @@ def test_balanced_counts_the_change_in_charge_as_import(
         )
         for step in result.schedule
     ]
-    result = result.model_copy(update={"schedule": steps})
+    return result.model_copy(update={"schedule": steps})
 
-    out = apply_gain_threshold(result, _bundle("balanced"), _make_config(threshold=0.10))
 
-    assert out.dispatch_suppressed is suppressed
+@pytest.mark.parametrize(
+    ("less_kwh", "charged_kwh", "decision", "amounts"),
+    [
+        pytest.param(
+            0.45,
+            -0.5,
+            "publishing idle schedule",
+            "-0.450 kWh of import and -0.500 kWh of stored energy",
+            id="suppressed",
+        ),
+        pytest.param(
+            -0.2,
+            0.45,
+            "with stored energy counted the solved schedule imports less",
+            "+0.200 kWh of import and +0.450 kWh of stored energy",
+            id="carried out",
+        ),
+    ],
+)
+def test_the_log_shows_the_import_and_the_stored_energy_that_decided(
+    less_kwh: float,
+    charged_kwh: float,
+    decision: str,
+    amounts: str,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    result = _importing_less(less_kwh, charged_kwh)
+    with caplog.at_level(logging.INFO, logger="mimirheim.post_process"):
+        apply_gain_threshold(result, _bundle("balanced"), _make_config(threshold=0.10))
+
+    (message,) = [record.getMessage() for record in caplog.records]
+    assert message.startswith("Gain 0.0000 EUR is below threshold 0.1000 EUR")
+    assert decision in message
+    assert amounts in message
 
 
 # ---------------------------------------------------------------------------
