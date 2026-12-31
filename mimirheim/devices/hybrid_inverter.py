@@ -24,12 +24,12 @@ from mimirheim.core.bundle import (
     SolveResult,
 )
 from mimirheim.core.context import ModelContext
-from mimirheim.core.recovery import allow_recovery
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.derating import ceiling_kw, charge_ceiling_line, discharge_ceiling_line
 from mimirheim.devices.inputs import require_inputs
 from mimirheim.devices.pv import clip_forecast
 from mimirheim.devices.storage import (
+    allow_charge_recovery,
     bound_tolerance_kwh,
     headroom_kw,
     is_outside_range,
@@ -253,26 +253,16 @@ class HybridInverterDevice:
         # would leave the model without a solution.
         pv_cap = clip_forecast(inputs.pv_forecast_kw, cfg.max_pv_kw)
 
-        # A battery measured outside its range returns to it first, as in
-        # Battery: within_range[t] is soc[t], moved to the nearest limit.
-        within_range = self.soc
-        start_within_range = min(max(inputs.soc_kwh, cfg.min_soc_kwh), cfg.capacity_kwh)
-        too_low = inputs.soc_kwh < cfg.min_soc_kwh
-        cell_kw = (
-            cfg.max_charge_kw * eff_bat_charge
-            if too_low
-            else -cfg.max_discharge_kw * one_over_eff_bat_discharge
-        )
-        self.soc = allow_recovery(
+        # A battery measured outside its range returns to it first, as in Battery.
+        self.soc, within_range, start_within_range = allow_charge_recovery(
             ctx,
             device=self.name,
-            state=within_range,
-            start=inputs.soc_kwh,
-            low=cfg.min_soc_kwh,
-            high=cfg.capacity_kwh,
-            best=lambda t, soc: soc + cell_kw * ctx.dt,
-            kwh_per_unit=1.0,
-            worst=0.0 if too_low else inputs.soc_kwh,
+            soc=self.soc,
+            start_kwh=inputs.soc_kwh,
+            lowest_kwh=cfg.min_soc_kwh,
+            highest_kwh=cfg.capacity_kwh,
+            most_stored_kwh=cfg.max_charge_kw * eff_bat_charge * ctx.dt,
+            most_drawn_kwh=cfg.max_discharge_kw * one_over_eff_bat_discharge * ctx.dt,
         )
 
         for t in ctx.T:

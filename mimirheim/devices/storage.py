@@ -1,20 +1,24 @@
-"""What storage devices work out about their charge without a solve.
+"""The charge of storage devices: its recovery, and what it is after a solve.
 
-Batteries, hybrid inverters and cars share these functions. They answer what
-idling and control arbitration ask after the solve: is a measured charge out of
-range, where is the charge in each step, and how far can the power still move.
+Batteries, hybrid inverters and cars share these functions.
+``allow_charge_recovery`` is part of building the model. The others work without
+a solve and answer what idling and control arbitration ask afterwards: is a
+measured charge out of range, where is the charge in each step, and how far can
+the power still move.
 
 What this module does not do:
-    - Build solver constraints.
     - Read device configs. Callers pass the numbers.
     - Decide which device enforces zero exchange. ``control_arbitration`` does.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any, NamedTuple
 
 from mimirheim.config.schema import EfficiencySegment
 from mimirheim.core.bundle import ScheduleStep
+from mimirheim.core.context import ModelContext
 from mimirheim.core.enforcement import ROUNDING_TOLERANCE
+from mimirheim.core.recovery import allow_recovery
 from mimirheim.core.steps import STEP_HOURS
 
 # How far, in kWh, a measured charge may lie outside its range before it has to
@@ -25,6 +29,74 @@ _RANGE_TOLERANCE_KWH: float = 1e-4
 # (0.1 %). It absorbs solver rounding on a planned arrival at either bound
 # when headroom_margin_kw is 0; see bound_tolerance_kwh.
 _BOUND_TOLERANCE_FRACTION: float = 0.001
+
+
+class RecoveringCharge(NamedTuple):
+    """The charge of a storage device that may start outside its range, in kWh.
+
+    Attributes:
+        real: The charge at the end of each step. It may still be outside.
+        within_range: The same, moved to the nearest limit. Derating lines and
+            the low-charge penalty use it, because they are only defined
+            inside the range.
+        start_within_range: The measured charge, moved to the nearest limit.
+    """
+
+    real: dict[int, Any]
+    within_range: Mapping[int, Any]
+    start_within_range: float
+
+
+def allow_charge_recovery(
+    ctx: ModelContext,
+    *,
+    device: str,
+    soc: Mapping[int, Any],
+    start_kwh: float,
+    lowest_kwh: float,
+    highest_kwh: float,
+    most_stored_kwh: float,
+    most_drawn_kwh: float,
+    charge_steps: range | None = None,
+    discharge_steps: range | None = None,
+) -> RecoveringCharge:
+    """Let a charge that is measured outside its range return to it first.
+
+    Args:
+        ctx: The current solve context.
+        device: Name of the device, for the log.
+        soc: Solver variables for the charge at the end of each step. Their
+            bounds are the range.
+        start_kwh: The measured charge.
+        lowest_kwh: Lower end of the range.
+        highest_kwh: Upper end of the range.
+        most_stored_kwh: The most energy that a step of charging adds to the
+            cells of a device that is at ``lowest_kwh``.
+        most_drawn_kwh: The most energy that a step of discharging takes from
+            the cells. 0 for a device that cannot discharge.
+        charge_steps: The steps in which the device may charge, or None for all.
+        discharge_steps: The same for discharging.
+
+    Returns:
+        The real charge, for use wherever that is meant, and the charge within
+        the range. They are the same when ``start_kwh`` lies in the range.
+    """
+    too_low = start_kwh < lowest_kwh
+    step_kwh, allowed = (
+        (most_stored_kwh, charge_steps) if too_low else (-most_drawn_kwh, discharge_steps)
+    )
+    real = allow_recovery(
+        ctx,
+        device=device,
+        state=soc,
+        start=start_kwh,
+        low=lowest_kwh,
+        high=highest_kwh,
+        best=lambda t, kwh: kwh + (step_kwh if allowed is None or t in allowed else 0.0),
+        kwh_per_unit=1.0,
+        worst=0.0 if too_low else start_kwh,
+    )
+    return RecoveringCharge(real, soc, min(max(start_kwh, lowest_kwh), highest_kwh))
 
 
 def is_outside_range(soc_kwh: float, lowest_kwh: float, highest_kwh: float) -> bool:

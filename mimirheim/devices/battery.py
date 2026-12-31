@@ -28,12 +28,12 @@ from mimirheim.core.bundle import (
 )
 from mimirheim.core.context import ModelContext
 from mimirheim.core.enforcement import ROUNDING_TOLERANCE
-from mimirheim.core.recovery import allow_recovery
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.derating import ceiling_kw, charge_ceiling_line, discharge_ceiling_line
 from mimirheim.devices.efficiency import average_discharge_efficiency
 from mimirheim.devices.inputs import require_inputs
 from mimirheim.devices.storage import (
+    allow_charge_recovery,
     bound_tolerance_kwh,
     headroom_kw,
     is_outside_range,
@@ -381,23 +381,17 @@ class Battery:
         max_discharge_kw = self._max_discharge_kw()
 
         # A battery measured outside min_soc_kwh..capacity_kwh returns to that
-        # range first. within_range[t] is then the nearest limit, and otherwise
-        # the same as soc[t]. The derating lines and the low-SOC penalty use it,
-        # because they are only defined inside the range.
-        within_range = self.soc
-        start_within_range = min(max(inputs.soc_kwh, self.config.min_soc_kwh), self.config.capacity_kwh)
-        too_low = inputs.soc_kwh < self.config.min_soc_kwh
-        step_kwh = self._most_stored_kwh(ctx.dt) if too_low else -self._most_drawn_kwh(ctx.dt)
-        self.soc = allow_recovery(
+        # range first. The derating lines and the low-SOC penalty use
+        # within_range, because they are only defined inside the range.
+        self.soc, within_range, start_within_range = allow_charge_recovery(
             ctx,
             device=self.name,
-            state=within_range,
-            start=inputs.soc_kwh,
-            low=self.config.min_soc_kwh,
-            high=self.config.capacity_kwh,
-            best=lambda t, soc: soc + step_kwh,
-            kwh_per_unit=1.0,
-            worst=0.0 if too_low else inputs.soc_kwh,
+            soc=self.soc,
+            start_kwh=inputs.soc_kwh,
+            lowest_kwh=self.config.min_soc_kwh,
+            highest_kwh=self.config.capacity_kwh,
+            most_stored_kwh=self._most_stored_kwh(ctx.dt),
+            most_drawn_kwh=self._most_drawn_kwh(ctx.dt),
         )
 
         for t in ctx.T:
