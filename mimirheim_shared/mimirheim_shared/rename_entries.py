@@ -18,7 +18,6 @@ What this module does not do:
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -36,6 +35,7 @@ from mimirheim_shared.remove_settings import (
     load_text,
     text_without,
 )
+from mimirheim_shared.yaml_text import in_double_quotes
 
 # The path of an entry with its new name, and its name in the file. None if the
 # entry is new and only has the same name as one in the file.
@@ -180,5 +180,4 @@ def _as_yaml(name: str) -> str:
     """Return a name as it is written before the colon."""
     if re.fullmatch(r"[^\W\d][\w-]*", name) and yaml.safe_load(name) == name:
         return name
-    # Every JSON text is also a YAML text with double quotes.
-    return json.dumps(name, ensure_ascii=False)
+    return in_double_quotes(name)

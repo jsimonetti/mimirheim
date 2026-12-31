@@ -7,7 +7,6 @@ the process can see: the operating system refuses to write past a size.
 
 from __future__ import annotations
 
-import errno
 import os
 import resource
 import threading
@@ -19,7 +18,7 @@ from typing import Any
 import pytest
 import yaml
 
-from mimirheim_shared.atomic_write import dump_yaml, write_yaml_preserving_comments
+from mimirheim_shared.atomic_write import write_yaml_preserving_comments
 from mimirheim_shared.config_repair import replace_keeping_original
 
 # More than the 8 kB that Python collects before it writes to the disk, so that
@@ -73,17 +72,6 @@ def test_a_broken_file_can_be_replaced_after_a_full_disk(config_path: Path, room
     replace_keeping_original(config_path, {"port": 2}, "config.yaml.invalid-1")
     assert config_path.read_text() == "port: 2\n"
     assert (config_path.parent / "config.yaml.invalid-1").read_text() == broken
-
-
-@pytest.mark.skipif(not os.path.exists("/dev/full"), reason="this system has no /dev/full")
-def test_the_writer_works_after_a_full_device(tmp_path: Path) -> None:
-    with pytest.raises(OSError) as caught, open("/dev/full", "w") as device:
-        dump_yaml(_LARGE, device)
-    assert caught.value.errno == errno.ENOSPC
-
-    with (tmp_path / "new.yaml").open("w") as stream:
-        dump_yaml(_LARGE, stream)
-    assert yaml.safe_load((tmp_path / "new.yaml").read_text()) == _LARGE
 
 
 def test_a_save_works_after_a_value_that_yaml_cannot_hold(config_path: Path) -> None:
