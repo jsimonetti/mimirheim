@@ -16,6 +16,7 @@ mimirheim read prices from one topic. Two price helpers would overwrite each oth
 - **A price source that never published does not block the solve**, as long as the others cover enough hours.
 - **The same topic twice is an error.** Its priority would be unclear.
 - **mimirheim takes over the confidence of the chosen source.** It does not mix or lower it. A helper that makes predictions sets a falling confidence itself.
+- **The confidence has no other use.** The plan counts every price as published, see ADR 0003, "Uncertain prices".
 
 ## Rejected options
 

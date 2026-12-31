@@ -106,7 +106,8 @@ class PriceStep(BaseModel):
         export_eur_per_kwh: Revenue for exporting 1 kWh to the grid in EUR.
             May be negative in markets that charge for export.
         confidence: Forecast confidence in [0, 1]. For confirmed day-ahead
-            prices this is 1.0; for intraday estimates it may be lower.
+            prices this is 1.0; for predicted prices it is lower. It only
+            decides which source supplies the price of a step.
             Defaults to 1.0 when not supplied by the data source.
     """
 
@@ -331,10 +332,10 @@ class SolveBundle(BaseModel):
             of steps available from aligned data coverage across all forecasts.
         horizon_export_prices: Export price (feed-in tariff) in EUR/kWh for
             each step. May be zero or negative in markets with export charges.
-        horizon_confidence: Forecast confidence in [0, 1] per step, sourced
-            from price step confidence. The solver scales objective terms by
-            this value, also the value of the energy that is stored in the
-            step, so a low confidence is no reason to store energy.
+        horizon_confidence: Confidence in [0, 1] per step of the price source
+            that supplied the price. The solver does not use it: a price counts
+            as published. The reporter reads it from the dump, to mark
+            predicted prices.
         pv_forecast: PV generation forecast in kW per step. Positive = power
             flowing from the PV array into the home. Sum of all configured
             PV arrays, resampled to the 15-minute grid with a hold-previous
@@ -828,7 +829,7 @@ class SolveResult(BaseModel):
             Nor does heat in a tank: the baseline buys the same electricity
             for it.
             Positive when the horizon ends with more energy stored than it
-            started with. Uses the published prices, without their confidence.
+            started with. Uses the published prices.
             Computed as
             ``avg_import_price × soc_delta_cell_kwh × avg_discharge_eff``
             per device, summed across all storage devices. Subtract from

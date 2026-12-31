@@ -369,14 +369,10 @@ class ConfidenceDecayConfig(BaseModel):
     forecast, so the schedule lives here. The values are applied per step
     based on the distance from the fetch time to the step timestamp.
 
-    Note what the solver does with them today: the objective weights each step
-    by ``SolveBundle.horizon_confidence``, which ``readiness.py`` sources from
-    the *price* steps alone. ``resample_power`` reduces a PV forecast to plain
-    power values, so these confidences go no further than the retained MQTT
-    payload: they do not reach the solve bundle, the debug dumps, or the
-    schedule. They are still worth setting correctly, because the input
-    contract asks for them and they become live the moment PV confidence is
-    folded into the weighting.
+    mimirheim accepts these values and does not use them. ``resample_power``
+    reduces a PV forecast to plain power values, so they go no further than
+    the retained MQTT payload: they do not reach the solve bundle, the debug
+    dumps, or the schedule.
 
     Attributes:
         hours_0_to_6: Confidence for steps 0-6 hours ahead. Default 0.90.

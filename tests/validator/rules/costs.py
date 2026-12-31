@@ -29,8 +29,7 @@ gives the same service as the plan, but nothing waits for a better price:
 
 **Stored-energy credit** is the value of the change in stored energy between
 the start and the end of the horizon: the energy at the cells, times the
-average discharge efficiency, times the average import price. The solver weighs
-the value by the confidence of the prices, the credit does not. It covers
+average discharge efficiency, times the average import price. It covers
 batteries, hybrid inverters and plugged-in EVs that can discharge. A tank or a
 building that ends warmer gets no credit, because the baseline buys the same
 electricity for heat.

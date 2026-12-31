@@ -51,15 +51,14 @@ type HouseholdTotal = Literal["pv_forecast", "base_load_forecast"]
 
 @dataclass(frozen=True)
 class StoredEnergy:
-    """Energy in a device that it can still use after the horizon.
+    """Energy that a device can still use after the horizon.
 
     The objective values what ``final_kwh`` gives the house, so that the solver does not empty every
-    store at the end of the horizon. It uses the other steps only when their
-    prices are not equally certain. The reported ``soc_credit_eur`` values the
+    store at the end of the horizon. The reported ``soc_credit_eur`` values the
     change from ``initial_kwh`` to ``final_kwh``.
 
     Attributes:
-        kwh: Solver expressions for the energy at the end of each step.
+        final_kwh: Solver expression for the energy at the end of the horizon.
             For a battery that is the energy in its cells. For a water tank it
             is the electricity needed to heat the water again.
         initial_kwh: The energy at the start of the horizon, on the same scale.
@@ -71,14 +70,9 @@ class StoredEnergy:
             The objective and the credit both count this loss.
     """
 
-    kwh: Sequence[Any]
+    final_kwh: Any
     initial_kwh: float | None
     output_efficiency: float
-
-    @property
-    def final_kwh(self) -> Any:
-        """Solver expression for the energy at the end of the horizon."""
-        return self.kwh[-1]
 
 
 class Device(Protocol):

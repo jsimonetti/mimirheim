@@ -718,7 +718,7 @@ class EvDevice:
         if not self._available or not self.config.discharge_segments:
             return None
         return StoredEnergy(
-            [self.soc[t] for t in ctx.T],
+            self.soc[ctx.T[-1]],
             self._initial_soc_kwh,
             average_discharge_efficiency(self.config.discharge_segments, None),
         )

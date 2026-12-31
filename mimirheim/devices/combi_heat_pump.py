@@ -569,10 +569,9 @@ class CombiHeatPumpDevice:
         # python-mip cannot divide an expression by a float, so multiply by the
         # reciprocal.
         inv_cop_dhw = 1.0 / cfg.cop_dhw
-        kwh = [
-            (self._T_tank[t] - cfg.min_temp_c) * tank_kwh_per_k(cfg) * inv_cop_dhw for t in ctx.T
-        ]
-        return StoredEnergy(kwh, initial_kwh=None, output_efficiency=1.0)
+        surplus_k = self._T_tank[ctx.T[-1]] - cfg.min_temp_c
+        final_kwh = surplus_k * tank_kwh_per_k(cfg) * inv_cop_dhw
+        return StoredEnergy(final_kwh, initial_kwh=None, output_efficiency=1.0)
 
     def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
         """Return the electricity of the plan, used at full power from the first step.

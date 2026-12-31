@@ -318,9 +318,7 @@ def build_groups(descriptor: Descriptor, values: dict[str, Any] | None = None) -
             `_merge_defaults`) at every nested-object and collection-entry
             recursion using that level's own JSON Schema fragment, so a
             field with no on-disk value prefills from its pydantic default
-            at any nesting depth. `None` (nothing available yet, e.g. a
-            timed-out `get_current_values`) renders from schema defaults
-            alone.
+            at any nesting depth. `None` renders from schema defaults alone.
 
     Returns:
         Groups in first-seen order, each with its filtered Basic and Expert

@@ -70,7 +70,7 @@ Steps further ahead are less reliable. The tool applies a configurable decay sch
 | 24-48 | 0.55 |
 | 48+ | 0.35 |
 
-What mimirheim does with them today is narrower than the payload suggests. The objective weights each step by `SolveBundle.horizon_confidence`, which the readiness layer sources from the price steps alone; `resample_power` reduces a PV forecast to plain power values. These confidences therefore go no further than the retained payload: not into the solve bundle, the debug dumps, or the schedule. Setting them correctly still matters: it is what the input contract asks for, and they become live the moment PV confidence is folded into the weighting.
+mimirheim accepts these values and does not use them. `resample_power` reduces a PV forecast to plain power values, so they go no further than the retained payload: not into the solve bundle, the debug dumps, or the schedule.
 
 ## 3. Arrays and planes
 
