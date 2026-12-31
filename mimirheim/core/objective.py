@@ -35,6 +35,12 @@ from mimirheim.devices.grid import Grid
 
 logger = logging.getLogger("mimirheim.solver")
 
+# By how much the import summed over all steps, in kW, may exceed the lowest
+# value. Without it, rounding can make the second solve impossible. CBC can
+# return values that break a bound by exactly this amount, so it must stay well
+# below the violation that the backend accepts. See ADR 0003, "The margin".
+_LOWEST_IMPORT_MARGIN = 1e-5
+
 
 class ObjectiveBuilder:
     """Assembles the MILP objective and hard-cap constraints for a single solve.
@@ -346,8 +352,8 @@ class ObjectiveBuilder:
         import volume and must not be influenced by terminal SoC (which would
         incorrectly incentivise over-charging during phase 1).
 
-        The epsilon value (1e-4 kWh) prevents numeric infeasibility caused by
-        floating-point differences between the two solve calls.
+        The margin ε (``_LOWEST_IMPORT_MARGIN``) prevents numeric infeasibility
+        caused by floating-point differences between the two solve calls.
 
         The exchange-shaping secondary term (when enabled) is added only in
         phase 2, where it acts as a tiebreaker among solutions with equal
@@ -438,7 +444,7 @@ class ObjectiveBuilder:
         import_sum_for_constr: Any = import_vars[0]
         for v in import_vars[1:]:
             import_sum_for_constr = import_sum_for_constr + v
-        ctx.solver.add_constraint(import_sum_for_constr <= i_star + 1e-4)
+        ctx.solver.add_constraint(import_sum_for_constr <= i_star + _LOWEST_IMPORT_MARGIN)
 
         # Phase 2: minimise confidence-weighted net cost subject to the locked-in
         # import volume from Phase 1. This shifts imports to the cheapest time slots
