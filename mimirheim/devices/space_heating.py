@@ -35,7 +35,7 @@ through ``ModelContext.solver``.
 from collections.abc import Collection
 from typing import Any, ClassVar
 
-from mimirheim.config.schema import HeatingStage, SpaceHeatingConfig
+from mimirheim.config.schema import BuildingThermalConfig, HeatingStage, SpaceHeatingConfig
 from mimirheim.core.building_thermal import add_building_thermal_constraints, allow_room_recovery
 from mimirheim.core.bundle import DeviceSetpoint, DeviceType, SolveBundle, SpaceHeatingInputs
 from mimirheim.core.context import ModelContext
@@ -192,7 +192,7 @@ class SpaceHeatingDevice:
         if cfg.building_thermal is not None:
             # BTM path: comfort envelope drives scheduling instead of the
             # degree-days total. heat_needed_kwh is intentionally ignored.
-            self._add_btm_constraints(ctx, inputs)
+            self._add_btm_constraints(ctx, inputs, cfg.building_thermal)
         elif cfg.stages is not None:
             self._add_constraints_staged(ctx, inputs, cfg.stages)
         else:
@@ -225,7 +225,7 @@ class SpaceHeatingDevice:
             )
 
     def _add_btm_constraints(
-        self, ctx: ModelContext, inputs: SpaceHeatingInputs
+        self, ctx: ModelContext, inputs: SpaceHeatingInputs, btm: BuildingThermalConfig
     ) -> None:
         """Add building thermal model (BTM) dynamics constraints.
 
@@ -252,6 +252,7 @@ class SpaceHeatingDevice:
             ctx: The current solve context.
             inputs: Live heating demand. Must contain current_indoor_temp_c and
                 outdoor_temp_forecast_c at least as long as the horizon.
+            btm: The configuration of the building model.
 
         Raises:
             ValueError: If outdoor_temp_forecast_c is shorter than the horizon,
@@ -282,7 +283,7 @@ class SpaceHeatingDevice:
         self._T_indoor = allow_room_recovery(
             ctx,
             device_name=self.name,
-            btm=cfg.building_thermal,  # type: ignore[arg-type]
+            btm=btm,
             indoor_temp=self._T_indoor,
             current_indoor_temp_c=inputs.current_indoor_temp_c,
             outdoor_temp_forecast_c=inputs.outdoor_temp_forecast_c,
@@ -292,7 +293,7 @@ class SpaceHeatingDevice:
         add_building_thermal_constraints(
             ctx,
             device_name=self.name,
-            btm=cfg.building_thermal,  # type: ignore[arg-type]
+            btm=btm,
             indoor_temp=self._T_indoor,
             current_indoor_temp_c=inputs.current_indoor_temp_c,
             outdoor_temp_forecast_c=inputs.outdoor_temp_forecast_c,

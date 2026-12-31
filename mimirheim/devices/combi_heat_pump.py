@@ -37,7 +37,7 @@ import math
 from collections.abc import Callable, Collection
 from typing import Any, ClassVar
 
-from mimirheim.config.schema import CombiHeatPumpConfig
+from mimirheim.config.schema import BuildingThermalConfig, CombiHeatPumpConfig
 from mimirheim.core.building_thermal import add_building_thermal_constraints, allow_room_recovery
 from mimirheim.core.bundle import CombiHeatPumpInputs, DeviceSetpoint, DeviceType, SolveBundle
 from mimirheim.core.context import ModelContext
@@ -213,7 +213,7 @@ class CombiHeatPumpDevice:
         # temperature dynamics and comfort constraints; heat_needed_kwh is
         # intentionally ignored, the comfort envelope drives SH scheduling.
         if cfg.building_thermal is not None:
-            self._add_btm_sh_constraints(ctx, inputs)
+            self._add_btm_sh_constraints(ctx, inputs, cfg.building_thermal)
         elif inputs.heat_needed_kwh > 0.0:
             sh_thermal_per_step = cfg.elec_power_kw * cfg.cop_sh * ctx.dt
             required = reachable_demand(
@@ -262,7 +262,7 @@ class CombiHeatPumpDevice:
         return free
 
     def _add_btm_sh_constraints(
-        self, ctx: ModelContext, inputs: CombiHeatPumpInputs
+        self, ctx: ModelContext, inputs: CombiHeatPumpInputs, btm: BuildingThermalConfig
     ) -> None:
         """Add building thermal model dynamics for the SH mode.
 
@@ -288,6 +288,7 @@ class CombiHeatPumpDevice:
             ctx: The current solve context.
             inputs: Live state. Must contain current_indoor_temp_c and
                 outdoor_temp_forecast_c at least as long as the horizon.
+            btm: The configuration of the building model.
 
         Raises:
             ValueError: If outdoor_temp_forecast_c is shorter than the horizon,
@@ -307,7 +308,7 @@ class CombiHeatPumpDevice:
         self._T_indoor = allow_room_recovery(
             ctx,
             device_name=self.name,
-            btm=cfg.building_thermal,  # type: ignore[arg-type]
+            btm=btm,
             indoor_temp=self._T_indoor,
             current_indoor_temp_c=inputs.current_indoor_temp_c,
             outdoor_temp_forecast_c=inputs.outdoor_temp_forecast_c,
@@ -320,7 +321,7 @@ class CombiHeatPumpDevice:
         add_building_thermal_constraints(
             ctx,
             device_name=self.name,
-            btm=cfg.building_thermal,  # type: ignore[arg-type]
+            btm=btm,
             indoor_temp=self._T_indoor,
             current_indoor_temp_c=inputs.current_indoor_temp_c,
             outdoor_temp_forecast_c=inputs.outdoor_temp_forecast_c,
