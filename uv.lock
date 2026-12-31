@@ -439,15 +439,15 @@ wheels = [
 
 [[package]]
 name = "forecast-solar"
-version = "6.0.0"
+version = "6.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiohttp" },
     { name = "yarl" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ae/04/fab36c0e1b4c034a463c57be53c959b11422fa1fcc17a2ac8204630bcd1d/forecast_solar-6.0.0.tar.gz", hash = "sha256:287a145c8f553db466d5fe44ad043b7ec01e3a1b5368b1e0fc44702c53061a20", size = 10085, upload-time = "2026-11-07T22:56:57.403Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/6e/5c/88daf0274eafd145523dbf80b9bd924fc770988867d9a5ced8fcd14ebf51/forecast_solar-6.1.0.tar.gz", hash = "sha256:b9b60feabb93239a14d9a1b09046038ed178cafaf0deaf6e9cf9e8cd14cdd399", size = 10325, upload-time = "2026-12-25T23:48:13.286Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ae/b3/d9807712987bd2013d93e0847f67d0e0ec9e6444ed84c3bcc8d1ed74605d/forecast_solar-6.0.0-py3-none-any.whl", hash = "sha256:f1dc8a06d7f50617ee391547f3bc8a52fdc295e2eb1b47f97bb962d8300e31eb", size = 11373, upload-time = "2026-11-07T22:56:56.107Z" },
+    { url = "https://files.pythonhosted.org/packages/4f/b3/d285c202df76a6d47e92975db02336cea483bb82b32ea45b24d3ca13a8bd/forecast_solar-6.1.0-py3-none-any.whl", hash = "sha256:d0f5371d5e7dba42cff56bb852377f851bacc97e071eb0e084cf3cb56d2bca0f", size = 11628, upload-time = "2026-12-25T23:48:12.198Z" },
 ]
 
 [[package]]
@@ -809,7 +809,7 @@ requires-dist = [
     { name = "aiohttp", marker = "extra == 'pv-ml-learner'", specifier = ">=3.14.5" },
     { name = "apscheduler", marker = "extra == 'scheduler'", specifier = ">=3.11.4,<4.0" },
     { name = "cbcbox", specifier = ">=2.939" },
-    { name = "forecast-solar", marker = "extra == 'pv-fetcher'", specifier = ">=6.0.0" },
+    { name = "forecast-solar", marker = "extra == 'pv-fetcher'", specifier = ">=6.1.0" },
     { name = "httpx", marker = "extra == 'baseload-ha'", specifier = ">=0.29.0" },
     { name = "jinja2", marker = "extra == 'config-editor'", specifier = ">=3.0" },
     { name = "joblib", marker = "extra == 'pv-ml-learner'", specifier = ">=1.6.0" },
@@ -829,7 +829,7 @@ requires-dist = [
     { name = "open-meteo-solar-forecast", marker = "extra == 'pv-openmeteo'", specifier = ">=0.1.32" },
     { name = "paho-mqtt", specifier = ">=2.2.0" },
     { name = "pandas", marker = "extra == 'pv-ml-learner'", specifier = ">=3.1.2" },
-    { name = "plotly", marker = "extra == 'reporter'", specifier = ">=7.2.0" },
+    { name = "plotly", marker = "extra == 'reporter'", specifier = ">=7.3.0" },
     { name = "psycopg2-binary", marker = "extra == 'baseload-ha-db-postgres'", specifier = ">=2.9.13" },
     { name = "psycopg2-binary", marker = "extra == 'pv-ml-learner-postgres'", specifier = ">=2.9.13" },
     { name = "pydantic", specifier = ">=2.14.4" },
@@ -853,7 +853,7 @@ dev = [
     { name = "freezegun", specifier = ">=1.4" },
     { name = "jinja2", specifier = ">=3.0" },
     { name = "mypy", specifier = ">=2.5.0" },
-    { name = "plotly", specifier = ">=7.2.0" },
+    { name = "plotly", specifier = ">=7.3.0" },
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-asyncio", specifier = ">=1.5.0" },
     { name = "pytest-benchmark", specifier = ">=5.3.1" },
@@ -1173,15 +1173,15 @@ wheels = [
 
 [[package]]
 name = "plotly"
-version = "7.2.0"
+version = "7.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "narwhals" },
     { name = "packaging" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/40/23/ed969530891a2fd44991f9d4c733ff349d87903b11d75366f1dee607f3ef/plotly-7.2.0.tar.gz", hash = "sha256:0c8299da0556ba9bf18d157f23982d189b627492a6c3cafba9d010b1b6ccb746", size = 6699266, upload-time = "2026-11-24T21:33:02.618Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/72/66/540ab3c6129c5a345a6259b31057488f215cecfccae35c4ce8f94c6436ba/plotly-7.3.0.tar.gz", hash = "sha256:5e7383be226e870a05d0fded519221073d4c28576fe798cf9b8dd209150924d6", size = 6660170, upload-time = "2026-12-23T20:30:41.767Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f8/43/86c04582164c54476d4dae5c053af82ba70b975f5babbf183ae6e51159b9/plotly-7.2.0-py3-none-any.whl", hash = "sha256:51ed86a5e71b0abfe4df9679a1da0564f9e7e93d5dc7cb35d433256b2cfce854", size = 9702562, upload-time = "2026-11-24T21:33:00.154Z" },
+    { url = "https://files.pythonhosted.org/packages/e1/b3/1bb7b65d04080486c19069a2011dbb0efac4e6e427bb3b8d3f26e2d36626/plotly-7.3.0-py3-none-any.whl", hash = "sha256:b8f1723ead232c788fd26f1d49d2635d99f0040fc3b4a2544c4d90c490af6e95", size = 9670549, upload-time = "2026-12-23T20:30:38.649Z" },
 ]
 
 [[package]]
