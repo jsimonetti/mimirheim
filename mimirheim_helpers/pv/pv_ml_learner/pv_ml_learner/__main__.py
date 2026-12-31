@@ -17,7 +17,8 @@ to one of two cycles when a message arrives:
 Each run reports its duration and outcome on a topic of its own: ``stats_topic``
 with ``/train`` or ``/infer`` added. That includes the training that starts
 without a trigger, on connecting to the broker while a model is missing. A
-training run includes an inference cycle, but is reported once, as training.
+training run includes an inference cycle, but is reported once, as training. It
+counts as successful only if every array got a new model.
 
 Scheduling (cron, Home Assistant automation, Node-RED, etc.) is the
 responsibility of the caller. The daemon itself does not schedule anything.
@@ -345,7 +346,7 @@ class PvLearnerDaemon(MqttDaemon):
     def _run_and_report(
         self,
         name: str,
-        cycle: Callable[[mqtt.Client], int | None],
+        cycle: Callable[[mqtt.Client], CycleResult],
         client: mqtt.Client,
         stats_topic: str | None,
     ) -> None:
@@ -364,8 +365,7 @@ class PvLearnerDaemon(MqttDaemon):
         start_ts = datetime.now(tz=timezone.utc)
         start_mono = time.monotonic()
         try:
-            n_steps = cycle(client)
-            result = CycleResult(horizon_hours=None if n_steps is None else float(n_steps))
+            result = cycle(client)
         except Exception:
             # An exception that leaves an MQTT callback would end the network
             # thread, and with it the whole daemon.
@@ -439,7 +439,7 @@ class PvLearnerDaemon(MqttDaemon):
     # Training cycle
     # ------------------------------------------------------------------
 
-    def run_training_cycle(self, client: mqtt.Client) -> int | None:
+    def run_training_cycle(self, client: mqtt.Client) -> CycleResult:
         """Ingest new HA actuals and weather history, then retrain all arrays.
 
         Steps:
@@ -465,8 +465,10 @@ class PvLearnerDaemon(MqttDaemon):
                 inference cycle for publishing.
 
         Returns:
-            The number of hourly forecast steps from the inference cycle run
-            at the end of training, or ``None`` if no array produced a forecast.
+            ``success`` is False if at least one array got no new model, because
+            its training was skipped or failed. ``horizon_hours`` is that of the
+            inference cycle at the end, also then: the arrays that have a model
+            did get a forecast. It is ``None`` if no array did.
         """
         cfg = self._config
         now_ts = int(time.time())
@@ -514,11 +516,15 @@ class PvLearnerDaemon(MqttDaemon):
 
         # 3. Retrain each array using the weather history and PV actuals now
         #    in the database.
-        for array_name, array_cfg in cfg.arrays.items():
+        #    The list makes sure that every array is trained, also after a failure.
+        trained = [
             self._retrain_array(array_name, array_cfg, now_ts)
+            for array_name, array_cfg in cfg.arrays.items()
+        ]
 
         # 4. Publish fresh forecasts using the new (or unchanged) models.
-        return self.run_inference_cycle(client)
+        inference = self.run_inference_cycle(client)
+        return CycleResult(success=all(trained), horizon_hours=inference.horizon_hours)
 
     def _ingest_array_actuals(self, array_name: str, array_cfg: ArrayConfig) -> None:
         """Ingest new PV actuals from HA for a single array into local storage.
@@ -550,7 +556,7 @@ class PvLearnerDaemon(MqttDaemon):
                 traceback.format_exc(),
             )
 
-    def _retrain_array(self, array_name: str, array_cfg: ArrayConfig, now_ts: int) -> None:
+    def _retrain_array(self, array_name: str, array_cfg: ArrayConfig, now_ts: int) -> bool:
         """Retrain the model for a single array using data already in local storage.
 
         Queries the full weather history and PV actuals from the database (no I/O),
@@ -562,6 +568,10 @@ class PvLearnerDaemon(MqttDaemon):
             array_name: The array's key from the ``arrays`` map.
             array_cfg: Configuration for the array to retrain.
             now_ts: Current Unix timestamp used as the upper bound for data queries.
+
+        Returns:
+            True if the array has a new model, False if its training was skipped
+            or failed. The log then names the array and the reason.
         """
         cfg = self._config
         try:
@@ -588,6 +598,7 @@ class PvLearnerDaemon(MqttDaemon):
                 site=cfg.site,
             )
             logger.info("Array %s: model training complete.", array_name)
+            return True
 
         except InsufficientDataError as exc:
             logger.warning("Array %s: skipping training: %s", array_name, exc)
@@ -597,12 +608,13 @@ class PvLearnerDaemon(MqttDaemon):
                 array_name,
                 traceback.format_exc(),
             )
+        return False
 
     # ------------------------------------------------------------------
     # Inference cycle
     # ------------------------------------------------------------------
 
-    def run_inference_cycle(self, client: mqtt.Client) -> int | None:
+    def run_inference_cycle(self, client: mqtt.Client) -> CycleResult:
         """Fetch a forecast snapshot, predict for all arrays, and publish.
 
         Fetches one Open-Meteo forecast snapshot (shared across all arrays),
@@ -619,9 +631,11 @@ class PvLearnerDaemon(MqttDaemon):
             client: Connected paho MQTT client used to publish each forecast.
 
         Returns:
-            The number of hourly forecast steps published by the array with the
-            most steps, or ``None`` if no array produced a forecast (e.g. all
-            models not yet trained, or the snapshot fetch failed).
+            ``horizon_hours`` is the number of hourly forecast steps published by
+            the array with the most steps, or ``None`` if no array produced a
+            forecast (e.g. all models not yet trained, or the snapshot fetch
+            failed). ``success`` is True in those cases too, see ADR 0001 of the
+            helpers, "Known limitations".
         """
         cfg = self._config
 
@@ -635,13 +649,13 @@ class PvLearnerDaemon(MqttDaemon):
                 "Skipping this inference cycle. %s",
                 exc,
             )
-            return None
+            return CycleResult()
         except FetchError:
             logger.error(
                 "Forecast snapshot fetch failed; skipping this inference cycle.\n%s",
                 traceback.format_exc(),
             )
-            return None
+            return CycleResult()
 
         fetch_ts = int(time.time())
         with self._engine.begin() as conn:
@@ -666,7 +680,7 @@ class PvLearnerDaemon(MqttDaemon):
             )
             logger.info("Published mimirheim trigger to %s.", cfg.mimir_trigger_topic)
 
-        return max_steps
+        return CycleResult(horizon_hours=None if max_steps is None else float(max_steps))
 
     def _run_array_inference(
         self,
