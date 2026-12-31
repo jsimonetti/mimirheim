@@ -220,6 +220,19 @@ def test_bat_03_state_of_charge_is_missing() -> None:
     assert_breaks(case, "BAT-03", step=1, device="bat")
 
 
+@pytest.mark.parametrize(("soc", "step"), [(None, 0), ([5.0, 5.5], 1)], ids=["none", "moves"])
+def test_bat_03_an_idle_schedule_has_no_charge_or_a_wrong_one(
+    soc: list[float] | None, step: int
+) -> None:
+    def idle(charge: list[float] | None) -> Case:
+        rest = {"bat": ("battery", [0.0, 0.0], charge)}
+        result = schedule([0.0, 0.0], rest, dispatch_suppressed=True)
+        return replace(_case(5.0, [5.0, 5.0]), result=result)
+
+    assert check(idle([5.0, 5.0])) == []
+    assert_breaks(idle(soc), "BAT-03", step=step, device="bat")
+
+
 # --- BAT-04 to BAT-06 -------------------------------------------------------
 
 _CHARGE_TAPER = {"reduce_charge_above_soc_kwh": 8.0, "reduce_charge_min_kw": 1.0}

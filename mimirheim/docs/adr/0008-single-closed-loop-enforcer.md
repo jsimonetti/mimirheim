@@ -53,7 +53,7 @@ The rules themselves are in the spec, `mimirheim/docs/specs/closed-loop-enforcer
 
 **A hybrid inverter near full or empty is always excluded.** Its power includes its panels, so what its battery can still do cannot be read from the plan.
 
-**An idle schedule has no state of charge per step** (`min_dispatch_gain_eur`). For a battery it follows from the power. For a hybrid inverter it does not, because panels may give that power. An estimate would let a full one drift away from full, so its measured charge is kept.
+**A schedule may have no state of charge per step.** Idle schedules (`min_dispatch_gain_eur`) had none until 2026-12-31, and a dump file can still hold one. For a battery the charge then follows from the power. For a hybrid inverter it does not, because panels may give that power. An estimate would let a full one drift away from full, so its measured charge is kept.
 
 ## Known limitations of the choice
 

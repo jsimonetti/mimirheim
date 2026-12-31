@@ -48,8 +48,8 @@ def _flows(case: Case) -> Iterator[_Flows]:
 
     An idle schedule keeps the unpublished values of the solve it replaces, so
     they are not used. There the battery rests and the panels give all that they
-    can, as in the naive baseline. Without a published state of charge the
-    charge is taken as constant, whatever the AC power is.
+    can, as in the naive baseline. HI-01 then requires that all of it leaves
+    through the inverter, and HI-03 that the published charge does not move.
     """
     for name, config in case.config.hybrid_inverters.items():
         if name not in case.bundle.hybrid_inverter_inputs:
@@ -60,8 +60,6 @@ def _flows(case: Case) -> Iterator[_Flows]:
             available = min(max(inputs.pv_forecast_kw[step.t], 0.0), config.max_pv_kw)
             if case.result.dispatch_suppressed:
                 pv, charge, discharge = available, 0.0, 0.0
-                if step.after_kwh is None:
-                    step = replace(step, after_kwh=step.before_kwh)
             else:
                 pv, charge, discharge = (values[step.t] for values in dc)
             yield _Flows(name, config, step, available, pv, charge, discharge)

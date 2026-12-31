@@ -46,6 +46,7 @@ from mimirheim.core.control_arbitration import assign_control_authority
 from mimirheim.core.device_inputs import DEVICE_INPUTS, InputKind
 from mimirheim.core.enforcement import Enforcer, LoadBalancer
 from mimirheim.core.model_builder import create_devices
+from mimirheim.core.post_process import StoresCharge
 from mimirheim.core.readiness import ReadinessState
 from mimirheim.devices.contract import ChargesFully, ChoosesStart, SharesDirection
 from mimirheim.devices.registry import DEVICE_CLASSES
@@ -196,6 +197,7 @@ PUBLISHED = "the validator needs only published values"
 OWN_DIRECTION = "several hybrid inverters may move in opposite directions"
 ONE_WAY = "it does not both charge and discharge"
 NO_SINGLE_RUN = "it does not have one run with a start"
+NO_CHARGE = "its setpoints carry no state of charge"
 NO_SUCH_POLICY = "its configuration has no such policy"
 IDLE_STORAGE = "it is storage that can return its energy, which the baseline leaves idle"
 PRICED_APART = "the report adds its forecast to the baseline itself"
@@ -278,6 +280,10 @@ PARTIAL_TABLES: dict[str, tuple[set[str], dict[str, str]]] = {
         {"hybrid_inverter": OWN_DIRECTION}
         | dict.fromkeys(("pv", "deferrable_load", "static_load", *HEAT_PUMPS), ONE_WAY),
     ),
+    "devices with a state of charge": (
+        _implementing(StoresCharge),
+        dict.fromkeys(("pv", "deferrable_load", "static_load", *HEAT_PUMPS), NO_CHARGE),
+    ),
     "devices with a planned start": (
         _implementing(ChoosesStart),
         dict.fromkeys(
@@ -348,6 +354,12 @@ def test_idling_changes_a_type_or_there_is_a_reason(
     }
     assert not changed & left_out.keys()
     assert changed | left_out.keys() == ALL_TYPES
+
+
+def test_the_types_with_a_charge_are_those_of_home_assistant() -> None:
+    """The forecast of an entity shows ``soc_kwh``, also for an idle schedule."""
+    shown = {TYPES[section] for section, outputs in DEVICE_OUTPUTS.items() if outputs.has_charge}
+    assert _implementing(StoresCharge) == shown
 
 
 # ---------------------------------------------------------------------------

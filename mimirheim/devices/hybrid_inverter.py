@@ -481,6 +481,15 @@ class HybridInverterDevice:
             self.config.max_pv_kw, self.config.inverter_efficiency
         )
 
+    def idle_soc_kwh(self, bundle: SolveBundle) -> float | None:
+        """Return the measured charge: the panels do not charge the battery.
+
+        What the battery gets is what the panels give minus what the inverter
+        takes from the DC bus. ``idle_power_kw`` lets the inverter take all of
+        it, so that difference is zero, also when the sun shines.
+        """
+        return bundle.hybrid_inverter_inputs[self.name].soc_kwh
+
     def must_act(self, bundle: SolveBundle) -> bool:
         """Return whether the battery is outside its range and must return to it."""
         soc_kwh = bundle.hybrid_inverter_inputs[self.name].soc_kwh

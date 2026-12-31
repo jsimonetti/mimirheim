@@ -722,6 +722,10 @@ class EvDevice:
         """Return zero power: the car keeps its charge."""
         return [0.0] * len(bundle.horizon_prices)
 
+    def idle_soc_kwh(self, bundle: SolveBundle) -> float | None:
+        """Return the measured charge, or None if no car is plugged in."""
+        return bundle.ev_inputs[self.name].soc_kwh if self.is_connected(bundle) else None
+
     def must_act(self, bundle: SolveBundle) -> bool:
         """Return whether a connected car has a deadline ahead or must return to its range.
 
