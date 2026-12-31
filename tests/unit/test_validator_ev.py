@@ -260,6 +260,17 @@ def test_ev_04_a_target_out_of_reach_is_approached_as_far_as_possible(
     assert_breaks(_case(5.0, short, power, state, **fields), "EV-04", step=1, device="car")
 
 
+def test_ev_04_allows_1_wh_only_when_the_target_is_out_of_reach() -> None:
+    """Two steps give the car 4 kWh, so it can have 9 kWh and not 9.5 kWh."""
+
+    def case(target: float, missing_kwh: float) -> Case:
+        return _case(5.0, [7.0, 9.0 - missing_kwh], state=_leaves(target, 30))
+
+    assert check(case(9.5, 0.0009)) == []
+    assert_breaks(case(9.5, 0.0011), "EV-04", step=1, device="car")
+    assert_breaks(case(9.0, 0.0002), "EV-04", step=1, device="car")
+
+
 @pytest.mark.parametrize(
     ("fields", "start", "soc"),
     [

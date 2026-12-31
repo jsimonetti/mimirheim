@@ -78,8 +78,14 @@ GAIN_SEEDS = [154, 474, 523, 1250, 1242, 1719]
 # of limit that may be missed, and every one of them is solved quickly.
 DEMANDING_SEEDS = [8, 13, 16, 31, 33, 49, 52, 62, 96, 97, 118, 119, 120, 171, 178, 218, 245, 290]
 DEMANDING_SEEDS += [26, 302, 310, 570]
+# A car that cannot have its charge leaves 0.11 Wh short of what the validator finds
+# possible. The solver may miss the limit of a room by 1e-5 degrees more than it has to,
+# and this room holds 12.7 kWh per degree.
+ROUNDING_SEEDS = [400449]
+DEMANDING_SEEDS += ROUNDING_SEEDS
 # Households with appliances that ask for much of the connection.
 CROWDED_SEEDS = [0, 1, 2, 6, 11, 15, 16, 17, 21, 22, 24, 25, 26, 27, 29, 34]
+CROWDED_SEEDS += ROUNDING_SEEDS
 # Households whose devices start outside their range. Together they have every kind
 # of state outside its range, and every one of them is solved quickly.
 OUTSIDE_SEEDS = [1, 4, 5, 6, 9, 11, 19, 20, 29, 30, 61, 62, 64, 66, 72]
