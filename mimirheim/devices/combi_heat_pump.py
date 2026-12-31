@@ -38,7 +38,11 @@ from collections.abc import Callable, Collection
 from typing import Any, ClassVar
 
 from mimirheim.config.schema import BuildingThermalConfig, CombiHeatPumpConfig
-from mimirheim.core.building_thermal import add_building_thermal_constraints, allow_room_recovery
+from mimirheim.core.building_thermal import (
+    add_building_thermal_constraints,
+    allow_room_recovery,
+    share_lost_per_step,
+)
 from mimirheim.core.bundle import CombiHeatPumpInputs, DeviceSetpoint, DeviceType, SolveBundle
 from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import reachable_demand
@@ -399,7 +403,7 @@ class CombiHeatPumpDevice:
         # The building dynamics of core.building_thermal for one step: kept is
         # the share of the indoor temperature that remains, the outdoor
         # temperature supplies the rest, and gain is the rise in K by the HP.
-        lost = ctx.dt * btm.heat_loss_coeff_kw_per_k / btm.thermal_capacity_kwh_per_k
+        lost = share_lost_per_step(btm, ctx.dt)
         kept = 1.0 - lost
         gain = ctx.dt * cfg.elec_power_kw * cfg.cop_sh / btm.thermal_capacity_kwh_per_k
 
