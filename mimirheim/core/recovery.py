@@ -36,8 +36,8 @@ logger = logging.getLogger("mimirheim.solver")
 _AT_LIMIT = 1e-9
 
 # Slack on a shortfall that was read back from the solver. The solver keeps to its
-# constraints to about 1e-6 each, and those errors add up over the steps. With
-# 1e-6 here, it sometimes found no schedule in a later solve.
+# constraints to about 1e-7 each, and those errors add up over the steps. With 1e-6
+# for both, it sometimes found no schedule in a later solve.
 _SETTLED_SLACK = 1e-5
 
 # A shortfall below this is rounding: 1 Wh, or a thousandth of a degree.
