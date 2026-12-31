@@ -48,7 +48,12 @@ from mimirheim.core.enforcement import Enforcer, LoadBalancer
 from mimirheim.core.model_builder import create_devices
 from mimirheim.core.post_process import StoresCharge
 from mimirheim.core.readiness import ReadinessState
-from mimirheim.devices.contract import ChargesFully, ChoosesStart, SharesDirection
+from mimirheim.devices.contract import (
+    ChargesFully,
+    ChoosesStart,
+    SharesDirection,
+    SuggestsStart,
+)
 from mimirheim.devices.registry import DEVICE_CLASSES
 from mimirheim.io.device_outputs import DEVICE_OUTPUTS, DeviceOutputs
 from mimirheim.io.ha_discovery import publish_discovery
@@ -199,6 +204,8 @@ ONE_WAY = "it does not both charge and discharge"
 NO_SINGLE_RUN = "it does not have one run with a start"
 NO_CHARGE = "its setpoints carry no state of charge"
 NO_SUCH_POLICY = "its configuration has no such policy"
+MAY_STAY_IDLE = "nothing goes wrong when it does nothing"
+PRODUCES_OR_FIXED = "it follows a forecast, and needs no plan"
 IDLE_STORAGE = "it is storage that can return its energy, which the baseline leaves idle"
 PRICED_APART = "the report adds its forecast to the baseline itself"
 OWN_RULE = "a car charges by a rule of its own, which test_household_against_solver.py checks"
@@ -290,6 +297,11 @@ PARTIAL_TABLES: dict[str, tuple[set[str], dict[str, str]]] = {
             ("battery", "pv", "ev_charger", "static_load", "hybrid_inverter", *HEAT_PUMPS),
             NO_SINGLE_RUN,
         ),
+    ),
+    "devices with a simple plan as a start": (
+        _implementing(SuggestsStart),
+        dict.fromkeys(("battery", "hybrid_inverter"), MAY_STAY_IDLE)
+        | dict.fromkeys(("pv", "static_load"), PRODUCES_OR_FIXED),
     ),
     "devices with a periodic full charge": (
         _implementing(ChargesFully),

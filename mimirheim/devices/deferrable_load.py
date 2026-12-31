@@ -48,7 +48,7 @@ through ``ModelContext.solver``. Window datetimes are translated to step
 indices here, not in the IO layer.
 """
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from datetime import datetime
 from typing import Any, ClassVar
 
@@ -56,6 +56,7 @@ from mimirheim.config.schema import DeferrableLoadConfig
 from mimirheim.core.bundle import DeferrableWindow, DeviceSetpoint, DeviceType, SolveBundle
 from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import allow_overrun
+from mimirheim.core.start_plan import StartPlan
 from mimirheim.core.steps import STEP, STEP_HOURS, first_step_from, last_step_by, whole_steps
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 
@@ -100,6 +101,7 @@ class DeferrableLoad:
     setpoint_type: ClassVar[DeviceType] = "deferrable_load"
     baseline_total: ClassVar[HouseholdTotal | None] = None
     is_load: ClassVar[bool] = True
+    takes_what_is_left: ClassVar[bool] = False
 
     def __init__(self, name: str, config: DeferrableLoadConfig) -> None:
         """Initialise the deferrable load device.
@@ -232,6 +234,27 @@ class DeferrableLoad:
         last_step = min(last_step_by(window.latest, solve_time_utc, dt), horizon - 1)
         # Example: a run of 2 steps that must end with step 5 starts in step 4.
         return range(first, last_step - len(self.config.power_profile) + 2)
+
+    def start_plan(
+        self, ctx: ModelContext, bundle: SolveBundle, spare_kw: Sequence[float]
+    ) -> StartPlan:
+        """Return a plan that starts the run as soon as it fits on the connection."""
+        profile = self.config.power_profile
+        chosen = next(
+            (
+                k
+                for k in sorted(self.start)
+                if all(kw <= spare_kw[k + i] for i, kw in enumerate(profile))
+            ),
+            None,
+        )
+        values = [(var, float(k == chosen)) for k, var in self.start.items()]
+        if self._left_out is not None:
+            values.append((self._left_out, float(chosen is None)))
+        power_kw = [0.0] * len(ctx.T)
+        if chosen is not None:
+            power_kw[chosen : chosen + len(profile)] = profile
+        return StartPlan(values=values, power_kw=power_kw)
 
     def net_power(self, t: int) -> Any:
         """Return the net power at step ``t``, negative (consuming) when running.

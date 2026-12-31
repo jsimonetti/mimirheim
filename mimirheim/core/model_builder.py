@@ -32,7 +32,13 @@ from mimirheim.core.objective import ObjectiveBuilder
 from mimirheim.core.recovery import settle_shortfalls
 from mimirheim.core.solver_backend import CBCSolverBackend
 from mimirheim.core.steps import STEP, STEP_HOURS
-from mimirheim.devices.contract import ChargesFully, ChoosesStart, Device, SharesDirection
+from mimirheim.devices.contract import (
+    ChargesFully,
+    ChoosesStart,
+    Device,
+    SharesDirection,
+    SuggestsStart,
+)
 from mimirheim.devices.grid import Grid
 from mimirheim.devices.registry import DEVICE_CLASSES
 
@@ -56,6 +62,11 @@ _SECOND_ATTEMPT_SHARE = 1.0 / 3.0
 # looks for the exact optimum, so it gets more. The full charge can take a third after
 # it, and minimize_consumption needs half for its last solve.
 _SHORTFALL_SHARE = 0.25
+
+# The same when the first attempt gave no proof. That solve then begins with a simple
+# plan and is usually done in a second, but on a slow computer a quarter is too short
+# for that second. See ADR 0013, "A start for the solver".
+_SHORTFALL_SHARE_WITH_START = 0.4
 
 
 def _probe_care_targets(
@@ -504,9 +515,15 @@ def _attempt(
     # Devices that start outside their range, or are asked for too much heat,
     # get as close as the household allows. This comes before the full-charge
     # target, which must fit the schedules that are left.
-    share = _SHORTFALL_SHARE if limits_may_give else _RECOVERY_SHARE
+    share = _RECOVERY_SHARE
+    if limits_may_give:
+        share = _SHORTFALL_SHARE if must_give else _SHORTFALL_SHARE_WITH_START
     recovery_budget = config.solver.time_limit_seconds * share
     started = time.monotonic()
+    if limits_may_give and not must_give:
+        # The first attempt found nothing and proved nothing, so the search itself may
+        # be the problem. Each later solve goes on from the solution before it.
+        solver.suggest_start(_simple_start(ctx, grid, all_devices, bundle, config))
     settled = settle_shortfalls(ctx, recovery_budget, must_give=must_give)
     # CBC now and then takes 10 seconds longer than it may. That must not use up
     # the time for the schedule itself.
@@ -643,6 +660,47 @@ def _attempt(
         battery_care=battery_care,
     )
     return result, False
+
+
+def _simple_start(
+    ctx: ModelContext,
+    grid: Grid,
+    devices: Sequence[Device],
+    bundle: SolveBundle,
+    config: MimirheimConfig,
+) -> list[tuple[Any, float]]:
+    """Let the devices make a simple plan, one after the other, as a start for the solver.
+
+    Each gets what the grid connection has left after the loads whose power is no
+    decision, and after the devices before it. Batteries stay out of it.
+
+    Args:
+        ctx: The current solve context, with the constraints of all devices.
+        grid: The grid connection.
+        devices: All devices in the model.
+        bundle: The runtime inputs of this solve.
+        config: Static configuration, for the limits of the connection.
+
+    Returns:
+        Yes/no variables with their suggested values.
+    """
+    limit_kw = config.grid.import_limit_kw
+    if config.constraints.max_import_kw is not None:
+        limit_kw = min(limit_kw, config.constraints.max_import_kw)
+    spare_kw = []
+    for t in ctx.T:
+        # A number is a power that is no decision. An expression is one that is.
+        powers = [device.net_power(t) for device in devices]
+        fixed_kw = sum(kw for kw in powers if isinstance(kw, (int, float)))
+        spare_kw.append(limit_kw + fixed_kw)
+    values: list[tuple[Any, float]] = []
+    planning = [d for d in devices if isinstance(d, SuggestsStart)]
+    for device in sorted(planning, key=lambda d: d.takes_what_is_left):
+        plan = device.start_plan(ctx, bundle, spare_kw)
+        values += plan.values
+        spare_kw = [left - used for left, used in zip(spare_kw, plan.power_kw, strict=True)]
+    # What is not left is what the house draws, or delivers when it is negative.
+    return values + grid.start_values([limit_kw - left for left in spare_kw])
 
 
 def _no_schedule(

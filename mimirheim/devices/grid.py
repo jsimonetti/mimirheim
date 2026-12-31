@@ -17,6 +17,7 @@ This module does not import from ``mimirheim.io`` or ``mimirheim.config`` beyond
 all solver interaction goes through ``ModelContext.solver`` (a ``SolverBackend``).
 """
 
+from collections.abc import Sequence
 from typing import Any
 
 from mimirheim.config.schema import GridConfig
@@ -106,6 +107,15 @@ class Grid:
             ctx.solver.add_constraint(
                 self.export_[t] <= self.config.export_limit_kw * self._grid_dir[t]
             )
+
+    def start_values(self, needed_kw: Sequence[float]) -> list[tuple[Any, float]]:
+        """Return the direction of each step, as part of a start for the solver.
+
+        Args:
+            needed_kw: For each step the power that the house draws in that start. It is
+                negative when panels that cannot be limited deliver more than that.
+        """
+        return [(self._grid_dir[t], float(kw < 0.0)) for t, kw in enumerate(needed_kw)]
 
     def net_power(self, t: int) -> Any:
         """Return the net power expression at time step t.

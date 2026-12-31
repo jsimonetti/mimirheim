@@ -74,4 +74,13 @@ HiGHS was removed from the code when CBC replaced it. The protocol stays, so tha
 
 **Known limitation: a wait of 10 seconds.** With worker threads, about one in two thousand solves takes 10 seconds longer. The result is right. At the end of the search the main thread tells each worker to stop, with a signal that is lost when the worker is about to start waiting (`CbcBaseModel::waitForThreadsInTree` and `CbcThread::waitThread` in `CbcThread.cpp`, which use different locks). The worker then looks again after its fixed wait of 10 seconds. It can only be fixed in CBC, so it is accepted. `threads: 1` does not have it.
 
+**A start.** `suggest_start` passes values for integer variables to CBC as a MIP start. Checked in the source of the CBC that is used (commit `24e9f22`, `CbcMipStart.cpp`, `computeCompleteSolution`) and of `python-mip` 2.0.2 (`set_start`):
+
+- CBC fixes the integer variables in a copy of the model and solves the rest as a linear program. The model itself keeps its bounds, so a start never fixes a variable.
+- An integer variable without a value counts as zero, in `python-mip` and in CBC. Continuous values are ignored.
+- When that has no solution, CBC releases the values that are zero, keeps the others, and searches in at most 10,000 nodes, within the time limit. When that fails too, it drops the start and solves as if there was none. A start with one wrong zero therefore costs time: about 0.6 seconds instead of 0.01 in a 72-hour model.
+- CBC keeps the solution of a solve as the start of the next one, also after new constraints. So one start before the first solve of an attempt is enough.
+
+**A lookup that can hang.** `cffi` looks up each function of CBC at its first use, under a lock. If Python cleans up an old model at that moment, `python-mip` calls `Cbc_deleteModel`, and if that has to be looked up too, the process waits for itself forever. The first version of `suggest_start` made this happen in one of 900 generated households, every time. The backend therefore looks up `Cbc_deleteModel` when it is imported.
+
 **SOS2.** In a list of N weights, only two neighbours may be above zero. The emulation adds N-1 binaries `b`, one per pair of neighbours. Exactly one is 1: `sum(b) == 1`. Each weight is held at zero unless one of its pairs is chosen: `w[0] <= b[0]`, `w[i] <= b[i-1] + b[i]`, `w[N-1] <= b[N-2]`.

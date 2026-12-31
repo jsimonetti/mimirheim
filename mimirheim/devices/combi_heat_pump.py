@@ -34,13 +34,14 @@ through ``ModelContext.solver``.
 """
 
 import math
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Sequence
 from typing import Any, ClassVar
 
 from mimirheim.config.schema import BuildingThermalConfig, CombiHeatPumpConfig
 from mimirheim.core.building_thermal import (
     add_building_thermal_constraints,
     allow_room_recovery,
+    room_store,
     share_lost_per_step,
 )
 from mimirheim.core.bundle import (
@@ -52,6 +53,7 @@ from mimirheim.core.bundle import (
 )
 from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import reachable_demand
+from mimirheim.core.start_plan import StartPlan, demand_store, simple_plan
 from mimirheim.devices.baseline import from_first_step
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.inputs import require_inputs
@@ -64,6 +66,7 @@ from mimirheim.devices.thermal_boiler import (
     tank_full_condition,
     tank_kwh_per_k,
     tank_rise_k,
+    tank_store,
 )
 
 
@@ -91,6 +94,7 @@ class CombiHeatPumpDevice:
     setpoint_type: ClassVar[DeviceType] = "combi_heat_pump"
     baseline_total: ClassVar[HouseholdTotal | None] = None
     is_load: ClassVar[bool] = True
+    takes_what_is_left: ClassVar[bool] = False
 
     def __init__(self, name: str, config: CombiHeatPumpConfig) -> None:
         """Initialise the CombiHeatPumpDevice.
@@ -475,6 +479,46 @@ class CombiHeatPumpDevice:
             ctx.solver.add_constraint(count == earlier + self._sh_mode[t])
             sh_steps.append(count)
         return lambda t: (sh_steps[t - 1], 0.0, float(needed_steps))
+
+    def start_plan(
+        self, ctx: ModelContext, bundle: SolveBundle, spare_kw: Sequence[float]
+    ) -> StartPlan:
+        """Return a plan that heats as soon as it fits, the water before the house."""
+        cfg = self.config
+        inputs = bundle.combi_hp_inputs[self.name]
+        stores = [tank_store(cfg, cfg.cop_dhw, inputs.current_temp_c, ctx.dt)]
+        heat_kw = cfg.elec_power_kw * cfg.cop_sh
+        if cfg.building_thermal is not None:
+            # _add_btm_sh_constraints has already raised if an input is missing.
+            indoor, outdoor = inputs.current_indoor_temp_c, inputs.outdoor_temp_forecast_c
+            assert indoor is not None and outdoor is not None
+            stores.append(
+                room_store(
+                    cfg.building_thermal,
+                    ctx.dt,
+                    heat_kw=heat_kw,
+                    current_indoor_temp_c=indoor,
+                    outdoor_temp_forecast_c=outdoor,
+                )
+            )
+        else:
+            stores.append(demand_store(inputs.heat_needed_kwh, heat_kw * ctx.dt))
+        plan = simple_plan(
+            stores,
+            power_kw=cfg.elec_power_kw,
+            spare_kw=spare_kw,
+            min_run_steps=cfg.min_run_steps,
+            may_stop_when_full=True,
+        )
+        values: list[tuple[Any, float]] = []
+        for t in ctx.T:
+            values.append((self._hp_on[t], float(plan[t] is not None)))
+            values.append((self._dhw_mode[t], float(plan[t] == 0)))
+            values.append((self._sh_mode[t], float(plan[t] == 1)))
+        return StartPlan(
+            values=values,
+            power_kw=[0.0 if heated is None else cfg.elec_power_kw for heated in plan],
+        )
 
     def net_power(self, t: int) -> Any:
         """Net AC power drawn from the home bus at step t, in kW.

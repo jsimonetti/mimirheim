@@ -24,7 +24,7 @@ This module does not import from ``mimirheim.io``. All solver interactions go th
 """
 
 import math
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from datetime import datetime
 from typing import Any, ClassVar
 
@@ -32,6 +32,7 @@ from mimirheim.config.schema import EvConfig, max_power_kw
 from mimirheim.core.bundle import DeviceSetpoint, DeviceType, EvInputs, SolveBundle, SolveResult
 from mimirheim.core.context import ModelContext
 from mimirheim.core.recovery import allow_shortfall
+from mimirheim.core.start_plan import StartPlan
 from mimirheim.core.steps import first_step_from, last_step_by
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 from mimirheim.devices.derating import ceiling_kw, charge_ceiling_line
@@ -149,6 +150,7 @@ class EvDevice:
     setpoint_type: ClassVar[DeviceType] = "ev_charger"
     baseline_total: ClassVar[HouseholdTotal | None] = None
     is_load: ClassVar[bool] = True
+    takes_what_is_left: ClassVar[bool] = True
     enforcer_priority: ClassVar[int] = 2
     stops_load_balancing: ClassVar[bool] = False
 
@@ -186,6 +188,9 @@ class EvDevice:
         self._initial_soc_kwh: float = 0.0
         # First step in which the vehicle may charge, from window_earliest.
         self._first_charge_step: int = 0
+        # Steps in which the vehicle may charge. Set by add_constraints when it is
+        # plugged in.
+        self._charge_steps = range(0)
 
     def add_variables(self, ctx: ModelContext) -> None:
         """Declare all MIP variables for this EV charger.
@@ -431,6 +436,7 @@ class EvDevice:
         steps_connected = len(ctx.T)
         if departs_in_horizon:
             steps_connected = 0 if window_step is None else window_step + 1
+        self._charge_steps = range(self._first_charge_step, steps_connected)
         self.soc, within_range, start_within_range = allow_charge_recovery(
             ctx,
             device=self.name,
@@ -441,7 +447,7 @@ class EvDevice:
             most_stored_kwh=max_charge_energy_kwh(self.config, self.config.min_soc_kwh, ctx.dt),
             most_drawn_kwh=ctx.dt
             * sum(s.power_max_kw / s.efficiency for s in self.config.discharge_segments),
-            charge_steps=range(self._first_charge_step, steps_connected),
+            charge_steps=self._charge_steps,
             discharge_steps=range(steps_connected),
         )
 
@@ -615,6 +621,32 @@ class EvDevice:
         """
         self.mode = dict(mode_vars)
         self._mode_is_shared = True
+
+    def start_plan(
+        self, ctx: ModelContext, bundle: SolveBundle, spare_kw: Sequence[float]
+    ) -> StartPlan:
+        """Return a plan that charges to the target as soon as there is power left.
+
+        Only charging or not is suggested, so the solver still chooses the power.
+        """
+        cfg = self.config
+        inputs = bundle.ev_inputs[self.name]
+        missing_kwh = (inputs.target_soc_kwh or 0.0) - inputs.soc_kwh
+        most_kw = max_power_kw(cfg.charge_segments)
+        # Counts every kWh at the lowest efficiency, so the car is never charged too late.
+        efficiency = min(segment.efficiency for segment in cfg.charge_segments)
+        power_kw = [0.0] * len(ctx.T)
+        for t in self._charge_steps:
+            kw = min(most_kw, spare_kw[t])
+            if missing_kwh > 0.0 and kw > 0.0 and kw >= (cfg.min_charge_kw or 0.0):
+                power_kw[t] = kw
+                missing_kwh -= kw * efficiency * ctx.dt
+        values = [(var, float(power_kw[t] > 0.0)) for t, var in self._active.items()]
+        # The direction stays on charging, so that no car discharges. Only where the
+        # minimum power applies to every step in that direction, it follows the plan.
+        always = bool(self._active) or cfg.min_charge_kw is None
+        values += [(var, float(always or power_kw[t] > 0.0)) for t, var in self.mode.items()]
+        return StartPlan(values=values, power_kw=power_kw)
 
     def net_power(self, t: int) -> Any:
         """Return the net power expression at step ``t``.

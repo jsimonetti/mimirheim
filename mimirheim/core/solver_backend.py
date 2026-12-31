@@ -17,6 +17,7 @@ This module does not import from any other ``mimirheim`` module.
 import logging
 import math
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Protocol, runtime_checkable
 
@@ -25,6 +26,11 @@ from mip import OptimizationStatus as MipStatus
 from mip.cbc import cbclib, ffi
 
 logger = logging.getLogger("mimirheim.solver")
+
+# ``cffi`` looks up a function of CBC when it is first used, and holds a lock while it
+# does. When Python then happens to clean up an old model, ``python-mip`` calls this
+# function, which would wait for that same lock forever if it had to be looked up too.
+_DELETE_MODEL = cbclib.Cbc_deleteModel
 
 # How far a returned value may lie outside a bound, a row or a whole number, in
 # the unit of the variable or the row. CBC itself works to 1e-6, and rounding an
@@ -231,6 +237,19 @@ class SolverBackend(Protocol):
 
         Args:
             solution: A handle from ``keep_solution``.
+        """
+        ...
+
+    def suggest_start(self, values: Sequence[tuple[Any, float]]) -> None:
+        """Suggest values for some integer variables to the next ``solve()``.
+
+        It is only a suggestion. The solver looks for a solution with these
+        values and then goes on from there, so it can end with other values. If
+        there is no such solution, it searches as if nothing was suggested. An
+        integer variable that is left out counts as zero.
+
+        Args:
+            values: Integer variables with their suggested value.
         """
         ...
 
@@ -618,6 +637,19 @@ class CBCSolverBackend:
         self._plan = replace(
             solution, objective=self.var_value(self._m.objective), bound=unproven
         )
+
+    def suggest_start(self, values: Sequence[tuple[Any, float]]) -> None:
+        """Hand the values to CBC as a MIP start.
+
+        CBC fixes them in a copy of the model and solves that. If that has no
+        solution, it releases the values that are zero and tries once more. The
+        model itself keeps its bounds. See ADR 0001, "A start".
+
+        Args:
+            values: Integer variables with their suggested value.
+        """
+        # python-mip adds a zero for every integer variable that is left out.
+        self._m.start = list(values)
 
     def model_stats(self) -> tuple[int, int, int, int]:
         """Return a summary of the built model's size.
