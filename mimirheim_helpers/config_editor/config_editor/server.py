@@ -66,6 +66,15 @@ from mimirheim_shared.config_service import (
 from mimirheim_shared.formspec import option_label
 from mimirheim_shared.remove_settings import MISSING, find_setting
 
+from config_editor.field_name import (
+    ENTRY_PREFIX,
+    NAMES_ESCAPED,
+    NAMES_INPUT,
+    SHOWN_PREFIX,
+    escaped_form,
+    join_path,
+    split_path,
+)
 from config_editor.registry import ConfigOwnerRegistry
 from config_editor.render import (
     UNGROUPED_LABEL,
@@ -77,17 +86,16 @@ from config_editor.render import (
     visible_if_json,
 )
 from config_editor.shown import (
-    ENTRY_PREFIX,
-    SHOWN_PREFIX,
     emptied_settings,
     entry_origin,
     is_section,
     mixed_up_entries,
     renamed_entries,
     shown_value,
+    unusable_names,
     with_value,
 )
-from config_editor.submission import parse_submission
+from config_editor.submission import fits_settings, parse_submission
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +151,9 @@ _TEMPLATES.globals["KEEP_INVALID_FILE_AS_INPUT"] = _KEEP_INVALID_FILE_AS_INPUT
 # The hidden inputs that tell an emptied field from one that was empty (shown.py).
 _TEMPLATES.globals["SHOWN_PREFIX"] = SHOWN_PREFIX
 _TEMPLATES.globals["ENTRY_PREFIX"] = ENTRY_PREFIX
+# The hidden input that says how the names on the page are written (field_name.py).
+_TEMPLATES.globals["NAMES_INPUT"] = NAMES_INPUT
+_TEMPLATES.globals["NAMES_ESCAPED"] = NAMES_ESCAPED
 
 # How long a fetched reporting section is reused before asking the reporter
 # again. A single /reports page load serves several files (index, css, js,
@@ -563,7 +574,24 @@ class ConfigEditorServer:
         if descriptor is None:
             return self._html_response(404, "<h1>Unknown Config Owner</h1>")
 
-        raw = _parse_form_body(body)
+        raw, is_older_page = escaped_form(_parse_form_body(body))
+        if is_older_page and not fits_settings(descriptor.form_spec, raw):
+            # The page cannot come back with what the user entered, because it
+            # is not known which entry a value belongs to.
+            state = self._read_file_state(owner_id)
+            return self._render_owner_page(
+                descriptor,
+                values=state.values,
+                saved_values=state.values,
+                invalid_file=state.invalid_file,
+                read_error=state.read_error,
+                errors=[
+                    "This page was loaded before the config editor was updated, and has a name that is no "
+                    "longer read in the same way, such as that of a device with a dot. Nothing was saved. "
+                    "The page now shows the settings from the file. Make your changes again."
+                ],
+                theme=theme,
+            )
         values = parse_submission(descriptor.form_spec, raw)
         keep_as = raw.get(_KEEP_INVALID_FILE_AS_INPUT)
         emptied = emptied_settings(descriptor.form_spec, raw)
@@ -572,6 +600,11 @@ class ConfigEditorServer:
         renamed = renamed_entries(descriptor.form_spec, raw) if keep_as is None else []
 
         refused = []
+        if unusable := unusable_names(raw):
+            refused.append(
+                f"These names cannot be used: {', '.join(unusable)}. The program uses the name in MQTT "
+                "topics, which cannot have the characters + and #. Nothing was saved."
+            )
         if emptied and not can_remove_settings(descriptor):
             # The program would not understand the request. Without the removals
             # the page would say "Saved" about settings that are still there.
@@ -713,7 +746,7 @@ class ConfigEditorServer:
 
         def shown(field: RenderedField) -> str | None:
             """Return what the user saw in the page before this one, not what the file has now."""
-            path = field.name.split(".")
+            path = split_path(field.name)
             if current_values is not None and any(path[: len(top)] == top for top in restored):
                 return shown_value(field, current_values)
             if any(path != top and path[: len(top)] == top for top in off):
@@ -726,7 +759,7 @@ class ConfigEditorServer:
             saved_values=current_values,
             shown=shown,
             raw=raw,
-            stays_off=[".".join(path) for path in off],
+            stays_off=[join_path(path) for path in off],
             errors=errors,
             invalid_file=state.invalid_file,
             read_error=state.read_error,

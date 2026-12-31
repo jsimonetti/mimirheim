@@ -9,6 +9,7 @@ changes a real file. MQTT and JavaScript are left out.
 from __future__ import annotations
 
 import html
+import json
 import re
 import urllib.parse
 from collections.abc import Collection, Iterator, Sequence
@@ -18,9 +19,9 @@ from typing import Any, Literal
 
 import pytest
 import yaml
+from config_editor.field_name import encode_part
 from config_editor.registry import ConfigOwnerRegistry
 from config_editor.server import ConfigEditorServer
-from config_editor.shown import renamed_entries
 from mimirheim_shared.config_service import (
     GetCurrentValuesRequest,
     GetCurrentValuesResult,
@@ -35,6 +36,7 @@ from mimirheim_shared.config_service import (
 )
 from mimirheim_shared.formspec import FieldSpec, FormSpec
 from mimirheim_shared.visibility import Comparison, ComparisonOperator
+from markupsafe import escape
 from pydantic import BaseModel, ConfigDict
 
 
@@ -829,11 +831,6 @@ def test_a_page_from_an_editor_that_did_not_know_renames_saves_as_before(
     assert _settings(two_devices)["devices"]["barn"] == {"power": 5.0}
 
 
-def test_an_entry_with_a_dot_in_its_name_is_not_seen_as_renamed() -> None:
-    form = {"__shown.devices": '{"roof.east": {}}', "__entry.devices.roof.east": '"roof.east"'}
-    assert renamed_entries(build_descriptor("owner", "Owner", _Config, _FORM_SPEC).form_spec, form) == []
-
-
 @pytest.fixture
 def old_program(registry: ConfigOwnerRegistry) -> None:
     descriptor = registry.get("owner")
@@ -875,3 +872,170 @@ def test_an_older_program_does_not_lose_or_mix_settings(
     assert "Saved." not in _alerts(page)
     assert two_devices.read_text() == before
     assert f"devices.{name}.power" in _Browser(page).form
+
+
+# Names that a file can have. A dot separates the parts of a path in the form,
+# and "%" starts an escaped character there.
+_NAMES = [
+    "rest.a",
+    "roof.topic",
+    ".",
+    "a%2Eb",
+    "50%",
+    "a b",
+    'q"x',
+    "o'x",
+    "back\\slash",
+    "a/b",
+    "a#b",
+    "a=b&c",
+    "<b>",
+    "[x]{y}",
+    "zolder_é",
+    "\u5bb6",
+    "",
+    "1",
+    "true",
+    "__new__",
+    "__shown.host",
+]
+
+
+def _named(name: str) -> str:
+    """Return the name of an entry as it is in the names of the form, and check that it is plain."""
+    part = encode_part(name)
+    assert re.fullmatch(r"[\w%-]*", part, re.ASCII)
+    return part
+
+
+def _write_devices(path: Path, *names: str) -> None:
+    """Give every device a comment, and settings that tell it from the others."""
+    text = "host: broker\ndevices:\n"
+    for number, name in enumerate(names):
+        key = json.dumps(name, ensure_ascii=False)
+        text += f"  # About {number}\n  {key}:\n    topic: topic/{number}\n    power: {number}.5\n"
+    path.write_text(text)
+
+
+@pytest.mark.parametrize("name", _NAMES)
+def test_an_entry_keeps_its_name_and_settings(server: ConfigEditorServer, path: Path, name: str) -> None:
+    _write_devices(path, name, "rest")
+    before = path.read_text()
+    form = _open(server).form
+
+    page = _save(server, form)
+
+    assert "Saved." in _alerts(page)
+    # All other settings on the page are added with their defaults.
+    assert path.read_text().startswith(before)
+    assert f'value="{escape(name)}" data-entry-name-input' in page
+
+    _save(server, _Browser(page).form | {f"devices.{_named(name)}.topic": ""})
+    assert _settings(path)["devices"] == {name: {"power": 0.5}, "rest": {"topic": "topic/1", "power": 1.5}}
+
+
+def test_entries_with_almost_the_same_name_are_not_mixed_up(server: ConfigEditorServer, path: Path) -> None:
+    names = ["rest", "rest.a", "rest.b", "rest%2Ea"]
+    _write_devices(path, *names)
+    form = _open(server).form
+    for name in names:
+        form[f"devices.{_named(name)}.topic"] = f"new {name}"
+
+    _save(server, form)
+
+    assert {name: entry["topic"] for name, entry in _settings(path)["devices"].items()} == {
+        name: f"new {name}" for name in names
+    }
+
+
+@pytest.mark.parametrize("name", [name for name in _NAMES if "#" not in name])
+def test_an_entry_is_renamed_to_and_from_any_name(server: ConfigEditorServer, path: Path, name: str) -> None:
+    _write_devices(path, "roof", "rest")
+    entry = {"topic": "topic/0", "power": 0.5}
+    browser = _open(server)
+    browser.rename_entry("devices.roof", f"devices.{_named(name)}")
+
+    page = _save(server, browser.form)
+
+    assert "Saved." in _alerts(page)
+    assert _settings(path)["devices"] == {name: entry, "rest": {"topic": "topic/1", "power": 1.5}}
+    assert "# About 0" in path.read_text()
+
+    browser = _Browser(page)
+    browser.rename_entry(f"devices.{_named(name)}", "devices.barn")
+    _save(server, browser.form)
+    assert _settings(path)["devices"]["barn"] == entry
+    assert name not in _settings(path)["devices"]
+
+
+def test_an_entry_with_a_dot_is_added_and_removed(server: ConfigEditorServer, path: Path) -> None:
+    _write_devices(path, "rest", "rest.a")
+    browser, page = _get(server)
+    browser.remove_entry("devices.rest%2Ea")
+    browser.add_entry(page, "devices", "rest%2Eb")
+
+    _save(server, browser.form | {"devices.rest%2Eb.power": "9"})
+
+    assert _settings(path)["devices"] == {"rest": {"topic": "topic/0", "power": 0.5}, "rest.b": {"power": 9.0}}
+
+
+def test_a_section_in_an_entry_with_a_dot_is_switched_off(server: ConfigEditorServer, path: Path) -> None:
+    path.write_text("host: broker\nquiet:\n  a.b:\n    extra:\n      topic: x\n")
+    page = _save(server, _switch(server, "quiet.a%2Eb.extra") | {"host": ""})
+    assert "quiet.a%2Eb.extra" not in _Browser(page).form
+
+    page = _save(server, _Browser(page).form | {"host": "broker"})
+
+    assert "switched off: quiet.a.b.extra." in _alerts(page)
+    assert _settings(path)["quiet"] == {"a.b": {}}
+
+
+@pytest.mark.parametrize("name", ["a#b", "+"])
+def test_a_new_name_that_no_topic_can_have_is_refused(
+    server: ConfigEditorServer, path: Path, name: str
+) -> None:
+    before = path.read_text()
+    renamed, page = _get(server)
+    renamed.rename_entry("devices.roof", f"devices.{_named(name)}")
+    added, page = _get(server)
+    added.add_entry(page, "devices", _named(name))
+
+    for browser in (renamed, added):
+        page = _save(server, browser.form | {"limit": "7"})
+
+        assert f"These names cannot be used: devices.{name}." in _alerts(page)
+        assert "Saved." not in page
+        assert path.read_text() == before
+        assert _Browser(page).form["limit"] == "7"
+
+
+def _as_older_page(form: dict[str, str]) -> dict[str, str]:
+    """Return the form of a page from an editor that did not escape names."""
+    return {urllib.parse.unquote(name): value for name, value in form.items() if name != "__names"}
+
+
+def test_an_older_page_with_a_dot_in_a_name_saves_nothing(server: ConfigEditorServer, path: Path) -> None:
+    _write_devices(path, "rest.a", "roof")
+    before = path.read_text()
+
+    page = _save(server, _as_older_page(_open(server).form) | {"host": "other"})
+
+    assert "loaded before the config editor was updated" in _alerts(page)
+    assert "Nothing was saved" in _alerts(page)
+    assert path.read_text() == before
+    # The page is a new one, with the settings from the file.
+    form = _Browser(page).form
+    assert form["host"] == "broker"
+    assert "Saved." in _alerts(_save(server, form | {"host": "other"}))
+    assert _settings(path)["devices"]["rest.a"] == {"topic": "topic/0", "power": 0.5}
+
+
+def test_an_older_page_with_other_characters_is_saved(server: ConfigEditorServer, path: Path) -> None:
+    names = ["a%2Eb", "50%", "a b"]
+    _write_devices(path, *names)
+
+    page = _save(server, _as_older_page(_open(server).form) | {"devices.a%2Eb.power": "8"})
+
+    assert "Saved." in _alerts(page)
+    assert list(_settings(path)["devices"]) == names
+    assert _settings(path)["devices"]["a%2Eb"] == {"topic": "topic/0", "power": 8.0}

@@ -26,6 +26,8 @@ from mimirheim_shared.field_shape import FieldShape
 from mimirheim_shared.formspec import FieldSpec, FormSpec, Tier
 from mimirheim_shared.visibility import evaluate_condition
 
+from config_editor.field_name import encode_part, split_path
+
 # Label used for a field whose FieldSpec.group is unset, so every field still
 # renders under some visible heading rather than being silently grouped under
 # an empty string.
@@ -130,7 +132,7 @@ def topic_hint(
     """
     if can_remove_settings(descriptor):
         saved_values = None
-    path = field_name.split(".")
+    path = split_path(field_name)
     templates: dict[str, str] = descriptor.json_schema.get("default_topics", {})
     template = next((text for pattern, text in templates.items() if _fits(pattern, path)), None)
     if template is None:
@@ -189,6 +191,14 @@ class RenderedEntry:
     label: str
     groups: list["RenderedGroup"] = field(default_factory=list)
     value: Any = None
+    # The inert entry that the Add button copies. A real entry can have the same
+    # key as this one.
+    is_template: bool = False
+
+    @property
+    def part(self) -> str:
+        """The key as it is written in the names of the inputs of this entry."""
+        return encode_part(self.key)
 
 
 @dataclass(frozen=True)
@@ -227,7 +237,8 @@ class RenderedField:
             `"batteries.battery_main.capacity_kwh"`), used directly as the
             rendered `<input>`/`<select>`/checkbox `name=` and `id=`
             attribute so a submission can be parsed back into the same
-            nested structure (see `config_editor.submission`).
+            nested structure (see `config_editor.submission`). Special
+            characters in the name of an entry are escaped (`field_name.py`).
         spec: This field's FieldSpec, as resolved by
             `mimirheim_shared.formspec.resolve_field_shapes` when the Config
             Owner built its Descriptor.
@@ -496,7 +507,7 @@ def _build_entry_template(
     entry_groups = _build_groups(
         nested_form_spec, _merge_defaults(item_schema, {}), entry_prefix, item_properties, defs
     )
-    return RenderedEntry(key=NEW_ENTRY_KEY, label=NEW_ENTRY_KEY, groups=entry_groups)
+    return RenderedEntry(key=NEW_ENTRY_KEY, label=NEW_ENTRY_KEY, groups=entry_groups, is_template=True)
 
 
 def _build_field(
@@ -535,7 +546,7 @@ def _build_field(
         entries = []
         if isinstance(value, dict):
             for key, entry_value in value.items():
-                entry_prefix = f"{field_name}.{key}"
+                entry_prefix = f"{field_name}.{encode_part(key)}"
                 entry_groups = _build_groups(
                     spec.nested_form_spec,
                     _merge_defaults(item_schema, entry_value),
@@ -579,7 +590,7 @@ def _build_field(
             RenderedEntry(key=str(index), label=f"#{index + 1}", value=entry_value)
             for index, entry_value in enumerate(value)
         ] if isinstance(value, list) else []
-        entry_template = RenderedEntry(key=NEW_ENTRY_KEY, label=NEW_ENTRY_KEY)
+        entry_template = RenderedEntry(key=NEW_ENTRY_KEY, label=NEW_ENTRY_KEY, is_template=True)
         return RenderedField(
             name=field_name,
             spec=spec,

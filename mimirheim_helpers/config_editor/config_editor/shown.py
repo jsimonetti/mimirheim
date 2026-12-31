@@ -37,18 +37,8 @@ from mimirheim_shared.field_shape import FieldShape
 from mimirheim_shared.formspec import FormSpec
 from mimirheim_shared.remove_settings import MISSING, find_setting
 
-from config_editor.render import NEW_ENTRY_KEY, RenderedField
-
-# The hidden input beside a field, with the value from the file as JSON. No
-# setting can have such a name, because parse_submission reads only names that
-# the FormSpec has.
-SHOWN_PREFIX = "__shown."
-
-# The hidden input in every entry of a collection. An entry of which every field
-# is switched off sends nothing else, and must not look like a removed entry. For a
-# Named Collection the value is the name in the file as JSON, or null for a new
-# entry. An empty value says nothing: it comes from a page of an older editor.
-ENTRY_PREFIX = "__entry."
+from config_editor.field_name import ENTRY_PREFIX, SHOWN_PREFIX, decode_part, encode_part, join_path, split_path
+from config_editor.render import RenderedEntry, RenderedField
 
 # The numbers that a browser accepts in <input type="number">. It shows an empty
 # field for any other text, although the user emptied nothing.
@@ -67,7 +57,7 @@ def shown_value(field: RenderedField, saved_values: dict[str, Any] | None) -> st
         cannot show its value, or if the field cannot be emptied. The user can
         then not ask to remove it.
     """
-    value = find_setting(saved_values, field.name.split("."))
+    value = find_setting(saved_values, split_path(field.name))
     if value is MISSING or not _is_visible(field, value):
         return None
     return json.dumps(value)
@@ -119,7 +109,7 @@ def _emptied(form_spec: FormSpec, raw: dict[str, str], path: list[str]) -> Itera
         if spec.hidden:
             continue
         own_path = [*path, name]
-        field_name = ".".join(own_path)
+        field_name = join_path(own_path)
         nested = spec.nested_form_spec
 
         if spec.shape is FieldShape.OPTIONAL_OBJECT and field_name not in raw:
@@ -173,25 +163,25 @@ def is_section(form_spec: FormSpec, path: list[str]) -> bool:
 
 
 def entry_origin(
-    collection: str, key: str, raw: dict[str, str], saved_values: dict[str, Any] | None
+    collection: str, entry: RenderedEntry, raw: dict[str, str], saved_values: dict[str, Any] | None
 ) -> str:
     """Return the value of the hidden input of an entry of a Named Collection.
 
     Args:
         collection: The full dotted path of the collection.
-        key: The name of the entry on the page.
+        entry: The entry on the page.
         raw: The submitted form if the page is shown again after a refused save,
             and otherwise empty. It knows the origin of an entry that is not in
             the file under this name.
         saved_values: The settings in the Config Owner's file, if known.
     """
-    if key == NEW_ENTRY_KEY:
+    if entry.is_template:
         return "null"
-    submitted = raw.get(f"{ENTRY_PREFIX}{collection}.{key}")
+    submitted = raw.get(f"{ENTRY_PREFIX}{collection}.{entry.part}")
     if submitted is not None:
         return submitted
-    in_file = find_setting(saved_values, [*collection.split("."), key]) is not MISSING
-    return json.dumps(key) if in_file else ""
+    in_file = find_setting(saved_values, [*split_path(collection), entry.key]) is not MISSING
+    return json.dumps(entry.key) if in_file else ""
 
 
 def renamed_entries(form_spec: FormSpec, raw: dict[str, str]) -> list[RenamedEntry]:
@@ -210,7 +200,7 @@ def _renamed(form_spec: FormSpec, raw: dict[str, str], path: list[str]) -> Itera
         if spec.hidden or nested is None:
             continue
         own_path = [*path, name]
-        field_name = ".".join(own_path)
+        field_name = join_path(own_path)
         if spec.shape in (FieldShape.NESTED_OBJECT, FieldShape.OPTIONAL_OBJECT):
             yield from _renamed(nested, raw, own_path)
         if spec.shape is not FieldShape.NAMED_COLLECTION:
@@ -218,13 +208,35 @@ def _renamed(form_spec: FormSpec, raw: dict[str, str], path: list[str]) -> Itera
             continue
         in_file = _shown(raw, field_name)
         for key in _keys(raw, f"{ENTRY_PREFIX}{field_name}."):
-            # Not there for a name with a dot, which the page cannot handle.
-            was = _json(raw.get(f"{ENTRY_PREFIX}{field_name}.{key}", ""))
+            was = _json(raw[f"{ENTRY_PREFIX}{field_name}.{encode_part(key)}"])
             is_renamed = isinstance(was, str) and was != key
             # A new entry is only of interest if it has the name of another one.
             if is_renamed or (was is None and isinstance(in_file, dict) and key in in_file):
                 yield RenamedEntry(path=[*own_path, key], was=was)
             yield from _renamed(nested, raw, [*own_path, key])
+
+
+def unusable_names(raw: dict[str, str]) -> list[str]:
+    """Return the entries to which the user gave a name that no MQTT topic can have.
+
+    The programs make topics from these names. A name that is already in the file
+    is not included, because the user may have a reason for it.
+
+    Args:
+        raw: The submitted form.
+
+    Returns:
+        The path of each entry, for a message.
+    """
+    wrong = []
+    for name, value in raw.items():
+        if not name.startswith(ENTRY_PREFIX):
+            continue
+        path = split_path(name[len(ENTRY_PREFIX) :])
+        was = _json(value)
+        if was is not MISSING and was != path[-1] and any(wildcard in path[-1] for wildcard in "+#"):
+            wrong.append(".".join(path))
+    return wrong
 
 
 def mixed_up_entries(
@@ -247,7 +259,7 @@ def mixed_up_entries(
     wrong = []
     for entry in renamed:
         *collection, name = entry.path
-        in_file = _shown(raw, ".".join(collection))
+        in_file = _shown(raw, join_path(collection))
         if entry.was is None or not isinstance(in_file, dict) or name in in_file:
             wrong.append(entry)
             continue
@@ -285,8 +297,9 @@ def _shown(raw: dict[str, str], field_name: str) -> Any:
 
 
 def _keys(raw: dict[str, str], prefix: str) -> list[str]:
-    """Return the names directly below `prefix`, each once."""
-    return list(dict.fromkeys(name[len(prefix) :].split(".", 1)[0] for name in raw if name.startswith(prefix)))
+    """Return the names directly below `prefix`, each once and as in the file."""
+    parts = (name[len(prefix) :].split(".", 1)[0] for name in raw if name.startswith(prefix))
+    return [decode_part(part) for part in dict.fromkeys(parts)]
 
 
 def with_value(values: dict[str, Any], path: list[str], value: Any) -> None:
