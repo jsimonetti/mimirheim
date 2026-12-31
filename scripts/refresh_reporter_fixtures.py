@@ -18,14 +18,12 @@ Usage:
 
     uv run python scripts/refresh_reporter_fixtures.py
     uv run python scripts/refresh_reporter_fixtures.py --output-dir DIR
-    uv run python scripts/refresh_reporter_fixtures.py --check
 
 ``--output-dir`` leaves the committed pair alone, to compare it with a new one. The
 tests use it to notice when the household here no longer matches the solver input.
 
-``--check`` writes nothing and exits non-zero when the committed fixtures are
-missing a field the current models define. Useful in CI to catch drift without
-regenerating anything.
+``test_fixture_freshness.py`` of the reporter checks whether the committed pair has
+every field that the reports need.
 """
 
 from __future__ import annotations
@@ -212,8 +210,8 @@ def _missing_fields(out: dict) -> dict[str, list[str]]:
     }
 
 
-def _report(missing: dict[str, list[str]]) -> bool:
-    """Print any missing fields. Returns True when everything is present."""
+def _report(missing: dict[str, list[str]]) -> None:
+    """Print any missing fields."""
     clean = True
     for model, fields in missing.items():
         if fields:
@@ -221,7 +219,6 @@ def _report(missing: dict[str, list[str]]) -> bool:
             print(f"  {model}: missing {', '.join(fields)}")
     if clean:
         print("  every model field is present")
-    return clean
 
 
 def main() -> int:
@@ -233,20 +230,7 @@ def main() -> int:
         default=_FIXTURES,
         help="Write the pair here instead of over the committed fixtures.",
     )
-    parser.add_argument(
-        "--check",
-        action="store_true",
-        help="Report drift in the committed fixtures and write nothing.",
-    )
     args = parser.parse_args()
-
-    if args.check:
-        path = _FIXTURES / f"{_FIXTURE_TS}_output.json"
-        if not path.exists():
-            print(f"Committed fixture missing: {path}")
-            return 1
-        print(f"Checking {path.name} against the current models:")
-        return 0 if _report(_missing_fields(json.loads(path.read_text()))) else 1
 
     bundle, config = _fixture_case()
     result = build_and_solve(bundle, config)
