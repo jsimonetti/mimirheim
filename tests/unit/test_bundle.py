@@ -7,16 +7,20 @@ fail before bundle.py exists, and all must pass once it is implemented.
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from mimirheim.core.bundle import (
     BatteryInputs,
+    CombiHeatPumpInputs,
     DeferrableWindow,
     DeviceSetpoint,
     EvInputs,
+    HybridInverterInputs,
     ScheduleStep,
     SolveBundle,
     SolveResult,
+    SpaceHeatingInputs,
+    ThermalBoilerInputs,
 )
 
 
@@ -231,3 +235,38 @@ def test_a_schedule_from_before_the_mode_field_can_still_be_read() -> None:
 def test_an_unknown_mode_is_rejected() -> None:
     with pytest.raises(ValidationError):
         DeviceSetpoint(kw=-2.0, type="combi_heat_pump", mode="cooling")
+
+
+# ---------------------------------------------------------------------------
+# Numbers that are not finite
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize(
+    ("model", "values", "field"),
+    [
+        (BatteryInputs, {}, "soc_kwh"),
+        (EvInputs, {"available": True}, "soc_kwh"),
+        (EvInputs, {"available": True, "soc_kwh": 1.0}, "target_soc_kwh"),
+        (HybridInverterInputs, {"pv_forecast_kw": [0.0]}, "soc_kwh"),
+        (SpaceHeatingInputs, {}, "heat_needed_kwh"),
+        (SpaceHeatingInputs, {"heat_needed_kwh": 0.0}, "current_indoor_temp_c"),
+        (CombiHeatPumpInputs, {"heat_needed_kwh": 0.0}, "current_temp_c"),
+        (ThermalBoilerInputs, {}, "current_temp_c"),
+    ],
+)
+def test_an_input_that_is_not_finite_is_rejected(
+    model: type[BaseModel], values: dict[str, object], field: str, bad: float
+) -> None:
+    """A bundle also comes from a dump file, which does not pass the MQTT parsers."""
+    model.model_validate({**values, field: 1.0})
+    with pytest.raises(ValidationError, match="finite"):
+        model.model_validate({**values, field: bad})
+
+
+@pytest.mark.parametrize("field", ["horizon_prices", "horizon_export_prices", "pv_forecast", "base_load_forecast"])
+def test_a_series_with_a_value_that_is_not_finite_is_rejected(field: str) -> None:
+    """The check covers the values inside a list as well."""
+    with pytest.raises(ValidationError, match="finite"):
+        _minimal_bundle(**{field: [0.1] * 95 + [float("nan")]})
