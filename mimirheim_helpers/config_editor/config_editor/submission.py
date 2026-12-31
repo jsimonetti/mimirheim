@@ -9,8 +9,8 @@ Descriptor's FormSpec and the flat `{name: value}` dict `server.py` parses a
 POST body into, it rebuilds the nested dict/list a Config Owner's
 `validate_and_write` expects as Candidate Values.
 
-A field that the user emptied is left out as well: `shown.emptied_settings`
-reports those, and the Config Owner removes them on a separate request field.
+A field that the user emptied and a section that is off are left out as well:
+`shown.emptied_settings` reports those, and the Config Owner removes them on a separate request field.
 
 This module does no I/O and never talks to a Config Owner itself; it only
 transforms an already-parsed form body.
@@ -69,7 +69,9 @@ def parse_submission(form_spec: FormSpec, raw: dict[str, str], name_prefix: str 
 
         if shape is FieldShape.OPTIONAL_OBJECT and spec.nested_form_spec is not None:
             nested = parse_submission(spec.nested_form_spec, raw, field_name)
-            if nested:
+            # A section that is on without a value is not the same as one that
+            # is off. The Presence Toggle has the name of the section.
+            if nested or raw.get(field_name) == "on":
                 result[name] = nested
             continue
 

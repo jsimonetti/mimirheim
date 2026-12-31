@@ -335,7 +335,7 @@ def validate_and_write_response_topic(owner_id: str) -> str:
 
 
 class RemovedSetting(BaseModel):
-    """A setting that the user removed by emptying its field.
+    """A setting that the user removed by emptying its field or switching off its section.
 
     Attributes:
         path: The names from the top level to the setting.
@@ -414,7 +414,7 @@ def _format_validation_error(error: ErrorDetails, removed: list[list[str]]) -> s
     Args:
         error: One entry of ``ValidationError.errors()``.
         removed: The paths of the settings that the user removed. If one is
-            missing now, the message says that its field cannot be empty.
+            missing now, the message says that it cannot be left out.
 
     Returns:
         ``"<dotted.field.path>: <message>"``, or just the message when the
@@ -423,7 +423,7 @@ def _format_validation_error(error: ErrorDetails, removed: list[list[str]]) -> s
     names = [str(part) for part in error["loc"]]
     loc = ".".join(names)
     if error["type"] == "missing" and names in removed:
-        return f"{loc}: This setting is required, so its field cannot be empty. Nothing was saved."
+        return f"{loc}: This setting is required, so it cannot be left out. Nothing was saved."
     return f"{loc}: {error['msg']}" if loc else error["msg"]
 
 

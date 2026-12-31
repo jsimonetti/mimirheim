@@ -146,8 +146,9 @@ _Avoid_: form data, payload, submission
 
 **Emptied Setting**:
 A setting that the page showed with its value from the file, and of which the
-user emptied the field. Only such a setting is removed from the file. A field
-that was already empty, or that the page did not send, is not one.
+user emptied the field or switched off the Presence Toggle. Only such a setting
+is removed from the file. A field that was already empty, a section that was
+already off, or one that the page did not send, is not one.
 _Avoid_: deleted field, null value
 
 **Restart Request**:

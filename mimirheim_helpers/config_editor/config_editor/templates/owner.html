@@ -267,12 +267,15 @@
          never submitted (native HTML), so an unchecked toggle still keeps
          them out of the submission. presence-toggle.js enables/hides that
          fieldset live when the checkbox is (un)checked, so a user can
-         populate a currently-absent section, or clear an existing one,
-         without a page reload. #}
+         populate a currently-absent section, or switch off an existing one,
+         without a page reload. A save removes a section that was switched off
+         (shown.py). `stays_off` names the sections that the user switched off
+         before a save that was refused. #}
+      {% set present = field.present and field.name not in stays_off %}
       <div class="field field-optional-object mb-3" data-field="{{ field.name }}">
-        {{ form_switch(field.name, field.spec.label, field.present, presence_toggle=True) }}
+        {{ form_switch(field.name, field.spec.label, present, presence_toggle=True) }}
         <p class="text-muted small">{{ field.spec.description }}</p>
-        <fieldset class="border rounded p-3 ms-4" {% if not field.present %}hidden disabled{% endif %}>
+        <fieldset class="border rounded p-3 ms-4" {% if not present %}hidden disabled{% endif %}>
           {{ render_groups(field.nested_groups) }}
         </fieldset>
       </div>
@@ -357,7 +360,7 @@
       {{ render_tab_nav(tabs) }}
     </header>
 
-    {% if success %}<div class="alert alert-success">Saved. {% if kept_as %}The old file was kept as <code>{{ kept_as }}</code>. {% endif %}{% if removed %}No longer in the file, because the field was empty: {{ removed|join(", ") }}. {% endif %}A restart is required for this change to take effect.</div>{% endif %}
+    {% if success %}<div class="alert alert-success">Saved. {% if kept_as %}The old file was kept as <code>{{ kept_as }}</code>. {% endif %}{% if removed %}No longer in the file, because the field was empty: {{ removed|join(", ") }}. {% endif %}{% if switched_off %}No longer in the file, because the section was switched off: {{ switched_off|join(", ") }}. The program now uses its default for it. {% endif %}A restart is required for this change to take effect.</div>{% endif %}
     {% if restart_requested %}<div class="alert alert-success">Restart requested.</div>{% endif %}
     {% if errors %}
     <div class="alert alert-danger">
