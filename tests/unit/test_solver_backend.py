@@ -270,17 +270,33 @@ def test_a_household_never_gets_values_that_break_the_model(
         case = solve(config, inputs)
 
     assert _errors(caplog) == 2
-    if wrong == "phase-2":
-        assert case.result.solve_status == "infeasible"
-        assert case.result.schedule == []
-        return
-    # Without the first or second answer there still is a schedule, that says what it lacks.
-    assert case.result.solve_status == "optimal"
-    assert case.result.strategy_degraded == (wrong == "phase-1")
+    # Without one of the answers there still is a schedule, that says what it lacks.
+    # Without the last one it is the plan with the lowest import, whatever that costs.
+    assert case.result.solve_status == ("feasible" if wrong == "phase-2" else "optimal")
+    assert case.result.strategy_degraded == (wrong != "full-charge-probe")
     enforced = case.result.battery_care["bat"].enforced_target_kwh
     assert (enforced is None) == (wrong == "full-charge-probe")
     # BAT-08: the full charge that is due is not in the schedule.
     assert {v.rule for v in validate(case)} == ({"BAT-08"} if enforced is None else set())
+
+
+def test_a_kept_solution_can_be_used_after_a_solve_that_finds_nothing() -> None:
+    """Its objective is that of the last goal, not of the goal it was found for."""
+    backend = CBCSolverBackend()
+    x, y = backend.add_var(ub=3.0), backend.add_var(ub=5.0)
+    backend.add_constraint(x + y >= 4.0)
+    backend.set_objective_minimize(x)
+    assert backend.solve() == "optimal"
+    kept = backend.keep_solution()
+    found = [backend.var_value(x), backend.var_value(y)]
+
+    backend.set_objective_minimize(10.0 * x + 2.0 * y + 7.0)
+    with _cbc_solves_a_looser_model(lambda model: [(model.vars[0], "lb", -5.0)], runs={1, 2}):
+        assert backend.solve() == "infeasible"
+    backend.restore_solution(kept)
+
+    assert [backend.var_value(x), backend.var_value(y)] == found
+    assert backend.objective_value() == pytest.approx(10.0 * found[0] + 2.0 * found[1] + 7.0)
 
 
 # ---------------------------------------------------------------------------

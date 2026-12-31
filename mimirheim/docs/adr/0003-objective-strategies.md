@@ -50,6 +50,8 @@ A kWh in the cells saves less than a kWh of import, so it is worth the average i
 
 **When the lowest import is not proven.** If the third solve finds no plan, there is no volume to keep, and the last solve looks at cost alone. If it stops at the time limit, the volume that it found is kept, although a lower one may exist. In both cases the schedule is published under the requested strategy, with `strategy_degraded` set.
 
+**When only the last solve finds no plan.** The plan of the third solve is then the schedule. It keeps to every limit and has the lowest import, but it ignores prices. That is better than no schedule, because the house would then keep the old one. `solve_status` is `feasible` and `strategy_degraded` is set.
+
 ## The margin
 
 The volume is the sum of the import power of all steps, in kW, and the margin is in the same unit. When the plan has little freedom left, CBC can use that margin at a place where it should not: it gives panels more power than their forecast, by exactly the margin. Until 2026-12-31 the margin was 0.0001 kW, which is also the largest violation that the backend accepts. Rounding then decided whether the plan was used, and now and then a house got no schedule.
