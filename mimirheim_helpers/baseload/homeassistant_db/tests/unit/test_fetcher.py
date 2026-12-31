@@ -12,6 +12,7 @@ All unit conversion and outlier detection happens inside the fetcher.
 """
 from __future__ import annotations
 
+import traceback
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -464,6 +465,18 @@ class TestDbUrlIsNotLeaked:
             fetch_statistics(db_url=db_url, entity_ids=["sensor.x"], lookback_days=1)
 
         assert self._SECRET not in str(exc.value)
+
+    def test_a_url_without_a_host_is_not_quoted_in_the_traceback(self) -> None:
+        """SQLAlchemy then reads the password as the port, and quotes it."""
+        db_url = f"postgresql://homeassistant:{self._SECRET}"
+
+        for fetch in (
+            lambda: fetch_statistics(db_url=db_url, entity_ids=["sensor.x"], lookback_days=1),
+            lambda: fetch_entity_units(db_url=db_url, entity_ids=["sensor.x"]),
+        ):
+            with pytest.raises(FetchError) as exc:
+                fetch()
+            assert self._SECRET not in "".join(traceback.format_exception(exc.value))
 
     def test_a_passwordless_url_is_reported_in_full(self) -> None:
         """A sqlite URL has no credentials, so nothing needs hiding."""

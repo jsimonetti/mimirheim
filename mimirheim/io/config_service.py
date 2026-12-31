@@ -144,8 +144,12 @@ def apply_mqtt_env_overrides(raw: dict) -> dict:
     if prefix := os.environ.get("MQTT_PREFIX"):
         overrides["topic_prefix"] = prefix
     if overrides:
-        raw.setdefault("mqtt", {})
-        raw["mqtt"].update(overrides)
+        # A bare `mqtt:` in the file is None.
+        if raw.get("mqtt") is None:
+            raw["mqtt"] = {}
+        # Any other value than a section is left for the validation to refuse.
+        if isinstance(raw["mqtt"], dict):
+            raw["mqtt"].update(overrides)
     return raw
 
 
@@ -204,8 +208,8 @@ def awaiting_configuration_state_payload(detail: str) -> bytes:
 
     Args:
         detail: A human-readable summary of why the configuration does not
-            currently validate, e.g. the ``str()`` of the Pydantic
-            ``ValidationError``.
+            currently validate. It is retained on the broker, so it must not
+            quote the file.
 
     Returns:
         UTF-8 encoded JSON bytes.

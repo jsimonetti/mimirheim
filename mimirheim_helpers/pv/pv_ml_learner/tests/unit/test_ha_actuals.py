@@ -10,6 +10,7 @@ from __future__ import annotations
 import calendar
 import logging
 import sqlite3
+import traceback
 
 import pytest
 import sqlalchemy as sa
@@ -211,6 +212,15 @@ class TestDeltaComputation:
         engine = build_ha_engine("sqlite:////config/homeassistant_v2.db")
         url = str(engine.url)
         assert "sqlite" in url.lower()
+
+    def test_a_malformed_url_is_not_quoted_in_the_traceback(self) -> None:
+        """Without "@host", SQLAlchemy reads the password as the port and quotes it."""
+        from pv_ml_learner.ha_actuals import build_ha_engine
+
+        password = "zebra7kiwi"
+        with pytest.raises(ValueError, match="homeassistant.db_url") as caught:
+            build_ha_engine(f"postgresql://user:{password}")
+        assert password not in "".join(traceback.format_exception(caught.value))
 
 
 _LIMITED = "sensor.inverter_limited"

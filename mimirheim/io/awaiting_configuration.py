@@ -66,8 +66,8 @@ class AwaitingConfigurationClient:
             config_path: Path to mimirheim core's own YAML configuration
                 file, the target of a successful validate_and_write request.
             detail: A human-readable summary of why the configuration does
-                not currently validate, e.g. the ``str()`` of the Pydantic
-                ``ValidationError``.
+                not currently validate. It is logged and published
+                retained, so it must not quote the file.
             on_restart_requested: Called once a Restart Request has been
                 acknowledged.
         """

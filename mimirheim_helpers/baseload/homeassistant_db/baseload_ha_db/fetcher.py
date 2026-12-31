@@ -50,8 +50,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import create_engine, text
-from sqlalchemy.engine import make_url
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 
 logger = logging.getLogger(__name__)
 
@@ -242,6 +242,35 @@ def _detect_outliers(
     return filtered
 
 
+def _create_engine(db_url: str) -> Engine:
+    """Create the database engine, with errors that do not show the password.
+
+    Args:
+        db_url: The configured SQLAlchemy database URL.
+
+    Returns:
+        The engine. It has not connected yet.
+
+    Raises:
+        FetchError: If the URL is malformed or its driver is not installed.
+    """
+    try:
+        make_url(db_url)
+    except (ArgumentError, ValueError):
+        # `from None`: without "@host", SQLAlchemy reads the password as the
+        # port, and its error quotes it.
+        raise FetchError(
+            "Cannot create database engine: db_url is not a valid database URL."
+        ) from None
+    try:
+        return create_engine(db_url)
+    except Exception as exc:
+        raise FetchError(
+            f"Cannot create database engine for "
+            f"{_redact_db_url(db_url)!r}: {exc}"
+        ) from exc
+
+
 def fetch_statistics(
     *,
     db_url: str,
@@ -315,13 +344,7 @@ def fetch_statistics(
     )
     start_ts: float = start_time.timestamp()
 
-    try:
-        engine = create_engine(db_url)
-    except Exception as exc:
-        raise FetchError(
-            f"Cannot create database engine for "
-            f"{_redact_db_url(db_url)!r}: {exc}"
-        ) from exc
+    engine = _create_engine(db_url)
 
     result: dict[str, list[dict[str, Any]]] = {eid: [] for eid in entity_ids}
 
@@ -468,13 +491,7 @@ def fetch_entity_units(
     Raises:
         FetchError: If the engine cannot be created or the query fails.
     """
-    try:
-        engine = create_engine(db_url)
-    except Exception as exc:
-        raise FetchError(
-            f"Cannot create database engine for "
-            f"{_redact_db_url(db_url)!r}: {exc}"
-        ) from exc
+    engine = _create_engine(db_url)
 
     result: dict[str, str | None] = {eid: None for eid in entity_ids}
 

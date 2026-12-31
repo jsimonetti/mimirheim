@@ -4,7 +4,8 @@ A Config Owner whose configuration file is not valid YAML stays reachable
 (ADR-0009, ADR-0011), so that a user can repair it in the Config Editor. This
 module says what is wrong with the file without quoting it, and replaces it
 with a new one while keeping the old one under another name. See ADR-0016.
-``config_service`` calls it for every Config Owner.
+It also words the errors of settings that do not validate, again without
+quoting a value. ``config_service`` and the start of every Config Owner call it.
 
 What this module does not do:
 - It does not change a file that can be read. ``atomic_write`` does that, and
@@ -17,16 +18,16 @@ from __future__ import annotations
 import errno
 import logging
 import os
-import stat
 import tempfile
 from pathlib import Path
 from typing import Any
 
 import yaml
+from pydantic import ValidationError
 from yaml.parser import ParserError
 from yaml.reader import ReaderError
 
-from mimirheim_shared.atomic_write import dump_yaml
+from mimirheim_shared.atomic_write import copy_permissions, dump_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -65,8 +66,10 @@ def read_config_file(path: Path) -> dict[str, Any]:
         return {}
     try:
         settings = yaml.safe_load(path.read_text(encoding="utf-8"))
-    except (yaml.YAMLError, ValueError) as exc:
+    except (yaml.YAMLError, ValueError, LookupError, AttributeError, RecursionError) as exc:
         # ValueError: text that is not UTF-8, or a date that does not exist.
+        # LookupError and AttributeError: a value that does not fit its tag,
+        # such as `!!bool text`. RecursionError: too many nested brackets.
         # `from None`: the original error quotes the file.
         raise ConfigFileError(f"The file is not valid YAML{describe_place(exc)}.") from None
     if settings is None:
@@ -112,6 +115,44 @@ def describe_place(exc: Exception) -> str:
     return text
 
 
+def describe_validation_error(exc: ValidationError) -> str:
+    """Say which settings are wrong and why, without quoting their values.
+
+    The text of the error itself shows the value of every wrong setting. For a
+    setting that is missing it shows the whole section, with a password that is
+    correct.
+
+    Args:
+        exc: The error from validating the settings of a configuration file.
+
+    Returns:
+        One line per wrong setting, such as ``"mqtt.port: Input should be a
+        valid integer"``. The message of a validator is included as it is, so a
+        validator must not quote a setting that can hold a secret.
+    """
+    lines = []
+    for error in exc.errors(include_url=False):
+        names = [str(part) for part in error["loc"]]
+        # The last name can be text from the file. A name without a value may be
+        # a value that lost its name: `{password: , secret}`.
+        if error["type"] == "invalid_key" or (
+            error["type"] == "extra_forbidden" and error["input"] is None
+        ):
+            names[-1] = ""
+        place = ".".join(name if _is_plain_name(name) else "(name not shown)" for name in names)
+        lines.append(f"{place}: {error['msg']}" if place else error["msg"])
+    return "\n".join(lines)
+
+
+def _is_plain_name(text: str) -> bool:
+    """Return whether ``text`` can only be the name of a setting or a device.
+
+    Text with another character, such as a colon, can be a setting and its
+    value that were written without a space.
+    """
+    return text != "" and all(character.isalnum() or character in "_-. " for character in text)
+
+
 def next_kept_name(path: Path) -> str:
     """Return the name under which the unusable file ``path`` can be kept.
 
@@ -147,7 +188,6 @@ def replace_keeping_original(path: Path, values: dict[str, Any], kept_name: str)
             files that this function made are removed.
     """
     original = path.read_bytes()
-    status = path.stat()
     kept = path.with_name(kept_name)
     new: Path | None = None
     kept_is_ours = False
@@ -157,7 +197,7 @@ def replace_keeping_original(path: Path, values: dict[str, Any], kept_name: str)
         descriptor, new_name = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
         new = Path(new_name)
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-            _copy_permissions(stream.fileno(), status)
+            copy_permissions(path, stream.fileno())
             dump_yaml(values, stream)
             stream.flush()
             os.fsync(stream.fileno())
@@ -166,7 +206,7 @@ def replace_keeping_original(path: Path, values: dict[str, Any], kept_name: str)
         descriptor = os.open(kept, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         kept_is_ours = True
         with os.fdopen(descriptor, "wb") as copy:
-            _copy_permissions(copy.fileno(), status)
+            copy_permissions(path, copy.fileno())
             copy.write(original)
             copy.flush()
             os.fsync(copy.fileno())
@@ -186,21 +226,6 @@ def replace_keeping_original(path: Path, values: dict[str, Any], kept_name: str)
     except OSError:
         # Both files are complete. After a power cut the old one may be back.
         logger.warning("Could not confirm that %s is on disk.", path, exc_info=True)
-
-
-def _copy_permissions(descriptor: int, status: os.stat_result) -> None:
-    """Give an open file the owner, group and mode in ``status``."""
-    current = os.fstat(descriptor)
-    if (current.st_uid, current.st_gid) != (status.st_uid, status.st_gid):
-        try:
-            os.fchown(descriptor, status.st_uid, status.st_gid)
-        except PermissionError:
-            # Only root can give a file away. The mode still protects it.
-            logger.warning("Could not give the new configuration file its old owner.")
-    # After fchown, which can clear bits of the mode. Skipped if there is
-    # nothing to do, because some network file systems refuse every change.
-    if stat.S_IMODE(os.fstat(descriptor).st_mode) != stat.S_IMODE(status.st_mode):
-        os.fchmod(descriptor, stat.S_IMODE(status.st_mode))
 
 
 def _sync_directory(directory: Path) -> None:

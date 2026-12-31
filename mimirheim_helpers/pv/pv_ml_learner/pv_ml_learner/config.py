@@ -133,10 +133,11 @@ class HomeAssistantConfig(BaseModel):
     @model_validator(mode="after")
     def _validate_db_url_has_scheme(self) -> HomeAssistantConfig:
         if "://" not in self.db_url:
+            # The value is not quoted, because it can hold a password.
             raise ValueError(
-                f"homeassistant.db_url must be a full SQLAlchemy URL "
-                f"(e.g. sqlite:////config/home-assistant_v2.db), "
-                f"not a bare path. Got: {self.db_url!r}"
+                "homeassistant.db_url must be a full SQLAlchemy URL "
+                "(e.g. sqlite:////config/home-assistant_v2.db), "
+                "not a bare path."
             )
         return self
 

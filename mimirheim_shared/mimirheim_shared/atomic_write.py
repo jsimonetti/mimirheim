@@ -8,11 +8,16 @@ It merges nested mappings key by key so that comments on sibling keys
 survive an update to one field, but it does not attempt the same for
 list-valued fields: a list in the incoming values replaces the existing
 list outright, rather than being merged item by item.
+
+A file that is replaced keeps its owner, group and mode, because it can hold a
+password. ``copy_permissions`` does that, and ``config_repair`` uses it too.
 """
 
 from __future__ import annotations
 
+import logging
 import os
+import stat
 import tempfile
 from pathlib import Path
 from typing import Any, TextIO
@@ -21,6 +26,11 @@ from pydantic import BaseModel
 from ruamel.yaml import YAML
 
 from mimirheim_shared.field_shape import FieldShape, derive_field_shape, nested_model_of
+
+logger = logging.getLogger(__name__)
+
+# The extended attribute in which Linux keeps the access control list of a file.
+_ACCESS_LIST = "system.posix_acl_access"
 
 _yaml = YAML()
 _yaml.preserve_quotes = True
@@ -37,6 +47,92 @@ def dump_yaml(document: Any, stream: TextIO) -> None:
     _yaml.dump(document, stream)
 
 
+def copy_permissions(source: Path, descriptor: int) -> None:
+    """Give an open file the permissions of ``source``, or fewer.
+
+    The open file must be accessible for its owner only, as ``tempfile.mkstemp``
+    makes it. It is at no moment accessible for a user who cannot access
+    ``source``, except for the user of this process.
+
+    What this process may not set is left out, with a warning, and the mode is
+    then reduced so that nobody gains access.
+
+    Args:
+        source: The file to copy the owner, group, mode and access control list
+            from.
+        descriptor: The open file to change.
+
+    Raises:
+        OSError: If ``source`` cannot be read.
+    """
+    wanted = source.stat()
+    mode = stat.S_IMODE(wanted.st_mode)
+
+    # Before the mode, because the mode would open the file to the group of
+    # this process. Changing the owner can also clear bits of the mode.
+    current = os.fstat(descriptor)
+    if (current.st_uid, current.st_gid) != (wanted.st_uid, wanted.st_gid):
+        current = _copy_owner(descriptor, wanted)
+    if current.st_uid != wanted.st_uid:
+        # This process is the owner now. It must be able to read the file at
+        # its next start, also if only the old group gave it access.
+        mode = mode & 0o777 | 0o600
+    group_kept = current.st_gid == wanted.st_gid
+    if not group_kept:
+        # Members of the new group were among "everyone else", and members of
+        # the old group are now. Both get only what both had.
+        both = (mode >> 3) & mode & 0o7
+        mode = mode & 0o700 | both << 3 | both
+
+    access_list = _read_access_list(source)
+    if access_list is None or not group_kept:
+        # The new file can have a list from the default of the directory. The
+        # mode set below would put that list into effect.
+        if _read_access_list(descriptor) is not None:
+            os.removexattr(descriptor, _ACCESS_LIST)
+        if access_list is not None:
+            mode &= 0o700
+    else:
+        try:
+            os.setxattr(descriptor, _ACCESS_LIST, access_list)
+        except OSError:
+            # The mode of a file with a list shows more than its group has.
+            logger.warning("Could not copy the access control list of %s.", source)
+            mode &= 0o700
+
+    # Skipped if there is nothing to do, because some network file systems
+    # refuse every change.
+    if stat.S_IMODE(os.fstat(descriptor).st_mode) != mode:
+        try:
+            os.fchmod(descriptor, mode)
+        except OSError as exc:
+            logger.warning("Could not give the new file the mode of %s: %s.", source, exc.strerror)
+
+
+def _copy_owner(descriptor: int, wanted: os.stat_result) -> os.stat_result:
+    """Set the owner and group in ``wanted`` as far as possible and return the result."""
+    try:
+        os.fchown(descriptor, wanted.st_uid, wanted.st_gid)
+    except OSError:
+        # Only root can give a file away, and some file systems have no owners.
+        logger.warning("Could not give the new configuration file its old owner.")
+        try:
+            # A process may use every group that it is a member of.
+            os.fchown(descriptor, -1, wanted.st_gid)
+        except OSError:
+            logger.warning("Could not give the new configuration file its old group.")
+    return os.fstat(descriptor)
+
+
+def _read_access_list(file: Path | int) -> bytes | None:
+    """Return the access control list of a file, or None if it has only a mode."""
+    try:
+        return os.getxattr(file, _ACCESS_LIST)
+    except (AttributeError, OSError):
+        # AttributeError: only Linux has this function.
+        return None
+
+
 def write_yaml_preserving_comments(
     file_path: Path, values: dict[str, Any], model: type[BaseModel] | None = None
 ) -> None:
@@ -48,6 +144,9 @@ def write_yaml_preserving_comments(
     result to a temp file in the same directory and renames it over the
     original. The rename is atomic on POSIX filesystems: a crash mid-write
     leaves the original file untouched rather than truncated.
+
+    The file keeps its permissions, see ``copy_permissions``. A file that did
+    not exist gets mode 0600.
 
     Args:
         file_path: The YAML file to update. Created if it does not exist.
@@ -61,7 +160,8 @@ def write_yaml_preserving_comments(
             fails. The original file is left untouched and the temp file is
             removed.
     """
-    if file_path.exists():
+    exists = file_path.exists()
+    if exists:
         with file_path.open("r") as fh:
             document = _yaml.load(fh)
         if document is None:
@@ -75,9 +175,12 @@ def write_yaml_preserving_comments(
     tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "w") as fh:
+            if exists:
+                copy_permissions(file_path, fh.fileno())
             dump_yaml(document, fh)
         os.replace(tmp_path, file_path)
-    except OSError:
+    except BaseException:
+        # Not only OSError: the copy can hold a password, so it never stays.
         tmp_path.unlink(missing_ok=True)
         raise
 
