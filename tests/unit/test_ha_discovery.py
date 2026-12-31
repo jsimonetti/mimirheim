@@ -773,6 +773,86 @@ def test_battery_zero_export_mode_not_published_when_capability_disabled() -> No
     assert not any("exchange_mode" in k for k in components)
 
 
+def _hybrid_components(*, capability: bool, topic: str | None) -> dict[str, Any]:
+    """Return the components for a hybrid inverter with these exchange mode settings."""
+    config = _make_config_new_devices().model_dump(exclude_unset=True)
+    config["hybrid_inverters"]["hybrid1"] |= {
+        "capabilities": {"zero_exchange": capability},
+        "outputs": {"exchange_mode": topic},
+    }
+    return _publish_and_get_components(MimirheimConfig.model_validate(config))
+
+
+def test_a_hybrid_inverter_has_the_same_exchange_mode_sensor_as_a_battery() -> None:
+    components = _hybrid_components(capability=True, topic="mimir/output/hybrid1/exchange_mode")
+
+    assert components["mimir-test_hybrid1_exchange_mode"] == {
+        "name": "hybrid1 exchange mode",
+        "state_topic": "mimir/output/hybrid1/exchange_mode",
+        "payload_on": "true",
+        "payload_off": "false",
+        "device_class": "running",
+        "platform": "binary_sensor",
+        "unique_id": "mimir-test_hybrid1_exchange_mode",
+    }
+    battery = _publish_and_get_components(_make_config_battery_zem())
+    assert (
+        components["mimir-test_hybrid1_exchange_mode"].keys()
+        == battery["mimir-test_home_battery_exchange_mode"].keys()
+    )
+
+
+@pytest.mark.parametrize(
+    ("capability", "topic"), [(False, "mimir/output/hybrid1/exchange_mode"), (True, None)]
+)
+def test_a_hybrid_inverter_without_capability_or_topic_has_no_exchange_mode_sensor(
+    capability: bool, topic: str | None
+) -> None:
+    components = _hybrid_components(capability=capability, topic=topic)
+    assert not any("exchange_mode" in key for key in components)
+
+
+# ---------------------------------------------------------------------------
+# Combi heat pump mode
+# ---------------------------------------------------------------------------
+
+
+def test_only_a_combi_heat_pump_has_a_mode_sensor() -> None:
+    components = _publish_and_get_components(_make_config_new_devices())
+
+    entity = components["mimir-test_combi_hp_mode"]
+    assert entity["platform"] == "sensor"
+    assert entity["name"] == "combi_hp mode"
+    assert entity["state_topic"] == "mimir/device/combi_hp/setpoint"
+    # Home Assistant ignores a value that is not in this list, with a warning,
+    # and only accepts the list for this device class.
+    assert entity["device_class"] == "enum"
+    assert entity["options"] == ["dhw", "sh", "off"]
+    assert [key for key in components if key.endswith("_mode")] == ["mimir-test_combi_hp_mode"]
+
+
+@pytest.mark.parametrize(
+    ("setpoint", "state"),
+    [
+        ({"kw": -2.0, "type": "combi_heat_pump", "mode": "dhw"}, "dhw"),
+        ({"kw": -2.0, "type": "combi_heat_pump", "mode": "sh"}, "sh"),
+        ({"kw": 0.0, "type": "combi_heat_pump", "mode": "off"}, "off"),
+        # From an older version. "None" is the text for which Home Assistant
+        # shows "unknown". It checks for that before it checks the options.
+        ({"kw": -2.0, "type": "combi_heat_pump"}, "None"),
+    ],
+)
+def test_the_mode_sensor_reads_a_setpoint_with_or_without_mode(
+    setpoint: dict[str, Any], state: str
+) -> None:
+    """Home Assistant logs a warning when a template prints an undefined value.
+    ``StrictUndefined`` makes that an error here."""
+    components = _publish_and_get_components(_make_config_new_devices())
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    template = env.from_string(components["mimir-test_combi_hp_mode"]["value_template"])
+    assert template.render(value_json=setpoint) == state
+
+
 # ---------------------------------------------------------------------------
 # EV output topics
 # ---------------------------------------------------------------------------

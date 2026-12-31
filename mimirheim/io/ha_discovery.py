@@ -215,6 +215,18 @@ def publish_discovery(client: Any, config: MimirheimConfig) -> None:
         for device_name, device in getattr(config, section).items():
             for entity in outputs.entities(device_name, device):
                 _add(f"{device_id}_{device_name}_{entity.key}", entity.platform, entity.description)
+            if outputs.modes:
+                # A setpoint of an older version has no mode. Printing an
+                # undefined value logs a warning in Home Assistant, so the
+                # template gives "None", which it shows as "unknown". It logs a
+                # warning for any other value outside the options.
+                _add(f"{device_id}_{device_name}_mode", "sensor", {
+                    "name": f"{device_name} mode",
+                    "state_topic": f"{mqtt_prefix}/device/{device_name}/setpoint",
+                    "value_template": "{{ value_json.mode | default(none) }}",
+                    "device_class": "enum",
+                    "options": list(outputs.modes),
+                })
 
     payload: dict[str, Any] = {
         "device": {

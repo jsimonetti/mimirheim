@@ -17,7 +17,7 @@ What this module does not do:
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, get_args
 
 from mimirheim.config.schema import (
     BatteryConfig,
@@ -28,7 +28,7 @@ from mimirheim.config.schema import (
     PvConfig,
     SpaceHeatingConfig,
 )
-from mimirheim.core.bundle import DeviceSetpoint
+from mimirheim.core.bundle import DeviceSetpoint, HeatPumpMode
 
 # Delivered EV charge power above this counts as an active charge.
 _EV_ACTIVE_TOLERANCE_KW: float = 1e-3
@@ -75,6 +75,8 @@ class DeviceOutputs:
     Attributes:
         has_charge: Whether its setpoints have a state of charge, which the
             forecast in its setpoint sensor then shows.
+        modes: The values of ``mode`` in its setpoints. Empty if its setpoints
+            have no mode, and then it has no mode sensor either.
         setpoint_kw: Returns the power for the setpoint topic, in kW and
             negative when the device draws power.
         controls: Yields the control messages for the current step.
@@ -86,6 +88,7 @@ class DeviceOutputs:
     """
 
     has_charge: bool = False
+    modes: tuple[str, ...] = ()
     setpoint_kw: Callable[[Any, DeviceSetpoint], float] = _planned_kw
     controls: Callable[[Any, DeviceSetpoint], Iterator[Message]] = _no_controls
     recommended_start_topic: Callable[[Any], str | None] = _no_topic
@@ -182,7 +185,7 @@ def _binary(
 
 
 def _exchange_mode_entity(
-    name: str, config: BatteryConfig | EvConfig
+    name: str, config: BatteryConfig | EvConfig | HybridInverterConfig
 ) -> Iterator[Entity]:
     if config.has_exchange_mode_output:
         yield _binary("exchange_mode", f"{name} exchange mode", config.outputs.exchange_mode)
@@ -222,6 +225,7 @@ def _hybrid_entities(name: str, config: HybridInverterConfig) -> Iterator[Entity
         "state_topic": config.topic_pv_forecast,
         "entity_category": "diagnostic",
     })
+    yield from _exchange_mode_entity(name, config)
 
 
 def _heating_entities(
@@ -285,13 +289,14 @@ def _deferrable_entities(name: str, config: DeferrableLoadConfig) -> Iterator[En
 # By section of ``MimirheimConfig``. The order is that of the entities in the
 # discovery message, after the setpoint sensors.
 DEVICE_OUTPUTS: dict[str, DeviceOutputs] = {
-    # Its exchange mode is published, but it has no entity yet.
     "hybrid_inverters": DeviceOutputs(
         has_charge=True, controls=_exchange_mode, entities=_hybrid_entities
     ),
     "thermal_boilers": DeviceOutputs(),
     "space_heating_hps": DeviceOutputs(entities=_space_heating_entities),
-    "combi_heat_pumps": DeviceOutputs(entities=_combi_entities),
+    "combi_heat_pumps": DeviceOutputs(
+        modes=get_args(HeatPumpMode), entities=_combi_entities
+    ),
     "deferrable_loads": DeviceOutputs(
         recommended_start_topic=_recommended_start_topic, entities=_deferrable_entities
     ),

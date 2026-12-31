@@ -78,6 +78,19 @@
       "unique_id": "{client_id}_{combi_heat_pumps}_heat_needed_kwh",
       "unit_of_measurement": "kWh"
     },
+    "{client_id}_{combi_heat_pumps}_mode": {
+      "device_class": "enum",
+      "name": "{combi_heat_pumps} mode",
+      "options": [
+        "dhw",
+        "sh",
+        "off"
+      ],
+      "platform": "sensor",
+      "state_topic": "{prefix}/device/{combi_heat_pumps}/setpoint",
+      "unique_id": "{client_id}_{combi_heat_pumps}_mode",
+      "value_template": "{{ value_json.mode | default(none) }}"
+    },
     "{client_id}_{combi_heat_pumps}_outdoor_temp_forecast": {
       "entity_category": "diagnostic",
       "name": "{combi_heat_pumps} outdoor temperature forecast",
@@ -169,6 +182,15 @@
       "unique_id": "{client_id}_{ev_chargers}_setpoint_kw",
       "unit_of_measurement": "kW",
       "value_template": "{{ value_json.kw | round(2) }}"
+    },
+    "{client_id}_{hybrid_inverters}_exchange_mode": {
+      "device_class": "running",
+      "name": "{hybrid_inverters} exchange mode",
+      "payload_off": "false",
+      "payload_on": "true",
+      "platform": "binary_sensor",
+      "state_topic": "CONFIGURED/exchange_mode",
+      "unique_id": "{client_id}_{hybrid_inverters}_exchange_mode"
     },
     "{client_id}_{hybrid_inverters}_input_forecast": {
       "entity_category": "diagnostic",
