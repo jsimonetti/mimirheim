@@ -495,8 +495,8 @@ def _render_summary_html(inp: dict, out: dict, schedule: list[dict]) -> str:
                 "When the optimised schedule gains less than the configured minimum, "
                 "mimirheim discards it and publishes an idle schedule "
                 "(storage at rest) instead. "
-                "'yes' means this solve cycle was below that threshold. With minimize_cost the "
-                "gain is counted against the idle schedule, not against the naive cost below."
+                "'yes' means this solve cycle was below that threshold. The gain is counted "
+                "against the idle schedule, not against the naive cost below."
             ),
         )
         + row("Naive cost", f"{naive:.4f} €")
