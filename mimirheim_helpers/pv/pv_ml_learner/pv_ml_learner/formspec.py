@@ -292,7 +292,10 @@ PV_LEARNER_CONFIG_FORM_SPEC = FormSpec(
         ),
         "stats_topic": FieldSpec(
             label="Stats topic",
-            description="MQTT topic where per-cycle run statistics are published.",
+            description=(
+                "Base topic for run statistics. Training is reported on this topic with "
+                "/train added, prediction with /infer added."
+            ),
             tab="MQTT",
             tier=Tier.EXPERT,
         ),

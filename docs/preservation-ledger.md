@@ -1467,7 +1467,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Decisions | obsolete | Heading without text of its own; its subsections have their own rows. |
 | Decisions > Option A — shared `device_id` parameter (chosen) | in-code | `mimirheim_helpers/common/helper_common/discovery.py::device_id` |
 | Decisions > Option B — accept a list of buttons in a single call (rejected) | adr | `mimirheim_helpers/docs/adr/0003-one-home-assistant-device-per-helper.md::One call with a list of buttons` |
-| Decisions > Stats sensors under the merged device | ticket | 36: Separate run statistics for training and prediction. The sensors exist, but both sets read the same topic. |
+| Decisions > Stats sensors under the merged device | in-code | `mimirheim_helpers/pv/pv_ml_learner/tests/unit/test_run_statistics.py::def test_the_sensors_read_their_own_topic_and_keep_their_unique_ids` |
 | Decisions > Naming | in-code | `mimirheim_helpers/pv/pv_ml_learner/pv_ml_learner/__main__.py::device_id="pv_ml_learner"` |
 | Files to create or edit | obsolete | File list for finished work. |
 | TDD workflow | obsolete | Heading without text of its own; its subsections have their own rows. |

@@ -14,6 +14,10 @@ to one of two cycles when a message arrives:
   Fetches an Open-Meteo forecast snapshot, generates per-hour PV output
   predictions for every configured array, and publishes retained MQTT payloads.
 
+Each cycle that a trigger started reports its duration and outcome on a topic of
+its own: ``stats_topic`` with ``/train`` or ``/infer`` added. A training run
+includes an inference cycle, but is reported once, as training.
+
 Scheduling (cron, Home Assistant automation, Node-RED, etc.) is the
 responsibility of the caller. The daemon itself does not schedule anything.
 
@@ -273,6 +277,11 @@ class PvLearnerDaemon(MqttDaemon):
             cfg.training.train_trigger_topic,
             cfg.training.inference_trigger_topic,
         )
+        if cfg.stats_topic is not None:
+            # Earlier versions left the statistics of the last run here, retained.
+            # Nothing updates them any more, so a reader would see an old success
+            # for ever. Clearing a topic that holds nothing does no harm.
+            client.publish(cfg.stats_topic, None, qos=1, retain=True)
         self._publish_discovery(client)
 
         # Startup: attempt training for any array that has no model yet.
@@ -342,6 +351,7 @@ class PvLearnerDaemon(MqttDaemon):
                     start_ts,
                     time.monotonic() - start_mono,
                     CycleResult(success=success, horizon_hours=horizon_hours),
+                    topic=cfg.train_stats_topic,
                 )
         elif topic == cfg.training.inference_trigger_topic:
             logger.info("Received inference trigger on %s; running inference cycle.", topic)
@@ -359,6 +369,7 @@ class PvLearnerDaemon(MqttDaemon):
                     start_ts,
                     time.monotonic() - start_mono,
                     CycleResult(success=success, horizon_hours=horizon_hours),
+                    topic=cfg.inference_stats_topic,
                 )
         else:
             logger.warning("Received message on unexpected topic %s; ignoring.", topic)
@@ -389,7 +400,7 @@ class PvLearnerDaemon(MqttDaemon):
             tool_name="pv_ml_learner_train",
             tool_label="Train",
             trigger_topic=cfg.training.train_trigger_topic,
-            stats_topic=cfg.stats_topic,
+            stats_topic=cfg.train_stats_topic,
             device_id="pv_ml_learner",
             device_label=label,
             discovery_prefix=prefix,
@@ -399,7 +410,7 @@ class PvLearnerDaemon(MqttDaemon):
             tool_name="pv_ml_learner_infer",
             tool_label="Infer",
             trigger_topic=cfg.training.inference_trigger_topic,
-            stats_topic=cfg.stats_topic,
+            stats_topic=cfg.inference_stats_topic,
             device_id="pv_ml_learner",
             device_label=label,
             discovery_prefix=prefix,

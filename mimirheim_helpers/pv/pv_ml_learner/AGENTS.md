@@ -93,6 +93,12 @@ container's s6 service invokes it the same way.
 
 ---
 
+## Run statistics
+
+With `stats_topic` set, a triggered training run is reported on `{stats_topic}/train` and a triggered prediction on `{stats_topic}/infer`, retained. The daemon publishes nothing on `stats_topic` itself and clears it on each connect. The reasons are in [ADR-0001](../../docs/adr/0001-helpers-report-every-run.md). The unique IDs of the sensors in Home Assistant must not change, because their history depends on them.
+
+---
+
 ## Code standards
 
 All rules from the root `AGENTS.md` apply here:

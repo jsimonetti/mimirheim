@@ -23,4 +23,3 @@ Helpers announce entities to Home Assistant through MQTT discovery: a button to 
 ## Known limitations
 
 - When an array is removed from the PV learner, its forecast sensor stays in Home Assistant until the retained message is cleared by hand. The name is no longer known at that point.
-- The statistics sensors for training and for inference read the same topic, so they always show the same run. The plan expected them to differ.
