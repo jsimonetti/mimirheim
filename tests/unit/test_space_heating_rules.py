@@ -224,9 +224,25 @@ def test_a_demand_that_the_connection_cannot_carry_does_not_cost_the_schedule(
 @pytest.mark.rule("SH-14")
 @both_modes
 def test_a_small_saving_does_not_stop_the_heat_pump(config: dict[str, Any]) -> None:
-    case = _solve(config, [0.50, 0.10, 0.50], needed=2.0)
+    segments = [{"power_max_kw": 1.0, "efficiency": 1.0}]
+    battery = {
+        "capacity_kwh": 5.0,
+        "charge_segments": segments,
+        "discharge_segments": segments,
+    }
+    case = solve(
+        household(space_heating_hps={"hp": config}, batteries={"bat": battery}),
+        bundle(
+            3,
+            prices=[0.50, 0.10, 0.50],
+            space_heating_inputs={"hp": {"heat_needed_kwh": 2.0}},
+            battery_inputs={"bat": {"soc_kwh": 2.0}},
+        ),
+    )
     idle = idle_version(case)
     assert idle.result.dispatch_suppressed
+    assert any(step.devices["bat"].kw for step in case.result.schedule)
+    assert not any(step.devices["bat"].kw for step in idle.result.schedule)
     assert _drawn(idle) == _drawn(case) == [0.0, 2.0, 0.0]
 
 

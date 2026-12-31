@@ -7,11 +7,12 @@ do not require re-solving the MILP.
 
 Current transformations, applied in order by the solve loop in ``__main__``:
 
-1. ``apply_gain_threshold`` — if the benefit of the optimised schedule over the
-   naive baseline, stored energy included, is below
-   ``config.objectives.min_dispatch_gain_eur``, replace the schedule with an
-   idle one (all storage idle, grid covers what is left), unless that idle
-   schedule would break a grid limit.
+1. ``apply_gain_threshold`` — if the benefit of the optimised schedule, stored
+   energy included, is below ``config.objectives.min_dispatch_gain_eur``,
+   replace the schedule with an idle one (all storage idle, grid covers what is
+   left), unless that idle schedule would break a grid limit. The benefit is
+   counted against that idle schedule under ``minimize_cost``, and against the
+   naive baseline under ``balanced``.
 
 Closed-loop enforcer assignment (setting ``DeviceSetpoint.zero_exchange_active``)
 is performed by ``mimirheim.core.control_arbitration.assign_control_authority``,
@@ -31,7 +32,7 @@ from typing import Protocol, runtime_checkable
 
 from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.bundle import DeviceSetpoint, ScheduleStep, SolveBundle, SolveResult
-from mimirheim.core.model_builder import create_devices
+from mimirheim.core.model_builder import create_devices, grid_cost_eur
 from mimirheim.core.steps import STEP_HOURS
 
 logger = logging.getLogger("mimirheim.post_process")
@@ -47,9 +48,14 @@ _THRESHOLD_STRATEGIES: frozenset[str] = frozenset({"minimize_cost", "balanced"})
 # balanced step could seem to export at a limit of zero.
 _LIMIT_TOLERANCE_KW: float = 1e-4
 
+# Setpoints that differ by less, in kW, are the same. This only absorbs the
+# rounding of floating-point numbers.
+_SAME_POWER_KW: float = 1e-9
+
 # The solver may stop at a plan that is this much worse than the best one, as a
 # share of the objective. Without this a plan that saves nothing would be
-# carried out whenever its gain comes out just below zero.
+# carried out whenever its gain comes out just below zero. Only the comparison
+# with the naive baseline needs this.
 _SOLVER_GAP: float = 5e-3
 
 
@@ -74,20 +80,28 @@ def apply_gain_threshold(
 ) -> SolveResult:
     """Replace the schedule with an idle one if the gain is below the configured threshold.
 
-    The gain is ``naive_cost_eur - optimised_cost_eur + soc_credit_eur``: how
-    much cheaper the optimised schedule is than the naive baseline (no storage
-    dispatch, flexible loads and heating run without optimisation; see
-    ``SolveResult.naive_cost_eur``), counting the energy it leaves in storage.
-    Without the credit, a plan that stores energy for later would seem to save
-    too little, and one that empties the battery too much.
-
     When the gain is below ``config.objectives.min_dispatch_gain_eur``, cycling
     storage would cause wear for a benefit too small to justify it. In that
     case this function returns a new ``SolveResult`` whose schedule is idle
     (all controllable device setpoints zero, except that a hybrid inverter
     delivers what its panels give, and storage keeps its measured charge) and
-    whose ``dispatch_suppressed`` flag is ``True``. The three costs are preserved from the original solve so the
-    status topic still reports the quantitative reason for suppression.
+    whose ``dispatch_suppressed`` flag is ``True``. The three costs are preserved
+    from the original solve.
+
+    What the gain is depends on the strategy. See ADR 0003, "The gain threshold".
+
+    - ``minimize_cost``: the grid cost of the idle schedule, minus
+      ``optimised_cost_eur``, plus ``soc_credit_eur``. That is what idling would
+      lose. A negative gain means that idling is cheaper, so it idles.
+    - ``balanced``: ``naive_cost_eur - optimised_cost_eur + soc_credit_eur``, the
+      saving over the naive baseline. A gain that is negative by more than the
+      solver gap is not idled: the baseline knows no limits, so it can be out of
+      reach, and a plan can cost money on purpose, for self-sufficiency.
+
+    The credit counts the energy that the plan leaves in storage. Without it, a
+    plan that stores energy for later would seem to save too little, and one that
+    empties the battery too much. The idle schedule has no credit, because its
+    storage keeps its charge.
 
     Suppression is bypassed unconditionally when:
 
@@ -107,11 +121,8 @@ def apply_gain_threshold(
       requires nothing.
     - A battery, a hybrid inverter or a connected EV starts outside its range of
       charge and can return to it. Idle storage would stay outside.
-    - The gain is negative by more than the solver gap. The baseline knows no
-      limits, so it can be out of reach: it heats a tank before there is room
-      for the heat, or passes a grid limit. The idle schedule has to do that work too, and can cost more than
-      the plan. A plan can also cost money on purpose, for self-sufficiency or
-      a low-SOC penalty.
+    - Under ``minimize_cost``, the idle schedule has the same power for every
+      device as the plan. Then there is nothing to suppress.
     - The idle schedule would exceed a connection limit (``config.grid``) or a
       configured cap (``config.constraints``) in any step. Dispatch is then
       what keeps the household within its limits. The first breach is logged.
@@ -147,19 +158,29 @@ def apply_gain_threshold(
     ):
         return result
 
-    gain = result.naive_cost_eur - result.optimised_cost_eur + result.soc_credit_eur
-
-    # A negative gain says that the baseline is out of reach or that the plan
-    # costs money on purpose, not that idling is cheaper. See the docstring.
-    # Gain equal to or above the threshold means dispatch is worthwhile.
-    # The objective is in EUR/h, so the step length converts it to EUR.
-    solver_gap_eur = _SOLVER_GAP * abs(result.objective_value) * STEP_HOURS + 1e-6
-    if gain < -solver_gap_eur or gain >= threshold:
-        return result
-
     idle_kw = {d.name: kw for d in devices if (kw := d.idle_power_kw(bundle)) is not None}
     idle_soc_kwh = {d.name: d.idle_soc_kwh(bundle) for d in devices if isinstance(d, StoresCharge)}
     idle = _build_idle_result(result, idle_kw, idle_soc_kwh)
+
+    if bundle.strategy == "minimize_cost":
+        # Without storage that moves, plan and idle schedule are the same.
+        if _same_power(result.schedule, idle.schedule):
+            return result
+        without_plan_eur = grid_cost_eur(bundle, idle.schedule, STEP_HOURS)
+    else:
+        without_plan_eur = result.naive_cost_eur
+    gain = without_plan_eur - result.optimised_cost_eur + result.soc_credit_eur
+
+    # A gain equal to or above the threshold means dispatch is worthwhile.
+    if gain >= threshold:
+        return result
+    # A clearly negative gain over the naive baseline does not say that idling is
+    # cheaper. See the docstring. The objective is in EUR/h, so the step length
+    # converts it to EUR.
+    solver_gap_eur = _SOLVER_GAP * abs(result.objective_value) * STEP_HOURS + 1e-6
+    if bundle.strategy == "balanced" and gain < -solver_gap_eur:
+        return result
+
     breach = _first_limit_breach(idle.schedule, config)
     if breach is not None:
         logger.info(
@@ -177,6 +198,15 @@ def apply_gain_threshold(
         threshold,
     )
     return idle
+
+
+def _same_power(plan: list[ScheduleStep], idle: list[ScheduleStep]) -> bool:
+    """Return whether every device has the same power in both schedules, in every step."""
+    return all(
+        abs(setpoint.kw - other.devices[name].kw) <= _SAME_POWER_KW
+        for step, other in zip(plan, idle, strict=True)
+        for name, setpoint in step.devices.items()
+    )
 
 
 def _first_limit_breach(schedule: list[ScheduleStep], config: MimirheimConfig) -> str | None:
@@ -225,8 +255,7 @@ def _build_idle_result(
 
     ``naive_cost_eur``, ``optimised_cost_eur`` and ``soc_credit_eur`` from the
     original result are preserved. They represent what the solver found, not
-    what the idle schedule costs. This gives operators visibility into the
-    quantitative reason for suppression on the status topic.
+    what the idle schedule costs.
 
     Args:
         result: The original solved ``SolveResult``. Not mutated.
