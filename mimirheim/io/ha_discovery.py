@@ -56,6 +56,16 @@ _GRID_ATTR_TEMPLATE: str = (
 )
 
 
+def _as_template_text(name: str) -> str:
+    """Return a device name as a text in a Jinja2 template, with quotes around it.
+
+    A user can choose any name. Without escaping, a double quote would end the
+    text, and a backslash would change the character after it.
+    """
+    escaped = name.replace("\\", "\\\\").replace('"', '\\"')
+    return f'"{escaped}"'
+
+
 def publish_discovery(client: Any, config: MimirheimConfig) -> None:
     """Publish a single HA MQTT device JSON discovery payload for all mimirheim entities.
 
@@ -179,14 +189,15 @@ def publish_discovery(client: Any, config: MimirheimConfig) -> None:
         has_charge = DEVICE_OUTPUTS[section].has_charge
         for device_name in getattr(config, section):
             unique_id = f"{device_id}_{device_name}_setpoint_kw"
+            key = _as_template_text(device_name)
             if has_charge:
                 # The charge is null for a car that is not plugged in. Rounding
                 # that is an error, which would cost the sensor all attributes.
-                soc = f's.devices["{device_name}"].soc_kwh'
+                soc = f's.devices[{key}].soc_kwh'
                 attr_template = (
                     "{%- set ns = namespace(f=[]) -%}"
                     "{%- for s in value_json.schedule -%}"
-                    f'{{%- set ns.f = ns.f + [{{"kw": s.devices["{device_name}"].kw | round(3), '
+                    f'{{%- set ns.f = ns.f + [{{"kw": s.devices[{key}].kw | round(3), '
                     f'"soc_kwh": none if {soc} is none else {soc} | round(3), "ts": s.ts}}] -%}}'
                     "{%- endfor -%}"
                     '{{ {"forecast": ns.f} | tojson }}'
@@ -195,7 +206,7 @@ def publish_discovery(client: Any, config: MimirheimConfig) -> None:
                 attr_template = (
                     "{%- set ns = namespace(f=[]) -%}"
                     "{%- for s in value_json.schedule -%}"
-                    f'{{%- set ns.f = ns.f + [{{"kw": s.devices["{device_name}"].kw | round(3), "ts": s.ts}}] -%}}'
+                    f'{{%- set ns.f = ns.f + [{{"kw": s.devices[{key}].kw | round(3), "ts": s.ts}}] -%}}'
                     "{%- endfor -%}"
                     '{{ {"forecast": ns.f} | tojson }}'
                 )

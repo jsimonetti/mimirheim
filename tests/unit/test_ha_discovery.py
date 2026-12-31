@@ -1316,3 +1316,38 @@ class TestForecastTemplateRendering:
         result = _render_template(template_str, payload)
 
         assert result == {"forecast": []}
+
+
+def _templates_of(battery: str, load: str) -> list[str]:
+    """Return the forecast templates of a battery and a load with these names."""
+    segments = [{"power_max_kw": 3.0, "efficiency": 0.9}]
+    components = _publish_and_get_components(MimirheimConfig.model_validate({
+        "mqtt": {"host": "localhost", "client_id": "m"},
+        "homeassistant": {"enabled": True},
+        "grid": {"import_limit_kw": 10.0, "export_limit_kw": 5.0},
+        "batteries": {battery: {"capacity_kwh": 5.0, "charge_segments": segments, "discharge_segments": segments}},
+        "static_loads": {load: {}},
+    }))
+    return [components[f"m_{name}_setpoint_kw"]["json_attributes_template"] for name in (battery, load)]
+
+
+@pytest.mark.parametrize(
+    "name", ['a "b" c', "back\\slash", "new\\nline", 'both\\"', "\\", "o'x", "x\\u0041", "rest.a", "zolder_é", "%}{{ 1 }}"]
+)
+def test_the_templates_find_the_forecast_of_a_device_with_any_name(name: str) -> None:
+    load = f"{name} 2"
+    schedule = [{"ts": "t0", "devices": {name: {"kw": 1.5, "soc_kwh": 2.5}, load: {"kw": 0.25}}}]
+
+    battery_forecast, load_forecast = (
+        _render_template(template, {"schedule": schedule})["forecast"] for template in _templates_of(name, load)
+    )
+
+    assert battery_forecast == [{"kw": 1.5, "soc_kwh": 2.5, "ts": "t0"}]
+    assert load_forecast == [{"kw": 0.25, "ts": "t0"}]
+
+
+@pytest.mark.parametrize("name", ["battery_main", "rest.a", "a b", "o'x", "zolder_é", "50%", "a/b"])
+def test_the_templates_have_a_name_without_quote_or_backslash_as_it_is(name: str) -> None:
+    battery, load = _templates_of(name, f"{name} 2")
+    assert battery.count(f's.devices["{name}"]') == 3
+    assert f'{{"kw": s.devices["{name} 2"].kw | round(3), "ts": s.ts}}' in load
