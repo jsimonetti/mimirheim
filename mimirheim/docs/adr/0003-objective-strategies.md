@@ -71,3 +71,13 @@ The largest violations of the last two rows come from the recovery solve, which 
 ## The size of `exchange_shaping_weight`
 
 At 0.0001 EUR/kWh, an exchange of 10 kW for 24 hours adds 0.0001 x 10 x 24 = 0.024 EUR. That is far below what makes a battery worth using, so the term decides only between plans that cost the same. With `minimize_consumption` it counts in the last solve only, so that it does not disturb the search for the lowest import.
+
+## The gain threshold
+
+Added: 2026-12-31. `min_dispatch_gain_eur` prevents that storage works for a gain that is too small. Until then the gain was counted against the naive baseline for every strategy.
+
+**`minimize_cost` counts it against the idle schedule**, which is what replaces the plan. The baseline also lets heat and cars wait for nothing, so their timing counted as a gain of the battery, although the idle schedule keeps it. Example: a heat pump that moves 1 kWh from 0.60 to 0.10 EUR/kWh saves 0.50 EUR over the baseline. A small battery beside it that saves 0.05 EUR was used at a threshold of 0.10 EUR, and is now idle. The baseline also knows no limits, so a negative saving did not mean that idling was cheaper, and such a plan was always carried out. Against the idle schedule a negative gain does mean that.
+
+**The gain is in money at the published prices.** Wear and confidence do not count, as in the reported costs. So a plan can have a negative gain: the solver counts an uncertain price for less, but the stored energy in full, and then buys energy that is not worth its price.
+
+**`balanced` still counts it against the naive baseline.** It pays for self-sufficiency on purpose, and a comparison in money with the idle schedule would undo that. What it should count is not decided. `minimize_consumption` is never idled.

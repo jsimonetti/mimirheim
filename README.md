@@ -674,7 +674,15 @@ The costs, in EUR over the whole horizon:
 - `optimised_cost_eur` is what the plan costs on the grid: import minus export.
 - `soc_credit_eur` is the value of the energy that the plan adds to batteries, hybrid inverters and cars that can discharge: the change in charge, times the average discharge efficiency, times the average import price. It is negative when the plan uses up stored energy. Heat in a tank gets no credit, because the baseline buys the same electricity for heat.
 
-The saving is `naive_cost_eur - optimised_cost_eur + soc_credit_eur`. If it is below `objectives.min_dispatch_gain_eur` but not clearly negative, mimirheim publishes an idle schedule and `dispatch_suppressed` is `true`. Storage is then at rest, so `soc_kwh` is the measured charge in every step. That also holds for a hybrid inverter with sun: its setpoint is all that its panels give, so nothing is left to charge the battery. The three costs are then still those of the plan that was not carried out, because they explain why. They are not the costs of the idle schedule, while `grid_import_kwh`, `grid_export_kwh` and `self_sufficiency_pct` do describe the idle schedule. A saving that is negative by more than the precision of the solver (0.5% of the objective) is never idled: the baseline can heat or export at moments when the house cannot, so idling could cost even more.
+The saving is `naive_cost_eur - optimised_cost_eur + soc_credit_eur`.
+
+If the plan gains less than `objectives.min_dispatch_gain_eur`, mimirheim publishes an idle schedule and `dispatch_suppressed` is `true`. What counts as gain depends on the strategy:
+
+- `minimize_cost` compares the plan with that idle schedule: the grid cost of the idle schedule, minus `optimised_cost_eur`, plus `soc_credit_eur`. The timing of heat is no gain, because heat runs at the same time in both. A plan that costs more than idling is idled. The gain itself is only in the log, so a plan with a large saving can still be idled. If the plan uses no storage, idling would change nothing, and `dispatch_suppressed` is `false`.
+- `balanced` compares the plan with the naive cost, so the gain is the saving. A saving that is negative by more than the precision of the solver (0.5% of the objective) is not idled: the baseline can heat or export at moments when the house cannot, and the plan can cost money on purpose to import less.
+- `minimize_consumption` is never idled.
+
+In an idle schedule storage is at rest, so `soc_kwh` is the measured charge in every step. That also holds for a hybrid inverter with sun: its setpoint is all that its panels give, so nothing is left to charge the battery. The three costs are then still those of the plan that was not carried out. They are not the costs of the idle schedule, while `grid_import_kwh`, `grid_export_kwh` and `self_sufficiency_pct` do describe the idle schedule.
 
 On failure (infeasible, exception, a solver that hangs, or a trigger while required inputs are missing):
 ```json

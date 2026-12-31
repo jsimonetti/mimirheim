@@ -492,10 +492,11 @@ def _render_summary_html(inp: dict, out: dict, schedule: list[dict]) -> str:
             "Dispatch suppressed",
             "yes" if dispatch_sup else "no",
             tooltip=(
-                "When the optimised schedule saves less than the configured minimum gain "
-                "over the naive baseline, mimirheim discards it and publishes an idle schedule "
+                "When the optimised schedule gains less than the configured minimum, "
+                "mimirheim discards it and publishes an idle schedule "
                 "(storage at rest) instead. "
-                "'yes' means this solve cycle was below that threshold."
+                "'yes' means this solve cycle was below that threshold. With minimize_cost the "
+                "gain is counted against the idle schedule, not against the naive cost below."
             ),
         )
         + row("Naive cost", f"{naive:.4f} €")

@@ -866,7 +866,7 @@ class SolveResult(BaseModel):
     dispatch_suppressed: bool = Field(
         default=False,
         description=(
-            "True when the gain over the naive baseline was below "
+            "True when the gain of the optimised schedule was below "
             "config.objectives.min_dispatch_gain_eur and mimirheim published an idle "
             "schedule instead of the optimised one. The costs are still those of the "
             "optimised one."

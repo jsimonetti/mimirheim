@@ -14,6 +14,7 @@ This module holds no rules and no expected values.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -104,16 +105,17 @@ def solve(config: MimirheimConfig, inputs: SolveBundle) -> Case:
 def idle_version(case: Case) -> Case:
     """Return what is published when the gain of ``case`` is too small to act on.
 
-    The gain is set to zero, below any threshold, so the outcome does not
-    depend on the prices of the household. ``apply_gain_threshold`` returns the
-    schedule unchanged when a deadline or a limit rules out idling. In that case
-    the solved schedule is what is published, and what is validated.
+    No gain reaches the threshold, so the outcome does not depend on the prices of
+    the household. ``apply_gain_threshold`` returns the schedule unchanged when a
+    deadline or a limit rules out idling, or when idling changes nothing. In that
+    case the solved schedule is what is published, and what is validated.
 
-    The reported naive cost is put back afterwards, as idling keeps it.
+    ``balanced`` does not idle a negative gain over the naive baseline, so the
+    naive cost is replaced. It is put back afterwards, as idling keeps it.
     """
     config = case.config.model_copy(
         update={
-            "objectives": case.config.objectives.model_copy(update={"min_dispatch_gain_eur": 1.0})
+            "objectives": case.config.objectives.model_copy(update={"min_dispatch_gain_eur": math.inf})
         }
     )
     without_gain = case.result.optimised_cost_eur - case.result.soc_credit_eur

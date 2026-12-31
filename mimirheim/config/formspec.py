@@ -973,7 +973,7 @@ OBJECTIVES_CONFIG_FORM_SPEC = FormSpec(
         ),
         "min_dispatch_gain_eur": FieldSpec(
             label="Minimum dispatch gain (€)",
-            description="Minimum benefit in EUR over the naive baseline required to dispatch storage.",
+            description="Minimum benefit in EUR required to dispatch storage.",
             tier=Tier.EXPERT,
         ),
         "exchange_shaping_weight": FieldSpec(

@@ -1,4 +1,6 @@
-"""The accounting rule ACC-01: the three costs that a solve reports.
+"""The accounting rules: the three costs that a solve reports, and when they allow idling.
+
+**ACC-01** checks the three costs.
 
 ``recomputed_costs`` works them out again from the inputs and the schedule and
 can be used on its own. The meaning of each value is taken from README.md
@@ -36,8 +38,12 @@ Average discharge efficiency is weighted by power. An efficiency curve counts as
 segments: each point has the power between the point before it and itself. For a
 hybrid inverter it is battery times inverter efficiency.
 
-**The gain** that ``min_dispatch_gain_eur`` is compared with is naive cost minus
-optimised cost plus credit. No rule here checks the comparison.
+**The gain** that ``min_dispatch_gain_eur`` is compared with is, under
+``minimize_cost``, the grid cost of the idle schedule minus optimised cost plus
+credit. **ACC-02** checks that an idle schedule replaced a plan with a gain below
+the threshold. The other way round, a plan with a small gain that is carried out
+needs a reason; ``tests/generated`` checks that. Under ``balanced`` the gain is naive
+cost minus optimised cost plus credit, and no rule checks the comparison.
 
 **An idle schedule** keeps the values of the solve that it replaces. They say
 why the solve was not carried out, and are not the costs of the idle schedule.
@@ -132,6 +138,29 @@ def costs_match(case: Case) -> Iterator[Finding]:
         # Written so that a value that is not a number is reported as well.
         if not abs(reported - expected) <= COST_TOLERANCE_EUR:
             yield Finding(f"{field} is {reported:.6f} EUR, but should be {expected:.6f} EUR")
+
+
+@rule("ACC-02")
+def idle_only_below_the_threshold(case: Case) -> Iterator[Finding]:
+    """An idle schedule replaces only a plan that gains less than the threshold over it.
+
+    Without a threshold nothing is checked: tests also idle such households.
+    """
+    threshold = case.config.objectives.min_dispatch_gain_eur
+    if (
+        not case.result.dispatch_suppressed
+        or case.bundle.strategy != "minimize_cost"
+        or threshold <= 0.0
+        or case.solved is None  # ACC-01 reports this.
+    ):
+        return
+    costs = recomputed_costs(case)
+    gain = grid_cost_eur(case.bundle, case.result.schedule) - costs.optimised + costs.credit
+    if not gain < threshold + COST_TOLERANCE_EUR:
+        yield Finding(
+            f"the plan is {gain:.6f} EUR better than idling, and the threshold is "
+            f"{threshold:.6f} EUR, but it was idled"
+        )
 
 
 def _flow_cost_eur(bundle: SolveBundle, t: int, import_kw: float, export_kw: float) -> float:

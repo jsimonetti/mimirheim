@@ -26,6 +26,7 @@ from dataclasses import replace
 import pytest
 
 from mimirheim.core.bundle import SolveBundle, SolveResult
+from mimirheim.core.post_process import apply_gain_threshold
 from tests.generated.households import STRATEGIES, Household, ask_too_much, crowd, generate
 from tests.generated.known_faults import (
     KNOWN_FAULTS,
@@ -39,8 +40,9 @@ from tests.generated.variants import (
     with_battery,
     with_separate_and_with_hybrid,
 )
-from tests.validator import Violation, validate
+from tests.validator import Case, Violation, validate
 from tests.validator.rules.balance import DEVICE_SECTIONS
+from tests.validator.rules.costs import grid_cost_eur, recomputed_costs
 from tests.validator.engine import STEP_HOURS
 from tests.validator.thermal import steps_that_water_needs
 from tests.validator_support import arbitrated, idle_version, solve
@@ -58,6 +60,9 @@ GAP_SEEDS = [1994]
 # With a battery and panels, this household had no schedule under minimize_consumption:
 # CBC broke a bound by the whole margin on the lowest import.
 MARGIN_SEEDS = [90165]
+# Plans that gain less than 0.10 EUR over their idle schedule, but not over the naive
+# baseline: the first gains clearly less than nothing, the others only move heat.
+GAIN_SEEDS = [154, 474, 523]
 # Households that are asked for more than they can give. Together they miss every kind
 # of limit that may be missed, and every one of them is solved quickly.
 DEMANDING_SEEDS = [8, 13, 16, 31, 33, 49, 52, 62, 96, 97, 118, 119, 120, 171, 178, 218, 245, 290]
@@ -89,6 +94,8 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
             seeds = list(fixed if chosen is None else chosen)
             if metafunc.function is test_a_battery_with_panels_equals_a_hybrid_inverter:
                 seeds += [seed for seed in GAP_SEEDS + MARGIN_SEEDS if seed not in seeds]
+            if metafunc.function is test_a_plan_with_a_small_gain_is_carried_out_only_for_a_reason:
+                seeds += [seed for seed in GAIN_SEEDS if seed not in seeds]
             metafunc.parametrize(name, seeds, ids=lambda seed: f"seed-{seed}")
 
 
@@ -263,6 +270,103 @@ def test_a_valid_household_gets_a_valid_schedule(seed: int) -> None:
     excused = excused_rules(household)
     problems = [v for v in _violations(household) if v.rule not in excused]
     assert not problems, _report(seed, list(map(str, problems)))
+
+
+# In EUR. The plans of these households last a few hours, so many gain less.
+_GAIN_THRESHOLD = 0.10
+
+
+def _has_scheduled_work(household: Household) -> bool:
+    """Return whether a car has a departure ahead or a deferrable load a window or a run.
+
+    README says that the threshold never applies then.
+    """
+    bundle = household.bundle
+    return bool(bundle.deferrable_windows or bundle.deferrable_start_times) or any(
+        car.available
+        and car.target_soc_kwh is not None
+        and car.window_latest is not None
+        and car.window_latest > bundle.solve_time_utc
+        for car in bundle.ev_inputs.values()
+    )
+
+
+def test_a_plan_with_a_small_gain_is_carried_out_only_for_a_reason(seed: int) -> None:
+    """It is work with a deadline, or its idle schedule would break a rule.
+
+    ACC-02 checks the opposite: that an idled plan had a small gain.
+    """
+    household = generate(seed)
+    if household.bundle.strategy != "minimize_cost" or _has_scheduled_work(household):
+        pytest.skip("another strategy, or work with a deadline")
+    objectives = household.config.objectives.model_copy(
+        update={"min_dispatch_gain_eur": _GAIN_THRESHOLD}
+    )
+    config = household.config.model_copy(update={"objectives": objectives})
+    solved = solve(config, household.bundle)
+    published = replace(
+        solved,
+        result=apply_gain_threshold(solved.result, household.bundle, config),
+        solved=solved.result,
+    )
+    excused = excused_rules(household)
+    problems = [str(v) for v in validate(published) if v.rule not in excused]
+    assert not problems, _report(seed, problems)
+    if published.result.dispatch_suppressed:
+        return
+
+    if any(care.enforced_target_kwh for care in solved.result.battery_care.values()):
+        return  # A full charge that is due is never idled, also when the battery is full.
+
+    idle = _with_storage_at_rest(solved)
+    costs = recomputed_costs(solved)
+    gain = grid_cost_eur(household.bundle, idle.result.schedule) - costs.optimised + costs.credit
+    moves = any(
+        abs(step.devices[name].kw - at_rest.devices[name].kw) > 1e-4
+        for step, at_rest in zip(solved.result.schedule, idle.result.schedule, strict=True)
+        for name in step.devices
+    )
+    if gain < _GAIN_THRESHOLD - 1e-6 and moves:
+        assert validate(idle, skip=("ACC",)), _report(
+            seed, [f"the plan gains {gain:.4f} EUR over idling and is carried out"]
+        )
+
+
+def _with_storage_at_rest(solved: Case) -> Case:
+    """Return the idle schedule of a plan, also when the product code would not idle it.
+
+    It is worked out from the inputs. A hybrid inverter delivers what its panels
+    give: the forecast, clipped to 0 and its peak, after the loss of the inverter.
+    """
+    config, bundle = solved.config, solved.bundle
+    charge_kwh = {n: i.soc_kwh for n, i in bundle.battery_inputs.items()}
+    charge_kwh |= {n: i.soc_kwh for n, i in bundle.hybrid_inverter_inputs.items()}
+    charge_kwh |= {n: i.soc_kwh for n, i in bundle.ev_inputs.items() if i.available}
+    storage = [*config.batteries, *config.ev_chargers, *config.hybrid_inverters]
+    steps = []
+    for step in solved.result.schedule:
+        devices = dict(step.devices)
+        for name in storage:
+            power_kw = 0.0
+            if name in config.hybrid_inverters:
+                hybrid = config.hybrid_inverters[name]
+                sun_kw = bundle.hybrid_inverter_inputs[name].pv_forecast_kw[step.t]
+                power_kw = min(max(0.0, sun_kw), hybrid.max_pv_kw) * hybrid.inverter_efficiency
+            devices[name] = devices[name].model_copy(
+                update={"kw": power_kw, "soc_kwh": charge_kwh.get(name)}
+            )
+        net_kw = sum(d.kw for d in devices.values())
+        steps.append(
+            step.model_copy(
+                update={
+                    "devices": devices,
+                    "grid_import_kw": max(0.0, -net_kw),
+                    "grid_export_kw": max(0.0, net_kw),
+                }
+            )
+        )
+    result = solved.result.model_copy(update={"schedule": steps, "dispatch_suppressed": True})
+    return replace(solved, result=result, solved=solved.result)
 
 
 @pytest.mark.parametrize("strategy", STRATEGIES)
