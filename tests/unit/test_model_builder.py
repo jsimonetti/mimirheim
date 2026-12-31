@@ -1180,6 +1180,72 @@ def test_the_objective_values_stored_energy_as_the_credit_does(
     assert result.objective_value == pytest.approx(4 * (net_cost - start_eur), abs=1e-6)
 
 
+_BATTERY_95 = {
+    "capacity_kwh": 10.0,
+    "charge_segments": [{"power_max_kw": 4.0, "efficiency": 0.95}],
+    "discharge_segments": [{"power_max_kw": 4.0, "efficiency": 0.95}],
+}
+
+
+@pytest.mark.parametrize("confidence", [[1.0, 1.0, 0.5, 0.5], [0.5, 0.5, 1.0, 1.0], [0.2] * 4])
+def test_an_uncertain_price_is_no_reason_to_store_energy(confidence: list[float]) -> None:
+    """At a price that never changes, storing only loses energy: 1 kWh gives 0.95 x 0.95 back.
+
+    2 kWh bought in the uncertain steps would cost 0.60 EUR and be worth 0.5415.
+    Exporting at 0.05 what is worth 0.30 x 0.95 per kWh in the cells loses more.
+    """
+    result = build_and_solve(
+        bundle(
+            4, prices=0.30, horizon_confidence=confidence, battery_inputs={"bat": {"soc_kwh": 5.0}}
+        ),
+        household(batteries={"bat": _BATTERY_95}),
+    )
+    assert [step.devices["bat"].kw for step in result.schedule] == pytest.approx([0.0] * 4)
+
+
+def test_a_certain_price_is_no_reason_to_empty_the_battery() -> None:
+    """Exporting 1 kWh gives 0.20 EUR now and costs 0.30 later, however uncertain "later" is.
+
+    With one value for the whole horizon, 0.30 x (1 + 0.1 + 0.1 + 0.1) / 4 = 0.10 EUR/kWh,
+    the solver would sell in the certain step.
+    """
+    result = build_and_solve(
+        bundle(
+            4,
+            prices=0.30,
+            export_prices=0.20,
+            horizon_confidence=[1.0, 0.1, 0.1, 0.1],
+            battery_inputs={"bat": {"soc_kwh": 5.0}},
+        ),
+        household(batteries={"bat": _BATTERY_95}),
+    )
+    assert [step.devices["bat"].kw for step in result.schedule] == pytest.approx([0.0] * 4)
+
+
+def test_an_uncertain_price_is_no_reason_to_heat_a_tank() -> None:
+    """The heat costs 0.31 EUR/kWh in the uncertain steps and is worth the average, 0.30."""
+    boiler = {
+        "volume_liters": 200.0,
+        "elec_power_kw": 2.0,
+        "setpoint_c": 60.0,
+        "min_temp_c": 40.0,
+        "cooling_rate_k_per_hour": 0.0,
+        "min_run_steps": 1,
+    }
+    result = build_and_solve(
+        bundle(
+            4,
+            prices=[0.29, 0.29, 0.31, 0.31],
+            horizon_confidence=[1.0, 1.0, 0.5, 0.5],
+            thermal_boiler_inputs={"boiler": {"current_temp_c": 45.0}},
+        ),
+        household(thermal_boilers={"boiler": boiler}),
+    )
+    assert [step.devices["boiler"].kw for step in result.schedule] == pytest.approx(
+        [-2.0, -2.0, 0.0, 0.0]
+    )
+
+
 def test_a_cap_is_added_to_the_model_once(monkeypatch: pytest.MonkeyPatch) -> None:
     """Two caps over four steps are eight rows. A second copy only makes the model larger."""
     rows: list[int] = []

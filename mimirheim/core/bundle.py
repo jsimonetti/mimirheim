@@ -333,7 +333,8 @@ class SolveBundle(BaseModel):
             each step. May be zero or negative in markets with export charges.
         horizon_confidence: Forecast confidence in [0, 1] per step, sourced
             from price step confidence. The solver scales objective terms by
-            this value; low-confidence steps are conservatively weighted.
+            this value, also the value of the energy that is stored in the
+            step, so a low confidence is no reason to store energy.
         pv_forecast: PV generation forecast in kW per step. Positive = power
             flowing from the PV array into the home. Sum of all configured
             PV arrays, resampled to the 15-minute grid with a hold-previous
@@ -832,7 +833,8 @@ class SolveResult(BaseModel):
             per device, summed across all storage devices. Subtract from
             ``optimised_cost_eur`` to compare fairly against ``naive_cost_eur``:
             ``effective_cost = optimised_cost_eur - soc_credit_eur``.
-            Zero for infeasible solves.
+            Like the other costs it uses the published prices, without their
+            confidence. Zero for infeasible solves.
         schedule: Ordered list of ScheduleStep objects, one per time step in
             the horizon. Empty if the solve was infeasible.
         deferrable_recommended_starts: Solver-chosen start datetimes for

@@ -579,8 +579,9 @@ class ObjectiveBuilder:
     ) -> list[Any]:
         """Build terminal SoC value terms for every storage device.
 
-        For each device whose ``stored_energy(ctx)`` is not None, this method
-        produces a term:
+        For each device whose ``stored_energy(ctx)`` is not None, the value of
+        the energy that is left at the end is subtracted. With a confidence of
+        1.0 in every step that is one term:
 
             −(avg_import_price / dt) × output_efficiency × final_kwh
 
@@ -608,28 +609,50 @@ class ObjectiveBuilder:
         a price below what it would cost to refill — the classic end-of-horizon
         artefact in finite-horizon Model Predictive Control.
 
+        **Why the confidence?**
+
+        The cost of import counts for less in an uncertain step. If the value
+        of what it stores did not, an uncertain price would be a reason to buy.
+        So energy that is stored in step t counts with the confidence of step
+        t, and so does energy that is taken out:
+
+            Σ_t confidence[t] × (kwh[t] − kwh[t−1])
+
+        Written per charge level, ``kwh[t]`` gets ``confidence[t]`` minus that
+        of the next step, and the last level gets its own confidence. The
+        charge at the start is a constant and is left out. See ADR 0003, "Stored
+        energy and confidence".
+
         **Why the output efficiency?**
 
         A stored kWh gives the house less than 1 kWh, and only that part saves
         import. Without the efficiency, storing panel power seems worth more
         than using it at once, although it loses energy. ``soc_credit_eur``
-        uses the same value, so the solver minimises what is reported.
+        uses the same value, without the confidence, because it is money at
+        the published prices like the other costs.
 
         Args:
             ctx: The current solve context. Determines which step is T-1.
             devices: All non-grid devices. Only devices that store energy
                 contribute terms.
             bundle: Runtime inputs. Import prices are read from
-                ``bundle.horizon_prices`` to compute the average.
+                ``bundle.horizon_prices`` to compute the average, and their
+                confidence from ``bundle.horizon_confidence``.
 
         Returns:
-            A list of linear expressions, one per device that stores energy.
-            Empty when there is none.
+            A list of linear expressions: for each device that stores energy
+            one for the last step, and one for each step after which the
+            confidence changes. A term whose weight is 0 is left out.
         """
         avg_import_price = (
             sum(bundle.horizon_prices[t] for t in ctx.T) / len(ctx.T)
         )
         terminal_value_coeff = avg_import_price / ctx.dt
+
+        # weights[t]: the part of the value that the charge at the end of step t
+        # counts for. They add up to the confidence of the first step.
+        confidence = [bundle.horizon_confidence[t] for t in ctx.T]
+        weights = [now - after for now, after in zip(confidence, [*confidence[1:], 0.0], strict=True)]
 
         terms: list[Any] = []
         for d in devices:
@@ -639,5 +662,9 @@ class ObjectiveBuilder:
             # Subtract from the minimisation objective: makes the solver prefer
             # higher terminal SoC. The coefficient is in EUR/(kWh·step).
             value_coeff = terminal_value_coeff * stored.output_efficiency
-            terms.append(-value_coeff * stored.final_kwh)
+            terms.extend(
+                -value_coeff * weight * kwh
+                for weight, kwh in zip(weights, stored.kwh, strict=True)
+                if weight != 0.0
+            )
         return terms
