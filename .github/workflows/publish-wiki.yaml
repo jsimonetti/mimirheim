@@ -1,0 +1,101 @@
+name: Publish reference pages to the wiki
+
+# Generates the config and topic reference from the code and pushes it to the
+# wiki, which is a separate repository. Only generated pages in Reference/ are
+# written; handwritten pages stay as they are.
+#
+# No permission covers only the wiki: a token that can push there can also write
+# to this repository. The work is therefore split. The first job runs project
+# code and dependencies with a token that can only read. The second job has the
+# token that can write, and handles the pages as plain files.
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "hassio-repository/**"
+
+permissions:
+  contents: read
+
+# Runs wait for each other, so that an older run cannot overwrite a newer one.
+concurrency:
+  group: publish-wiki
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    name: Generate reference pages
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          python-version: "3.14"
+
+      - name: Install dependencies
+        run: uv sync --all-extras
+
+      - name: Generate the pages
+        run: uv run python scripts/extract_config_docs.py --output "$RUNNER_TEMP/pages"
+
+      - name: Upload the pages
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference-pages
+          path: ${{ runner.temp }}/pages/Reference/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish reference pages
+    needs: generate
+    runs-on: ubuntu-latest
+    # Do not check out this repository or run anything from it in this job.
+    permissions:
+      contents: write
+    steps:
+      - name: Download the pages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reference-pages
+          path: ${{ runner.temp }}/pages
+
+      # The pages come from a job that ran dependencies, so check them before use.
+      # The names exclude the handwritten pages in Reference/.
+      - name: Check the file names
+        run: |
+          unexpected=$(LC_ALL=C find "$RUNNER_TEMP/pages" -mindepth 1 -regextype posix-extended \
+            ! \( -type f -regex '.*/(Config|Topics)-[A-Za-z0-9-]+\.md' \) -print)
+          if [ -n "$unexpected" ]; then
+            echo "::error::The artifact contains something other than generated reference pages. Nothing was published."
+            exit 1
+          fi
+
+      - name: Checkout the wiki
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository }}.wiki
+          path: wiki-checkout
+
+      - name: Publish the pages
+        working-directory: wiki-checkout
+        run: |
+          mkdir -p Reference
+          cp "$RUNNER_TEMP"/pages/*.md Reference/
+          git add Reference
+          if git diff --cached --quiet; then
+            echo "The reference pages are up to date." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git commit --signoff --message "Update reference pages to $GITHUB_SHA"
+          git push
+          echo "The reference pages were updated." >> "$GITHUB_STEP_SUMMARY"

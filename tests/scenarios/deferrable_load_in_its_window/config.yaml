@@ -1,0 +1,26 @@
+# Protects: a deferrable load runs once, inside its window, at the start that suits its power profile.
+#
+# One step is 15 minutes, so 4 kW during one step is 1 kWh. Amounts are in EUR.
+# The load uses 2 kW and then 1 kW, and must run within steps 2 to 5.
+# Start at 2: 0.5 kWh at 0.40 and 0.25 kWh at 0.30 = 0.275
+# Start at 3: 0.5 kWh at 0.30 and 0.25 kWh at 0.10 = 0.175
+# Start at 4: 0.5 kWh at 0.10 and 0.25 kWh at 0.20 = 0.10 (chosen)
+# Outside the window, steps 0 and 1 or 6 and 7 would cost 0.0375.
+# House: 0.1 kWh x 1.20 (sum of the prices) = 0.12
+# Net:   0.22. Objective: 4 x 0.22 = 0.88
+# Naive: the load starts when its window opens: 0.275 + 0.12 = 0.395
+
+mqtt:
+  host: localhost
+  client_id: mimir-test
+
+grid:
+  import_limit_kw: 17.0
+  export_limit_kw: 17.0
+
+static_loads:
+  house: {}
+
+deferrable_loads:
+  washer:
+    power_profile: [2.0, 1.0]

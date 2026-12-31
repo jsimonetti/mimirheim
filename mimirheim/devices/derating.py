@@ -1,7 +1,8 @@
 """Shared charge and discharge derating lines for storage devices.
 
-Batteries and hybrid inverters may reduce their charge power near full and
-their discharge power near empty. Both use the same two-point linear model:
+Batteries, hybrid inverters and EV chargers may reduce their charge power near
+full, and the first two their discharge power near empty. All use the same
+two-point linear model:
 the power ceiling is a straight line in the start-of-step state of charge.
 This module computes that line once so the solver constraints and the control
 arbitration cannot drift apart. See IMPLEMENTATION_DETAILS.md §8, subsection
@@ -10,8 +11,6 @@ arbitration cannot drift apart. See IMPLEMENTATION_DETAILS.md §8, subsection
 What this module does not do:
     - Build solver constraints. Devices do that from the returned line.
     - Read device configs. Callers pass the four numbers that define a line.
-    - Derate EV chargers. ``mimirheim.devices.ev.charge_derate_line`` covers
-      those.
 """
 
 from __future__ import annotations
@@ -71,3 +70,32 @@ def discharge_ceiling_line(
         return None
     slope = (max_kw - min_kw) / (below_kwh - min_soc_kwh)
     return slope, max_kw - slope * below_kwh
+
+
+def ceiling_kw(
+    line: tuple[float, float] | None,
+    max_kw: float,
+    low_kw: float,
+    soc_kwh: float,
+) -> float:
+    """Evaluate a derating line at a start-of-step SoC, clamped to ``[low_kw, max_kw]``.
+
+    Outside the derating band the line exceeds ``max_kw`` and the ceiling is
+    ``max_kw``.
+
+    Args:
+        line: ``(slope, intercept)``, or None when derating is not configured.
+        max_kw: Maximum power in kW.
+        low_kw: Lowest ceiling in kW. A battery passes its derating end point
+            (its schema keeps it below ``max_kw``), so the ceiling stays there
+            beyond capacity. A car and a hybrid inverter pass 0, matching their
+            solver constraints. The end point of a hybrid inverter may lie above
+            ``max_kw``.
+        soc_kwh: Start-of-step state of charge in kWh.
+
+    Returns:
+        Power limit in kW. Non-negative.
+    """
+    if line is None:
+        return max_kw
+    return max(0.0, min(max_kw, max(low_kw, line[0] * soc_kwh + line[1])))

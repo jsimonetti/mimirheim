@@ -27,7 +27,7 @@ Automated checks are the primary authority on correctness. Prose is secondary.
    - Relations: for example, a battery and an equivalent hybrid inverter give the same result, and adding a battery that may stay idle never worsens the objective.
 4. **Golden scenarios** compare the objective value, the cost recomputed from the schedule, and the published flags. They do not compare exact schedules, because different schedules can have equal cost. Every golden scenario must pass the checks in item 3.
 5. **One typed device contract.** Every device type implements it. It covers power, stored energy, baseline load, and setpoint type. Central code iterates over the contract instead of naming device types. Where a central list of device types remains, the check fails if a type is missing. Shared physics lives in one place.
-6. **One source per reference fact.** Config and topic reference tables are generated from the code, and CI fails when they are out of date. The checks in item 3 restate model rules on purpose and are exempt.
+6. **One source per reference fact.** Config and topic reference tables are generated from the code and published to the wiki after a merge to `main`. The wiki is a separate repository, so a pull request cannot fail on a stale page. A snapshot of mimirheim's public contract is committed instead, and the check command fails when it does not match the code. The checks in item 3 restate model rules on purpose and are exempt.
 7. **Root `CLAUDE.md` is about 100 lines:** commands, module map, and rules that no check can enforce.
 8. **ADRs record reasons.** Task plans are deleted after merge, once no code refers to them. Text that restates code is deleted.
 

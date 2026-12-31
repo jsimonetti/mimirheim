@@ -42,27 +42,15 @@ through ``ModelContext.solver``. Window datetimes are translated to step
 indices here, not in the IO layer.
 """
 
+from collections.abc import Collection
 from datetime import datetime
-from typing import Any
+from typing import Any, ClassVar
 
 from mimirheim.config.schema import DeferrableLoadConfig
-from mimirheim.core.bundle import DeferrableWindow
+from mimirheim.core.bundle import DeferrableWindow, DeviceSetpoint, DeviceType, SolveBundle
 from mimirheim.core.context import ModelContext
-
-
-def _datetime_to_step(dt_value: datetime, solve_time: datetime, dt_hours: float) -> int:
-    """Convert a wall-clock datetime to a horizon step index.
-
-    Args:
-        dt_value: The datetime to convert.
-        solve_time: The UTC timestamp at the start of this solve cycle.
-        dt_hours: Duration of each step in hours.
-
-    Returns:
-        Zero-based step index, clamped to be non-negative.
-    """
-    delta_hours = (dt_value - solve_time).total_seconds() / 3600.0
-    return max(0, int(delta_hours / dt_hours))
+from mimirheim.core.steps import STEP, STEP_HOURS, first_step_from, last_step_by, whole_steps
+from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 
 
 class DeferrableLoad:
@@ -98,6 +86,10 @@ class DeferrableLoad:
             ``-profile[t - _committed_start_step]`` for the run's active steps.
             ``None`` unless in committed state.
     """
+
+    setpoint_type: ClassVar[DeviceType] = "deferrable_load"
+    baseline_total: ClassVar[HouseholdTotal | None] = None
+    is_load: ClassVar[bool] = True
 
     def __init__(self, name: str, config: DeferrableLoadConfig) -> None:
         """Initialise the deferrable load device.
@@ -152,8 +144,7 @@ class DeferrableLoad:
 
         # --- States 2 / 3 / 4: start_time is known ---
         if start_time is not None:
-            elapsed_seconds = (solve_time_utc - start_time).total_seconds()
-            elapsed_steps = int(elapsed_seconds / (ctx.dt * 3600.0))
+            elapsed_steps = whole_steps(start_time, solve_time_utc, ctx.dt)
 
             # State 2: run is entirely in the past — reschedule.
             # The retained start_time is stale; a new run should be scheduled
@@ -167,9 +158,7 @@ class DeferrableLoad:
             # a horizon step index and record it; net_power will return the
             # profile values at those steps without any solver variable.
             elif elapsed_steps < 0:
-                self._committed_start_step = _datetime_to_step(
-                    start_time, solve_time_utc, ctx.dt
-                )
+                self._committed_start_step = whole_steps(solve_time_utc, start_time, ctx.dt)
                 return
 
             else:
@@ -183,35 +172,45 @@ class DeferrableLoad:
         if window is None:
             return
 
-        # Convert window datetimes to step indices.
-        earliest_step = _datetime_to_step(window.earliest, solve_time_utc, ctx.dt)
-        latest_step = _datetime_to_step(window.latest, solve_time_utc, ctx.dt)
-
-        # The last valid start step: the load must finish by latest_step, so
-        # the start must be no later than (latest_step - duration).
-        # Example: duration=2, latest_step=6 → last start = step 4 (runs 4,5).
-        last_valid_start = min(latest_step - duration, horizon - duration)
-
-        # If the window no longer has room for a complete run, exclude the
-        # device from this solve. This happens near or past window_latest when
-        # no start step can both respect window_earliest and finish on time.
-        # Returning early keeps the load silent instead of constructing an
-        # empty eligible-start sum, which Python would reduce to ``0 == 1``
-        # (a plain bool) and hand to the solver as an invalid constraint.
-        if last_valid_start < earliest_step:
+        # A window without room for a run leaves the load silent. An empty sum of
+        # starts below would be ``0 == 1``, a plain bool that is no constraint.
+        starts = self._possible_starts(window, solve_time_utc, horizon, ctx.dt)
+        if not starts:
             return
 
         # start[t]: binary, 1 if the load begins at step t. Declared only for
         # steps inside the window — every reader of self.start already skips
         # absent keys, so a fixed-zero variable for the rest of the horizon
         # would add an integer variable that could only ever be zero.
-        for t in range(earliest_step, last_valid_start + 1):
+        for t in starts:
             self.start[t] = ctx.solver.add_var(lb=0.0, ub=1.0, integer=True)
 
         # Exactly one start within the window: without this, the solver would
         # either skip the load entirely or start it at every cheap step.
         eligible_starts = sum(self.start.values())
         ctx.solver.add_constraint(eligible_starts == 1)
+
+    def _possible_starts(
+        self, window: DeferrableWindow, solve_time_utc: datetime, horizon: int, dt: float
+    ) -> range:
+        """Return the steps in which a run can start.
+
+        The whole run must lie inside both the window and the horizon. There is no
+        such step when the window has passed, has too little time left, or opens
+        too late for this horizon.
+
+        Args:
+            window: The scheduling window.
+            solve_time_utc: The start of step 0.
+            horizon: The number of steps in this solve.
+            dt: Length of a step in hours.
+        """
+        # The opening rounds up and the end rounds down, so that no part of the
+        # run is outside the window.
+        first = first_step_from(window.earliest, solve_time_utc, dt)
+        last_step = min(last_step_by(window.latest, solve_time_utc, dt), horizon - 1)
+        # Example: a run of 2 steps that must end with step 5 starts in step 4.
+        return range(first, last_step - len(self.config.power_profile) + 2)
 
     def net_power(self, t: int) -> Any:
         """Return the net power at step ``t``, negative (consuming) when running.
@@ -284,3 +283,71 @@ class DeferrableLoad:
         """
         return 0
 
+    def stored_energy(self, ctx: ModelContext) -> StoredEnergy | None:
+        """Return None: a load stores nothing."""
+        return None
+
+    def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
+        """Return the power of a run that starts as soon as its window allows.
+
+        A load that is running or has a committed start is not planned by this
+        solve, so it draws the same as in the plan.
+        """
+        if not self.start:
+            return [float(self.net_power(t)) for t in ctx.T]
+        power = [0.0] * len(ctx.T)
+        # The run fits: every step in ``start`` leaves room for the whole run.
+        first = min(self.start)
+        for offset, kw in enumerate(self.config.power_profile):
+            power[first + offset] = -kw
+        return power
+
+    def idle_power_kw(self, bundle: SolveBundle) -> list[float] | None:
+        """Return zero power: ``must_act`` rules idling out when a run is due."""
+        return [0.0] * len(bundle.horizon_prices)
+
+    def must_act(self, bundle: SolveBundle) -> bool:
+        """Return whether a run must start in this horizon, or has not ended yet.
+
+        A window counts only if the solver plans a run in it, see
+        ``_possible_starts``. A retained start time from a run that has ended does
+        not count.
+        """
+        start = bundle.deferrable_start_times.get(self.name)
+        duration = STEP * len(self.config.power_profile)
+        if start is not None and start + duration > bundle.solve_time_utc:
+            return True
+        window = bundle.deferrable_windows.get(self.name)
+        return window is not None and bool(
+            self._possible_starts(
+                window, bundle.solve_time_utc, len(bundle.horizon_prices), STEP_HOURS
+            )
+        )
+
+    @classmethod
+    def check_inputs(cls, bundle: SolveBundle, names: Collection[str]) -> None:
+        """Accept any bundle: a load without a window need not run."""
+
+    def add_constraints_from(self, ctx: ModelContext, bundle: SolveBundle) -> None:
+        """Add the constraints with the inputs of this device in the bundle."""
+        self.add_constraints(
+            ctx,
+            window=bundle.deferrable_windows.get(self.name),
+            solve_time_utc=bundle.solve_time_utc,
+            start_time=bundle.deferrable_start_times.get(self.name),
+        )
+
+    def read_setpoint(self, ctx: ModelContext, t: int, power_kw: float) -> DeviceSetpoint:
+        """Return the solved setpoint for step ``t``."""
+        return DeviceSetpoint(kw=power_kw, type=self.setpoint_type)
+
+    def chosen_start_step(self, ctx: ModelContext) -> int | None:
+        """Return the first step of the planned run in which the load draws power."""
+        if not self.start:
+            return None
+        for t in ctx.T:
+            power = self.net_power(t)
+            kw = power if isinstance(power, (int, float)) else ctx.solver.var_value(power)
+            if abs(kw) > 1e-9:
+                return t
+        return None

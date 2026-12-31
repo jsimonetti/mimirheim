@@ -1,3 +1,5 @@
+# Protects: a car that is not plugged in is left out of the plan, also when its charge is known.
+
 mqtt:
   host: localhost
   client_id: mimir-test

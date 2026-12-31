@@ -154,8 +154,8 @@ def test_parse_datetime_naive_is_treated_as_utc() -> None:
 def test_parse_datetime_naive_is_comparable_to_utc_aware() -> None:
     """A naive payload, after parse, can be subtracted from a UTC-aware datetime.
 
-    This exercises the bug where naive datetimes caused TypeError in
-    _datetime_to_step when compared against solve_time_utc.
+    This exercises the bug where naive datetimes caused TypeError
+    when they were compared against solve_time_utc.
     """
     from datetime import timezone
     solve_time = datetime(2026, 3, 30, 13, 15, 0, tzinfo=timezone.utc)

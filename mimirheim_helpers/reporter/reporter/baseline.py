@@ -1,11 +1,14 @@
 """The solver's naive baseline for flexible loads, read from dump pairs.
 
 The solver's ``naive_cost_eur`` runs flexible loads the way they would run
-without mimirheim (``mimirheim.core.model_builder._naive_flexible_load_kw``):
-a plugged-in charge-only EV charges at full power (derated if configured) from
-the first step until it holds the energy the plan gives it, and a deferrable load the solver scheduled
-runs from the first step of its window. This module computes the same load per
-step from a dump pair, for every report that shows the baseline.
+without mimirheim (``baseline_power_kw`` of the classes in
+``mimirheim/devices``): a plugged-in charge-only EV charges at full power
+(derated if configured) from the first step, or from the start of its window,
+until it holds the energy the plan gives it. A deferrable load the solver
+scheduled runs from the first step of its window. A boiler or heat pump uses
+the electricity of the plan at full power from the first step. This module
+computes the same load per step from a dump pair, for every report that shows
+the baseline.
 
 A single plan is not the whole story for the household view's "today", which
 stitches the quarter hours already past from the first step of each earlier
@@ -13,7 +16,8 @@ plan. Every plan's baseline starts its car and its scheduled loads afresh, so
 stitching those would make the naive car charge whenever the real one did and
 the naive dishwasher run whenever the real one ran. ``naive_overrides`` follows
 one naive car per plug-in session across the earlier plans instead. Deferrable
-loads are left as planned in earlier quarters (see ``naive_overrides``).
+loads and heating are left as planned in earlier quarters (see
+``naive_overrides``).
 
 What this module does not do:
     - Read files, render anything, or import from ``mimirheim``.
@@ -22,9 +26,17 @@ What this module does not do:
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
+
+# Setpoint type and config section of the devices that turn electricity into heat.
+_HEATING_SECTIONS = {
+    "thermal_boiler": "thermal_boilers",
+    "space_heating_hp": "space_heating_hps",
+    "combi_heat_pump": "combi_heat_pumps",
+}
 
 
 @dataclass
@@ -92,12 +104,16 @@ def naive_flexible_kw(
 
     Without ``overrides`` this is the solver's own rule for one plan:
 
-    - A plugged-in charge-only EV charges at full power from the first step
-      until its cell holds what the plan's last step holds. Charge derating
-      caps each step at its start-of-step SOC (``ev_full_rate``).
+    - A plugged-in charge-only EV charges at full power from the first step,
+      or from its ``window_earliest``, until its cell holds what the plan's
+      last step holds. Charge derating caps each step at its start-of-step SOC
+      (``ev_full_rate``).
     - A deferrable load with a recommended start (``starts``) runs its
       ``power_profile`` from the first step of its window.
     - Any other deferrable load draws what the plan draws.
+    - A boiler or heat pump uses the electricity of ``schedule`` from its first
+      step on, at the most it can draw. For an earlier plan, where ``schedule``
+      is one quarter, that is what the plan drew.
 
     Args:
         inp: The input dump of the plan.
@@ -123,7 +139,7 @@ def naive_flexible_kw(
             continue
         needed = over.ev_needed.get(name, float(end) - float(ev["soc_kwh"]))
         soc = over.ev_soc.get(name, float(ev["soc_kwh"]))
-        for t in range(len(schedule)):
+        for t in range(_first_charge_step(inp, ev, step_h), len(schedule)):
             kw, per_step = ev_full_rate(c, soc, step_h)
             # A remainder this small is solver rounding, not energy to deliver.
             if needed <= 1e-9 or per_step <= 0.0:
@@ -136,7 +152,7 @@ def naive_flexible_kw(
     loads = cfg.get("deferrable_loads") or {}
     windows = inp.get("deferrable_windows") or {}
     solve = parse_utc(inp.get("solve_time_utc"))
-    for name in _deferrable_names(schedule):
+    for name in _names_of_types(schedule, {"deferrable_load"}):
         earliest = parse_utc((windows.get(name) or {}).get("earliest"))
         c = loads.get(name)
         if name in starts and c is not None and earliest is not None and solve is not None:
@@ -146,6 +162,10 @@ def naive_flexible_kw(
                     load[first + i] += float(kw)
             continue
         for t, kw in enumerate(_planned_draw(schedule, name)):
+            load[t] += kw
+
+    for name in _names_of_types(schedule, set(_HEATING_SECTIONS)):
+        for t, kw in enumerate(_naive_heating_kw(cfg, schedule, name)):
             load[t] += kw
     return load
 
@@ -169,7 +189,8 @@ def naive_overrides(
     Deferrable loads are not tracked across plans. Earlier quarters draw
     them as planned, so the saving of a shifted run leaves "today" once the
     solver no longer has a recommended start for it: which window a run
-    belonged to cannot be told reliably from the dumps.
+    belonged to cannot be told reliably from the dumps. Boilers and heat pumps
+    are not tracked either, because their demand has no beginning or end.
 
     Args:
         history: Earlier plans in time order, as ``(step, inp, out)`` with
@@ -231,7 +252,7 @@ def naive_overrides(
             # The naive car's own SOC: the session's start plus what it took.
             socs[name] = soc = before - real.get(name, 0.0) + naive.get(name, 0.0)
             taken = 0.0
-            for _ in range(gap):
+            for _ in range(_first_charge_step(pinp, pinp["ev_inputs"][name], step_h), gap):
                 if due - taken <= 1e-9:
                     break
                 step_kwh = min(due - taken, ev_full_rate(c, soc, step_h)[1])
@@ -273,23 +294,56 @@ def parse_utc(value: Any) -> datetime | None:
 
 
 def _first_step(earliest: datetime, solve: datetime, step_h: float) -> int:
-    """The step a window's earliest moment falls in, never before the first,
-    with the solver's rule (``DeferrableLoad``'s ``_datetime_to_step``)."""
-    return max(0, int((earliest - solve).total_seconds() / 3600.0 / step_h))
+    """The first step that begins at or after a window's earliest moment, never
+    before the first, with the solver's rule (``first_step_from`` in
+    ``mimirheim/core/steps.py``)."""
+    return max(0, math.ceil((earliest - solve).total_seconds() / 3600.0 / step_h - 1e-9))
 
 
-def _deferrable_names(schedule: list[dict[str, Any]]) -> set[str]:
-    """Names of the deferrable loads that appear in ``schedule``."""
+def _first_charge_step(inp: dict[str, Any], ev: dict[str, Any], step_h: float) -> int:
+    """The first step of a plan in which this car may charge."""
+    earliest = parse_utc(ev.get("window_earliest"))
+    solve = parse_utc(inp.get("solve_time_utc"))
+    return 0 if earliest is None or solve is None else _first_step(earliest, solve, step_h)
+
+
+def _naive_heating_kw(
+    cfg: dict[str, Any], schedule: list[dict[str, Any]], name: str
+) -> list[float]:
+    """Draw per step of a boiler or heat pump that does not wait for a better price.
+
+    The same rule as ``from_first_step`` in ``mimirheim/devices/baseline.py``.
+    Without the device in the config its power is unknown, and it draws as planned.
+    """
+    planned = _planned_draw(schedule, name)
+    device = next(
+        (cfg[s][name] for s in _HEATING_SECTIONS.values() if name in (cfg.get(s) or {})), None
+    )
+    if device is None:
+        return planned
+    stages = [_num(stage.get("elec_kw")) for stage in device.get("stages") or []]
+    most_kw = max([_num(device.get("elec_power_kw")), *stages])
+    left = sum(planned)
+    load = []
+    for _ in schedule:
+        kw = min(max(left, 0.0), most_kw)
+        load.append(kw)
+        left -= kw
+    return load
+
+
+def _names_of_types(schedule: list[dict[str, Any]], types: set[str]) -> set[str]:
+    """Names of the devices of these setpoint types that appear in ``schedule``."""
     return {
         name
         for step in schedule
         for name, sp in (step.get("devices") or {}).items()
-        if (sp or {}).get("type") == "deferrable_load"
+        if (sp or {}).get("type") in types
     }
 
 
 def _planned_draw(schedule: list[dict[str, Any]], name: str) -> list[float]:
-    """A deferrable load's draw per step in the plan, in kW (positive)."""
+    """A load's draw per step in the plan, in kW (positive)."""
     return [
         max(0.0, -_num(((step.get("devices") or {}).get(name) or {}).get("kw")))
         for step in schedule

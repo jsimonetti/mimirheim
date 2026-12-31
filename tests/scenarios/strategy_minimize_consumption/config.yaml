@@ -1,0 +1,32 @@
+# Protects: the minimize_consumption strategy first imports as little as possible, and only then as cheaply as possible.
+#
+# One step is 15 minutes, so 4 kW during one step is 1 kWh. Amounts are in EUR.
+# The house uses 0.5 kWh per step, 2 kWh in total, and the battery holds 1 kWh. The
+# least import is 1 kWh, and it is cheapest in the first two steps.
+# Grid:  1 kWh at 0.10 = 0.10. Objective: 4 x 0.10 = 0.40
+# Net:   0.10 plus 1 kWh less in the battery at 0.25 = 0.35
+# Naive: 1 kWh at 0.10 and 1 kWh at 0.40 = 0.50
+# The minimize_cost strategy would also fill the battery, at 80 %. That imports
+# 2.25 kWh and has a net cost of 0.225.
+# Discharging has no losses here, so ticket 49 does not change this.
+
+mqtt:
+  host: localhost
+  client_id: mimir-test
+
+grid:
+  import_limit_kw: 17.0
+  export_limit_kw: 17.0
+
+static_loads:
+  house: {}
+
+batteries:
+  battery:
+    capacity_kwh: 2.0
+    charge_segments:
+      - power_max_kw: 4.0
+        efficiency: 0.8
+    discharge_segments:
+      - power_max_kw: 4.0
+        efficiency: 1.0

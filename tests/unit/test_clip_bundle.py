@@ -7,6 +7,7 @@ array that scales with the horizon length.
 
 from datetime import UTC, datetime
 
+from pydantic import BaseModel
 
 from mimirheim.__main__ import _clip_bundle
 from mimirheim.core.bundle import SolveBundle
@@ -129,3 +130,26 @@ def test_clip_bundle_clips_static_load_forecasts() -> None:
     )
     result = _clip_bundle(bundle, 96)
     assert {name: len(s) for name, s in result.static_load_forecasts.items()} == {"house": 96, "heating": 96}
+
+
+def test_clip_bundle_clips_an_input_that_it_does_not_know() -> None:
+    """A new input per step needs no change in the solve loop."""
+
+    class Turbine(BaseModel):
+        wind_kw: list[float]
+
+    class NewBundle(SolveBundle):
+        gas_prices: list[float]
+        turbines: dict[str, Turbine]
+
+    series = [float(t) for t in range(192)]
+    data = _make_bundle(192).model_dump() | {
+        "gas_prices": series,
+        "turbines": {"roof": {"wind_kw": series}},
+    }
+
+    clipped = _clip_bundle(NewBundle.model_validate(data), 96)
+
+    assert isinstance(clipped, NewBundle)
+    assert clipped.gas_prices == series[:96]
+    assert clipped.turbines["roof"].wind_kw == series[:96]

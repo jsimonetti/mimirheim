@@ -1,0 +1,10 @@
+{
+  "strategy": "minimize_cost",
+  "strategy_degraded": false,
+  "solve_status": "optimal",
+  "dispatch_suppressed": false,
+  "objective_value": 0.899993,
+  "naive_cost_eur": 0.55,
+  "net_cost_eur": 0.45,
+  "flags": {}
+}

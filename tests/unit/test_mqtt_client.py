@@ -7,7 +7,9 @@ window expires is allowed through.
 from __future__ import annotations
 
 import queue
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 from ruamel.yaml import YAML
@@ -23,10 +25,12 @@ from mimirheim.config.schema import (
     OutputsConfig,
     SocTopicConfig,
 )
+from mimirheim.core.bundle import ScheduleStep, SolveResult
 from mimirheim.core.readiness import ReadinessState
 from mimirheim.io import config_service
 from mimirheim.io.input_parser import parse_price_steps
 from mimirheim.io.mqtt_client import MqttClient
+from mimirheim.io.mqtt_publisher import MqttPublisher
 from mimirheim_shared.config_service import (
     CLEARING_PAYLOAD,
     GetCurrentValuesRequest,
@@ -165,6 +169,36 @@ class TestMultiTopicPrices:
         subscribed_topics = {call.args[0] for call in paho_mock.subscribe.call_args_list}
         assert "a/prices" in subscribed_topics
         assert "b/prices" in subscribed_topics
+
+
+class TestReconnect:
+    def test_the_last_result_is_published_again(self) -> None:
+        """A broker that restarted has lost its retained messages."""
+        config, paho_mock = _make_config(), MagicMock()
+        publisher = MqttPublisher(paho_mock, config)
+        client = MqttClient(
+            config, MagicMock(spec=ReadinessState), publisher, paho_mock, _CONFIG_PATH
+        )
+        step = ScheduleStep(t=0, grid_import_kw=1.0, grid_export_kw=0.0, devices={})
+        result = SolveResult(
+            strategy="minimize_cost",
+            solve_time_utc=datetime(2026, 6, 1, 12, tzinfo=UTC),
+            objective_value=1.0,
+            solve_status="optimal",
+            schedule=[step],
+        )
+
+        def published() -> list[Any]:
+            calls = paho_mock.publish.call_args_list
+            return [call for call in calls if "mimir/schedule" in call.args]
+
+        publisher.publish_result(result)
+        first = published()
+        paho_mock.reset_mock()
+        client._on_connect(paho_mock, None, None, MagicMock(is_failure=False), None)
+
+        assert len(first) == 1
+        assert published() == first
 
 
 class TestFaultLogging:

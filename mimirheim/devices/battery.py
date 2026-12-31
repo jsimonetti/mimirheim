@@ -11,14 +11,41 @@ its static parameters from ``BatteryConfig``. All solver interactions go through
 ``ModelContext.solver`` (a ``SolverBackend``); ``python-mip`` is never imported here.
 """
 
+from collections.abc import Collection
 from datetime import datetime
-from typing import Any
+from itertools import pairwise
+from typing import Any, ClassVar
 
-from mimirheim.config.schema import BatteryConfig
-from mimirheim.core.battery_care import CarePlan, care_plan
-from mimirheim.core.bundle import BatteryInputs
+from mimirheim.config.schema import BatteryConfig, max_power_kw
+from mimirheim.core.battery_care import CarePlan, CareTarget, care_plan
+from mimirheim.core.bundle import (
+    BatteryCareStatus,
+    BatteryInputs,
+    DeviceSetpoint,
+    DeviceType,
+    SolveBundle,
+    SolveResult,
+)
 from mimirheim.core.context import ModelContext
-from mimirheim.devices.derating import charge_ceiling_line, discharge_ceiling_line
+from mimirheim.core.enforcement import ROUNDING_TOLERANCE
+from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
+from mimirheim.devices.derating import ceiling_kw, charge_ceiling_line, discharge_ceiling_line
+from mimirheim.devices.efficiency import average_discharge_efficiency
+from mimirheim.devices.inputs import require_inputs
+from mimirheim.devices.storage import (
+    allow_charge_recovery,
+    bound_tolerance_kwh,
+    headroom_kw,
+    is_outside_range,
+    near_bounds,
+    segment_efficiency,
+    soc_trajectory,
+)
+
+# Battery power in kW at or below which a step counts as idle. Solver output
+# carries small rounding noise; this stops such noise being read as a planned
+# charge or discharge that would lend a full or empty battery headroom.
+_IDLE_KW: float = 0.05
 
 
 class Battery:
@@ -44,6 +71,12 @@ class Battery:
         mode: Maps ``t`` to the binary mode variable at step ``t``.
             1 = charging, 0 = discharging. Populated by ``add_variables``.
     """
+
+    setpoint_type: ClassVar[DeviceType] = "battery"
+    baseline_total: ClassVar[HouseholdTotal | None] = None
+    is_load: ClassVar[bool] = False
+    enforcer_priority: ClassVar[int] = 3
+    stops_load_balancing: ClassVar[bool] = True
 
     def __init__(self, name: str, config: BatteryConfig) -> None:
         """Initialise the Battery device.
@@ -80,30 +113,28 @@ class Battery:
         # Precomputed linear expressions (solver objects) for AC and DC power.
         # charge_ac_kw[t] = Σ_s (w_charge[t, s] × P_c[s])
         # charge_dc_kw[t] = Σ_s (w_charge[t, s] × P_c[s] × η_c[s])
+        self._charge_ac_expr: dict[int, Any] = {}
+        self._charge_dc_expr: dict[int, Any] = {}
+        self._discharge_ac_expr: dict[int, Any] = {}
+        self._discharge_dc_expr: dict[int, Any] = {}
+
         # The full-charge policy's demands for the current solve cycle, set by
         # add_constraints. Read by the publisher for the status topic; None
         # until a solve has run, and inert when the policy is disabled.
         self.care: CarePlan | None = None
-        # True when build_and_solve handed this battery a system-wide direction
-        # binary instead of letting it create its own. Set by set_external_mode,
-        # which runs before add_variables.
-        self._mode_is_shared: bool = False
-        # The full-charge target actually imposed on the model as
-        # (step, soc_kwh), or None when none was. Set by
-        # enforce_care_target after the builder has probed for a reachable
-        # anchor; read for the status topic, where a target below
+        # The full-charge target actually imposed on the model, or None when
+        # none was. Set by enforce_care_target after the builder has probed for
+        # a reachable anchor; read for the status topic, where a target below
         # care.full_target_kwh is the signal that the policy could not be
         # honoured in full this cycle.
-        self.care_target: tuple[int, float, int] | None = None
+        self.care_target: CareTarget | None = None
         # The measured SOC this solve started from. Recorded so the probe can
         # tell whether the battery arrived at the top already: the starting
         # state is a boundary like any soc[t], and a hold that begins there
         # needs one fewer constrained step.
         self.initial_soc_kwh: float | None = None
-        self._charge_ac_expr: dict[int, Any] = {}
-        self._charge_dc_expr: dict[int, Any] = {}
-        self._discharge_ac_expr: dict[int, Any] = {}
-        self._discharge_dc_expr: dict[int, Any] = {}
+        self._last_full_utc: datetime | None = None
+        self._care_since_utc: datetime | None = None
 
     def add_variables(self, ctx: ModelContext) -> None:
         """Declare all MIP variables for this battery.
@@ -241,8 +272,8 @@ class Battery:
                 self._declare_mode(ctx, t)
 
         # Add soc_low[t] variables only when an optimal lower SOC is configured.
-        # Skipping this in the default case (optimal = 0) keeps variable count
-        # identical to the pre-plan-21 behaviour.
+        # In the default case (optimal = 0) the penalty is off, and the variables
+        # would only make the model larger.
         soc_low_ub = self.config.optimal_lower_soc_kwh - self.config.min_soc_kwh
         if soc_low_ub > 0.0:
             for t in ctx.T:
@@ -343,6 +374,20 @@ class Battery:
         """
         max_charge_kw = self._max_charge_kw()
         max_discharge_kw = self._max_discharge_kw()
+
+        # A battery measured outside min_soc_kwh..capacity_kwh returns to that
+        # range first. The derating lines and the low-SOC penalty use
+        # within_range, because they are only defined inside the range.
+        self.soc, within_range, start_within_range = allow_charge_recovery(
+            ctx,
+            device=self.name,
+            soc=self.soc,
+            start_kwh=inputs.soc_kwh,
+            lowest_kwh=self.config.min_soc_kwh,
+            highest_kwh=self.config.capacity_kwh,
+            most_stored_kwh=self._most_stored_kwh(ctx.dt),
+            most_drawn_kwh=self._most_drawn_kwh(ctx.dt),
+        )
 
         for t in ctx.T:
             # --- Build the energy stored and energy drawn expressions ---
@@ -469,7 +514,7 @@ class Battery:
         if self._soc_low:
             for t in ctx.T:
                 ctx.solver.add_constraint(
-                    self._soc_low[t] >= self.config.optimal_lower_soc_kwh - self.soc[t]
+                    self._soc_low[t] >= self.config.optimal_lower_soc_kwh - within_range[t]
                 )
 
         # Power derating near SOC extremes: linear charge/discharge power
@@ -486,7 +531,7 @@ class Battery:
         if charge_line is not None:
             slope_c, rhs_c = charge_line
             for t in ctx.T:
-                soc_prev = inputs.soc_kwh if t == 0 else self.soc[t - 1]
+                soc_prev = start_within_range if t == 0 else within_range[t - 1]
                 ctx.solver.add_constraint(
                     self.charge_ac_kw(t) - slope_c * soc_prev <= rhs_c
                 )
@@ -501,12 +546,26 @@ class Battery:
         if discharge_line is not None:
             slope_d, rhs_d = discharge_line
             for t in ctx.T:
-                soc_prev = inputs.soc_kwh if t == 0 else self.soc[t - 1]
+                soc_prev = start_within_range if t == 0 else within_range[t - 1]
                 ctx.solver.add_constraint(
                     self.discharge_ac_kw(t) - slope_d * soc_prev <= rhs_d
                 )
 
         self._add_care_constraints(ctx, inputs, solve_time_utc)
+
+    def _most_stored_kwh(self, dt: float) -> float:
+        """Return the most energy that one step of charging adds to the cells, in kWh."""
+        cfg = self.config
+        if cfg.charge_efficiency_curve is not None:
+            return dt * max(p.power_kw * p.efficiency for p in cfg.charge_efficiency_curve)
+        return dt * sum(s.power_max_kw * s.efficiency for s in cfg.charge_segments or [])
+
+    def _most_drawn_kwh(self, dt: float) -> float:
+        """Return the most energy that one step of discharging takes from the cells, in kWh."""
+        cfg = self.config
+        if cfg.discharge_efficiency_curve is not None:
+            return dt * max(p.power_kw / p.efficiency for p in cfg.discharge_efficiency_curve)
+        return dt * sum(s.power_max_kw / s.efficiency for s in cfg.discharge_segments or [])
 
     def _add_care_constraints(
         self,
@@ -536,6 +595,8 @@ class Battery:
                 policy entirely.
         """
         self.initial_soc_kwh = inputs.soc_kwh
+        self._last_full_utc = inputs.last_full_utc
+        self._care_since_utc = inputs.care_since_utc
         if not self.config.soc_ratchet.enabled or solve_time_utc is None:
             self.care = None
             return
@@ -590,19 +651,22 @@ class Battery:
         Args:
             ctx: The current solve context.
             step: First horizon step the target applies to.
-            target_kwh: SOC required across the run, in kWh.
+            target_kwh: SOC required across the run, in kWh. 0 requires
+                nothing: it is recorded, but adds no constraint.
             boundaries: Consecutive ``soc[t]`` to constrain, from ``step``.
                 At least one is always pinned. Clipped to the horizon.
             hold_steps: Whole intervals at the top this represents, recorded
                 in ``care_target`` for the status topic. 0 is a touch.
         """
         run = range(step, min(step + max(1, boundaries), len(ctx.T)))
-        for t in run:
-            ctx.solver.add_constraint(self.soc[t] >= target_kwh)
+        if target_kwh > 0.0:
+            # soc[t] is never below 0, so a target of 0 needs no constraint.
+            for t in run:
+                ctx.solver.add_constraint(self.soc[t] >= target_kwh)
         # If the horizon clipped the run, the intervals shrink by the same
         # number of boundaries lost.
         lost = max(1, boundaries) - len(run)
-        self.care_target = (step, target_kwh, max(0, hold_steps - lost))
+        self.care_target = CareTarget(step, target_kwh, max(0, hold_steps - lost))
 
     def set_external_mode(self, mode_vars: dict[int, Any]) -> None:
         """Replace per-step mode variables with externally-supplied shared ones.
@@ -676,44 +740,12 @@ class Battery:
         )
 
     def _max_charge_kw(self) -> float:
-        """Return the maximum charge power in kW from the configured model.
-
-        In the SOS2 model, this is the last breakpoint's power_kw (the maximum
-        AC power on the curve). In the stacked-segment model, it is the sum of
-        all segment upper bounds.
-        """
-        if self._use_sos2:
-            return self.config.charge_efficiency_curve[-1].power_kw
-        return sum(s.power_max_kw for s in self.config.charge_segments)
+        """Return the maximum charge power in kW from the configured model."""
+        return max_power_kw(self.config.charge_segments, self.config.charge_efficiency_curve)
 
     def _max_discharge_kw(self) -> float:
         """Return the maximum discharge power in kW from the configured model."""
-        if self._use_sos2:
-            return self.config.discharge_efficiency_curve[-1].power_kw
-        return sum(s.power_max_kw for s in self.config.discharge_segments)
-
-    def terminal_soc_var(self, ctx: ModelContext) -> Any | None:
-        """Return the solver variable for the battery's state of charge at the last step.
-
-        This variable is used by the objective builder to attach a terminal
-        value to stored energy. Without a terminal value, the solver treats
-        kWh remaining at the end of the horizon as worthless and will drain
-        the battery whenever there is any positive export price.
-
-        The terminal value attached to this variable in the objective is the
-        average import price over the horizon — the expected cost of
-        re-acquiring 1 kWh after the horizon ends — divided by the step
-        duration so that it is commensurate with the per-step power terms.
-        ``ObjectiveBuilder._terminal_soc_terms`` explains the division.
-
-        Args:
-            ctx: The current solve context. Used to identify the last step.
-
-        Returns:
-            The solver variable ``soc[T-1]``, or ``None`` if ``add_variables``
-            has not been called yet.
-        """
-        return self.soc.get(ctx.T[-1])
+        return max_power_kw(self.config.discharge_segments, self.config.discharge_efficiency_curve)
 
     def objective_terms(self, t: int) -> Any:
         """Return cost contributions to the objective at step ``t``.
@@ -769,3 +801,230 @@ class Battery:
             terms = terms + penalty
 
         return terms
+
+    def stored_energy(self, ctx: ModelContext) -> StoredEnergy | None:
+        """Return the energy in the cells.
+
+        Without a value for it, the solver would treat what is left at the end
+        of the horizon as worthless, and drain the battery whenever the export
+        price is positive.
+        """
+        return StoredEnergy(
+            self.soc[ctx.T[-1]],
+            self.initial_soc_kwh,
+            average_discharge_efficiency(
+                self.config.discharge_segments, self.config.discharge_efficiency_curve
+            ),
+        )
+
+    def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
+        """Return zero power: without optimisation the battery stays idle."""
+        return [0.0] * len(ctx.T)
+
+    def idle_power_kw(self, bundle: SolveBundle) -> list[float] | None:
+        """Return zero power: the battery keeps its charge."""
+        return [0.0] * len(bundle.horizon_prices)
+
+    def must_act(self, bundle: SolveBundle) -> bool:
+        """Return whether the battery is outside its range and must return to it."""
+        soc_kwh = bundle.battery_inputs[self.name].soc_kwh
+        return is_outside_range(soc_kwh, self.config.min_soc_kwh, self.config.capacity_kwh)
+
+    @property
+    def can_enforce(self) -> bool:
+        """Whether the inverter has a zero-exchange mode."""
+        return self.config.capabilities.zero_exchange
+
+    @property
+    def enforcer_wear_eur_per_kwh(self) -> float:
+        """The wear cost of the battery."""
+        return self.config.wear_cost_eur_per_kwh
+
+    def enforcer_headroom_kw(
+        self, result: SolveResult, bundle: SolveBundle, margin_kw: float
+    ) -> list[float | None]:
+        """Return how much more power the battery can absorb, where it can regulate both ways.
+
+        A battery that cannot move ``margin_kw`` in both directions is ruled
+        out, and so is the hold of a periodic full charge. With a margin of 0, a
+        full or empty battery is still ruled out. See IMPLEMENTATION_DETAILS.md
+        §9, subsections "Battery eligibility" and "Protected holds".
+        """
+        inputs = bundle.battery_inputs.get(self.name)
+        measured_kwh = inputs.soc_kwh if inputs is not None else None
+        care = result.battery_care.get(self.name)
+        floor_kwh = self._enforcer_floor_kwh(care, measured_kwh)
+        trajectory = soc_trajectory(
+            self.name, measured_kwh, self.config.capacity_kwh, result.schedule, fill_from_power=True
+        )
+        headroom: list[float | None] = []
+        for step, (start_kwh, end_kwh) in zip(result.schedule, trajectory, strict=True):
+            sp = step.devices.get(self.name)
+            if sp is None or _in_care_hold(step.t, care):
+                headroom.append(None)
+                continue
+            # Without a measured charge, the published charge at the end of the
+            # step is the best reference. With neither, only the power counts.
+            soc_kwh = start_kwh if start_kwh is not None else end_kwh
+            if soc_kwh is None:
+                headroom.append(headroom_kw(self._max_charge_kw(), sp.kw))
+                continue
+            absorb, supply = self._two_way_headroom(sp.kw, soc_kwh, end_kwh, floor_kwh, margin_kw)
+            weakest = min(absorb, supply)
+            stuck = weakest < margin_kw - ROUNDING_TOLERANCE or weakest <= ROUNDING_TOLERANCE
+            headroom.append(None if stuck else absorb)
+        return headroom
+
+    def _enforcer_floor_kwh(
+        self, care: BatteryCareStatus | None, measured_kwh: float | None
+    ) -> float:
+        """Return the lowest SoC in kWh the plan lets the battery reach.
+
+        That is ``min_soc_kwh``, raised by the battery-care ratchet floor. The
+        solver applies the floor as ``soc >= min(floor_kwh, measured SoC)`` (see
+        ``_add_care_constraints``), so a battery that starts below the floor is
+        held where it is. A closed-loop controller would discharge below this
+        level to cover house load and undo the floor.
+
+        Args:
+            care: The published state of the full-charge policy, or None.
+            measured_kwh: Measured SoC, or None.
+        """
+        if care is None or care.floor_kwh <= 0.0 or measured_kwh is None:
+            return self.config.min_soc_kwh
+        return max(self.config.min_soc_kwh, min(care.floor_kwh, measured_kwh))
+
+    def _two_way_headroom(
+        self,
+        kw: float,
+        start_kwh: float,
+        end_kwh: float | None,
+        floor_kwh: float,
+        margin_kw: float,
+    ) -> tuple[float, float]:
+        """Return the battery's absorb and supply headroom in kW for one step.
+
+        The forecast error an enforcer corrects has no known sign, so both
+        directions matter:
+
+        - absorb = charge limit (zero when near full) - planned charge + planned discharge
+        - supply = discharge limit (zero when near empty) - planned discharge + planned charge
+
+        A battery at the top that is idle or charging therefore has no absorb
+        headroom: the plan holds it there. One that is discharging can still
+        absorb by discharging less.
+
+        Args:
+            kw: Planned power in kW (positive is discharge). Power within
+                ``_IDLE_KW`` of zero, give or take rounding, is solver noise and
+                counts as zero, so it cannot lend a full or empty battery headroom.
+            start_kwh: Start-of-step SoC in kWh.
+            end_kwh: End-of-step SoC in kWh, or None if unknown.
+            floor_kwh: Effective lower SoC bound, from ``_enforcer_floor_kwh``.
+            margin_kw: ``control.headroom_margin_kw``.
+
+        Returns:
+            ``(absorb_kw, supply_kw)``. Either may be zero.
+        """
+        cfg = self.config
+        if abs(kw) <= _IDLE_KW + ROUNDING_TOLERANCE:
+            kw = 0.0
+        max_charge_kw, max_discharge_kw = self._max_charge_kw(), self._max_discharge_kw()
+        charge_line = charge_ceiling_line(
+            max_charge_kw, cfg.capacity_kwh, cfg.reduce_charge_above_soc_kwh, cfg.reduce_charge_min_kw
+        )
+        discharge_line = discharge_ceiling_line(
+            max_discharge_kw, cfg.min_soc_kwh, cfg.reduce_discharge_below_soc_kwh, cfg.reduce_discharge_min_kw
+        )
+        near_full, near_empty = near_bounds(
+            start_kwh, end_kwh, floor_kwh, cfg.capacity_kwh, bound_tolerance_kwh(cfg.capacity_kwh, margin_kw)
+        )
+        charge_limit_kw = 0.0 if near_full else ceiling_kw(
+            charge_line, max_charge_kw, cfg.reduce_charge_min_kw or 0.0, start_kwh
+        )
+        discharge_limit_kw = 0.0 if near_empty else ceiling_kw(
+            discharge_line, max_discharge_kw, cfg.reduce_discharge_min_kw or 0.0, start_kwh
+        )
+        return headroom_kw(charge_limit_kw, kw), headroom_kw(discharge_limit_kw, -kw)
+
+    def enforcer_efficiency(self, power_kw: float) -> float:
+        """Return the charge efficiency at this power, from the segments or the curve."""
+        curve = self.config.charge_efficiency_curve
+        if curve is None:
+            return segment_efficiency(self.config.charge_segments or [], power_kw)
+        if power_kw <= curve[0].power_kw:
+            return curve[0].efficiency
+        for low, high in pairwise(curve):
+            if power_kw <= high.power_kw:
+                share = (power_kw - low.power_kw) / (high.power_kw - low.power_kw)
+                return low.efficiency + share * (high.efficiency - low.efficiency)
+        return curve[-1].efficiency
+
+    @classmethod
+    def check_inputs(cls, bundle: SolveBundle, names: Collection[str]) -> None:
+        """Require an entry in ``bundle.battery_inputs`` for each device."""
+        require_inputs(bundle, "battery_inputs", "Battery", names)
+
+    def add_constraints_from(self, ctx: ModelContext, bundle: SolveBundle) -> None:
+        """Add the constraints with the inputs of this device in the bundle."""
+        self.add_constraints(
+            ctx, bundle.battery_inputs[self.name], solve_time_utc=bundle.solve_time_utc
+        )
+
+    def read_setpoint(self, ctx: ModelContext, t: int, power_kw: float) -> DeviceSetpoint:
+        """Return the solved setpoint for step ``t``."""
+        # Arbitration sets the flag later. None means no such capability.
+        return DeviceSetpoint(
+            kw=power_kw,
+            type=self.setpoint_type,
+            zero_exchange_active=False if self.config.capabilities.zero_exchange else None,
+            soc_kwh=ctx.solver.var_value(self.soc[t]),
+        )
+
+    def care_status(self) -> BatteryCareStatus | None:
+        """Return where the full-charge policy stands, or None if it is disabled.
+
+        The publisher puts this on a retained topic, from which the timestamps
+        are read back after a restart. So they are passed on here unchanged.
+        ``care_since_utc`` matters for a battery that was never seen full: its
+        first interval counts from that moment, and losing it at each restart
+        would postpone the first full charge forever.
+        """
+        if self.care is None:
+            return None
+        target = self.care_target
+        return BatteryCareStatus(
+            last_full_utc=self._last_full_utc,
+            care_since_utc=self._care_since_utc,
+            floor_kwh=self.care.floor_kwh,
+            hours_since_full=self.care.hours_since_full,
+            full_target_kwh=self.care.full_target_kwh,
+            deadline_step=self.care.deadline_step,
+            enforced_target_kwh=target.soc_kwh if target else None,
+            enforced_step=target.step if target else None,
+            hold_steps=self.care.hold_steps,
+            enforced_hold_steps=target.hold_steps if target else None,
+        )
+
+
+def _in_care_hold(t: int, care: BatteryCareStatus | None) -> bool:
+    """Return True if horizon step ``t`` lies inside the battery-care hold.
+
+    The hold covers ``enforced_step`` through ``enforced_step +
+    enforced_hold_steps`` inclusive, by horizon step index ``t``. It applies
+    only when a target above 0 was enforced; 0 requires nothing. Closed-loop regulation drops the
+    planned target, so the hold would be drained by the house load.
+
+    Args:
+        t: Horizon step index of the schedule step.
+        care: Battery-care status of the battery, or None.
+
+    Returns:
+        True if the step is part of the enforced hold.
+    """
+    if care is None or care.enforced_step is None:
+        return False
+    if care.enforced_target_kwh is None or care.enforced_target_kwh <= 0.0:
+        return False
+    last = care.enforced_step + (care.enforced_hold_steps or 0)
+    return care.enforced_step <= t <= last

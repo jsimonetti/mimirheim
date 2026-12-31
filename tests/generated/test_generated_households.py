@@ -1,0 +1,296 @@
+"""Solves generated households and checks the schedules.
+
+``households.py`` explains what makes a household valid, ``known_faults.py``
+lists the faults that are not fixed yet, and the rules are in
+``tests/validator``. The relation checks compare two solves with each other.
+
+A failure names the seed. To repeat it, or to run many more households than the
+fixed set, for instance after a change to the solver model::
+
+    uv run pytest tests/generated --seeds 17
+    uv run pytest tests/generated --seeds 1000:3000
+
+The second takes several minutes, because now and then a household needs up to
+half a minute. Each seed gives two households: a normal one, and one whose
+devices start outside their range. Split the range over several terminals to use more cores. On a
+busy machine BAT-08 can fail because the solver ran out of time; the log then
+says "did not prove its limit within the budget".
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import replace
+
+import pytest
+
+from mimirheim.core.bundle import SolveBundle, SolveResult
+from tests.generated.households import STRATEGIES, Household, generate
+from tests.generated.known_faults import (
+    KNOWN_FAULTS,
+    KnownFault,
+    excused_rules,
+)
+from tests.generated.variants import (
+    NAME,
+    Variant,
+    plain,
+    with_battery,
+    with_separate_and_with_hybrid,
+)
+from tests.validator import Violation, validate
+from tests.validator.rules.balance import DEVICE_SECTIONS
+from tests.validator.engine import STEP_HOURS
+from tests.validator.thermal import steps_that_water_needs
+from tests.validator_support import arbitrated, idle_version, solve
+
+# The full tier has little time left, so the fixed set is small and leaves out
+# the households that took the solver more than 0.2 s. Their schedules are valid
+# too; ``--seeds`` includes them.
+_SLOW = {3, 4, 5, 7, 12, 13, 31, 38, 43, 44, 48, 52, 58}
+# Seed 216 has a hybrid inverter with a forecast below zero, which few households have.
+SEEDS = [seed for seed in range(60) if seed not in _SLOW] + [216]
+RELATION_SEEDS = SEEDS[:8]
+# CBC first stops at a plan that is 1 percent too expensive for this household,
+# with a battery and panels. Only going on gives both variants the same objective.
+GAP_SEEDS = [1994]
+# With a battery and panels, this household had no schedule under minimize_consumption:
+# CBC broke a bound by the whole margin on the lowest import.
+MARGIN_SEEDS = [90165]
+# Households whose devices start outside their range. Together they have every kind
+# of state outside its range, and every one of them is solved quickly.
+OUTSIDE_SEEDS = [1, 4, 5, 6, 9, 11, 19, 20, 29, 30, 61, 62, 64, 66, 72]
+
+# The solver stops within 0.5 percent of the best objective (``max_mip_gap``).
+_GAP = 0.005
+# For objectives near zero, in EUR/h and kW. The solver keeps to its constraints
+# to about 1e-6 each.
+_ROUNDING = 1e-3
+
+
+def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
+    """Run the fixed seeds, or those of ``--seeds``."""
+    for name, fixed in (
+        ("seed", SEEDS),
+        ("relation_seed", RELATION_SEEDS),
+        ("outside_seed", OUTSIDE_SEEDS),
+    ):
+        if name in metafunc.fixturenames:
+            chosen = metafunc.config.getoption("seeds")
+            seeds = list(fixed if chosen is None else chosen)
+            if metafunc.function is test_a_battery_with_panels_equals_a_hybrid_inverter:
+                seeds += [seed for seed in GAP_SEEDS + MARGIN_SEEDS if seed not in seeds]
+            metafunc.parametrize(name, seeds, ids=lambda seed: f"seed-{seed}")
+
+
+def _report(seed: int, problems: list[str], outside: bool = False) -> str:
+    """Return a failure message that says how to reproduce it."""
+    return "\n".join(
+        [
+            f"household {seed}: {len(problems)} problems. "
+            f"Repeat with: uv run pytest tests/generated --seeds {seed}",
+            f"Show it with: uv run python -m tests.generated.households {seed}{' outside' * outside}",
+            *problems[:10],
+        ]
+    )
+
+
+def _outside(household: Household) -> Iterator[str]:
+    """Yield what starts outside its range, or needs more heat than there can be."""
+    config, bundle = household.config, household.bundle
+
+    def side(kind: str, value: float | None, low: float, high: float) -> Iterator[str]:
+        if value is not None and not low <= value <= high:
+            yield f"{kind} {'low' if value < low else 'high'}"
+
+    hours = len(bundle.horizon_prices) * STEP_HOURS
+    for name, battery in config.batteries.items():
+        soc = bundle.battery_inputs[name].soc_kwh
+        yield from side("battery", soc, battery.min_soc_kwh, battery.capacity_kwh)
+    for name, hybrid in config.hybrid_inverters.items():
+        soc = bundle.hybrid_inverter_inputs[name].soc_kwh
+        yield from side("hybrid", soc, hybrid.min_soc_kwh, hybrid.capacity_kwh)
+    for name, car in config.ev_chargers.items():
+        ev = bundle.ev_inputs[name]
+        if ev.available:
+            yield from side("car", ev.soc_kwh, car.min_soc_kwh, car.capacity_kwh)
+    for name, boiler in config.thermal_boilers.items():
+        tank_c = bundle.thermal_boiler_inputs[name].current_temp_c
+        yield from side("boiler", tank_c, boiler.min_temp_c, boiler.setpoint_c)
+    for name, combi in config.combi_heat_pumps.items():
+        combi_state = bundle.combi_hp_inputs[name]
+        yield from side("combi", combi_state.current_temp_c, combi.min_temp_c, combi.setpoint_c)
+        if room := combi.building_thermal:
+            room_c = combi_state.current_indoor_temp_c
+            yield from side("combi room", room_c, room.comfort_min_c, room.comfort_max_c)
+        else:
+            steps = len(bundle.horizon_prices)
+            free = steps - steps_that_water_needs(combi, combi_state.current_temp_c, steps)
+            if combi_state.heat_needed_kwh > free * STEP_HOURS * combi.elec_power_kw * combi.cop_sh:
+                yield "combi demand"
+    for name, heat_pump in config.space_heating_hps.items():
+        state = bundle.space_heating_inputs[name]
+        if room := heat_pump.building_thermal:
+            room_c = state.current_indoor_temp_c
+            yield from side("room", room_c, room.comfort_min_c, room.comfort_max_c)
+        else:
+            heat_kw = [s.elec_kw * s.cop for s in heat_pump.stages or []]
+            heat_kw += [(heat_pump.elec_power_kw or 0.0) * (heat_pump.cop or 0.0)]
+            if state.heat_needed_kwh > max(heat_kw) * hours + 1e-9:
+                yield "demand"
+
+
+def _violations(household: Household) -> list[Violation]:
+    """Solve a household and return what its schedule and its idle schedule break."""
+    solved = solve(household.config, household.bundle)
+    if not solved.result.schedule:
+        # The rules that read unpublished values cannot run without a schedule.
+        return [Violation("BAL-02", None, None, "the solver finds no schedule")]
+    return validate(arbitrated(solved)) + validate(arbitrated(idle_version(solved)))
+
+
+def test_the_same_seed_gives_the_same_household() -> None:
+    for seed in SEEDS:
+        assert generate(seed) == generate(seed)
+    assert generate(1) != generate(2)
+
+
+def test_every_device_type_and_strategy_occurs() -> None:
+    households = [generate(seed) for seed in SEEDS]
+    sections = {s for s in DEVICE_SECTIONS for h in households if getattr(h.config, s)}
+    assert sections == set(DEVICE_SECTIONS)
+    assert {h.bundle.strategy for h in households} == set(STRATEGIES)
+
+
+def test_the_plan_proves_that_the_household_is_valid() -> None:
+    """The plan of the generator obeys the rules, without any solver.
+
+    It reports no costs, and does not carry out a periodic full charge.
+    """
+    for seed in range(300):
+        household = generate(seed)
+        excused = {"BAT-08"} | excused_rules(household)
+        problems = [v for v in validate(household.plan, skip=("ACC",)) if v.rule not in excused]
+        assert not problems, _report(seed, list(map(str, problems)))
+
+
+def test_the_plan_brings_every_device_back_into_its_range() -> None:
+    for seed in range(300):
+        household = generate(seed, outside=True)
+        problems = [str(v) for v in validate(household.plan, skip=("ACC",)) if v.rule != "BAT-08"]
+        assert not problems, _report(seed, problems, outside=True)
+
+
+def test_every_kind_of_state_outside_its_range_occurs() -> None:
+    found = {kind for seed in OUTSIDE_SEEDS for kind in _outside(generate(seed, outside=True))}
+    kinds = {
+        f"{device} {side}"
+        for device in ("battery", "hybrid", "car", "boiler", "combi", "combi room", "room")
+        for side in ("low", "high")
+    }
+    assert found == kinds | {"demand", "combi demand"}
+    assert not any(kind for seed in range(300) for kind in _outside(generate(seed)))
+
+
+def test_a_household_outside_its_ranges_gets_a_valid_schedule(outside_seed: int) -> None:
+    problems = _violations(generate(outside_seed, outside=True))
+    assert not problems, _report(outside_seed, list(map(str, problems)), outside=True)
+
+
+def test_a_valid_household_gets_a_valid_schedule(seed: int) -> None:
+    household = generate(seed)
+    excused = excused_rules(household)
+    problems = [v for v in _violations(household) if v.rule not in excused]
+    assert not problems, _report(seed, list(map(str, problems)))
+
+
+@pytest.mark.parametrize("strategy", STRATEGIES)
+def test_an_empty_battery_without_import_has_a_schedule(strategy: str) -> None:
+    """CBC once claimed to prove that this household has none (ticket 58)."""
+    household = generate(4262)
+    bundle = household.bundle.model_copy(update={"strategy": strategy})
+    excused = excused_rules(household)
+    problems = [
+        v for v in _violations(replace(household, bundle=bundle)) if v.rule not in excused
+    ]
+    assert not problems, _report(4262, list(map(str, problems)))
+
+
+def test_a_failure_names_the_seed(monkeypatch: pytest.MonkeyPatch) -> None:
+    broken = Violation("BAL-01", 0, None, "supply is 1 kW and demand is 2 kW")
+    monkeypatch.setitem(globals(), "_violations", lambda household: [broken])
+    with pytest.raises(AssertionError, match="--seeds 17\n"):
+        test_a_valid_household_gets_a_valid_schedule(17)
+
+
+@pytest.mark.parametrize("fault", KNOWN_FAULTS, ids=lambda f: f"ticket-{f.ticket}-seed-{f.seed}")
+def test_known_fault_is_still_there(fault: KnownFault) -> None:
+    """Fails once a fault is gone, so that its entry does not stay behind."""
+    household = generate(fault.seed)
+    broken = {v.rule for v in _violations(household)}
+    assert fault.applies(household) and broken & fault.rules, (
+        f"Seed {fault.seed} no longer shows this fault: {fault.what}. If ticket {fault.ticket} "
+        "is done, remove the entry from KNOWN_FAULTS. Otherwise see tests/generated/known_faults.py."
+    )
+
+
+# --- Relations between two solves ---------------------------------------------
+
+
+def _solve(variant: Variant) -> SolveResult:
+    return solve(variant.config, variant.bundle).result
+
+
+def _score(result: SolveResult, bundle: SolveBundle) -> float:
+    """Return what the strategy minimises first. Lower is better."""
+    if bundle.strategy == "minimize_consumption":
+        return sum(step.grid_import_kw for step in result.schedule)
+    return result.objective_value
+
+
+def _proven(*results: SolveResult) -> bool:
+    """Return whether the solver proved every optimum, instead of running out of time."""
+    return all(r.solve_status == "optimal" and not r.strategy_degraded for r in results)
+
+
+def _allowed(*scores: float) -> float:
+    """Return how far two solves with the same optimum can lie apart."""
+    return _GAP * max(map(abs, scores)) + _ROUNDING
+
+
+def test_a_battery_that_may_stay_idle_never_makes_it_worse(relation_seed: int) -> None:
+    household = generate(relation_seed)
+    base, (more, charge_kwh) = plain(household), with_battery(household)
+    before, after = _solve(base), _solve(more)
+    if not before.schedule:
+        pytest.skip("no schedule to compare with")
+    assert after.schedule, _report(relation_seed, ["no schedule after a battery was added"])
+    if not _proven(before, after):
+        pytest.skip("the solver ran out of time")
+
+    unused = _score(before, base.bundle)
+    if base.bundle.strategy != "minimize_consumption":
+        # The objective is in EUR/h and counts the charge that is left at the
+        # average import price, after the loss of discharging it, also that of
+        # a battery that did nothing. The added battery has one segment.
+        prices = base.bundle.horizon_prices
+        [segment] = more.config.batteries[NAME].discharge_segments or []
+        unused -= charge_kwh * segment.efficiency * sum(prices) / len(prices) * 4
+    used = _score(after, more.bundle)
+    assert used <= unused + _allowed(used, unused), _report(
+        relation_seed, [f"scores {used:.4f} with the battery and {unused:.4f} when it stays idle"]
+    )
+
+
+def test_a_battery_with_panels_equals_a_hybrid_inverter(relation_seed: int) -> None:
+    separate, hybrid = with_separate_and_with_hybrid(generate(relation_seed))
+    first, second = _solve(separate), _solve(hybrid)
+    assert bool(first.schedule) == bool(second.schedule), _report(
+        relation_seed, ["only one of the two has a schedule"]
+    )
+    if not _proven(first, second):
+        pytest.skip("no schedule, or the solver ran out of time")
+    a, b = _score(first, separate.bundle), _score(second, hybrid.bundle)
+    assert abs(a - b) <= _allowed(a, b), _report(
+        relation_seed, [f"scores {a:.4f} with a battery and panels, {b:.4f} with a hybrid inverter"]
+    )

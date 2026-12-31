@@ -22,6 +22,7 @@ The tests cover:
   carry-forward of the last known SoC.
 """
 
+import itertools
 from datetime import datetime, timezone
 
 import pytest
@@ -30,13 +31,12 @@ from mimirheim.config.schema import (
     MimirheimConfig,
 )
 from mimirheim.core.bundle import DeviceSetpoint, EvInputs, ScheduleStep, SolveBundle, SolveResult
-from mimirheim.core.control_arbitration import (
-    _TYPE_PRIORITY,
-    _collect_zex_capable,
-    _efficiency_at_power,
-    _max_charge_kw,
-    assign_control_authority,
-)
+from mimirheim.core.control_arbitration import assign_control_authority
+from mimirheim.devices.battery import Battery
+from mimirheim.devices.ev import EvDevice
+from mimirheim.devices.hybrid_inverter import HybridInverterDevice
+from mimirheim.devices.pv import PvDevice
+from mimirheim.devices.storage import soc_trajectory
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -221,6 +221,7 @@ def _result(steps: list[ScheduleStep]) -> SolveResult:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.rule("ARB-01")
 def test_no_enforcer_on_nonzero_exchange_step() -> None:
     """All capable devices receive zero_exchange_active=False when grid exchange is nonzero."""
     config = _config_with_battery_zex()
@@ -237,6 +238,7 @@ def test_no_enforcer_on_nonzero_exchange_step() -> None:
     assert result.schedule[0].devices["bat"].zero_exchange_active is False
 
 
+@pytest.mark.rule("ARB-01")
 def test_nonzero_export_step_clears_all_capable_devices() -> None:
     """grid_export_kw above epsilon clears all capable devices (enforcer not needed)."""
     config = _config_with_battery_and_pv_zex()
@@ -275,6 +277,7 @@ def test_single_battery_zero_exchange_selected() -> None:
     assert result.schedule[0].devices["bat"].zero_exchange_active is True
 
 
+@pytest.mark.rule("ARB-06")
 def test_ineligible_device_below_headroom_margin_excluded() -> None:
     """A battery with headroom below headroom_margin_kw is not selected as enforcer."""
     raw = _minimal_config_dict()
@@ -313,6 +316,8 @@ def test_ineligible_device_below_headroom_margin_excluded() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.rule("ARB-01")
+@pytest.mark.rule("ARB-04")
 def test_battery_preferred_over_pv_when_both_eligible() -> None:
     """Battery always outscores PV (PV score is 0.0) when both are eligible."""
     config = _config_with_battery_and_pv_zex()
@@ -336,6 +341,7 @@ def test_battery_preferred_over_pv_when_both_eligible() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.rule("ARB-04")
 def test_higher_efficiency_device_wins_when_headroom_similar() -> None:
     """bat1 (efficiency 0.95) beats bat2 (efficiency 0.90) when headroom is equal."""
     config = _config_with_two_batteries(
@@ -406,6 +412,7 @@ def test_ev_excluded_when_unplugged() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.rule("ARB-03")
 def test_loadbalance_ev_always_active_when_plugged() -> None:
     """An EV with only loadbalance (no battery present) gets loadbalance_active=True on all steps.
 
@@ -450,6 +457,7 @@ def test_loadbalance_ev_always_active_when_plugged() -> None:
     assert result.schedule[1].devices["ev1"].loadbalance_active is True
 
 
+@pytest.mark.rule("ARB-02")
 def test_loadbalance_ev_suppressed_when_battery_closed_loop_enforcer() -> None:
     """EV loadbalance_active is False on steps where the battery is the zero_exchange enforcer."""
     config = _config_with_battery_zex_and_ev_loadbalance()
@@ -468,6 +476,7 @@ def test_loadbalance_ev_suppressed_when_battery_closed_loop_enforcer() -> None:
     assert result.schedule[0].devices["ev1"].loadbalance_active is False
 
 
+@pytest.mark.rule("ARB-02")
 def test_ev_with_both_closed_loop_and_loadbalance_closed_loop_takes_priority() -> None:
     """When an EV has both zero_exchange and loadbalance, and is selected as enforcer,
     zero_exchange_active=True and loadbalance_active=False for that step."""
@@ -495,6 +504,7 @@ def test_ev_with_both_closed_loop_and_loadbalance_closed_loop_takes_priority() -
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.rule("ARB-15")
 def test_hysteresis_prevents_flapping() -> None:
     """Enforcer does not switch when challenger score exceeds current by less than switch_delta."""
     # bat1 efficiency 0.95, bat2 efficiency 0.94 — very close.
@@ -691,7 +701,7 @@ def test_infeasible_result_returned_unchanged() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Hybrid inverter arbitration (Plan 55)
+# Hybrid inverter arbitration
 # ---------------------------------------------------------------------------
 
 
@@ -748,60 +758,43 @@ def _config_with_battery_and_hybrid_zex(
     return MimirheimConfig.model_validate(raw)
 
 
-def test_hybrid_inverter_included_in_zex_capable() -> None:
-    """A hybrid inverter with zero_exchange=True appears in _collect_zex_capable."""
-    config = _config_with_hybrid_zex()
-    capable = _collect_zex_capable(config)
-    assert "hi" in capable
+def _hybrid(config: MimirheimConfig) -> HybridInverterDevice:
+    return HybridInverterDevice("hi", config.hybrid_inverters["hi"])
 
 
-def test_hybrid_inverter_not_in_zex_capable_when_flag_false() -> None:
-    """A hybrid inverter with zero_exchange=False is absent from _collect_zex_capable."""
-    raw = _minimal_config_dict()
-    raw["hybrid_inverters"] = {
-        "hi": {
-            "capacity_kwh": 10.0,
-            "max_charge_kw": 5.0,
-            "max_discharge_kw": 5.0,
-            "max_pv_kw": 6.0,
-            "capabilities": {"zero_exchange": False},
-        }
-    }
-    config = MimirheimConfig.model_validate(raw)
-    capable = _collect_zex_capable(config)
-    assert "hi" not in capable
+@pytest.mark.rule("ARB-01")
+@pytest.mark.parametrize("capable", [True, False])
+def test_a_hybrid_inverter_can_enforce_only_with_the_capability(capable: bool) -> None:
+    raw = _config_with_hybrid_zex().model_dump()
+    raw["hybrid_inverters"]["hi"]["capabilities"]["zero_exchange"] = capable
+    assert _hybrid(MimirheimConfig.model_validate(raw)).can_enforce is capable
 
 
 def test_hybrid_inverter_max_charge_kw_uses_ac_side() -> None:
-    """_max_charge_kw for a hybrid_inverter returns max_charge_kw / inverter_efficiency.
+    """The headroom of an idle inverter is max_charge_kw / inverter_efficiency.
 
-    The AC-side import limit is the DC charge limit divided by inverter efficiency.
     DeviceSetpoint.kw is net AC power, so the headroom calculation must use the
     AC limit, not the DC-bus limit.
     """
-    config = _config_with_hybrid_zex(max_charge_kw=5.0, inverter_efficiency=0.97)
-    expected_ac_limit = 5.0 / 0.97
-    result = _max_charge_kw("hi", "hybrid_inverter", config)
-    assert abs(result - expected_ac_limit) < 1e-9
-
-
-def test_hybrid_inverter_max_charge_kw_unknown_name_returns_zero() -> None:
-    """_max_charge_kw returns 0.0 for an unknown hybrid inverter name."""
-    config = _config_with_hybrid_zex()
-    assert _max_charge_kw("nonexistent", "hybrid_inverter", config) == 0.0
+    idle = DeviceSetpoint(kw=0.0, type="hybrid_inverter")
+    plan = _result([_step(t=0, grid_import_kw=0.0, grid_export_kw=0.0, devices={"hi": idle})])
+    device = _hybrid(_config_with_hybrid_zex(max_charge_kw=5.0, inverter_efficiency=0.97))
+    [headroom] = device.enforcer_headroom_kw(plan, _minimal_bundle_no_ev(), 0.5)
+    assert headroom == pytest.approx(5.0 / 0.97)
 
 
 def test_hybrid_inverter_efficiency_uses_inverter_efficiency() -> None:
-    """_efficiency_at_power for a hybrid_inverter returns config.inverter_efficiency."""
-    config = _config_with_hybrid_zex(inverter_efficiency=0.97)
-    result = _efficiency_at_power("hi", "hybrid_inverter", power_kw=3.0, config=config)
-    assert abs(result - 0.97) < 1e-9
+    device = _hybrid(_config_with_hybrid_zex(inverter_efficiency=0.97))
+    assert device.enforcer_efficiency(3.0) == pytest.approx(0.97)
 
 
-def test_hybrid_inverter_type_priority_equals_ev() -> None:
-    """_TYPE_PRIORITY["hybrid_inverter"] == 2 (same as ev_charger, above pv)."""
-    assert _TYPE_PRIORITY.get("hybrid_inverter") == 2
-    assert _TYPE_PRIORITY.get("hybrid_inverter") > _TYPE_PRIORITY.get("pv", 1)
+@pytest.mark.rule("ARB-04")
+def test_type_priority() -> None:
+    """A battery regulates fastest, and curtailing panels is the last resort."""
+    priorities = [
+        cls.enforcer_priority for cls in (Battery, HybridInverterDevice, EvDevice, PvDevice)
+    ]
+    assert priorities == [3, 2, 2, 1]
 
 
 def test_hybrid_inverter_selected_as_enforcer_when_only_candidate() -> None:
@@ -835,6 +828,7 @@ def test_hybrid_inverter_not_selected_on_nonzero_exchange_step() -> None:
     assert result.schedule[0].devices["hi"].zero_exchange_active is False
 
 
+@pytest.mark.rule("ARB-04")
 def test_battery_preferred_over_hybrid_inverter_same_efficiency() -> None:
     """When a battery and hybrid inverter have identical efficiency and headroom,
     the battery wins because its type priority (3) > hybrid inverter (2).
@@ -1010,6 +1004,7 @@ def test_dual_capability_ev_loadbalances_on_non_zero_exchange_steps() -> None:
     assert ev.loadbalance_active is True
 
 
+@pytest.mark.rule("ARB-03")
 def test_dual_capability_ev_loadbalances_when_a_pv_array_enforces() -> None:
     """Losing the enforcer role to a PV array must leave load balancing on.
 
@@ -1091,6 +1086,7 @@ def test_dual_capability_ev_loadbalance_suppressed_when_battery_enforces() -> No
     assert ev.loadbalance_active is False
 
 
+@pytest.mark.rule("ARB-03")
 def test_dual_capability_ev_not_loadbalanced_when_unplugged() -> None:
     """Load balancing is meaningless with no vehicle connected."""
     config = _config_with_battery_zex_and_dual_capability_ev()
@@ -1227,6 +1223,7 @@ _BAT_ENFORCES = {"bat": (True, None), "pv": (False, None)}
 _PV_ENFORCES = {"bat": (False, None), "pv": (True, None)}
 
 
+@pytest.mark.rule("ARB-09")
 def test_full_idle_battery_yields_to_pv() -> None:
     """A full idle battery cannot absorb a surplus; the PV array enforces."""
     config = _config_soc_aware()
@@ -1236,6 +1233,7 @@ def test_full_idle_battery_yields_to_pv() -> None:
     assert _flags(result.schedule[0]) == _PV_ENFORCES
 
 
+@pytest.mark.rule("ARB-09")
 def test_battery_at_min_soc_idle_not_enforcer() -> None:
     """An idle battery at min_soc_kwh cannot cover a deficit."""
     config = _config_soc_aware()
@@ -1245,6 +1243,7 @@ def test_battery_at_min_soc_idle_not_enforcer() -> None:
     assert _flags(result.schedule[0]) == _PV_ENFORCES
 
 
+@pytest.mark.rule("ARB-12")
 def test_battery_in_care_hold_not_enforcer() -> None:
     """Steps inside the battery-care hold go to the next candidate; after it the battery returns."""
     config = _config_soc_aware()
@@ -1256,6 +1255,17 @@ def test_battery_in_care_hold_not_enforcer() -> None:
     assert _flags(out.schedule[2]) == _BAT_ENFORCES
 
 
+@pytest.mark.rule("ARB-12")
+def test_a_care_target_of_zero_is_not_a_hold() -> None:
+    """A target of 0 kWh means that no charge is possible, so there is nothing to protect."""
+    result = _result([_zex_step(0, 0.0, 5.0)]).model_copy(
+        update={"battery_care": _care(0.0, step=0, hold_steps=0)}
+    )
+    out = assign_control_authority(result, _bundle_with_battery_soc(5.0), _config_soc_aware())
+    assert _flags(out.schedule[0]) == _BAT_ENFORCES
+
+
+@pytest.mark.rule("ARB-09")
 def test_top_hold_entered_slightly_low_not_enforcer() -> None:
     """Idle step starting at 99.5 % and ending at 100 % is a hold at the top."""
     config = _config_soc_aware()
@@ -1274,6 +1284,7 @@ def test_charging_to_full_not_enforcer() -> None:
     assert _flags(result.schedule[0]) == _PV_ENFORCES
 
 
+@pytest.mark.rule("ARB-09")
 def test_discharging_from_full_still_eligible() -> None:
     """A household discharge from 100 % absorbs a surplus by discharging less."""
     config = _config_soc_aware()
@@ -1283,6 +1294,7 @@ def test_discharging_from_full_still_eligible() -> None:
     assert _flags(result.schedule[0]) == _BAT_ENFORCES
 
 
+@pytest.mark.rule("ARB-09")
 def test_charging_at_min_soc_still_eligible() -> None:
     """A battery charging at min_soc_kwh covers a deficit by charging less."""
     config = _config_soc_aware()
@@ -1307,6 +1319,7 @@ def test_loadbalance_not_suppressed_when_battery_ineligible() -> None:
     }
 
 
+@pytest.mark.rule("ARB-17")
 def test_battery_released_when_ineligible_mid_dwell() -> None:
     """A battery that enters a care hold during its dwell is released at once."""
     config = _config_soc_aware(control={"min_enforcer_dwell_steps": 4})
@@ -1321,6 +1334,7 @@ def test_battery_released_when_ineligible_mid_dwell() -> None:
     ]
 
 
+@pytest.mark.rule("ARB-10")
 def test_idle_threshold_decides_hold_or_discharge() -> None:
     """Planned power within 0.05 kW of zero is idle, so a full battery holds.
 
@@ -1336,6 +1350,7 @@ def test_idle_threshold_decides_hold_or_discharge() -> None:
     assert _flags(discharging.schedule[0]) == _BAT_ENFORCES
 
 
+@pytest.mark.rule("ARB-08")
 def test_charge_derating_removes_absorb_headroom() -> None:
     """Near full, a derated charge limit below the headroom margin makes the battery ineligible."""
     step = _zex_step(0, 0.0, 9.95)
@@ -1349,6 +1364,7 @@ def test_charge_derating_removes_absorb_headroom() -> None:
     assert _flags(derated.schedule[0]) == _PV_ENFORCES
 
 
+@pytest.mark.rule("ARB-12")
 def test_care_hold_matched_on_horizon_step_index() -> None:
     """The care hold is located by ScheduleStep.t, not by list position."""
     config = _config_soc_aware()
@@ -1367,6 +1383,7 @@ def test_suppressed_schedule_full_battery_ineligible_every_step() -> None:
     assert [_flags(s) for s in out.schedule] == [_PV_ENFORCES] * 3
 
 
+@pytest.mark.rule("ARB-08")
 def test_full_power_discharge_has_no_supply_headroom() -> None:
     """A battery already discharging at its limit cannot cover a further deficit."""
     config = _config_soc_aware()
@@ -1427,6 +1444,7 @@ def test_soc_aware_absorb_headroom_used_for_scoring() -> None:
     assert _flags(out.schedule[0]) == {"bat1": (True, None), "bat2": (False, None)}
 
 
+@pytest.mark.rule("ARB-08")
 def test_zero_headroom_margin_still_excludes_empty_battery() -> None:
     """With headroom_margin_kw 0 an idle battery at min_soc_kwh still has no supply headroom."""
     config = _config_soc_aware(control={"headroom_margin_kw": 0.0})
@@ -1436,6 +1454,7 @@ def test_zero_headroom_margin_still_excludes_empty_battery() -> None:
     assert _flags(result.schedule[0]) == _PV_ENFORCES
 
 
+@pytest.mark.rule("ARB-09")
 def test_discharge_ending_at_min_soc_has_no_supply_headroom() -> None:
     """A planned discharge that empties the battery by the end of the step cannot cover more."""
     config = _config_soc_aware()
@@ -1445,6 +1464,7 @@ def test_discharge_ending_at_min_soc_has_no_supply_headroom() -> None:
     assert _flags(result.schedule[0]) == _PV_ENFORCES
 
 
+@pytest.mark.rule("ARB-11")
 def test_battery_held_at_care_floor_not_enforcer() -> None:
     """The battery-care floor counts as empty: a closed loop would drain below it."""
     from mimirheim.core.bundle import BatteryCareStatus
@@ -1470,11 +1490,9 @@ def test_zero_margin_tolerates_rounding_at_min_soc() -> None:
 
 def test_soc_trajectory_carries_forward_from_power() -> None:
     """Without a published soc_kwh a battery's end SoC follows the planned power, unclamped below min."""
-    from mimirheim.core.control_arbitration import _soc_trajectory
-
     steps = [_zex_step(0, 2.0, None), _zex_step(1, 0.0, None)]
-    assert _soc_trajectory("bat", 5.0, 10.0, steps, True) == [(5.0, 4.5), (4.5, 4.5)]
-    assert _soc_trajectory("bat", 0.5, 10.0, steps[1:], True) == [(0.5, 0.5)]
+    assert soc_trajectory("bat", 5.0, 10.0, steps, True) == [(5.0, 4.5), (4.5, 4.5)]
+    assert soc_trajectory("bat", 0.5, 10.0, steps[1:], True) == [(0.5, 0.5)]
 
 
 def test_zero_margin_ignores_charge_noise_at_min_soc() -> None:
@@ -1486,6 +1504,7 @@ def test_zero_margin_ignores_charge_noise_at_min_soc() -> None:
     assert _flags(result.schedule[0]) == _PV_ENFORCES
 
 
+@pytest.mark.rule("ARB-08")
 def test_discharge_derating_removes_supply_headroom() -> None:
     """Near empty, a derated discharge limit below the headroom margin makes the battery ineligible."""
     step = _zex_step(0, 0.0, 1.05)
@@ -1571,6 +1590,7 @@ _HI_ENFORCES = {"hi": (True, None), "pv": (False, None)}
 _PV_OVER_HI = {"hi": (False, None), "pv": (True, None)}
 
 
+@pytest.mark.rule("ARB-13")
 @pytest.mark.parametrize(
     "soc_kwh,hi_kw,expected",
     [
@@ -1588,6 +1608,7 @@ def test_hybrid_soc_gate(soc_kwh: float, hi_kw: float, expected: dict) -> None:
     assert _flags(out.schedule[0]) == expected
 
 
+@pytest.mark.rule("ARB-13")
 @pytest.mark.parametrize(
     "start_kwh,end_kwh,hi_kw",
     [
@@ -1621,6 +1642,7 @@ def test_hybrid_charge_ceiling_follows_the_solvers_line(soc_kwh: float, dc_kw: f
     assert _flags(out.schedule[0]) == _PV_OVER_HI
 
 
+@pytest.mark.rule("ARB-13")
 def test_hybrid_gated_on_end_of_step_soc() -> None:
     """A planned move to the top within the step gates the hybrid too."""
     out = assign_control_authority(
@@ -1651,29 +1673,353 @@ def test_hybrid_without_soc_carries_the_last_known_soc() -> None:
     assert [_flags(s) for s in out.schedule] == [_PV_OVER_HI, _PV_OVER_HI]
 
 
-def test_suppressed_schedule_reaches_arbitration_with_the_hybrid_gated() -> None:
-    """A dispatch-suppressed schedule (kw 0, no SoC) keeps a full hybrid gated."""
+@pytest.mark.parametrize(
+    "soc_kwh,house_kw,flags",
+    [
+        (5.0, 4.94, _HI_ENFORCES),  # the panels cover the house, and the battery has room both ways
+        (10.0, 4.94, _PV_OVER_HI),  # full
+        (1.0, 4.94, _PV_OVER_HI),  # empty
+        (5.0, 8.0, {"hi": (False, None), "pv": (False, None)}),  # the grid supplies 3.06 kW
+    ],
+)
+def test_an_idle_hybrid_inverter_in_arbitration(soc_kwh: float, house_kw: float, flags: dict) -> None:
+    """An idle hybrid inverter may enforce only where its panels balance the house.
+
+    Its panels give 2 * 0.97 = 1.94 kW next to 3 kW from the array. That output
+    must not make a full or empty battery look as if it moves away from its bound.
+    """
     from mimirheim.core.post_process import apply_gain_threshold
 
     raw = _config_hybrid_soc().model_dump(exclude_none=True)
     raw["objectives"] = {**raw.get("objectives", {}), "min_dispatch_gain_eur": 1.0}
     config = MimirheimConfig.model_validate(raw)
-    bundle = _bundle_with_hybrid_soc(10.0, horizon=2)
-    planned = _result([_hybrid_step(t, -1.0, 10.0) for t in range(2)]).model_copy(
-        update={"naive_cost_eur": 0.5, "optimised_cost_eur": 0.4}
-    )
+    bundle = _bundle_with_hybrid_soc(soc_kwh, horizon=2)
+    house = DeviceSetpoint(kw=-house_kw, type="static_load")
+    steps = [_hybrid_step(t, -1.0, soc_kwh) for t in range(2)]
+    steps = [s.model_copy(update={"devices": {**s.devices, "house": house}}) for s in steps]
+    planned = _result(steps).model_copy(update={"naive_cost_eur": 0.5, "optimised_cost_eur": 0.4})
+
     suppressed = apply_gain_threshold(planned, bundle, config)
-    assert suppressed.dispatch_suppressed
-    assert all(s.devices["hi"].soc_kwh is None and s.devices["hi"].kw == 0.0 for s in suppressed.schedule)
-    # Keep the steps at zero exchange (PV covering the load) so the
-    # arbitration has to pick an enforcer on them.
-    suppressed = suppressed.model_copy(
-        update={
-            "schedule": [
-                s.model_copy(update={"grid_import_kw": 0.0, "grid_export_kw": 0.0})
-                for s in suppressed.schedule
-            ]
-        }
-    )
     out = assign_control_authority(suppressed, bundle, config)
-    assert [_flags(s) for s in out.schedule] == [_PV_OVER_HI, _PV_OVER_HI]
+
+    assert suppressed.dispatch_suppressed
+    assert [s.devices["hi"].kw for s in out.schedule] == pytest.approx([1.94, 1.94])
+    for step in out.schedule:
+        assert {name: _flags(step)[name] for name in flags} == flags
+
+
+# ---------------------------------------------------------------------------
+# Plans exactly on a limit: solver rounding must not decide the outcome
+# ---------------------------------------------------------------------------
+
+# Deviations around a planned value of the size that solver rounding causes.
+_ROUNDING = [-1e-6, -1e-9, 0.0, 1e-9, 1e-6]
+
+
+@pytest.mark.rule("ARB-01")
+@pytest.mark.rule("ARB-05")
+@pytest.mark.parametrize("deviation", _ROUNDING)
+@pytest.mark.parametrize("direction", ["import", "export"])
+def test_an_exchange_on_the_threshold_counts_as_near_zero(direction: str, deviation: float) -> None:
+    """A house that draws a constant 50 W is exactly on the default threshold."""
+
+    def enforces(exchange_kw: float) -> bool | None:
+        grid = {"import": 0.0, "export": 0.0} | {direction: exchange_kw}
+        step = _step(0, grid["import"], grid["export"], {"bat": DeviceSetpoint(kw=0.0, type="battery")})
+        out = assign_control_authority(_result([step]), _minimal_bundle_no_ev(), _config_with_battery_zex())
+        return out.schedule[0].devices["bat"].zero_exchange_active
+
+    assert enforces(0.05 + deviation) is True
+    assert enforces(0.051) is False
+
+
+@pytest.mark.rule("ARB-05")
+@pytest.mark.parametrize("deviation", _ROUNDING)
+@pytest.mark.parametrize(
+    "margin_kw,soc_kwh,bat_kw,expected",
+    [
+        (0.1, 10.0, 0.1, _BAT_ENFORCES),  # full, room to absorb equals the margin
+        (0.1, 1.0, -0.1, _BAT_ENFORCES),  # empty, room to supply equals the margin
+        (0.1, 5.0, -4.9, _BAT_ENFORCES),  # room to charge more equals the margin
+        (0.0, 5.0, -5.0, _PV_ENFORCES),  # charges at full power: no room left
+        (0.0, 5.0, 5.0, _PV_ENFORCES),  # discharges at full power: no room left
+        (0.0, 10.0, 0.05, _PV_ENFORCES),  # full, at the power that counts as idle
+        (0.0, 1.0, -0.05, _PV_ENFORCES),  # empty, at the power that counts as idle
+    ],
+)
+def test_a_battery_power_on_a_limit(
+    margin_kw: float, soc_kwh: float, bat_kw: float, expected: dict, deviation: float
+) -> None:
+    config = _config_soc_aware(control={"headroom_margin_kw": margin_kw})
+    step = _zex_step(0, bat_kw + deviation, soc_kwh - bat_kw * 0.25)
+    out = assign_control_authority(_result([step]), _bundle_with_battery_soc(soc_kwh), config)
+    assert _flags(out.schedule[0]) == expected
+
+
+@pytest.mark.rule("ARB-05")
+@pytest.mark.parametrize("deviation", _ROUNDING)
+def test_a_pv_production_equal_to_the_margin(deviation: float) -> None:
+    """The array can absorb exactly the default margin of 0.1 kW by producing nothing."""
+    step = _zex_step(0, 0.0, 10.0)
+    step.devices["pv"] = DeviceSetpoint(kw=0.1 + deviation, type="pv")
+    out = assign_control_authority(_result([step]), _bundle_with_battery_soc(10.0), _config_soc_aware())
+    assert _flags(out.schedule[0]) == _PV_ENFORCES
+
+
+@pytest.mark.rule("ARB-05")
+@pytest.mark.rule("ARB-09")
+@pytest.mark.parametrize("deviation", _ROUNDING)
+@pytest.mark.parametrize("margin_kw,distance_kwh", [(0.1, 0.025), (0.0, 0.01)])
+@pytest.mark.parametrize("near", ["full", "empty"])
+def test_a_state_of_charge_on_the_edge_of_full_or_empty(
+    near: str, margin_kw: float, distance_kwh: float, deviation: float
+) -> None:
+    """A battery resting at 99.9 % is on the edge when the margin is 0. It counts as full."""
+    control = {"headroom_margin_kw": margin_kw}
+    soc_kwh = (10.0 - distance_kwh if near == "full" else 1.0 + distance_kwh) + deviation
+
+    battery = assign_control_authority(
+        _result([_zex_step(0, 0.0, soc_kwh)]), _bundle_with_battery_soc(soc_kwh), _config_soc_aware(control=control)
+    )
+    hybrid_config = _config_hybrid_soc().model_copy(update={"control": _config_soc_aware(control=control).control})
+    hybrid = assign_control_authority(
+        _result([_hybrid_step(0, 0.0, soc_kwh)]), _bundle_with_hybrid_soc(soc_kwh), hybrid_config
+    )
+
+    assert _flags(battery.schedule[0]) == _PV_ENFORCES
+    assert _flags(hybrid.schedule[0]) == _PV_OVER_HI
+
+
+# ---------------------------------------------------------------------------
+# Equal devices: solver rounding must not decide which one enforces
+# ---------------------------------------------------------------------------
+
+_SEGMENT = [{"power_max_kw": 5.0, "efficiency": 0.95}]
+
+
+def _enforcer_of(
+    steps: list[dict[str, float]],
+    exchange_kw: float | list[float] = 0.0,
+    curves: dict[str, list[tuple[float, float]]] | None = None,
+    control: dict | None = None,
+) -> list[str]:
+    """Return the enforcer per step in a house with batteries only.
+
+    Args:
+        steps: Planned power in kW per battery, per step, in the order in which
+            the schedule lists the batteries.
+        exchange_kw: Planned import, the same in every step or one value per step.
+        curves: Efficiency curve as (kW, efficiency) points of the batteries
+            that differ from the default of 95 % up to 5 kW.
+        control: Raw ``control`` block.
+    """
+    raw = _minimal_config_dict()
+    raw["control"] = control or {}
+    raw["batteries"] = {}
+    for name in steps[0]:
+        model: dict = {"charge_segments": _SEGMENT, "discharge_segments": _SEGMENT}
+        if curves and name in curves:
+            points = [{"power_kw": kw, "efficiency": eff} for kw, eff in curves[name]]
+            model = {"charge_efficiency_curve": points, "discharge_efficiency_curve": points}
+        raw["batteries"][name] = model | {
+            "capacity_kwh": 10.0,
+            "capabilities": {"zero_exchange": True},
+            "outputs": {"exchange_mode": f"mimir/{name}/exchange_mode"},
+        }
+    imports = exchange_kw if isinstance(exchange_kw, list) else [exchange_kw] * len(steps)
+    schedule = [
+        _step(t, imports[t], 0.0, {n: DeviceSetpoint(kw=kw, type="battery") for n, kw in powers.items()})
+        for t, powers in enumerate(steps)
+    ]
+    out = assign_control_authority(_result(schedule), _minimal_bundle_no_ev(), MimirheimConfig.model_validate(raw))
+    enforcers = [[n for n, sp in step.devices.items() if sp.zero_exchange_active] for step in out.schedule]
+    assert all(len(names) == 1 for names in enforcers)
+    return [names[0] for names in enforcers]
+
+
+@pytest.mark.rule("ARB-04")
+@pytest.mark.rule("ARB-05")
+@pytest.mark.parametrize("deviation", _ROUNDING)
+def test_two_equal_batteries_keep_the_same_enforcer(deviation: float) -> None:
+    """The name decides, whichever battery the solver gives the last bit more."""
+    assert _enforcer_of([{"bat1": -1.0 + deviation, "bat2": -1.0}]) == ["bat2"]
+    assert _enforcer_of([{"bat1": -1.0, "bat2": -1.0 + deviation}]) == ["bat2"]
+
+
+@pytest.mark.rule("ARB-04")
+def test_a_real_difference_in_headroom_still_decides() -> None:
+    """One watt more room wins from the name."""
+    assert _enforcer_of([{"bat1": -0.999, "bat2": -1.0}]) == ["bat1"]
+
+
+@pytest.mark.rule("ARB-05")
+def test_the_enforcer_does_not_depend_on_the_order_of_the_devices() -> None:
+    """Each neighbour is equal within the tolerance of 1e-4 kW, the outer two are not."""
+    powers = {"bat1": -1.0, "bat2": -1.00007, "bat3": -1.00014}
+    winners = {_enforcer_of([dict(order)])[0] for order in itertools.permutations(powers.items())}
+    assert len(winners) == 1
+
+
+@pytest.mark.rule("ARB-05")
+@pytest.mark.parametrize("first,second", list(itertools.product(_ROUNDING, repeat=2)))
+def test_a_third_device_does_not_separate_two_equal_ones(first: float, second: float) -> None:
+    """The third has more room by exactly the tolerance, so rounding decides whether it is equal.
+
+    It may win or lose, but bat1 may not win from its equal bat2.
+    """
+    powers = {"bat0": -1.0 + 1e-4, "bat1": -1.0 + first, "bat2": -1.0 + second}
+    assert _enforcer_of([powers])[0] != "bat1"
+
+
+# Efficiency 0.95 at 0.04 kW, equal to that of a battery with the default segment.
+_RISING = [(0.0, 0.90), (0.08, 1.0), (5.0, 1.0)]
+
+
+@pytest.mark.parametrize("deviation", _ROUNDING)
+def test_equal_efficiency_leaves_the_choice_to_headroom(deviation: float) -> None:
+    """The planned exchange sets the efficiency on a curve, so rounding reaches the first level."""
+    powers = {"curve": -2.0, "flat": -1.0}
+    assert _enforcer_of([powers], 0.04 + deviation, {"curve": _RISING}) == ["flat"]
+    powers = {"curve": -1.0, "flat": -2.0}
+    assert _enforcer_of([powers], 0.04 + deviation, {"curve": _RISING}) == ["curve"]
+
+
+@pytest.mark.rule("ARB-05")
+@pytest.mark.rule("ARB-15")
+@pytest.mark.parametrize("deviation", _ROUNDING)
+@pytest.mark.parametrize("switch_delta,flat_efficiency", [(0.0, 0.95), (0.05, 0.90)])
+def test_a_challenger_better_by_exactly_switch_delta_does_not_take_over(
+    switch_delta: float, flat_efficiency: float, deviation: float
+) -> None:
+    """In step 0 the challenger charges at full power and has no room, so the other enforces."""
+    steps = [{"curve": -5.0, "flat": -1.0}, {"curve": 0.0, "flat": -1.0}]
+    curves = {"curve": _RISING, "flat": [(0.0, flat_efficiency), (5.0, flat_efficiency)]}
+    control = {"switch_delta": switch_delta, "min_enforcer_dwell_steps": 1}
+    assert _enforcer_of(steps, 0.04 + deviation, curves, control) == ["flat", "flat"]
+
+
+@pytest.mark.rule("ARB-15")
+def test_a_challenger_better_by_more_than_switch_delta_takes_over() -> None:
+    steps = [{"curve": -5.0, "flat": -1.0}, {"curve": 0.0, "flat": -1.0}]
+    curves = {"curve": _RISING, "flat": [(0.0, 0.899), (5.0, 0.899)]}
+    control = {"switch_delta": 0.05, "min_enforcer_dwell_steps": 1}
+    assert _enforcer_of(steps, 0.04, curves, control) == ["flat", "curve"]
+
+
+@pytest.mark.rule("ARB-04")
+def test_a_small_difference_in_wear_cost_still_decides() -> None:
+    """Wear cost comes from the configuration, so no difference in it is rounding."""
+    raw = _config_with_two_batteries(0.95, 0.95).model_dump(exclude_none=True)
+    raw["batteries"]["bat1"]["wear_cost_eur_per_kwh"] = 0.05
+    raw["batteries"]["bat2"]["wear_cost_eur_per_kwh"] = 0.05005
+    step = _step(0, 0.0, 0.0, {n: DeviceSetpoint(kw=0.0, type="battery") for n in ("bat1", "bat2")})
+    out = assign_control_authority(_result([step]), _minimal_bundle_no_ev(), MimirheimConfig.model_validate(raw))
+    assert out.schedule[0].devices["bat1"].zero_exchange_active is True
+
+
+# ---------------------------------------------------------------------------
+# A challenger and the enforcer are compared at the exchange of the same step
+# ---------------------------------------------------------------------------
+
+_NO_DWELL = {"min_enforcer_dwell_steps": 1}
+
+
+@pytest.mark.rule("ARB-15")
+@pytest.mark.parametrize("exchange_kw", [0.0, 0.05])
+def test_a_change_of_the_exchange_does_not_move_the_role_between_equal_batteries(exchange_kw: float) -> None:
+    """At 0.05 kW both batteries are 6 percentage points more efficient than at 0 kW."""
+    steps = [{"bat1": -1.0, "bat2": -2.0}, {"bat1": -2.0, "bat2": -1.0}]
+    curves = {"bat1": _RISING, "bat2": _RISING}
+    assert _enforcer_of(steps, [0.0, exchange_kw], curves, _NO_DWELL) == ["bat1", "bat1"]
+
+
+def test_a_challenger_takes_over_when_the_enforcer_loses_its_efficiency() -> None:
+    """The curve gives 96 % at 0.05 kW and 90 % at 0 kW, the other battery always 95.5 %."""
+    steps = [{"curve": -1.0, "flat": -1.0}] * 2
+    curves = {"curve": _RISING, "flat": [(0.0, 0.955), (5.0, 0.955)]}
+    assert _enforcer_of(steps, [0.05, 0.0], curves, _NO_DWELL) == ["curve", "flat"]
+
+
+@pytest.mark.rule("ARB-17")
+def test_an_enforcer_without_room_is_replaced_whatever_switch_delta_is() -> None:
+    """Charging at full power leaves no room. The dwell time does not keep the role either."""
+    steps = [{"bat1": -1.0, "bat2": -2.0}, {"bat1": -5.0, "bat2": -2.0}, {"bat1": -1.0, "bat2": -2.0}]
+    control = {"switch_delta": 1.0, "min_enforcer_dwell_steps": 3}
+    assert _enforcer_of(steps, control=control) == ["bat1", "bat2", "bat2"]
+
+
+@pytest.mark.rule("ARB-16")
+def test_an_enforcer_keeps_the_role_for_the_minimum_time_when_a_better_device_comes() -> None:
+    """From step 1 the other battery has room again, and is 10 percentage points more efficient."""
+    steps = [{"best": -5.0, "worst": -1.0}] + [{"best": 0.0, "worst": -1.0}] * 3
+    curves = {"best": [(0.0, 0.95), (5.0, 0.95)], "worst": [(0.0, 0.85), (5.0, 0.85)]}
+    control = {"min_enforcer_dwell_steps": 3}
+    assert _enforcer_of(steps, 0.0, curves, control) == ["worst", "worst", "worst", "best"]
+
+
+@pytest.mark.rule("ARB-16")
+def test_a_step_with_a_planned_exchange_ends_the_role() -> None:
+    config = _config_with_two_batteries(bat1_efficiency=0.95, bat2_efficiency=0.85)
+    config = config.model_copy(update={"control": config.control.model_copy(update={"min_enforcer_dwell_steps": 5})})
+
+    def step(t: int, import_kw: float, bat1_kw: float) -> ScheduleStep:
+        powers = {"bat1": bat1_kw, "bat2": 0.0}
+        return _step(t, import_kw, 0.0, {n: DeviceSetpoint(kw=kw, type="battery") for n, kw in powers.items()})
+
+    plan = _result([step(0, 0.0, -5.0), step(1, 2.0, 0.0), step(2, 0.0, 0.0)])
+    out = assign_control_authority(plan, _minimal_bundle_no_ev(), config)
+    enforcers = [[n for n, sp in s.devices.items() if sp.zero_exchange_active] for s in out.schedule]
+    assert enforcers == [["bat2"], [], ["bat1"]]
+
+
+@pytest.mark.rule("ARB-03")
+def test_a_hybrid_inverter_that_enforces_does_not_stop_load_balancing() -> None:
+    raw = _config_hybrid_soc().model_dump(exclude_none=True)
+    raw["ev_chargers"] = _config_with_battery_zex_and_ev_loadbalance().model_dump(exclude_none=True)["ev_chargers"]
+    step = _hybrid_step(0, 0.0, 5.0)
+    step.devices["ev1"] = DeviceSetpoint(kw=-3.0, type="ev_charger")
+    bundle = _bundle_with_hybrid_soc(5.0).model_copy(update={"ev_inputs": _minimal_bundle().ev_inputs})
+    out = assign_control_authority(_result([step]), bundle, MimirheimConfig.model_validate(raw))
+    assert _flags(out.schedule[0]) == {**_HI_ENFORCES, "ev1": (None, True)}
+
+
+@pytest.mark.rule("ARB-07")
+@pytest.mark.parametrize("plugged_in", [True, False])
+def test_a_charger_enforces_only_with_a_car(plugged_in: bool) -> None:
+    step = _step(0, 0.0, 0.0, {"ev1": DeviceSetpoint(kw=0.0, type="ev_charger")})
+    bundle = _minimal_bundle(ev_available=plugged_in)
+    out = assign_control_authority(_result([step]), bundle, _config_with_ev_zex_and_loadbalance())
+    assert out.schedule[0].devices["ev1"].zero_exchange_active is plugged_in
+
+
+@pytest.mark.rule("ARB-11")
+def test_a_battery_that_started_below_the_raised_minimum_may_return_to_its_start() -> None:
+    """The minimum is raised to 7 kWh, and the battery starts at 5 kWh. At 6 kWh it has 1 kWh to give."""
+    from mimirheim.core.bundle import BatteryCareStatus
+
+    steps = [_zex_step(0, -4.0, 6.0), _zex_step(1, 0.0, 6.0)]
+    result = _result(steps).model_copy(update={"battery_care": {"bat": BatteryCareStatus(floor_kwh=7.0)}})
+    out = assign_control_authority(result, _bundle_with_battery_soc(5.0), _config_soc_aware())
+    assert _flags(out.schedule[1]) == _BAT_ENFORCES
+
+
+@pytest.mark.rule("ARB-14")
+def test_without_a_charge_per_step_the_battery_fills_by_its_planned_power() -> None:
+    """From 9 kWh, one step at 4 kW fills it to 10 kWh. In the next step it is full."""
+    config = _config_soc_aware(control=_NO_DWELL)
+    steps = [_zex_step(0, -4.0, None), _zex_step(1, 0.0, None)]
+    out = assign_control_authority(_result(steps), _bundle_with_battery_soc(9.0), config)
+    assert _flags(out.schedule[1]) == _PV_ENFORCES
+    out = assign_control_authority(_result(steps), _bundle_with_battery_soc(5.0), config)
+    assert _flags(out.schedule[1]) == _BAT_ENFORCES
+
+
+@pytest.mark.rule("ARB-14")
+def test_without_a_charge_per_step_a_full_hybrid_inverter_stays_full() -> None:
+    """Its panels may give the 2 kW, so that power does not show that the battery empties."""
+    raw = _config_hybrid_soc().model_dump(exclude_none=True)
+    raw["control"] = _NO_DWELL
+    steps = [_hybrid_step(t, 2.0, None) for t in range(3)]
+    bundle = _bundle_with_hybrid_soc(10.0, horizon=3)
+    out = assign_control_authority(_result(steps), bundle, MimirheimConfig.model_validate(raw))
+    assert [_flags(s) for s in out.schedule] == [_PV_OVER_HI] * 3

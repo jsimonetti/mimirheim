@@ -1,105 +1,87 @@
-"""Golden file scenario tests for build_and_solve.
+"""Golden tests: each scenario still achieves the outcome in its ``golden.json``.
 
-Each test runs build_and_solve against a scenario's input.json and
-config.yaml, then compares the result against golden.json.
+The tests find new directories by themselves. ``test_validator.py`` checks that
+the schedules are allowed. ``tests/golden.py`` explains the tolerances.
 
-To regenerate golden files after an intentional solver change:
+**Adding a scenario:**
 
-    uv run pytest tests/scenarios/ --update-golden
+1. Write ``config.yaml`` and ``input.json``. A debug dump can serve as input: move
+   its ``config`` key to ``config.yaml`` and add an ``mqtt`` section. Start
+   ``config.yaml`` with a line ``# Protects: `` that says in one sentence what the
+   scenario protects. Keep new inputs small and round, and write the expected
+   costs below that line, so that a reviewer can follow them by hand. The feature
+   must change the outcome by clearly more than the tolerance: break it in the
+   code once to see the golden fail.
+2. Run ``uv run pytest tests/scenarios/ --update-golden``. It writes
+   ``golden.json``, but not for a schedule that breaks a validator rule.
+3. Work out from the inputs what the costs and flags should be, and compare. The
+   file only records what the code does. This step is what makes it a test.
+4. Run ``uv run pytest tests/scenarios/``. If only
+   ``test_other_solver_settings_give_the_same_outcome`` fails, the scenario is on
+   an edge. Move its inputs or configuration away from the edge.
+
+**Updating a golden** after an intended change in behaviour uses the same command.
+It leaves every golden that is still within tolerance as it is, so the diff shows
+only real changes and small deviations do not add up. A reordered schedule needs
+no update. A failure after a change that should not affect behaviour is a fault,
+not a reason to update.
 """
 
 from pathlib import Path
 
+import mip
 import pytest
 
-from mimirheim.core.bundle import SolveResult
+from mimirheim.core.solver_backend import CBCSolverBackend
+from tests.golden import Outcome, differences, run_scenario, solved_scenario, update_golden
 
 
-def test_golden_scenario(
-    scenario_dir: Path,
-    request: pytest.FixtureRequest,
-) -> None:
-    """Run build_and_solve for the scenario and compare against golden.json.
+def _assert_matches(golden_path: Path, actual: Outcome) -> None:
+    golden = Outcome.model_validate_json(golden_path.read_text())
+    found = differences(golden, actual)
+    assert not found, "\n" + "\n".join(found)
 
-    Loaded from the ``scenario_dir`` fixture parameterised in conftest.py.
-    """
-    # Import here to avoid circular imports at collection time.
-    import json
 
-    import yaml
-
-    from mimirheim.config.schema import MimirheimConfig
-    from mimirheim.core.bundle import SolveBundle
-    from mimirheim.core.model_builder import build_and_solve
-
-    # --- Load inputs ---
-    raw = json.loads((scenario_dir / "input.json").read_text())
-    bundle = SolveBundle.model_validate(raw)
-
-    config_data = yaml.safe_load((scenario_dir / "config.yaml").read_text())
-    config = MimirheimConfig.model_validate(config_data)
-
-    # --- Solve ---
-    result = build_and_solve(bundle, config)
-
-    # --- Update or compare ---
+def test_golden_scenario(scenario_dir: Path, request: pytest.FixtureRequest) -> None:
     golden_path = scenario_dir / "golden.json"
-    update = request.config.getoption("--update-golden", default=False)
-
-    if update:
-        golden_path.write_text(result.model_dump_json(indent=2))
+    case = solved_scenario(scenario_dir)
+    if request.config.getoption("--update-golden"):
+        update_golden(golden_path, case)
         return
-
     if not golden_path.exists():
-        pytest.fail(
-            f"Golden file not found: {golden_path}. "
-            "Run with --update-golden to generate it."
-        )
+        pytest.fail(f"{golden_path} does not exist. Create it with --update-golden.")
+    _assert_matches(golden_path, Outcome.of(case))
 
-    golden = SolveResult.model_validate_json(golden_path.read_text())
 
-    # Compare top-level scalar fields.
-    assert result.strategy == golden.strategy
-    assert result.solve_status == golden.solve_status
-    assert result.objective_value == pytest.approx(golden.objective_value, abs=1e-4)
+def test_other_solver_settings_give_the_same_outcome(
+    scenario_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A golden must not depend on which of several equal schedules CBC returns.
 
-    # The reported economics are derived from the schedule but are not implied
-    # by it: soc_credit_eur in particular reads per-device SOC, which the
-    # step comparison below does not cover.
-    assert result.naive_cost_eur == pytest.approx(golden.naive_cost_eur, abs=1e-6)
-    assert result.optimised_cost_eur == pytest.approx(golden.optimised_cost_eur, abs=1e-6)
-    assert result.soc_credit_eur == pytest.approx(golden.soc_credit_eur, abs=1e-6)
+    When this fails and ``test_golden_scenario`` passes, the scenario is on an
+    edge: rounding in the solver decides the outcome. If a comparison in the
+    product code lacks a tolerance, fix that. Otherwise change the scenario's
+    inputs or its config, not the golden.
+    """
 
-    # Compare schedule step-by-step.
-    assert len(result.schedule) == len(golden.schedule)
-    for step, g_step in zip(result.schedule, golden.schedule, strict=True):
-        assert step.t == g_step.t
-        assert step.grid_import_kw == pytest.approx(g_step.grid_import_kw, abs=1e-4)
-        assert step.grid_export_kw == pytest.approx(g_step.grid_export_kw, abs=1e-4)
-        assert set(step.devices.keys()) == set(g_step.devices.keys())
-        for name, setpoint in step.devices.items():
-            assert setpoint.type == g_step.devices[name].type
-            assert setpoint.kw == pytest.approx(
-                g_step.devices[name].kw, abs=1e-4
-            ), (
-                f"step={step.t} device={name!r}: "
-                f"{setpoint.kw} != {g_step.devices[name].kw}"
-            )
-            g_soc = g_step.devices[name].soc_kwh
-            if g_soc is None:
-                assert setpoint.soc_kwh is None, (
-                    f"step={step.t} device={name!r}: "
-                    f"gained a SOC reading of {setpoint.soc_kwh}"
-                )
-            else:
-                assert setpoint.soc_kwh == pytest.approx(g_soc, abs=1e-4), (
-                    f"step={step.t} device={name!r}: "
-                    f"{setpoint.soc_kwh} != {g_soc}"
-                )
+    class OtherSettings(CBCSolverBackend):
+        def __init__(self, threads: int) -> None:
+            super().__init__(threads=1)
+            self._m.emphasis = mip.SearchEmphasis.DEFAULT
+
+        def _attempt(self, time_limit_seconds: float, *, preprocess: bool) -> str:
+            # The product first solves without preprocessing. Of the settings tried,
+            # only this one gives another schedule, for
+            # ``pv_staged_negative_export_near_full_zex``.
+            return super()._attempt(time_limit_seconds, preprocess=True)
+
+    monkeypatch.setattr("mimirheim.core.model_builder.CBCSolverBackend", OtherSettings)
+
+    _assert_matches(scenario_dir / "golden.json", Outcome.of(run_scenario(scenario_dir)))
 
 
 def test_scenario_schedule_carries_the_household_load(scenario_dir: Path) -> None:
-    """The golden schedule must consume the base load given in input.json.
+    """The schedule must consume the base load given in input.json.
 
     The base load enters the power balance only through ``static_loads``
     devices. A scenario that configures none still solves and still balances,
@@ -107,17 +89,9 @@ def test_scenario_schedule_carries_the_household_load(scenario_dir: Path) -> Non
     count the load. Comparing against the bundle rather than against the
     devices present in the schedule is what makes the omission visible.
     """
-    import json
-
-    from mimirheim.core.bundle import SolveBundle
-
-    bundle = SolveBundle.model_validate_json((scenario_dir / "input.json").read_text())
-    golden = json.loads((scenario_dir / "golden.json").read_text())
-
-    for step in golden["schedule"]:
-        load_kw = -sum(
-            d["kw"] for d in step["devices"].values() if d["type"] == "static_load"
-        )
-        assert load_kw == pytest.approx(bundle.base_load_forecast[step["t"]], abs=1e-4), (
-            f"step={step['t']}: the schedule serves {load_kw} kW of household load"
+    case = solved_scenario(scenario_dir)
+    for step in case.result.schedule:
+        load_kw = -sum(d.kw for d in step.devices.values() if d.type == "static_load")
+        assert load_kw == pytest.approx(case.bundle.base_load_forecast[step.t], abs=1e-4), (
+            f"step={step.t}: the schedule serves {load_kw} kW of household load"
         )

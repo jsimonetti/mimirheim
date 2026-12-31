@@ -1,0 +1,33 @@
+# Protects: a hybrid inverter stores its own solar power behind the inverter, with the loss of each conversion counted once.
+#
+# One step is 15 minutes, so 4 kW during one step is 1 kWh. Amounts are in EUR.
+# Steps 0 to 3: the panels give 2 kW. The house needs 0.9 kW, which takes 1 kW
+# before the inverter (90 %). The other 1 kW goes to the battery at 80 %, so 0.2 kWh
+# per step reaches the cells, 0.8 kWh in total.
+# Steps 4 to 7: the cells give 0.8 x 80 % x 90 % = 0.576 kWh to the house, which
+# needs 0.9 kWh. The grid delivers 0.324 kWh at 0.40.
+# Net:   0.324 x 0.40 = 0.1296. Objective: 4 x 0.1296 = 0.5184
+# Naive: 1.8 kW after the inverter. 4 x 0.225 kWh is exported at 0.04 = -0.036, and
+#        the evening costs 0.9 kWh at 0.40 = 0.36. Together 0.324
+# The battery starts and ends empty, so ticket 49 does not change this.
+
+mqtt:
+  host: localhost
+  client_id: mimir-test
+
+grid:
+  import_limit_kw: 17.0
+  export_limit_kw: 17.0
+
+static_loads:
+  house: {}
+
+hybrid_inverters:
+  hybrid:
+    capacity_kwh: 5.0
+    max_charge_kw: 1.0
+    max_discharge_kw: 3.0
+    battery_charge_efficiency: 0.8
+    battery_discharge_efficiency: 0.8
+    inverter_efficiency: 0.9
+    max_pv_kw: 4.0

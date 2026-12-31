@@ -1,3 +1,5 @@
+# Protects: a battery does not cycle when the price never changes.
+
 mqtt:
   host: localhost
   client_id: mimir-test

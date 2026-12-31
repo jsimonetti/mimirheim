@@ -6,7 +6,7 @@ How the engineering skills should consume this repo's domain documentation when 
 
 - **`GLOSSARY-MAP.md`** at the repo root: it points at one `GLOSSARY.md` per modeled context. Read each one relevant to the topic.
 - **`docs/adr/`** at the repo root: system-wide decisions. Start with `0001-agent-first-reset.md`.
-- **`<package>/docs/adr/`**: context-scoped ADRs. Currently only `mimirheim_shared/docs/adr/` exists.
+- **`<package>/docs/adr/`**: context-scoped ADRs. Currently `mimirheim/docs/adr/` (solver, devices, objective, topics), `mimirheim_helpers/docs/adr/` (helpers, scheduler, reporter, config editor) and `mimirheim_shared/docs/adr/` exist.
 
 If any of these files don't exist, proceed silently. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill creates them lazily when terms or decisions actually get resolved.
 
@@ -17,18 +17,14 @@ If any of these files don't exist, proceed silently. Don't flag their absence; d
 ├── GLOSSARY-MAP.md
 ├── docs/adr/                     ← system-wide decisions
 ├── mimirheim/
-│   ├── GLOSSARY.md                ← solver/device domain (not modeled yet)
-│   └── docs/adr/
+│   ├── GLOSSARY.md                ← solver/device domain (still empty)
+│   └── docs/adr/                 ← solver, devices, objective, topics
 ├── mimirheim_helpers/
-│   ├── GLOSSARY.md                ← individual helper domains (not modeled yet)
-│   └── docs/adr/
+│   ├── docs/adr/                 ← helpers, scheduler, reporter, config editor
+│   └── pv/pv_ml_learner/GLOSSARY.md  ← the only helper glossary so far
 └── mimirheim_shared/
     ├── GLOSSARY.md                ← config service: protocol/vocabulary for exposing and editing config
-    └── docs/adr/
-        ├── 0001-uniform-mqtt-config-service.md
-        ├── 0002-formspec-separate-from-validation-model.md
-        ├── 0003-server-rendered-forms.md
-        └── 0004-mimirheim-shared-package.md
+    └── docs/adr/                 ← config service, config editor, awaiting-configuration
 ```
 
 ## Use the glossary's vocabulary

@@ -1,0 +1,34 @@
+# Protects: a heat pump with power stages meets the heat demand, within its top stage and with the efficiency of each stage.
+#
+# One step is 15 minutes, so 4 kW during one step is 1 kWh. Amounts are in EUR.
+# Per step, stage 1 gives 1 kWh of heat for 0.25 kWh, and stage 2 gives 2.25 kWh of
+# heat for 0.75 kWh. The demand is 5.5 kWh.
+# Both cheap steps at stage 2 give 4.5 kWh. One expensive step at stage 1 gives the
+# other 1 kWh.
+# Heat pump: 1.5 kWh at 0.10 and 0.25 kWh at 0.30 = 0.225
+# House: 0.1 kWh x 1.40 (sum of the prices) = 0.14
+# Net:   0.365. Objective: 4 x 0.365 = 1.46
+# Naive: the same 1.75 kWh from step 0, at the 3 kW of stage 2: 0.75 kWh at 0.30, then
+#        0.75 and 0.25 kWh at 0.10 = 0.325. With the house 0.465
+
+mqtt:
+  host: localhost
+  client_id: mimir-test
+
+grid:
+  import_limit_kw: 17.0
+  export_limit_kw: 17.0
+
+static_loads:
+  house: {}
+
+space_heating_hps:
+  heat_pump:
+    stages:
+      - elec_kw: 0.0
+        cop: 0.0
+      - elec_kw: 1.0
+        cop: 4.0
+      - elec_kw: 3.0
+        cop: 3.0
+    min_run_steps: 1

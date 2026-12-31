@@ -10,6 +10,7 @@ IO loads config, devices receive config models as constructor arguments.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -45,7 +46,13 @@ class MqttConfig(BaseModel):
 
     host: str = Field(description="MQTT broker hostname or IP address.")
     port: int = Field(default=1883, description="MQTT broker port.")
-    client_id: str | None = Field(default=None, description="MQTT client identifier. Defaults to 'mimir' when not set.")
+    client_id: str | None = Field(
+        default=None,
+        description=(
+            "MQTT client identifier. Defaults to 'mimir' when not set. Must be unique on the "
+            "broker."
+        ),
+    )
     topic_prefix: str = Field(default="mimir", description="Topic prefix for all mimirheim topics.")
     username: str | None = Field(default=None, description="Broker username. Omit for anonymous access.")
     password: str | None = Field(default=None, description="Broker password.")
@@ -74,8 +81,18 @@ class GridConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    import_limit_kw: float = Field(ge=0, description="Maximum grid import power in kW.")
-    export_limit_kw: float = Field(ge=0, description="Maximum grid export power in kW.")
+    import_limit_kw: float = Field(
+        ge=0,
+        description=(
+            "Maximum grid import power in kW. This is the physical connection limit."
+        ),
+    )
+    export_limit_kw: float = Field(
+        ge=0,
+        description=(
+            "Maximum grid export power in kW. This is the physical connection limit."
+        ),
+    )
 
 # ---------------------------------------------------------------------------
 # Strategy, objective, and solver configuration
@@ -112,15 +129,14 @@ class ObjectivesConfig(BaseModel):
             cost and self-sufficiency weights default to 1.0.
         min_dispatch_gain_eur: Minimum cost benefit in EUR required to dispatch
             storage devices. When the projected saving over the naive baseline
-            (storage idle; a charge-only EV charged at full power from the
-            first step and a scheduled deferrable load started at the start
-            of its window; see ``SolveResult.naive_cost_eur``) is below this
-            value,
-            mimirheim publishes an idle schedule instead. Set to 0.0 (the default)
-            to disable the check. Applies only to ``minimize_cost`` and
+            (see ``SolveResult.naive_cost_eur``) plus the credit for stored
+            energy (``soc_credit_eur``) is below this value, but not
+            negative by more than the solver gap, mimirheim publishes an idle
+            schedule instead. Set to 0.0 (the default) to disable the check. Applies only to ``minimize_cost`` and
             ``balanced`` strategies. Has no effect when an EV with an active
             charge deadline is connected, or when a deferrable load has an
-            active scheduling window or is running or committed.
+            active scheduling window or is running or committed, or when the
+            idle schedule would exceed a grid limit or a cap in ``constraints``.
         exchange_shaping_weight: Weight for the optional secondary exchange-
             minimisation term ``lambda * sum_t(import_t + export_t)``. When
             set to a small positive value (e.g. 1e-4), this term breaks solver
@@ -140,20 +156,34 @@ class ObjectivesConfig(BaseModel):
         default=0.0,
         ge=0.0,
         description=(
-            "Minimum benefit in EUR over the naive baseline required for mimirheim to dispatch "
-            "storage. Below this threshold an idle schedule is published instead. "
-            "0.0 (default) disables the check. Applies to minimize_cost and balanced only."
+            "Minimum benefit in EUR over the naive baseline required for mimirheim to "
+            "dispatch storage. Below this threshold an idle schedule is published instead: "
+            "batteries, EV chargers and deferrable loads at 0 kW, and a hybrid inverter at what "
+            "its panels deliver, with its battery at rest. 0.0 (default) disables the check. Applies to minimize_cost and balanced only. "
+            "The benefit is naive_cost_eur minus optimised_cost_eur plus soc_credit_eur, so "
+            "energy that the plan leaves in storage counts. In the naive baseline storage is "
+            "idle, a plugged-in charge-only EV charges at full power (capped by any charge "
+            "derating) from the first step or from its window_earliest with the energy the plan "
+            "gives it, a scheduled deferrable load starts at the start of its window, and heat "
+            "pumps and boilers use the electricity of the plan at full power from the first step. "
+            "Not applied when the benefit is negative by more than the precision of the "
+            "solver, 0.5% of the objective. Not applied while an EV "
+            "charge deadline is active or a deferrable load has a window, is running, or has "
+            "a committed start. Not applied either when the idle schedule would exceed "
+            "grid.import_limit_kw, grid.export_limit_kw, constraints.max_import_kw or "
+            "constraints.max_export_kw in any step: the solved schedule is then published and "
+            "the log says which limit."
         ),
     )
     exchange_shaping_weight: float = Field(
         default=0.0,
         ge=0.0,
         description=(
-            "Weight for the optional secondary exchange-minimisation term "
-            "lambda * sum_t(import_t + export_t). 0.0 (default) disables the term. "
-            "Use a value orders of magnitude smaller than typical energy prices "
-            "(e.g. 1e-4) to break solver indifference without distorting the "
-            "primary economic objective."
+            "Weight for the optional secondary exchange-minimisation term lambda * "
+            "sum_t(import_t + export_t). 0.0 (default) disables the term. Use a value orders "
+            "of magnitude smaller than typical energy prices (e.g. 1e-4) to break solver "
+            "indifference without distorting the primary economic objective. On flat or near-"
+            "symmetric tariffs it favours lower total exchange."
         ),
     )
 
@@ -172,8 +202,19 @@ class ConstraintsConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    max_import_kw: float | None = Field(default=None, description="Hard cap on grid import in kW.")
-    max_export_kw: float | None = Field(default=None, description="Hard cap on grid export in kW.")
+    max_import_kw: float | None = Field(
+        default=None,
+        description=(
+            "Hard cap on grid import in kW, across the whole horizon. Null = no cap."
+        ),
+    )
+    max_export_kw: float | None = Field(
+        default=None,
+        description=(
+            "Hard cap on grid export in kW, across the whole horizon. 0.0 enforces zero "
+            "export. Null = no cap."
+        ),
+    )
 
 class SolverConfig(BaseModel):
     """Solver tuning parameters for the CBC MILP backend.
@@ -270,7 +311,10 @@ class ReadinessConfig(BaseModel):
     min_horizon_hours: float = Field(
         ge=0,
         default=1.0,
-        description="Minimum forecast coverage in hours to attempt a solve.",
+        description=(
+            "Minimum forecast coverage in hours to attempt a solve. A trigger that arrives "
+            "with less coverage does not start a solve."
+        ),
     )
     warn_below_hours: float = Field(
         ge=0,
@@ -281,9 +325,9 @@ class ReadinessConfig(BaseModel):
         ge=0,
         default=2.0,
         description=(
-            "Log a warning when any gap between consecutive forecast points "
-            "exceeds this value in hours. The solve proceeds regardless: "
-            "resampling holds the last known value across the gap."
+            "Log a warning when any gap between consecutive forecast points within the active "
+            "horizon exceeds this value in hours. The solve proceeds regardless: resampling "
+            "holds the last known value across the gap."
         ),
     )
 
@@ -316,10 +360,12 @@ class ControlConfig(BaseModel):
             whose battery is near full or near empty is excluded outright.
             Without a known SoC only the absorb direction is checked.
             Default 0.10 kW (100 W).
-        switch_delta: A challenger device must exceed the current enforcer's
-            score by at least this amount before a switch is permitted.
-            Prevents rapid oscillation when two devices have nearly identical
-            scores. Default 0.05.
+        switch_delta: A challenger takes over only when its efficiency
+            exceeds that of the current enforcer by more than this amount,
+            both at the planned exchange of the same step. Prevents rapid
+            oscillation when two devices have nearly identical scores. It does
+            not apply when the current enforcer becomes ineligible.
+            Default 0.05.
         min_enforcer_dwell_steps: Once a device is selected as enforcer, it
             remains enforcer for at least this many consecutive steps, unless
             it becomes ineligible (e.g. EV unplugs, battery full, empty or
@@ -351,7 +397,8 @@ class ControlConfig(BaseModel):
         default=0.05,
         ge=0.0,
         description=(
-            "Challenger must exceed current enforcer score by this amount to trigger a switch. "
+            "A challenger takes over only when its efficiency exceeds that of the current "
+            "enforcer in the same step by more than this amount. "
             "Prevents oscillation when two devices score similarly."
         ),
     )
@@ -446,29 +493,29 @@ class OutputsConfig(BaseModel):
     schedule: str | None = Field(
         default=None,
         description=(
-            "Topic for the full horizon schedule. "
-            "Defaults to '{mqtt.topic_prefix}/strategy/schedule'."
+            "Topic for the full horizon schedule. Defaults to "
+            "'{mqtt.topic_prefix}/strategy/schedule'. Published retained."
         ),
     )
     current: str | None = Field(
         default=None,
         description=(
-            "Topic for the current-step strategy summary. "
-            "Defaults to '{mqtt.topic_prefix}/strategy/current'."
+            "Topic for the current-step strategy summary. Defaults to "
+            "'{mqtt.topic_prefix}/strategy/current'. Published retained."
         ),
     )
     last_solve: str | None = Field(
         default=None,
         description=(
-            "Topic for the retained solve-status message. "
-            "Defaults to '{mqtt.topic_prefix}/status/last_solve'."
+            "Topic for the retained solve-status message. Defaults to "
+            "'{mqtt.topic_prefix}/status/last_solve'. Published retained."
         ),
     )
     availability: str | None = Field(
         default=None,
         description=(
-            "Topic for birth ('online') and last-will ('offline') messages. "
-            "Defaults to '{mqtt.topic_prefix}/status/availability'."
+            "Topic for birth ('online') and last-will ('offline') messages. Defaults to "
+            "'{mqtt.topic_prefix}/status/availability'. Published retained."
         ),
     )
 
@@ -528,12 +575,22 @@ class DebugConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool = Field(default=False, description="Enable DEBUG logging and solve dumps.")
+    enabled: bool = Field(
+        default=False,
+        description=(
+            "Log at DEBUG level, and write solve dumps when dump_dir is set."
+        ),
+    )
     dump_dir: Path | None = Field(
         default=None,
         description="Directory for solve dumps. Null = disabled.",
     )
-    max_dumps: int = Field(ge=0, default=50, description="Maximum retained dump pairs.")
+    max_dumps: int = Field(
+        ge=0, default=50,
+        description=(
+            "Maximum retained dump pairs. 0 = unlimited."
+        ),
+    )
 
 class ReportingConfig(BaseModel):
     """Configuration for the standalone mimirheim-reporter daemon.
@@ -564,11 +621,17 @@ class ReportingConfig(BaseModel):
 
     enabled: bool = Field(
         default=False,
-        description="Enable production dump writing and MQTT notification.",
+        description=(
+            "Write a dump after every solve that returns a result, and publish an MQTT "
+            "notification."
+        ),
     )
     dump_dir: Path | None = Field(
         default=None,
-        description="Directory for solve dumps shared with mimirheim-reporter. Null = disabled.",
+        description=(
+            "Directory for solve dumps shared with mimirheim-reporter. Required when enabled "
+            "is true."
+        ),
     )
     max_dumps: int = Field(
         default=200,
@@ -578,8 +641,9 @@ class ReportingConfig(BaseModel):
     notify_topic: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for dump-available notifications. "
-            "Defaults to '{mqtt.topic_prefix}/status/dump_available' when not set."
+            "MQTT topic for dump-available notifications. Defaults to "
+            "'{mqtt.topic_prefix}/status/dump_available' when not set. The notification is "
+            "not retained."
         ),
     )
 
@@ -644,23 +708,36 @@ class EfficiencySegment(BaseModel):
     varies with the power level. Representing this as a list of segments
     keeps the solver model fully linear while approximating the real curve.
 
-    Each segment covers a power range from 0 up to power_max_kw. To model
-    the full charge direction, list segments in order; the solver fills the
-    lowest-efficiency segment first when the curve is concave.
+    Each segment covers a power range from 0 up to power_max_kw. The solver
+    chooses which segments to fill, whatever their order in the list: normally
+    the most efficient first. See ADR 0005, "Efficiency segments".
 
     Attributes:
         power_max_kw: Maximum power that can flow through this segment, in kW.
             The sum of all segment power_max_kw values is the maximum power for
             the direction (charge or discharge). There is no separate cap field.
-        efficiency: Round-trip efficiency fraction for power in this segment.
-            Must be strictly greater than zero and at most 1.0. A value of 0.95
-            means 5% of the energy is lost as heat.
+        efficiency: One-way efficiency fraction for power in this segment, in the
+            direction (charge or discharge) the segment belongs to. Must be
+            strictly greater than zero and at most 1.0. A value of 0.95 means
+            5% of the energy is lost as heat.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    power_max_kw: float = Field(gt=0, description="Maximum power through this segment in kW.")
-    efficiency: float = Field(gt=0, le=1.0, description="Round-trip efficiency fraction [0, 1].")
+    power_max_kw: float = Field(
+        gt=0,
+        description=(
+            "Maximum power through this segment in kW. The sum over all segments is the "
+            "maximum power for that direction."
+        ),
+    )
+    efficiency: float = Field(
+        gt=0, le=1.0,
+        description=(
+            "One-way efficiency fraction for this direction (0, 1]. Not a round-trip figure: "
+            "0.95 in both directions gives a round-trip efficiency of about 0.90."
+        ),
+    )
 
 class EfficiencyBreakpoint(BaseModel):
     """A single point on a piecewise-linear battery efficiency curve.
@@ -673,14 +750,42 @@ class EfficiencyBreakpoint(BaseModel):
     Attributes:
         power_kw: AC power at this breakpoint, in kW. The first breakpoint must be
             at 0.0 kW (idle). Subsequent breakpoints must be strictly increasing.
-        efficiency: Round-trip efficiency fraction at this power level. Must be
-            strictly greater than 0 and at most 1.0.
+        efficiency: One-way efficiency fraction at this power level, in the
+            direction (charge or discharge) the curve belongs to. Must be strictly
+            greater than 0 and at most 1.0.
     """
 
     model_config = ConfigDict(extra="forbid")
 
-    power_kw: float = Field(ge=0.0, description="AC power in kW at this breakpoint.")
-    efficiency: float = Field(gt=0.0, le=1.0, description="Round-trip efficiency fraction.")
+    power_kw: float = Field(
+        ge=0.0,
+        description=(
+            "AC power in kW at this breakpoint. Must increase from one entry to the next."
+        ),
+    )
+    efficiency: float = Field(gt=0.0, le=1.0, description="One-way efficiency fraction for this direction (0, 1].")
+
+
+def max_power_kw(
+    segments: Sequence[EfficiencySegment] | None,
+    curve: Sequence[EfficiencyBreakpoint] | None = None,
+) -> float:
+    """Return the most power in kW that a charger or inverter handles in one direction.
+
+    There is no config field for it: the segments together, or the last point of
+    the curve, define it.
+
+    Args:
+        segments: The efficiency segments of that direction, or None.
+        curve: The efficiency curve of that direction, or None.
+
+    Returns:
+        The power on the AC side. 0 when the direction has neither.
+    """
+    if segments is not None:
+        return sum(s.power_max_kw for s in segments)
+    return curve[-1].power_kw if curve else 0.0
+
 
 class BatteryInputsConfig(BaseModel):
     """MQTT input topic configuration for a battery device.
@@ -706,9 +811,8 @@ class BatteryCapabilitiesConfig(BaseModel):
     Attributes:
         staged_power: True if the hardware only accepts discrete power
             setpoints (e.g. 0%, 25%, 50%, 100%) rather than any continuous
-            value. When True, mimirheim will round schedule setpoints to the
-            nearest supported stage before publishing. Default False
-            (continuous control assumed).
+            value. Currently has no effect: setpoints are published without
+            rounding. Default False.
         zero_exchange: True if the battery inverter supports a closed-loop
             zero-exchange firmware mode triggered by a boolean register. When
             True, the inverter uses its own current transformers to continuously
@@ -721,14 +825,18 @@ class BatteryCapabilitiesConfig(BaseModel):
 
     staged_power: bool = Field(
         default=False,
-        description="Hardware accepts only discrete power stages, not continuous values.",
+        description=(
+            "Hardware accepts only discrete power stages, not continuous values. Currently "
+            "has no effect. Setpoints are published as planned, without rounding."
+        ),
     )
     zero_exchange: bool = Field(
         default=False,
         description=(
-            "Battery inverter supports a closed-loop zero-exchange firmware mode."
-            " When True, the inverter autonomously holds grid exchange near zero"
-            " using local CT measurements."
+            "Battery inverter supports a closed-loop zero-exchange firmware mode. When True, "
+            "the inverter autonomously holds grid exchange near zero using local CT "
+            "measurements. mimirheim publishes true or false on outputs.exchange_mode once "
+            "per solve cycle, and the hardware enforces it in real time."
         ),
     )
 
@@ -757,9 +865,9 @@ class BatteryOutputsConfig(BaseModel):
     exchange_mode: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for the closed-loop zero-exchange mode boolean flag. "
-            "Defaults to '{mqtt.topic_prefix}/output/battery/{name}/exchange_mode' "
-            "when not set."
+            "MQTT topic for the closed-loop zero-exchange mode boolean flag. Defaults to "
+            "'{mqtt.topic_prefix}/output/battery/{name}/exchange_mode' when not set. Only "
+            "published when capabilities.zero_exchange is true."
         ),
     )
     soc_ratchet: str | None = Field(
@@ -888,43 +996,70 @@ class SocRatchetConfig(BaseModel):
 
     enabled: bool = Field(
         default=False,
-        description="Enable the periodic full-charge policy. Off by default.",
+        description=(
+            "Enable the periodic full-charge policy. Off by default. When false, nothing "
+            "about the solve changes."
+        ),
     )
     target_interval_days: float = Field(
         default=7.0,
         gt=0.0,
         le=365.0,
-        description="Days the battery may go without a full charge before the floor climbs.",
+        description=(
+            "Days the battery may go without a measured full charge before the floor climbs. "
+            "The default is a convention; use the interval of the pack manufacturer where one "
+            "is specified."
+        ),
     )
     full_threshold_pct: float = Field(
         default=97.0,
         gt=0.0,
         le=100.0,
-        description="Observed SOC, in percent of capacity, that counts as a full charge.",
+        description=(
+            "Measured SOC, in percent of capacity, that counts as a full charge and resets "
+            "the policy."
+        ),
     )
     step_pct: float = Field(
         default=5.0,
         gt=0.0,
         le=100.0,
-        description="Percentage points of capacity added to the floor per missed interval.",
+        description=(
+            "Percentage points of capacity added to the minimum SOC per missed interval. The "
+            "default is a convention."
+        ),
     )
     cap_pct: float = Field(
         default=80.0,
         gt=0.0,
         le=100.0,
-        description="Ceiling on the dynamic floor, in percent of capacity.",
+        description=(
+            "Ceiling on the dynamic floor, in percent of capacity. Must be at least step_pct "
+            "and strictly below full_threshold_pct: a floor that reaches the full-charge "
+            "threshold would leave the battery pinned at the top with almost nothing to "
+            "discharge. Configurable rather than fixed, because a site knows better than a "
+            "device how much reserve it needs."
+        ),
     )
     target_pct: float = Field(
         default=100.0,
         gt=0.0,
         le=100.0,
-        description="SOC, in percent of capacity, the plan is asked to reach and hold.",
+        description=(
+            "SOC, in percent of capacity, that the plan is asked to reach and hold. Must be "
+            "at least full_threshold_pct. Separate from the threshold on purpose: this is "
+            "what to plan for, and the threshold is what a BMS reading has to show for the "
+            "plan to have worked."
+        ),
     )
     hold_hours: float = Field(
         default=2.0,
         ge=0.0,
         le=24.0,
-        description="Hours the SOC must stay at or above the target once reached. 0 = a single touch.",
+        description=(
+            "Hours the SOC must stay at or above target_pct once reached, rounded up to whole "
+            "steps. Also the measured hold that the reset requires. 0 = a single touch."
+        ),
     )
 
     @model_validator(mode="after")
@@ -992,8 +1127,8 @@ class BatteryConfig(BaseModel):
     continuous interpolation.
 
     Exactly one of ``charge_segments`` or ``charge_efficiency_curve`` must be
-    provided for each direction. Providing both, or neither, raises a
-    ``ValidationError``.
+    provided for each direction, and both directions must use the same model.
+    Anything else raises a ``ValidationError``.
 
     Attributes:
         capacity_kwh: Usable battery capacity in kWh.
@@ -1028,13 +1163,19 @@ class BatteryConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     capacity_kwh: float = Field(gt=0, description="Usable capacity in kWh.")
-    min_soc_kwh: float = Field(ge=0, default=0.0, description="Minimum SOC in kWh.")
+    min_soc_kwh: float = Field(
+        ge=0, default=0.0,
+        description=(
+            "Minimum SOC in kWh that the solver will discharge to."
+        ),
+    )
     charge_segments: list[EfficiencySegment] | None = Field(
         default=None,
         min_length=1,
         description=(
             "Stacked-segment efficiency model for charging. Mutually exclusive with "
-            "charge_efficiency_curve. Exactly one must be provided."
+            "charge_efficiency_curve. Exactly one must be provided. Both directions must use "
+            "segments, or both a curve."
         ),
     )
     discharge_segments: list[EfficiencySegment] | None = Field(
@@ -1042,23 +1183,26 @@ class BatteryConfig(BaseModel):
         min_length=1,
         description=(
             "Stacked-segment efficiency model for discharging. Mutually exclusive with "
-            "discharge_efficiency_curve. Exactly one must be provided."
+            "discharge_efficiency_curve. Exactly one must be provided. Both directions must use "
+            "segments, or both a curve."
         ),
     )
     charge_efficiency_curve: list[EfficiencyBreakpoint] | None = Field(
         default=None,
         min_length=2,
         description=(
-            "SOS2 piecewise-linear efficiency curve for charging. First breakpoint "
-            "must be at power_kw=0.0. Mutually exclusive with charge_segments."
+            "SOS2 piecewise-linear efficiency curve for charging. First breakpoint must be at "
+            "power_kw=0.0. Mutually exclusive with charge_segments. Both directions must use "
+            "a curve, or both segments. The solver interpolates between breakpoints."
         ),
     )
     discharge_efficiency_curve: list[EfficiencyBreakpoint] | None = Field(
         default=None,
         min_length=2,
         description=(
-            "SOS2 piecewise-linear efficiency curve for discharging. First breakpoint "
-            "must be at power_kw=0.0. Mutually exclusive with discharge_segments."
+            "SOS2 piecewise-linear efficiency curve for discharging. First breakpoint must be "
+            "at power_kw=0.0. Mutually exclusive with discharge_segments. Both directions must "
+            "use a curve, or both segments. The solver interpolates between breakpoints."
         ),
     )
     wear_cost_eur_per_kwh: float = Field(
@@ -1066,14 +1210,18 @@ class BatteryConfig(BaseModel):
         default=0.0,
         description=(
             "Battery degradation cost per kWh of energy throughput (charge + discharge), "
-            "in EUR. The solver subtracts this cost from every kWh cycled, so it will not "
-            "dispatch the battery for a price spread smaller than this value. "
+            "in EUR. The solver counts this cost when charging and again when discharging, so it "
+            "will not cycle the battery for a price spread smaller than twice this value. "
             "Set to 0.0 (default) to optimise purely on energy prices without modelling "
-            "wear. To estimate a representative value: divide the battery replacement cost "
-            "by the expected lifetime throughput. "
+            "wear. Setting a value is recommended: without one, the solver may use the battery "
+            "at a constant price for almost no gain. To estimate a value, divide the battery "
+            "replacement cost by twice the expected number of full cycles times the capacity. "
             "Example: a 10 kWh battery costing \u20ac3,000 with 3,000 expected full cycles "
-            "has \u20ac3,000 / (3,000 \u00d7 10 kWh) = \u20ac0.10/kWh of throughput. "
-            "Typical residential LFP values fall in the \u20ac0.03\u2013\u20ac0.12/kWh range."
+            "gives \u20ac3,000 / (2 \u00d7 3,000 \u00d7 10 kWh) = \u20ac0.05/kWh. "
+            "Typical range: 0.02-0.05 EUR/kWh. The calculated value is an upper limit: a "
+            "battery also ages when it is not used, and that cost does not depend on the "
+            "schedule. If you expect the battery to reach the end of its life through age "
+            "before it reaches its number of cycles, choose a lower value."
         ),
     )
     optimal_lower_soc_kwh: float = Field(
@@ -1183,7 +1331,7 @@ class BatteryConfig(BaseModel):
 
     @model_validator(mode="after")
     def _validate_efficiency_models(self) -> "BatteryConfig":
-        """Validate that exactly one efficiency model is provided for each direction."""
+        """Validate that both directions have one efficiency model, and the same one."""
         for direction, segments, curve in (
             ("charge", self.charge_segments, self.charge_efficiency_curve),
             ("discharge", self.discharge_segments, self.discharge_efficiency_curve),
@@ -1214,6 +1362,19 @@ class BatteryConfig(BaseModel):
                             f"Breakpoint {i} ({curve[i].power_kw}) <= breakpoint {i - 1} "
                             f"({curve[i - 1].power_kw})."
                         )
+        # The solver model of a battery is built for one efficiency model.
+        if (self.charge_efficiency_curve is None) != (self.discharge_efficiency_curve is None):
+            curve_in, segments_in = (
+                ("discharge", "charge")
+                if self.charge_efficiency_curve is None
+                else ("charge", "discharge")
+            )
+            raise ValueError(
+                f"{curve_in}_efficiency_curve and {segments_in}_segments cannot be combined: "
+                "a battery uses the same efficiency model in both directions. "
+                f"Replace {curve_in}_efficiency_curve with {curve_in}_segments, "
+                f"or {segments_in}_segments with {segments_in}_efficiency_curve."
+            )
         return self
 
     @model_validator(mode="after")
@@ -1239,22 +1400,8 @@ class BatteryConfig(BaseModel):
         # Compute max power for each direction from whichever model is configured.
         # At this point _validate_efficiency_models has already run, so exactly one
         # of segments or curve is not None for each direction.
-        if self.charge_segments is not None:
-            max_charge_kw = sum(s.power_max_kw for s in self.charge_segments)
-        else:
-            max_charge_kw = (
-                self.charge_efficiency_curve[-1].power_kw
-                if self.charge_efficiency_curve
-                else 0.0
-            )
-        if self.discharge_segments is not None:
-            max_discharge_kw = sum(s.power_max_kw for s in self.discharge_segments)
-        else:
-            max_discharge_kw = (
-                self.discharge_efficiency_curve[-1].power_kw
-                if self.discharge_efficiency_curve
-                else 0.0
-            )
+        max_charge_kw = max_power_kw(self.charge_segments, self.charge_efficiency_curve)
+        max_discharge_kw = max_power_kw(self.discharge_segments, self.discharge_efficiency_curve)
 
         # Charge derating: both fields must be set together (or neither).
         charge_set = (
@@ -1338,8 +1485,9 @@ class EvInputsConfig(BaseModel):
     plugged_in_topic: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for the EV plug state. "
-            "Defaults to '{mqtt.topic_prefix}/input/ev/{name}/plugged_in' when not set."
+            "MQTT topic for the EV plug state. Defaults to "
+            "'{mqtt.topic_prefix}/input/ev/{name}/plugged_in' when not set. The payload is "
+            "boolean-like, such as true, on or 1."
         ),
     )
 
@@ -1348,7 +1496,8 @@ class EvCapabilitiesConfig(BaseModel):
 
     Attributes:
         staged_power: True if the hardware only accepts discrete power
-            setpoints rather than continuous values.
+            setpoints rather than continuous values. Currently has no effect:
+            setpoints are published without rounding. Default False.
         zero_exchange: True if the EVSE supports a closed-loop zero-exchange
             firmware mode. When True, the charger firmware uses local current
             transformers to continuously hold grid exchange near zero until the
@@ -1360,37 +1509,44 @@ class EvCapabilitiesConfig(BaseModel):
             power flow). Required when ``zero_exchange`` is True. Default False.
         loadbalance: True if the EVSE firmware supports autonomous charge-only
             excess-PV following. When asserted, the charger measures net grid
-            current and clamps charge power to available PV surplus. mimirheim does
-            not send a numeric setpoint when this mode is asserted; the EVSE
-            self-regulates. Orthogonal to ``zero_exchange``. Default False.
+            current and clamps charge power to available PV surplus. mimirheim still
+            publishes the planned power setpoint while this mode is asserted.
+            Orthogonal to ``zero_exchange``. Default False.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     staged_power: bool = Field(
         default=False,
-        description="Hardware accepts only discrete power stages, not continuous values.",
+        description=(
+            "Hardware accepts only discrete power stages, not continuous values. Currently "
+            "has no effect. Setpoints are published as planned, without rounding."
+        ),
     )
     zero_exchange: bool = Field(
         default=False,
         description=(
-            "EVSE supports a closed-loop zero-exchange firmware mode. Requires v2h=True."
-            " The charger autonomously holds grid exchange near zero using local CT"
-            " measurements."
+            "EVSE supports a closed-loop zero-exchange firmware mode. Requires v2h=True. The "
+            "charger autonomously holds grid exchange near zero using local CT measurements. "
+            "mimirheim publishes true or false on outputs.exchange_mode once per solve cycle, "
+            "and the hardware enforces it in real time."
         ),
     )
     v2h: bool = Field(
         default=False,
         description=(
-            "Hardware supports vehicle-to-home discharge (bidirectional power flow)."
-            " Required when zero_exchange=True."
+            "Hardware supports vehicle-to-home discharge (bidirectional power flow). Required "
+            "when zero_exchange=True. Discharging is planned only when discharge_segments is "
+            "also set."
         ),
     )
     loadbalance: bool = Field(
         default=False,
         description=(
-            "EVSE firmware supports autonomous charge-only excess-PV following mode."
-            " When asserted, the EVSE self-regulates to available PV surplus."
+            "EVSE firmware supports autonomous charge-only excess-PV following mode. When "
+            "asserted, the EVSE self-regulates to available PV surplus. mimirheim publishes "
+            "true or false on outputs.loadbalance_cmd once per solve cycle, and keeps "
+            "publishing the planned power setpoint while the mode is on."
         ),
     )
 
@@ -1436,17 +1592,17 @@ class EvOutputsConfig(BaseModel):
     exchange_mode: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for the closed-loop zero-exchange mode boolean flag. "
-            "Defaults to '{mqtt.topic_prefix}/output/ev/{name}/exchange_mode' "
-            "when not set."
+            "MQTT topic for the closed-loop zero-exchange mode boolean flag. Defaults to "
+            "'{mqtt.topic_prefix}/output/ev/{name}/exchange_mode' when not set. Only "
+            "published when capabilities.zero_exchange is true."
         ),
     )
     loadbalance_cmd: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for the load-balance mode enable boolean flag. "
-            "Defaults to '{mqtt.topic_prefix}/output/ev/{name}/loadbalance' "
-            "when not set."
+            "MQTT topic for the load-balance mode enable boolean flag. Defaults to "
+            "'{mqtt.topic_prefix}/output/ev/{name}/loadbalance' when not set. Only published "
+            "when capabilities.loadbalance is true."
         ),
     )
 
@@ -1483,13 +1639,19 @@ class EvConfig(BaseModel):
         default=0.0,
         description=(
             "Vehicle battery degradation cost per kWh of energy throughput, in EUR. "
-            "The solver subtracts this cost from every kWh charged or discharged (V2H), "
+            "The solver counts this cost when charging and again when discharging (V2H), "
             "so it will not cycle the vehicle battery for a price spread smaller than "
-            "this value. Set to 0.0 (default) to optimise purely on energy prices. "
-            "To estimate: divide the expected battery replacement cost by the expected "
-            "lifetime throughput. "
+            "twice this value. Set to 0.0 (default) to optimise purely on energy prices. "
+            "Setting a value is recommended for V2H: without one, the solver may use the "
+            "vehicle battery at a constant price for almost no gain. "
+            "To estimate a value, divide the expected battery replacement cost by twice the "
+            "expected number of full cycles times the capacity. "
             "Example: a 60 kWh vehicle battery with a \u20ac8,000 pack and 1,500 full "
-            "cycles gives \u20ac8,000 / (1,500 \u00d7 60 kWh) = \u20ac0.089/kWh."
+            "cycles gives \u20ac8,000 / (2 \u00d7 1,500 \u00d7 60 kWh) = \u20ac0.044/kWh. "
+            "Typical range: 0.02-0.05 EUR/kWh. The calculated value is an upper limit: a "
+            "battery also ages when it is not used, and that cost does not depend on the "
+            "schedule. If you expect the battery to reach the end of its life through age "
+            "before it reaches its number of cycles, choose a lower value."
         ),
     )
     capabilities: EvCapabilitiesConfig = Field(
@@ -1554,12 +1716,12 @@ class EvConfig(BaseModel):
     def _validate_derating(self) -> "EvConfig":
         """Validate that charge derating fields are set together and within valid ranges.
 
-        Duplicates BatteryConfig._validate_derating rather than sharing a helper
-        (see TODO_DERATING_VALIDATOR_DRIFT.md for the planned reconvergence). The
-        "max charge power" here is sum(charge_segments.power_max_kw), since
-        EvConfig has no single max_charge_kw field.
+        Duplicates BatteryConfig._validate_derating rather than sharing a helper,
+        so a change to one of them usually belongs in the other too. The "max
+        charge power" here is the total of charge_segments, since EvConfig has no
+        single max_charge_kw field.
         """
-        max_charge_kw = sum(s.power_max_kw for s in self.charge_segments)
+        max_charge_kw = max_power_kw(self.charge_segments)
 
         charge_set = (
             self.reduce_charge_above_soc_kwh is not None,
@@ -1606,7 +1768,8 @@ class PvCapabilitiesConfig(BaseModel):
     cycle. Capabilities that are False are never published, even if an output
     topic is configured.
 
-    PV arrays support four mutually exclusive (or partially exclusive) control modes:
+    PV arrays support four mutually exclusive control modes (1 to 4 below), and a
+    separate zero-export capability that can be combined with any of them:
 
     1. **Fixed** (no capabilities, no ``production_stages``): mimirheim treats the
        per-step forecast as a constant. No output topics are published. All other
@@ -1619,8 +1782,7 @@ class PvCapabilitiesConfig(BaseModel):
 
     3. **On/off** (``on_off: true``): mimirheim adds a binary per step. The array
        either produces the full forecast or is switched off completely. Mutually
-       exclusive with ``power_limit``. Both may be combined: ``pv_kw[t]`` is then
-       bounded by ``forecast[t] * pv_on[t]``.
+       exclusive with ``power_limit``; the schema rejects the combination.
 
     4. **Staged** (``production_stages`` list in ``PvConfig``): the inverter only
        accepts specific discrete power levels. mimirheim adds one binary variable
@@ -1652,13 +1814,18 @@ class PvCapabilitiesConfig(BaseModel):
 
     power_limit: bool = Field(
         default=False,
-        description="Inverter accepts a continuous production limit setpoint in kW.",
+        description=(
+            "Inverter accepts a continuous production limit setpoint in kW. When true, the "
+            "solver may plan any output below the forecast in each step."
+        ),
     )
     zero_export: bool = Field(
         default=False,
         description=(
-            "Inverter has a boolean zero-export mode register. When True, the inverter"
-            " autonomously prevents grid export using local CT measurements."
+            "Inverter has a boolean zero-export mode register. When True, the inverter "
+            "autonomously prevents grid export using local CT measurements. mimirheim "
+            "publishes a boolean command on outputs.zero_export_mode. Can be combined with "
+            "any control mode."
         ),
     )
     on_off: bool = Field(
@@ -1728,17 +1895,17 @@ class PvOutputsConfig(BaseModel):
     power_limit_kw: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for the production limit setpoint in kW. "
-            "Defaults to '{mqtt.topic_prefix}/output/pv/{name}/power_limit_kw' "
-            "when not set."
+            "MQTT topic for the production limit setpoint in kW. Defaults to "
+            "'{mqtt.topic_prefix}/output/pv/{name}/power_limit_kw' when not set. Only "
+            "published when capabilities.power_limit is true or production_stages is set."
         ),
     )
     zero_export_mode: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for the zero-export mode boolean command. "
-            "Defaults to '{mqtt.topic_prefix}/output/pv/{name}/zero_export_mode' "
-            "when not set."
+            "MQTT topic for the zero-export mode boolean command. Defaults to "
+            "'{mqtt.topic_prefix}/output/pv/{name}/zero_export_mode' when not set. Only "
+            "published when capabilities.zero_export is true."
         ),
     )
     on_off_mode: str | None = Field(
@@ -1777,8 +1944,8 @@ class PvConfig(BaseModel):
     any value in ``[0, forecast_kw]``.
 
     **On/off** (``capabilities.on_off: true``): a binary per step. The array
-    either produces the full forecast or is switched off. May be combined with
-    ``power_limit``.
+    either produces the full forecast or is switched off. Mutually exclusive
+    with ``power_limit``.
 
     **Staged** (``production_stages``): the inverter only accepts discrete power
     register values. The solver selects exactly one stage per step. This is the
@@ -1803,12 +1970,18 @@ class PvConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    max_power_kw: float = Field(gt=0, description="Array peak output in kW.")
+    max_power_kw: float = Field(
+        gt=0,
+        description=(
+            "Array peak output in kW. Used to clip implausible forecast values."
+        ),
+    )
     topic_forecast: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for the per-step PV power forecast in kW. "
-            "Defaults to '{mqtt.topic_prefix}/input/pv/{name}/forecast' when not set."
+            "MQTT topic for the per-step PV power forecast in kW. Defaults to "
+            "'{mqtt.topic_prefix}/input/pv/{name}/forecast' when not set. The payload is a "
+            "JSON array of {ts, kw, confidence}."
         ),
     )
     production_stages: list[float] | None = Field(
@@ -1820,9 +1993,10 @@ class PvConfig(BaseModel):
         # guarantee when it reads the last stage.
         min_length=1,
         description=(
-            "Discrete power levels the inverter accepts, in ascending order, starting "
-            "with 0.0. When set, the solver selects exactly one stage per step. "
-            "Mutually exclusive with capabilities.power_limit and capabilities.on_off."
+            "Discrete power levels in kW that the inverter accepts, in ascending order, "
+            "starting with 0.0. When set, the solver selects exactly one stage per step, and "
+            "the level is published on outputs.power_limit_kw. Mutually exclusive with "
+            "capabilities.power_limit and capabilities.on_off."
         ),
     )
     capabilities: PvCapabilitiesConfig = Field(
@@ -1955,7 +2129,7 @@ class HybridInverterOutputsConfig(BaseModel):
         exchange_mode: Topic to publish the closed-loop zero-exchange mode flag
             (``"true"`` or ``"false"``). Published only when
             ``capabilities.zero_exchange`` is True. Defaults to None (not
-            published).
+            published); unlike the battery and EV topics it is not derived.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1963,9 +2137,10 @@ class HybridInverterOutputsConfig(BaseModel):
     exchange_mode: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for the closed-loop zero-exchange mode boolean flag. "
-            "Defaults to '{mqtt.topic_prefix}/output/hybrid/{name}/exchange_mode' "
-            "when not set."
+            "MQTT topic for the closed-loop zero-exchange mode boolean flag. Not derived: "
+            "nothing is published when not set. Set it explicitly when "
+            "capabilities.zero_exchange is true; otherwise the inverter can be selected to "
+            "hold grid exchange near zero while no command is published."
         ),
     )
 
@@ -1997,13 +2172,14 @@ class HybridInverterConfig(BaseModel):
             Must be in (0, 1].
         battery_discharge_efficiency: Fraction of battery cell energy that
             appears on the DC bus during discharge. Must be in (0, 1].
-        inverter_efficiency: Round-trip AC-to-DC (and DC-to-AC) conversion
-            efficiency of the shared inverter stage. Applied symmetrically to
-            both import and export directions. Must be in (0, 1].
+        inverter_efficiency: One-way conversion efficiency of the shared
+            inverter stage. Applied to AC-to-DC and to DC-to-AC conversion
+            separately. Must be in (0, 1].
         max_pv_kw: Peak PV power at the MPPT input in kW. Used to clip
             unreasonably large forecast values that may indicate sensor errors.
-        wear_cost_eur_per_kwh: Battery degradation cost per kWh of DC
-            throughput (charge + discharge). In EUR.
+        wear_cost_eur_per_kwh: Battery degradation cost in EUR per kWh of DC
+            power that enters or leaves the battery. Panel power that does not
+            pass through the battery does not count.
         topic_pv_forecast: MQTT topic publishing the per-step PV DC power
             forecast in kW for this inverter's MPPT input.
         inputs: Optional MQTT input topic configuration for live battery
@@ -2014,7 +2190,12 @@ class HybridInverterConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     capacity_kwh: float = Field(gt=0, description="Usable battery capacity in kWh.")
-    min_soc_kwh: float = Field(ge=0, default=0.0, description="Minimum SOC in kWh.")
+    min_soc_kwh: float = Field(
+        ge=0, default=0.0,
+        description=(
+            "Minimum SOC in kWh that the solver will discharge to."
+        ),
+    )
     max_charge_kw: float = Field(gt=0, description="Maximum DC charge power to battery cells in kW.")
     max_discharge_kw: float = Field(
         gt=0, description="Maximum DC discharge power from battery cells in kW.",
@@ -2035,7 +2216,10 @@ class HybridInverterConfig(BaseModel):
         gt=0,
         le=1.0,
         default=0.97,
-        description="AC-to-DC and DC-to-AC inverter conversion efficiency.",
+        description=(
+            "One-way efficiency of the inverter stage, applied in each direction (AC to DC "
+            "and DC to AC)."
+        ),
     )
     max_pv_kw: float = Field(
         gt=0, description="Peak PV power at MPPT input in kW. Used to clip forecasts.",
@@ -2045,19 +2229,28 @@ class HybridInverterConfig(BaseModel):
         default=0.0,
         description=(
             "Battery degradation cost per kWh of DC throughput (charge + discharge), "
-            "in EUR. Applied to the DC-side energy flow, before inverter conversion losses. "
+            "in EUR. Only power that enters or leaves the battery counts, measured between the "
+            "battery and the inverter. Panel power that goes straight to the house or the grid "
+            "has no wear cost. "
             "Set to 0.0 (default) to optimise purely on energy prices. "
-            "To estimate: divide the battery replacement cost by the expected lifetime "
-            "DC throughput. "
+            "Setting a value is recommended: without one, the solver may use the battery at a "
+            "constant price for almost no gain. "
+            "To estimate a value, divide the battery replacement cost by twice the expected "
+            "number of full cycles times the capacity. "
             "Example: a 10 kWh battery costing \u20ac3,000 with 3,000 full cycles "
-            "gives \u20ac3,000 / (3,000 \u00d7 10 kWh) = \u20ac0.10/kWh."
+            "gives \u20ac3,000 / (2 \u00d7 3,000 \u00d7 10 kWh) = \u20ac0.05/kWh. "
+            "Typical range: 0.02-0.05 EUR/kWh. The calculated value is an upper limit: a "
+            "battery also ages when it is not used, and that cost does not depend on the "
+            "schedule. If you expect the battery to reach the end of its life through age "
+            "before it reaches its number of cycles, choose a lower value."
         ),
     )
     topic_pv_forecast: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for per-step PV DC power forecast in kW. "
-            "Defaults to '{mqtt.topic_prefix}/input/hybrid/{name}/pv_forecast' when not set."
+            "MQTT topic for per-step PV DC power forecast in kW. Defaults to "
+            "'{mqtt.topic_prefix}/input/hybrid/{name}/pv_forecast' when not set. The payload "
+            "is a JSON array of {ts, kw, confidence}."
         ),
     )
     inputs: BatteryInputsConfig | None = Field(
@@ -2265,22 +2458,23 @@ class DeferrableLoadConfig(BaseModel):
     power_profile: list[float] = Field(
         min_length=1,
         description=(
-            "Per-step power draw in kW, one entry per step of the run cycle. "
-            "All values must be positive. The array length defines the run duration."
+            "Per-step power draw in kW, one entry per 15-minute step of the run cycle. All "
+            "values must be positive. The array length defines the run duration. Example: "
+            "[2.0, 0.8, 0.8, 2.5] is a cycle of four steps."
         ),
     )
     topic_window_earliest: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for earliest start datetime. "
-            "Defaults to '{mqtt.topic_prefix}/input/deferrable/{name}/window_earliest' when not set."
+            "MQTT topic for the earliest permitted start (ISO 8601, UTC). Defaults to "
+            "'{mqtt.topic_prefix}/input/deferrable/{name}/window_earliest' when not set."
         ),
     )
     topic_window_latest: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for latest end datetime. "
-            "Defaults to '{mqtt.topic_prefix}/input/deferrable/{name}/window_latest' when not set."
+            "MQTT topic for the latest permitted end (ISO 8601, UTC). Defaults to "
+            "'{mqtt.topic_prefix}/input/deferrable/{name}/window_latest' when not set."
         ),
     )
     topic_committed_start_time: str | None = Field(
@@ -2288,7 +2482,8 @@ class DeferrableLoadConfig(BaseModel):
         description=(
             "Optional MQTT topic for the actual start datetime published by the automation "
             "when the load physically begins. Retained. When present and current, mimirheim "
-            "treats the load as a fixed draw for the remaining profile steps."
+            "treats the load as a fixed draw for the remaining profile steps. The payload is "
+            "ISO 8601, UTC."
         ),
     )
     topic_recommended_start_time: str | None = Field(
@@ -2329,8 +2524,9 @@ class StaticLoadConfig(BaseModel):
     topic_forecast: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for the per-step base load forecast in kW. "
-            "Defaults to '{mqtt.topic_prefix}/input/baseload/{name}/forecast' when not set."
+            "MQTT topic for the per-step base load forecast in kW. Defaults to "
+            "'{mqtt.topic_prefix}/input/baseload/{name}/forecast' when not set. The payload "
+            "is a JSON array of {ts, kw, confidence}."
         ),
     )
 
@@ -2362,16 +2558,17 @@ class BuildingThermalInputsConfig(BaseModel):
     topic_current_indoor_temp_c: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for current indoor temperature in °C, retained. "
-            "Defaults to a path derived from mqtt.topic_prefix and device name."
+            "MQTT topic for current indoor temperature in °C, retained. Defaults to a path "
+            "derived from mqtt.topic_prefix and device name. The payload is a plain number, "
+            'or a JSON object such as {"temp_c": 20.5}.'
         ),
     )
     topic_outdoor_temp_forecast_c: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for per-step outdoor temperature forecast, "
-            "JSON array of floats, retained. "
-            "Defaults to a path derived from mqtt.topic_prefix and device name."
+            "MQTT topic for per-step outdoor temperature forecast, JSON array of floats, "
+            "retained. Defaults to a path derived from mqtt.topic_prefix and device name. One "
+            "value in °C per 15-minute step."
         ),
     )
 
@@ -2530,8 +2727,9 @@ class ThermalBoilerInputsConfig(BaseModel):
     topic_current_temp: str | None = Field(
         default=None,
         description=(
-            "MQTT topic publishing the current water temperature in °C, retained. "
-            "Defaults to '{mqtt.topic_prefix}/input/thermal_boiler/{name}/temp_c' when not set."
+            "MQTT topic publishing the current water temperature in °C, retained. Defaults to "
+            "'{mqtt.topic_prefix}/input/thermal_boiler/{name}/temp_c' when not set. The "
+            "payload is a plain number."
         ),
     )
 
@@ -2562,7 +2760,7 @@ class ThermalBoilerConfig(BaseModel):
             K/hour when the heater is off. Combines standby heat loss through tank
             insulation and expected hot water draws from the household.
         min_run_steps: Minimum number of consecutive 15-minute steps the heater
-            must remain on once started. Use 0 or 1 for resistive elements (free
+            must remain on once started, unless the tank is full. Use 0 or 1 for resistive elements (free
             cycling). Use 4 (one hour) for heat pump compressors to avoid
             short-cycling that accelerates compressor wear.
         wear_cost_eur_per_kwh: Optional cycling cost per kWh of electrical
@@ -2578,25 +2776,41 @@ class ThermalBoilerConfig(BaseModel):
 
     volume_liters: float = Field(gt=0, description="Water volume of the tank in litres.")
     elec_power_kw: float = Field(
-        gt=0, description="Rated electrical power of the heating element in kW.",
+        gt=0, description=(
+            "Rated electrical power of the heating element or heat pump in kW."
+        ),
     )
     cop: float = Field(
         gt=0,
         default=1.0,
         description="Coefficient of performance. 1.0 = resistive; 2+ = heat pump.",
     )
-    setpoint_c: float = Field(description="Target hot water temperature in °C.")
+    setpoint_c: float = Field(
+        description=(
+            "Highest tank temperature in °C. The solver never plans above it."
+        ),
+    )
     min_temp_c: float = Field(
-        default=40.0, description="Minimum allowable water temperature in °C.",
+        default=40.0, description=(
+            "Lowest tank temperature in °C. This is a hard constraint."
+        ),
     )
     cooling_rate_k_per_hour: float = Field(
         ge=0,
-        description="Tank temperature decay rate in K/hour when the heater is off.",
+        description=(
+            "Temperature drop of the tank in K/hour when the heater is off, including typical "
+            "hot water use."
+        ),
     )
     min_run_steps: int = Field(
         ge=0,
         default=0,
-        description="Minimum consecutive active steps once started. 0 = free cycling.",
+        description=(
+            "Minimum consecutive active steps once started. 0 = free cycling. Avoids short "
+            "cycling. Only a full tank or the end of the horizon may cut a run short. The tank is "
+            "full when one more step would take it above setpoint_c. A run that an earlier solve "
+            "started is not protected."
+        ),
     )
     wear_cost_eur_per_kwh: float = Field(
         ge=0,
@@ -2645,8 +2859,19 @@ class HeatingStage(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    elec_kw: float = Field(ge=0.0, description="Electrical power at this stage in kW.")
-    cop: float = Field(ge=0.0, description="COP at this stage.")
+    elec_kw: float = Field(
+        ge=0.0,
+        description=(
+            "Electrical power at this stage in kW. The first stage must be 0.0 (off), and "
+            "values must increase."
+        ),
+    )
+    cop: float = Field(
+        ge=0.0,
+        description=(
+            "COP at this stage. Use 0.0 for the off stage."
+        ),
+    )
 
 class SpaceHeatingInputsConfig(BaseModel):
     """MQTT input topic configuration for a space heating heat pump.
@@ -2671,13 +2896,17 @@ class SpaceHeatingInputsConfig(BaseModel):
         default=None,
         description=(
             "MQTT topic publishing remaining heat needed this horizon in kWh, retained. "
-            "Defaults to a path derived from mqtt.topic_prefix and device name."
+            "Defaults to a path derived from mqtt.topic_prefix and device name. The payload "
+            "is a plain number. A value must have been received before mimirheim solves, but "
+            "it is ignored when building_thermal is configured."
         ),
     )
     topic_heat_produced_today_kwh: str | None = Field(
         default=None,
         description=(
-            "Optional informational topic for accumulated heat produced today in kWh."
+            "Optional informational topic for accumulated heat produced today in kWh. The "
+            "payload is a plain number. The solver does not read this topic. Defaults to a "
+            "path derived from mqtt.topic_prefix and device name."
         ),
     )
 
@@ -2717,18 +2946,28 @@ class SpaceHeatingConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     elec_power_kw: float | None = Field(
-        default=None, gt=0, description="Rated electrical power for on/off mode in kW.",
+        default=None, gt=0, description=(
+            "Rated electrical power for on/off mode in kW. Set together with cop."
+        ),
     )
     cop: float | None = Field(
-        default=None, gt=0, description="COP for on/off mode.",
+        default=None, gt=0, description=(
+            "COP for on/off mode. Set together with elec_power_kw."
+        ),
     )
     stages: list[HeatingStage] | None = Field(
         default=None,
         min_length=2,
-        description="Operating points for SOS2 power-stage mode.",
+        description=(
+            "Operating points for SOS2 power-stage mode. Set either this or elec_power_kw "
+            "with cop."
+        ),
     )
     min_run_steps: int = Field(
-        ge=0, default=4, description="Minimum consecutive active steps once started.",
+        ge=0, default=4, description=(
+            "Minimum consecutive active steps once started. Only the end of the horizon may "
+            "cut a run short. A run that an earlier solve started is not protected."
+        ),
     )
     wear_cost_eur_per_kwh: float = Field(
         ge=0,
@@ -2773,10 +3012,12 @@ class SpaceHeatingConfig(BaseModel):
                 raise ValueError(
                     f"First stage must have elec_kw=0.0 (off sentinel), got {powers[0]}."
                 )
-            if len(powers) != len(set(powers)):
-                raise ValueError(
-                    "Stage elec_kw values must be strictly increasing (duplicates not allowed)."
-                )
+            for i in range(1, len(powers)):
+                if powers[i] <= powers[i - 1]:
+                    raise ValueError(
+                        "Stage elec_kw values must be strictly increasing. "
+                        f"Stage {i} ({powers[i]}) is not greater than stage {i - 1} ({powers[i - 1]})."
+                    )
         return self
 
 class CombiHeatPumpInputsConfig(BaseModel):
@@ -2796,15 +3037,17 @@ class CombiHeatPumpInputsConfig(BaseModel):
     topic_current_temp: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for DHW water temperature in °C, retained. "
-            "Defaults to a path derived from mqtt.topic_prefix and device name."
+            "MQTT topic for DHW water temperature in °C, retained. Defaults to a path derived "
+            "from mqtt.topic_prefix and device name. The payload is a plain number."
         ),
     )
     topic_heat_needed_kwh: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for space heating demand in kWh this horizon, retained. "
-            "Defaults to a path derived from mqtt.topic_prefix and device name."
+            "MQTT topic for space heating demand in kWh this horizon, retained. Defaults to a "
+            "path derived from mqtt.topic_prefix and device name. The payload is a plain "
+            "number. A value must have been received before mimirheim solves, but it is "
+            "ignored when building_thermal is configured."
         ),
     )
 
@@ -2844,7 +3087,9 @@ class CombiHeatPumpConfig(BaseModel):
             insulation losses and expected hot water draws.
         min_run_steps: Minimum consecutive 15-minute steps the HP must run
             once started, across both modes combined. A mode switch (e.g.
-            DHW→SH) within a running block counts as continuous operation.
+            DHW→SH) within a running block counts as continuous operation. A
+            run may end early when the tank is full and the house has no use
+            for heat either.
         wear_cost_eur_per_kwh: Cycling cost per kWh of electrical consumption
             in EUR. Discourages unnecessary cycling.
         inputs: MQTT input topic configuration. Required for live operation.
@@ -2856,10 +3101,33 @@ class CombiHeatPumpConfig(BaseModel):
     cop_dhw: float = Field(gt=0, description="COP in DHW mode.")
     cop_sh: float = Field(gt=0, description="COP in space heating mode.")
     volume_liters: float = Field(gt=0, description="DHW tank volume in litres.")
-    setpoint_c: float = Field(description="DHW target temperature in °C.")
-    min_temp_c: float = Field(default=40.0, description="DHW minimum temperature in °C.")
-    cooling_rate_k_per_hour: float = Field(ge=0, description="Tank cooling rate in K/h.")
-    min_run_steps: int = Field(ge=0, default=4, description="Minimum consecutive active steps.")
+    setpoint_c: float = Field(
+        description=(
+            "Highest DHW tank temperature in °C. The solver never plans above it."
+        ),
+    )
+    min_temp_c: float = Field(
+        default=40.0,
+        description=(
+            "Lowest DHW tank temperature in °C. This is a hard constraint."
+        ),
+    )
+    cooling_rate_k_per_hour: float = Field(
+        ge=0,
+        description=(
+            "Temperature drop of the tank in K/hour when it is not heated, including typical "
+            "hot water use."
+        ),
+    )
+    min_run_steps: int = Field(
+        ge=0, default=4,
+        description=(
+            "Minimum consecutive active steps. A switch between DHW and space heating counts "
+            "as one continuous run. A run may end early when one more step would take the tank "
+            "above setpoint_c and the house has no use for heat either. The end of the horizon "
+            "may cut a run short too. A run that an earlier solve started is not protected."
+        ),
+    )
     wear_cost_eur_per_kwh: float = Field(
         ge=0,
         default=0.0,

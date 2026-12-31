@@ -4,7 +4,7 @@
 
 # Mimirheim — Home Energy Optimiser
 
-**mimirheim** is an open-source Python service that computes an optimal energy dispatch schedule for a residential home. Given forecasts of electricity prices, PV generation, and household load, it determines the best schedule for every controllable device — battery, EV, deferrable loads — over a rolling 24-hour planning horizon.
+**mimirheim** is an open-source Python service that computes an optimal energy dispatch schedule for a residential home. Given forecasts of electricity prices, PV generation, and household load, it determines the best schedule for every controllable device — battery, EV, deferrable loads — over a rolling planning horizon. The horizon is as long as the available forecasts, up to 72 hours by default.
 
 mimirheim is a **pure strategist**. It never controls hardware. It reads all inputs from MQTT and publishes its schedule back to MQTT. Home Assistant, Node-RED, or any other automation platform is responsible for executing that schedule on actual devices.
 
@@ -91,11 +91,11 @@ Efficiency varies with power level. Each device direction (charge / discharge) i
 
 ### Deferrable load
 
-A deferrable load has a fixed power draw $p^{load}$ and a fixed duration of $K$ consecutive steps. It must complete within a window $[t_{earliest}, t_{latest}]$ supplied at runtime via MQTT. The optimiser chooses start time $s$:
+A deferrable load follows a fixed power profile $P[0..K-1]$ over $K$ consecutive steps. It must run completely within a window $[t_{earliest}, t_{latest}]$ supplied at runtime via MQTT. The optimiser chooses start time $s$:
 
-$$p^{load}[t] = p^{load} \cdot \sum_{s: s \le t < s+K} u[s], \quad \sum_s u[s] = 1, \quad u[s] \in \{0,1\}$$
+$$p^{load}[t] = \sum_{s: s \le t < s+K} P[t-s] \cdot u[s], \quad \sum_s u[s] = 1, \quad u[s] \in \{0,1\}$$
 
-If either window bound is missing or stale, the load is excluded from the current solve.
+If a window bound is missing, or the window has no room left for a complete run, the load is excluded from the current solve. A load that is running or has a committed start follows its profile without a decision variable.
 
 ### Space heating heat pump (degree-days model)
 
@@ -103,7 +103,7 @@ When no building thermal model is configured, the space heating heat pump uses a
 
 $$\sum_{t=0}^{H-1} p^{hp}[t] \cdot \text{COP}_{sh} \cdot \Delta t \ge Q^{sh}$$
 
-where $p^{hp}[t]$ is the electrical input power of the heat pump at step $t$. The solver is free to choose which steps the heat pump runs, subject to any minimum run-time constraints. This is a soft constraint from the optimiser's perspective — it shifts HP operation to cheapest-price steps while meeting the total heat demand.
+where $p^{hp}[t]$ is the electrical input power of the heat pump at step $t$. The solver is free to choose which steps the heat pump runs, subject to any minimum run-time constraints. This is a hard constraint: the optimiser chooses when to heat, not whether to. It moves operation to the cheapest steps that still meet the total demand. When the demand is more than the heat pump can deliver within the horizon, the solver plans as much heat as possible and mimirheim logs a warning. A combined heat pump then heats water only as far as the tank needs, and spends the other steps on the house.
 
 ### Building thermal model (BTM)
 
@@ -129,6 +129,14 @@ $$T_{min} \le T_{in}[t] \le T_{max} \quad \forall\, t$$
 
 The solver optimises the HP schedule to minimise energy cost while keeping indoor temperature within the configured comfort range. The BTM enables pre-heating: running the HP when electricity is cheap to store heat in the building fabric for later hours.
 
+### Measured states outside their range
+
+A tank can be hotter than its setpoint, a room colder than its comfort band, and a battery emptier than `min_soc_kwh`. The schedule then brings that state back to its range as fast as the device can, whatever the prices are and with any strategy. It is slower only where the rest of the house is in the way, for example when the grid connection cannot carry more. Once the state is back, the limits are hard again. A state that starts inside its range never leaves it, so a heat pump that is too weak to keep a comfortable room comfortable still has no schedule.
+
+- A tank above `setpoint_c` or a room above `comfort_max_c` only cools down. The device stays off until heat fits again, and in warm weather a room can stay too warm.
+- A battery, hybrid inverter or connected EV below `min_soc_kwh` charges at full power, also from the grid. Above `capacity_kwh` it discharges. An EV that cannot discharge stays where it is.
+- When a device cannot win against the losses, for example a small heat pump in severe frost, it gives all that it can.
+
 ### Objective
 
 $$\max \sum_{t=0}^{H-1} c[t] \cdot \left( p^{ex}[t] \cdot x^{ex}[t] - p^{im}[t] \cdot x^{im}[t] \right) - \sum_{t,d} \delta_d \cdot \bigl(p^{charge}_d[t] + p^{discharge}_d[t]\bigr)$$
@@ -136,13 +144,13 @@ $$\max \sum_{t=0}^{H-1} c[t] \cdot \left( p^{ex}[t] \cdot x^{ex}[t] - p^{im}[t] 
 Where:
 - $c[t]$ — per-step price confidence (1.0 for certain prices, <1.0 for forecasts)
 - $x^{ex}[t], x^{im}[t]$ — export/import prices in EUR/kWh
-- $\delta_d$ — battery/EV wear cost per kWh throughput
+- $\delta_d$ — battery/EV wear cost per kWh throughput. For a hybrid inverter only its battery counts, not the panel power that goes straight to the house or the grid
 
 Confidence is applied to revenue/cost terms only, never to constraints. Physical feasibility always holds regardless of forecast confidence.
 
 ### Solver
 
-**CBC** (COIN-OR Branch and Cut, free, EPL 2.0, embedded via `python-mip`). The solver interface is abstracted behind a `SolverBackend` protocol; any compliant backend can be substituted. A wall-clock time limit prevents blocking, configurable via `solver.time_limit_seconds` (default 59 seconds). The `minimize_consumption` strategy solves twice and splits that budget across both phases, so the total never exceeds it. CBC is approximately 100× faster than HiGHS on this problem class due to aggressive Gomory cut generation on temperature-coupled binary variables.
+**CBC** (COIN-OR Branch and Cut, free, EPL 2.0, embedded via `python-mip`). The solver interface is abstracted behind a `SolverBackend` protocol; any compliant backend can be substituted. A wall-clock time limit prevents blocking, configurable via `solver.time_limit_seconds` (default 59 seconds). The `minimize_consumption` strategy solves twice and splits that budget across both phases, so the total never exceeds it. In rare cases CBC ignores the limit. mimirheim then reports an error on `outputs.last_solve` after twice the limit plus 5 minutes and exits with code 70, so it needs something that restarts it, see [container/README.md](container/README.md#restart-after-a-failure). CBC is approximately 100× faster than HiGHS on this problem class due to aggressive Gomory cut generation on temperature-coupled binary variables.
 
 ---
 
@@ -159,21 +167,21 @@ Confidence is applied to revenue/cost terms only, never to constraints. Physical
 | Device | Config section | Variables |
 |---|---|---|
 | Battery | `batteries` | `charge[t]`, `discharge[t]`, `soc[t]` |
-| PV array | `pv_arrays` | Fixed parameter (forecast, no decision variable) |
+| PV array | `pv_arrays` | Depends on the control mode: none for a fixed array (forecast), `pv_kw[t]` with `power_limit`, `pv_curtailed[t]` (binary) with `on_off`, `stage_active[t,s]` (binary) with `production_stages` |
 | EV charger | `ev_chargers` | `ev_charge_seg[t,i]`, `ev_discharge_seg[t,i]` (V2H if segments provided) |
 | Deferrable load | `deferrable_loads` | `u[s]` — binary start time selector |
 | Static load | `static_loads` | Fixed parameter (forecast, no decision variable) |
 | Grid | `grid` | `import[t]`, `export[t]` |
-| Hybrid inverter | `hybrid_inverters` | `charge_seg[t,i]`, `discharge_seg[t,i]`, `soc[t]`, `pv[t]` (clipped forecast) |
-| Thermal boiler | `thermal_boilers` | `T_tank[t]`, `on[t]` (binary) |
-| Space heating HP | `space_heating_hps` | `hp_on[t]` (on/off) or SOS2 mode variable; optional `T_indoor[t]` (BTM) |
+| Hybrid inverter | `hybrid_inverters` | `bat_charge_dc[t]`, `bat_discharge_dc[t]`, `ac_to_dc[t]`, `dc_to_ac[t]`, `soc[t]`, `pv_dc[t]` (may be curtailed) |
+| Thermal boiler | `thermal_boilers` | `T_tank[t]`, `heater_on[t]` (binary) |
+| Space heating HP | `space_heating_hps` | `hp_on[t]` (binary), and `w[t,s]` stage weights (SOS2) with `stages`; optional `T_indoor[t]` (BTM) |
 | Combi heat pump | `combi_heat_pumps` | `T_tank[t]`, `dhw_mode[t]`, `sh_mode[t]`, `hp_on[t]`; optional `T_indoor[t]` (BTM) |
 
 Multiple instances of each device type are supported. Each named instance in its config section is independent.
 
 ### Static load
 
-At least one `static_loads` entry is required when any generation or storage device is configured. Without it, the power balance is incomplete and the solver will over-export.
+Static loads are optional, but recommended in most setups. Without one, mimirheim plans as if the household uses no electricity besides the configured devices, so it plans too much export and too little import. Leave them out only when there is no other consumption behind the grid connection.
 
 ### EV charger
 
@@ -181,26 +189,36 @@ The EV charger uses the same piecewise segment structure as the battery. Dischar
 
 ### Hybrid inverter
 
-A hybrid inverter combines battery storage with a directly coupled PV input. The PV forecast is provided via MQTT in the same timestamped format as `pv_arrays`. Battery charge and discharge use the same piecewise efficiency segment structure as the standalone battery.
+A hybrid inverter combines battery storage with a directly coupled PV input. The PV forecast is provided via MQTT in the same timestamped format as `pv_arrays`. Unlike the standalone battery, it has no efficiency segments: charge and discharge each have one power limit and one efficiency, and the inverter stage has an efficiency of its own.
 
 ### Thermal boiler
 
-An electric resistance boiler with a hot-water tank. Tank temperature is tracked as a decision variable across the horizon. The solver may run the boiler element (`on[t] = 1`) at any step to raise the tank temperature, subject to a minimum tank temperature (to satisfy DHW demand) and a maximum temperature (safety limit). The binary `on[t]` variable incurs a minimum run-time constraint to avoid short cycling.
+A hot-water tank heated by a resistive element (`cop: 1.0`) or a hot water heat pump (`cop` above 1). Tank temperature is tracked as a decision variable across the horizon. The solver may heat at any step (`heater_on[t] = 1`) as long as the tank stays between `min_temp_c` and `setpoint_c`. A tank that is measured outside those limits [returns to them first](#measured-states-outside-their-range). An optional minimum run length avoids short cycling. See [Minimum run length](#minimum-run-length).
 
 ### Space heating heat pump
 
-A heat pump that delivers space heating only (no DHW). Two dispatch modes are supported:
+A heat pump that delivers space heating only (no DHW). The configured fields select one of two control modes:
 
-- **On/off** — a binary `hp_on[t]` variable; heat output at full COP when on.
-- **SOS2 (modulating)** — a Special Ordered Set of Type 2 variable that allows continuous power modulation between a minimum and maximum operating point.
+- **On/off** (`elec_power_kw` and `cop`): a binary `hp_on[t]` variable; full power and full heat output when on.
+- **Power stages** (`stages`): a list of operating points, for inverter-driven compressors. The heat pump is off, or runs at a stage or at any point between two adjacent stages. This uses a Special Ordered Set of Type 2 (SOS2).
+
+When the published heat demand is zero and `building_thermal` is not configured, the heat pump stays off, also at negative prices.
 
 If `building_thermal` is configured, indoor temperature is tracked as a decision variable and the degree-days heat demand constraint is replaced by the BTM thermal dynamics model (see [§2](#2-mathematical-model)).
 
 ### Combi heat pump
 
-A heat pump that covers both domestic hot water (DHW) and space heating (SH) using a single compressor. DHW and SH are mutually exclusive at each time step — the heat pump can operate in exactly one mode per step (or be idle). The DHW mode maintains the hot-water tank temperature; the SH mode delivers space heating.
+A heat pump that covers both domestic hot water (DHW) and space heating (SH) using a single compressor. DHW and SH are mutually exclusive at each time step — the heat pump can operate in exactly one mode per step (or be idle). The DHW mode maintains the hot-water tank temperature; the SH mode delivers space heating. When the published heat demand is zero and `building_thermal` is not configured, the heat pump does not heat the house, also at negative prices, but it still heats water.
 
 If `building_thermal` is configured, indoor temperature tracking follows the same BTM model as the space heating HP. The DHW tank dynamics are unaffected by the BTM configuration.
+
+### Minimum run length
+
+Thermal boilers, space heating heat pumps and combi heat pumps have `min_run_steps`. Once such a device starts, the plan keeps it on for at least that many steps. The end of the horizon may cut a run short, because that part of the plan is never executed.
+
+A device that heats a tank may also end a run early when the tank is full, that is, when one more step of heating would take the water above `setpoint_c`. Otherwise a tank that cannot hold the heat of a complete minimum run would leave the whole house without a schedule. A combi heat pump then first heats the house, for as long as the house can use the heat: until the published heat demand has been delivered or, with `building_thermal`, until one more step would take the room above `comfort_max_c`. It ends the run early only when both are full. A space heating heat pump always completes its minimum run.
+
+Known limitation: mimirheim does not know whether a device is already running, so each solve plans as if the device was off before the first step. A new solve can stop a run that an earlier solve started, before it reaches the minimum. If a compressor must not make short cycles, make sure that the device or your automation prevents them too.
 
 ---
 
@@ -208,7 +226,7 @@ If `building_thermal` is configured, indoor temperature tracking follows the sam
 
 The active optimisation strategy is read from the MQTT topic `{prefix}/input/strategy`. Publish a retained value to change strategy without restarting mimirheim. The default when the topic has not been received is `minimize_cost`.
 
-`strategy_degraded` appears on the `schedule`, `current` and `last_solve` topics — beside `strategy` on the first two, and on its own in the last-solve summary, which does not carry the strategy name. It is set when the requested strategy could not be carried out and a weaker one produced the schedule, which only `minimize_consumption` can do: its first phase establishes the minimum import volume that the second phase is then held to, and that phase can either find no solution at all (no volume is locked and the second phase solves for cost alone) or return a time-limited incumbent (locked, but an achievable volume rather than a proven minimum). Either way `strategy` still names what was asked for, so this flag is the only thing that distinguishes the result from a genuine one. An error `last_solve` payload carries no strategy information and omits it.
+`strategy_degraded` appears on the `schedule`, `current` and `last_solve` topics — beside `strategy` on the first two, and on its own in the last-solve summary, which does not carry the strategy name. It is set when the requested strategy could not be carried out and a weaker one produced the schedule, which only `minimize_consumption` can do. Its first phase establishes the minimum import volume that the second phase is then held to. The first phase can find no solution at all (no volume is locked and the second phase solves for cost alone) or stop at the time limit (the volume is locked, but not proven to be the minimum). The second phase can also find no solution, and then the plan of the first phase is published: it has the lowest import, but ignores prices. In each case `strategy` still names what was asked for, so this flag is the only thing that distinguishes the result from a genuine one. An error `last_solve` payload carries no strategy information and omits it.
 
 | Strategy | Behaviour |
 |---|---|
@@ -330,7 +348,7 @@ Published retained. Required for each configured static load. Same timestamped f
 
 ### Trigger — `{prefix}/input/trigger`
 
-Not retained. Sending any message (including an empty payload) to this topic instructs mimirheim to attempt a solve immediately. mimirheim checks whether all required inputs are present and whether forecast coverage reaches the minimum horizon, then either runs the solve or logs a warning explaining which requirement is not met.
+Not retained. Sending any message (including an empty payload) to this topic instructs mimirheim to attempt a solve immediately. mimirheim checks whether all required inputs are present and whether forecast coverage reaches the minimum horizon, then either runs the solve, or logs a warning and publishes an error status on `outputs.last_solve` that says which requirement is not met. Retained messages on this topic are ignored, as is a trigger within 5 seconds of the previous one.
 
 Data topics (prices, forecasts, battery SOC) do not trigger solves. Publish to the trigger topic only after all forecast and sensor data have been refreshed for the current cycle.
 
@@ -392,8 +410,7 @@ Valid values: `minimize_cost`, `minimize_consumption`, `balanced`. Defaults to `
 
 ### Deferrable window topics — from `deferrable_loads.*.topic_window_*`
 
-Set via the HA MQTT `text` entity that mimirheim registers in the autodiscovery payload. The user types a value
-directly into the text field in the HA UI, or an automation publishes to the topic.
+Set via the HA MQTT `datetime` entity that mimirheim registers in the autodiscovery payload, or published to the topic by an automation.
 
 Payload must be a plain ISO 8601 datetime string. The timezone offset is optional: a string without an
 offset is interpreted as UTC. All three forms below are equivalent:
@@ -408,6 +425,8 @@ A non-UTC offset is preserved as supplied. Use UTC (or no offset) unless the aut
 in a fixed local timezone.
 
 Both `topic_window_earliest` and `topic_window_latest` must be present for the deferrable load to be included in the binary scheduling problem.
+
+A run starts at the beginning of a 15-minute step, never before `topic_window_earliest`, and ends no later than `topic_window_latest`. A window that opens within a step therefore allows a start from the next step on. A window that is exactly as long as the run and opens within a step has no room for it, and the load is not planned.
 
 ### Deferrable start time — from `deferrable_loads.*.topic_committed_start_time`
 
@@ -428,9 +447,9 @@ The four states mimirheim infers from this topic:
 | `topic_committed_start_time` value | Condition | mimirheim behaviour |
 |---|---|---|
 | absent or not configured | — | Binary optimisation within window |
-| present | `start_time` in the future | Binary optimisation (treat as absent) |
+| present | `start_time` in the future | Committed: the run is planned at `start_time` and not re-optimised; the window is ignored |
 | present | `solve_start ∈ [start_time, start_time + duration)` | Fixed draw for remaining steps |
-| present | `solve_start ≥ start_time + duration` | Run complete; device excluded |
+| present | `solve_start ≥ start_time + duration` | Run complete; a new run is planned if a window is set, otherwise the device is excluded |
 
 mimirheim never publishes to or clears `topic_committed_start_time`. That is the automation's responsibility.
 
@@ -439,12 +458,12 @@ mimirheim never publishes to or clears `topic_committed_start_time`. That is the
 Published retained by mimirheim after each successful solve. Payload is a bare ISO 8601 UTC datetime string:
 
 ```
-"2026-03-30T15:00:00Z"
+2026-03-30T15:00:00Z
 ```
 
 The value is the UTC datetime of the first nonzero-power step in the schedule for this load. It represents the solver's optimal start time given current prices and the configured window.
 
-This topic is only published when the load is in binary scheduling state (i.e. a window is active and the load has not yet physically started). When the load is running or its committed start time is in the past, nothing is published — the previous retained value remains.
+This topic is only published when the load is in binary scheduling state (i.e. a window is active and the load has not yet physically started). When the load is running or has a committed start time in the future, nothing is published — the previous retained value remains.
 
 An HA automation can subscribe to this topic and act on it, for example by pre-programming a smart plug to switch on at the recommended time.
 
@@ -485,7 +504,7 @@ Published retained. Required for each configured space heating HP that has `inpu
 12.4
 ```
 
-This topic is not required when `building_thermal` is configured — in that case the solver tracks indoor temperature directly and does not need a pre-computed demand figure.
+When `building_thermal` is configured the solver tracks indoor temperature directly and ignores this value, but a value must still have been received before mimirheim solves. Publish `0`.
 
 ### Combi heat pump DHW temperature — topic from `combi_heat_pumps.*.inputs.topic_current_temp`
 
@@ -503,7 +522,7 @@ Published retained. Required for each configured combi heat pump that has `input
 8.2
 ```
 
-This topic is not required when `building_thermal` is configured on the combi heat pump.
+When `building_thermal` is configured on the combi heat pump the solver ignores this value, but a value must still have been received before mimirheim solves. Publish `0`.
 
 ### BTM indoor temperature — topic from `*.building_thermal.inputs.topic_current_indoor_temp_c`
 
@@ -549,14 +568,16 @@ Published retained after every successful solve. Contains the complete dispatch 
       "grid_import_kw": 0.0,
       "grid_export_kw": 0.0,
       "devices": {
-        "home_battery": {"kw": -2.4, "type": "battery"},
+        "home_battery": {"kw": -2.4, "type": "battery", "soc_kwh": 6.1},
         "roof_pv":      {"kw":  3.1, "type": "pv"},
-        "base_load":    {"kw":  0.42, "type": "static_load"}
+        "base_load":    {"kw": -0.7, "type": "static_load"}
       }
     }
   ]
 }
 ```
+
+The example is shortened. Every device entry also carries the control flags that apply to its type, with `null` for the others. `soc_kwh` is also `null` for a car that is not plugged in, because its charge is then unknown. The payload also carries the cost figures that `outputs.last_solve` summarises.
 
 `solve_time_utc` is the 15-minute slot boundary that step `t=0` refers to, and `ts` is the wall-clock start of each step derived from it. Both are anchored to the solve, not to the moment of publication. mimirheim re-publishes the retained schedule whenever the broker connection is restored, so a consumer should compare `solve_time_utc` against its own clock rather than assuming the first step is current.
 
@@ -573,6 +594,11 @@ Published retained alongside the schedule. Contains the current-step summary for
   "t": "2026-06-01T09:00:00Z",
   "grid_import_kw": 0.0,
   "grid_export_kw": 0.0,
+  "devices": {
+    "home_battery": {"kw": -2.4, "type": "battery", "soc_kwh": 6.1},
+    "roof_pv":      {"kw":  3.1, "type": "pv"},
+    "base_load":    {"kw": -0.7, "type": "static_load"}
+  },
   "strategy": "minimize_cost",
   "strategy_degraded": false,
   "solve_status": "optimal"
@@ -589,7 +615,7 @@ Published retained for each device in the current step (`t=0`):
 {"kw": -2.4, "type": "battery"}
 ```
 
-HA automations can subscribe directly to `mimirheim/device/home_battery/setpoint` rather than parsing the full schedule JSON.
+HA automations can subscribe directly to `mimir/device/home_battery/setpoint` rather than parsing the full schedule JSON.
 
 ### `outputs.last_solve`
 
@@ -601,11 +627,26 @@ On success:
   "status": "ok",
   "solve_status": "optimal",
   "strategy_degraded": false,
+  "dispatch_suppressed": false,
+  "naive_cost_eur": 2.8305,
+  "optimised_cost_eur": 0.9758,
+  "soc_credit_eur": -0.2948,
+  "grid_import_kwh": 14.2,
+  "grid_export_kwh": 0.0,
+  "self_sufficiency_pct": 38.5,
   "generated_at": "2026-03-30T14:15:00+00:00"
 }
 ```
 
-On failure (infeasible, exception, stale inputs):
+The costs, in EUR over the whole horizon:
+
+- `naive_cost_eur` is what the same horizon costs without optimisation. Batteries do nothing, and flexible loads do not wait for a better price. A car that can only charge takes the energy of the plan at full power, from the first step or from `window_earliest`. A scheduled deferrable load starts when its window opens. Heat pumps and boilers use the electricity of the plan at full power from the first step.
+- `optimised_cost_eur` is what the plan costs on the grid: import minus export.
+- `soc_credit_eur` is the value of the energy that the plan adds to batteries, hybrid inverters and cars that can discharge: the change in charge, times the average discharge efficiency, times the average import price. It is negative when the plan uses up stored energy. Heat in a tank gets no credit, because the baseline buys the same electricity for heat.
+
+The saving is `naive_cost_eur - optimised_cost_eur + soc_credit_eur`. If it is below `objectives.min_dispatch_gain_eur` but not clearly negative, mimirheim publishes an idle schedule and `dispatch_suppressed` is `true`. The three costs are then still those of the plan that was not carried out, because they explain why. They are not the costs of the idle schedule, while `grid_import_kwh`, `grid_export_kwh` and `self_sufficiency_pct` do describe the idle schedule. A saving that is negative by more than the precision of the solver (0.5% of the objective) is never idled: the baseline can heat or export at moments when the house cannot, so idling could cost even more.
+
+On failure (infeasible, exception, a solver that hangs, or a trigger while required inputs are missing):
 ```json
 {
   "status": "error",
@@ -649,19 +690,22 @@ mimirheim logs to stdout. It connects to the configured MQTT broker and subscrib
 
 ### Debug dumps
 
-When `debug.dump_dir` is set in config and the `mimirheim.solver` logger is at DEBUG level, mimirheim writes a pair of JSON files (`input_*.json` + `output_*.json`) after each solve. These are in the same format as the golden file test fixtures. Up to `debug.max_dumps` pairs are kept; oldest are removed automatically.
+When `debug.enabled` is true and `debug.dump_dir` is set, mimirheim writes a pair of JSON files (`<timestamp>_input.json` and `<timestamp>_output.json`) after each solve that returns a result. The input file has the fields of a golden scenario's `input.json` plus a `config` section, without the `mqtt` settings. The output file is meant for reading and is not a `golden.json`, which has another format. Up to `debug.max_dumps` pairs are kept; the oldest are removed automatically.
 
 ---
 
 ## 9. Configuration
 
-mimirheim is configured from a single YAML file passed via `--config`. All fields are validated by Pydantic at startup; an invalid config prints a human-readable error and exits.
+mimirheim is configured from a single YAML file passed via `--config`. All fields are validated by Pydantic at startup, in two steps:
+
+- An invalid `mqtt` section prints an error and exits with code 1. Without a broker connection mimirheim cannot be reached.
+- If the rest of the file is invalid, unreadable or missing, mimirheim keeps running in the awaiting-configuration state. This is intended. It connects to the broker, reports what is wrong, and accepts a corrected configuration from the config editor, but it does not solve and publishes no schedule. A restart is needed to use the new configuration.
 
 ### Minimal example
 
 All MQTT topics are derived from `mqtt.topic_prefix` automatically. The only
-required fields are the physical device parameters. The `outputs:` block may be
-omitted entirely.
+required fields are the broker host, the grid limits and the physical device
+parameters. The `outputs:` block may be omitted entirely.
 
 ```yaml
 mqtt:
@@ -697,59 +741,37 @@ static_loads:
   base_load: {}          # topic derived to mimir/input/baseload/base_load/forecast
 ```
 
+`wear_cost_eur_per_kwh` is optional, but setting it is recommended for every battery, including the one in a hybrid inverter or a car with V2H. Without it, the solver may use the battery at a constant price for almost no gain.
+
 ### Full reference
 
-#### `mqtt`
+The wiki lists every field with its type, bounds, default and description: [Config-Mimirheim](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim). That page is generated from the schema after every merge to `main`, so it describes the latest code and not necessarily the release that you run. `docs/contract/config.txt` lists the fields, types and defaults of the version it is in.
 
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `host` | string | — | Broker hostname or IP. |
-| `port` | int | 1883 | Broker port. |
-| `client_id` | string | — | MQTT client identifier. Must be unique on the broker. |
-| `topic_prefix` | string | `mimirheim` | Prefix for all fixed mimirheim topics (`{prefix}/input/prices`, etc.) |
+`{name}` is a device name of your choice. All sections except `mqtt` and `grid` are optional.
 
-#### `outputs` (optional)
-
-All four fields are optional. When a field is absent (or the entire `outputs:` block
-is omitted), the topic is derived from `mqtt.topic_prefix`. Explicit values override
-the derived default.
-
-| Field | Derived topic (prefix = `mimirheim`) | Description |
+| Section | Reference | Contents |
 |---|---|---|
-| `schedule` | `mimir/strategy/schedule` | Full horizon schedule JSON (retained). |
-| `current` | `mimir/strategy/current` | Current-step summary (retained). |
-| `last_solve` | `mimir/status/last_solve` | Solve status after each attempt (retained). |
-| `availability` | `mimir/status/availability` | Birth (`"online"`) and last-will (`"offline"`) (retained). |
-
-#### `grid`
-
-| Field | Type | Description |
-|---|---|---|
-| `import_limit_kw` | float ≥ 0 | Maximum grid import, kW. Physical connection limit. |
-| `export_limit_kw` | float ≥ 0 | Maximum grid export, kW. |
-
-#### `batteries` (dict, keyed by device name)
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `capacity_kwh` | float > 0 | — | Usable capacity in kWh. |
-| `min_soc_kwh` | float ≥ 0 | 0.0 | Minimum SOC the solver will discharge to. |
-| `charge_segments` | list (min 1) | — | Piecewise efficiency segments for charging. |
-| `discharge_segments` | list (min 1) | — | Piecewise efficiency segments for discharging. |
-| `wear_cost_eur_per_kwh` | float ≥ 0 | 0.0 | Degradation cost per kWh throughput. |
-| `capabilities.staged_power` | bool | false | Hardware only accepts discrete power stages. |
-| `capabilities.zero_export_mode` | bool | false | Battery inverter has a boolean zero-export mode register. When true, the inverter autonomously prevents grid export using local CT measurements. mimirheim publishes true/false once per solve cycle; the hardware performs real-time enforcement. |
-| `outputs.zero_export_mode` | string or null | null | MQTT topic for the zero-export mode flag. Only published when `capabilities.zero_export_mode` is true. |
-| `inputs.soc.topic` | string or null | derived | MQTT topic for SOC readings. Derived as `{prefix}/input/battery/{name}/soc` when absent. |
-| `inputs.soc.unit` | `kwh` or `percent` | — | Unit of the published SOC value. |
-| `outputs.soc_ratchet` | string or null | derived | MQTT topic for the full-charge policy status. Derived as `{prefix}/status/battery/{name}/soc_ratchet` when absent. Published retained and read back on startup. |
-| `soc_ratchet.enabled` | bool | false | Enable the periodic full-charge policy. When false nothing about the solve changes. |
-| `soc_ratchet.target_interval_days` | float > 0 | 7.0 | How long the battery may go without a measured full charge. The default is a convention; use the pack manufacturer's interval where one is specified. |
-| `soc_ratchet.full_threshold_pct` | float (0, 100] | 97.0 | Measured SOC, in percent of capacity, that counts as a full charge and resets the policy. |
-| `soc_ratchet.step_pct` | float (0, 100] | 5.0 | Percentage points of capacity added to the minimum SOC per missed interval. The default is a convention. |
-| `soc_ratchet.cap_pct` | float (0, 100] | 80.0 | Ceiling on the dynamic floor. Must be at least `step_pct` and strictly below `full_threshold_pct`; a floor that reaches the full-charge threshold would leave the battery pinned at the top with almost nothing to discharge. Configurable rather than fixed because a site knows better than a device how much reserve it needs. |
-| `soc_ratchet.target_pct` | float (0, 100] | 100.0 | SOC the plan is asked to reach and hold. Must be at least `full_threshold_pct`. Separate from the threshold on purpose: this is what to plan for, the threshold is what a BMS reading has to show for the plan to have worked. |
-| `soc_ratchet.hold_hours` | float 0–24 | 2.0 | How long the SOC must stay at or above `target_pct` once reached, in hours; rounded up to whole steps. Also the measured hold the reset requires. 0 restores a single-step touch. |
+| `mqtt` | [MqttConfig](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim#mqttconfig) | Broker connection and the prefix of all topics. Required. |
+| `grid` | [GridConfig](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim#gridconfig) | Physical connection limits. Required. |
+| `batteries.{name}` | [BatteryConfig](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim#batteryconfig) | Batteries, including the [periodic full charge](#periodic-full-charge-soc_ratchet). |
+| `pv_arrays.{name}` | [PvConfig](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim#pvconfig) | PV arrays. |
+| `ev_chargers.{name}` | [EvConfig](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim#evconfig) | EV chargers. See also [Departure target](#departure-target) and [EV charge derating](#ev-charge-derating). |
+| `deferrable_loads.{name}` | [DeferrableLoadConfig](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim#deferrableloadconfig) | Loads that run once per window. |
+| `static_loads.{name}` | [StaticLoadConfig](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim#staticloadconfig) | Household consumption that mimirheim does not control. Several may be configured, for example the heat pump forecast from its own meter next to the rest of the house. Each enters the power balance with its own forecast; their sum is the household load. |
+| `hybrid_inverters.{name}` | [HybridInverterConfig](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim#hybridinverterconfig) | Inverters with PV and a battery on one DC bus. |
+| `thermal_boilers.{name}` | [ThermalBoilerConfig](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim#thermalboilerconfig) | Hot water tanks. |
+| `space_heating_hps.{name}` | [SpaceHeatingConfig](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim#spaceheatingconfig) | Heat pumps for space heating. |
+| `combi_heat_pumps.{name}` | [CombiHeatPumpConfig](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim#combiheatpumpconfig) | Heat pumps for hot water and space heating. |
+| `inputs` | [InputsConfig](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim#inputsconfig) | Price topics. See [Section 5](#5-confidence-model) for how several topics are merged. |
+| `outputs` | [OutputsConfig](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim#outputsconfig) | Topics of the schedule and the status. Each field that is left out, or the whole section, is derived from `mqtt.topic_prefix`. |
+| `objectives` | [ObjectivesConfig](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim#objectivesconfig) | See [Section 4](#4-objectives-and-strategy). |
+| `constraints` | [ConstraintsConfig](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim#constraintsconfig) | See [Hard constraints](#hard-constraints). |
+| `solver` | [SolverConfig](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim#solverconfig) | Horizon, threads and time limit. |
+| `readiness` | [ReadinessConfig](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim#readinessconfig) | See [Section 10](#10-readiness-and-staleness). |
+| `control` | [ControlConfig](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim#controlconfig) | Settings for choosing the one device that holds grid exchange near zero in a step. |
+| `homeassistant` | [HomeAssistantConfig](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim#homeassistantconfig) | See [Section 11](#11-home-assistant-integration) for what is published. |
+| `debug` | [DebugConfig](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim#debugconfig) | Debug logging and [debug dumps](#debug-dumps). |
+| `reporting` | [ReportingConfig](https://github.com/jsimonetti/mimirheim/wiki/Config-Mimirheim#reportingconfig) | Writes solve dumps for the reporter helper. Independent of `debug`. |
 
 #### Periodic full charge (`soc_ratchet`)
 
@@ -817,8 +839,11 @@ outcomes are visible on the status topic - `enforced_target_kwh` below
 absent while `full_target_kwh` is set means the probe could not settle it at
 all.
 
+An `enforced_target_kwh` of 0 is the lowest such floor. The probe finished, but found no charge for the battery: it is empty, and for example nothing may be imported and there is no sun. A target of 0 requires nothing, so `min_dispatch_gain_eur` and the choice of the closed-loop enforcer ignore it.
+
 Pinning to the first reachable step at or after the deadline is what handles
-an overdue battery: its deadline is step 0, and the target lands on an early
+an overdue battery, or one whose charge falls due before the first step ends:
+its deadline is step 0, and the target lands on an early
 quarter-hour it can genuinely be full by, rather than on a step that is
 infeasible now or on a horizon end that recedes by one step on every rolling
 solve. It is the first such step in the witness, not a proven earliest.
@@ -860,43 +885,7 @@ make both unpredictable, and a floor mimirheim cannot see is under-delivered
 silently; the intended end state is that mimirheim owns both the SOC band and
 the climb to full.
 
-Each `charge_segments` / `discharge_segments` entry:
-
-| Field | Type | Description |
-|---|---|---|
-| `power_max_kw` | float > 0 | Power cap for this segment in kW. |
-| `efficiency` | float (0, 1] | Round-trip efficiency fraction. |
-
-#### `pv_arrays` (dict, keyed by device name)
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `max_power_kw` | float > 0 | — | Peak array output in kW (used to clip implausible forecast values). |
-| `topic_forecast` | string or null | derived | MQTT topic for the timestamped power forecast (`list[{ts, kw, confidence}]`). Derived as `{prefix}/input/pv/{name}/forecast` when absent. |
-| `capabilities.power_limit` | bool | false | Inverter accepts a continuous production limit setpoint in kW. When True, mimirheim adds a decision variable per step and may curtail below the forecast. |
-| `capabilities.on_off` | bool | false | Inverter supports discrete on/off control. When True, mimirheim treats PV as a binary per step: either the full forecast or zero. Mutually exclusive with `power_limit`. Requires `outputs.on_off_mode`. |
-| `capabilities.zero_export_mode` | bool | false | Inverter has a discrete zero-export mode register. When True, mimirheim publishes a boolean command to the configured output topic alongside the power limit. |
-| `outputs.power_limit_kw` | string or null | derived | MQTT topic for the production limit setpoint in kW. Only published when `capabilities.power_limit` is true. Derived as `{prefix}/output/pv/{name}/power_limit_kw`. |
-| `outputs.zero_export_mode` | string or null | derived | MQTT topic for the zero-export mode boolean command. Only published when `capabilities.zero_export` is true. Derived as `{prefix}/output/pv/{name}/zero_export_mode`. |
-| `outputs.on_off_mode` | string or null | derived | MQTT topic for the on/off command. `"true"` = inverter on (producing); `"false"` = inverter off (curtailed by mimirheim). Derived as `{prefix}/output/pv/{name}/on_off_mode`. |
-
-#### `ev_chargers` (dict, keyed by device name)
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `capacity_kwh` | float > 0 | — | Vehicle battery capacity in kWh. |
-| `min_soc_kwh` | float ≥ 0 | 0.0 | Minimum SOC. |
-| `charge_segments` | list (min 1) | — | Efficiency segments for charging. |
-| `discharge_segments` | list | `[]` | Efficiency segments for V2H discharge. Empty = no V2H. |
-| `wear_cost_eur_per_kwh` | float ≥ 0 | 0.0 | Degradation cost per kWh throughput. |
-| `reduce_charge_above_soc_kwh` | float or null | null | SOC in kWh above which the maximum charge power decreases linearly to `reduce_charge_min_kw` at `capacity_kwh`. Strictly between `min_soc_kwh` and `capacity_kwh`. Set together with `reduce_charge_min_kw`. Mirrors the battery field of the same name. |
-| `reduce_charge_min_kw` | float or null | null | Maximum charge power in kW at `capacity_kwh`. Strictly greater than 0 and strictly less than the sum of the `charge_segments` `power_max_kw` values. Set together with `reduce_charge_above_soc_kwh`. Mirrors the battery field of the same name. |
-| `capabilities.staged_power` | bool | false | Hardware only accepts discrete power stages. |
-| `capabilities.zero_export_mode` | bool | false | EV charger has a boolean zero-export mode register. When true, the charger autonomously prevents grid export using local CT measurements. mimirheim publishes true/false once per solve cycle. |
-| `outputs.zero_export_mode` | string or null | derived | MQTT topic for the zero-export mode flag. Only published when `capabilities.zero_export_mode` is true. Derived as `{prefix}/output/ev/{name}/exchange_mode`. |
-| `inputs.soc.topic` | string or null | derived | MQTT topic for EV SOC/state payload. Derived as `{prefix}/input/ev/{name}/soc`. |
-| `inputs.soc.unit` | `kwh` or `percent` | — | Unit of the SOC value. |
-| `inputs.plugged_in_topic` | string or null | derived | MQTT topic for plug state (boolean-like payload). Derived as `{prefix}/input/ev/{name}/plugged_in`. |
+#### Departure target
 
 The departure target is supplied at runtime via the EV state MQTT payload (not config):
 
@@ -905,7 +894,11 @@ The departure target is supplied at runtime via the EV state MQTT payload (not c
 | `target_soc_kwh` | float ≥ 0 or null | Required SOC at departure (hard constraint). Omit or set null when no trip is planned. |
 | `window_latest` | ISO 8601 UTC datetime or null | Departure deadline by which `target_soc_kwh` must be reached. |
 
-##### EV charge derating
+A target that the charger cannot reach by the deadline is lowered to the highest SOC that it can reach, with a warning in the log. A target that can be reached by charging alone is met in full.
+
+With `min_charge_kw` set, this also applies to the last bit before full. A step lasts 15 minutes, so a charging step stores at least a quarter hour at that power. When that no longer fits below `capacity_kwh`, the vehicle keeps the charge it has. With `min_charge_kw: 4.14` it can leave with up to about 1 kWh less than its capacity. When the minimum lies close to the maximum power, whole steps can also stop short of the target by more, but never by more than one step. A taper that ends below `min_charge_kw` prevents this, because the minimum does not apply there. This also holds for a V2H vehicle: it is not required to discharge first to make room for a charging step.
+
+#### EV charge derating
 
 Many vehicles reduce their charge power as the pack nears full. Setting `reduce_charge_above_soc_kwh` and `reduce_charge_min_kw` models this as a linear taper, in the same way as for batteries: full charge power up to the threshold, then a straight line down to `reduce_charge_min_kw` at `capacity_kwh`. The departure target is clamped to what the taper allows the vehicle to reach before the deadline.
 
@@ -916,188 +909,24 @@ Two limitations apply when fitting the parameters:
 - The power limit is evaluated at the SOC at the start of each 15-minute step. A steep taper is therefore modelled somewhat optimistically; for a Nissan Leaf the modelled final stretch comes out roughly a third shorter than measured. Fit the parameters with that in mind.
 - The taper ends at `capacity_kwh`. Set `capacity_kwh` to the SOC at which charging actually stops, not the nominal pack size. A car that stops at 95.1% on its own scale should have `capacity_kwh` set to that SOC.
 
-#### `deferrable_loads` (dict, keyed by device name)
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `power_profile` | list of float > 0 | — | Per-step power draw in kW, one entry per 15-minute step of the run cycle. The array length determines the run duration. Example: `[2.0, 0.8, 0.8, 2.5]` models a 4-step cycle. |
-| `topic_window_earliest` | string or null | derived | MQTT topic publishing earliest permitted start (ISO 8601 UTC). Derived as `{prefix}/input/deferrable/{name}/window_earliest`. |
-| `topic_window_latest` | string or null | derived | MQTT topic publishing latest permitted end (ISO 8601 UTC). Derived as `{prefix}/input/deferrable/{name}/window_latest`. |
-| `topic_committed_start_time` | string or null | derived | Optional MQTT topic where the automation publishes the actual start datetime when the load physically begins (retained, ISO 8601 UTC). Derived as `{prefix}/input/deferrable/{name}/committed_start`. |
-| `topic_recommended_start_time` | string or null | derived | MQTT topic to which mimirheim publishes the solver-recommended start datetime (ISO 8601 UTC, retained) after each solve. Only published when the load is in binary scheduling state (not running or committed). Derived as `{prefix}/output/deferrable/{name}/recommended_start`. |
-
-#### `static_loads` (dict, keyed by device name)
-
-| Field | Type | Description |
-|---|---|---|
-| `topic_forecast` | string or null | MQTT topic for the timestamped load forecast (`list[{ts, kw, confidence}]`). Derived as `{prefix}/input/baseload/{name}/forecast` when absent. |
-
-Several static loads may be configured, for example the heat pump forecast from its own meter next to the rest of the house. Each enters the power balance with its own forecast; their sum is the household load.
-
-#### `hybrid_inverters` (dict, keyed by device name)
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `capacity_kwh` | float > 0 | — | Battery capacity in kWh. |
-| `min_soc_kwh` | float ≥ 0 | 0.0 | Minimum SOC the solver will discharge to. |
-| `charge_segments` | list (min 1) | — | Piecewise efficiency segments for charging. |
-| `discharge_segments` | list (min 1) | — | Piecewise efficiency segments for discharging. |
-| `wear_cost_eur_per_kwh` | float ≥ 0 | 0.0 | Degradation cost per kWh throughput. |
-| `max_pv_kw` | float > 0 | — | Peak PV input power in kW (used to clip the forecast). |
-| `topic_pv_forecast` | string or null | derived | MQTT topic for the PV power forecast. Derived as `{prefix}/input/hybrid/{name}/pv_forecast`. |
-| `inputs.soc.topic` | string or null | derived | MQTT topic for SOC readings. Derived as `{prefix}/input/hybrid/{name}/soc`. |
-| `inputs.soc.unit` | `kwh` or `percent` | — | Unit of the published SOC value. |
-
-#### `thermal_boilers` (dict, keyed by device name)
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `capacity_litres` | float > 0 | — | Tank volume in litres. |
-| `min_temp_c` | float | — | Minimum tank temperature required to satisfy DHW demand (°C). |
-| `max_temp_c` | float | — | Maximum permissible tank temperature (°C). |
-| `heat_loss_coeff_kw_per_k` | float > 0 | — | Tank heat loss coefficient (kW/K). |
-| `element_power_kw` | float > 0 | — | Electrical power of the heating element (kW). |
-| `cop` | float > 0 | 1.0 | Coefficient of performance (1.0 for pure resistance). |
-| `min_run_steps` | int ≥ 0 | 0 | Minimum consecutive steps the element must run once switched on (avoids short cycling). |
-| `inputs.topic_current_temp` | string or null | derived | MQTT topic for the current tank temperature (plain float, °C). Derived as `{prefix}/input/thermal_boiler/{name}/temp_c`. |
-
-#### `space_heating_hps` (dict, keyed by device name)
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `elec_power_kw` | float > 0 | — | Electrical input power at full operation (kW). |
-| `cop` | float > 0 | — | Coefficient of performance for space heating. |
-| `mode` | `on_off` or `sos2` | `on_off` | Dispatch mode. `on_off`: binary on/off; `sos2`: continuous modulation. |
-| `min_power_fraction` | float ∈ (0, 1] | 0.3 | Minimum operating point as a fraction of `elec_power_kw` (SOS2 mode only). |
-| `min_run_steps` | int ≥ 0 | 0 | Minimum consecutive running steps (on/off mode only). |
-| `inputs.topic_heat_needed_kwh` | string or null | derived | MQTT topic for the heat demand over the horizon (plain float, kWh). Required when `building_thermal` is not configured. Derived as `{prefix}/input/space_heating/{name}/heat_needed_kwh`. |
-| `inputs.topic_heat_produced_today_kwh` | string or null | derived | MQTT topic for the cumulative heat produced today (plain float, kWh). Informational only; the solver does not read this topic. Derived as `{prefix}/input/space_heating/{name}/heat_produced_today_kwh`. |
-| `building_thermal` | object or null | null | Optional building thermal model (BTM). When set, replaces the degree-days demand constraint with first-order temperature dynamics. |
-
-`building_thermal` fields:
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `thermal_capacity_kwh_per_k` | float > 0 | — | Building thermal mass (kWh/K). |
-| `heat_loss_coeff_kw_per_k` | float > 0 | — | Building heat loss coefficient (kW/K). |
-| `comfort_min_c` | float | 19.0 | Minimum required indoor temperature (°C). |
-| `comfort_max_c` | float | 24.0 | Maximum allowed indoor temperature (°C). |
-| `inputs.topic_current_indoor_temp_c` | string or null | derived | MQTT topic for the current indoor temperature (plain float or JSON `{temp_c: float}`, °C). Derived as `{prefix}/input/space_heating/{name}/btm/indoor_temp_c`. |
-| `inputs.topic_outdoor_temp_forecast_c` | string or null | derived | MQTT topic for the outdoor temperature forecast (JSON array of floats, °C, one per 15-minute step). Derived as `{prefix}/input/space_heating/{name}/btm/outdoor_forecast_c`. |
-
-#### `combi_heat_pumps` (dict, keyed by device name)
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `capacity_litres` | float > 0 | — | DHW tank volume in litres. |
-| `min_temp_c` | float | — | Minimum DHW tank temperature (°C). |
-| `max_temp_c` | float | — | Maximum DHW tank temperature (°C). |
-| `heat_loss_coeff_kw_per_k` | float > 0 | — | DHW tank heat loss coefficient (kW/K). |
-| `elec_power_kw` | float > 0 | — | Electrical input power at full operation (kW). |
-| `cop_dhw` | float > 0 | — | COP when operating in DHW mode. |
-| `cop_sh` | float > 0 | — | COP when operating in SH mode. |
-| `min_run_steps` | int ≥ 0 | 0 | Minimum consecutive steps per operating mode. |
-| `inputs.topic_current_temp` | string or null | derived | MQTT topic for the current DHW tank temperature (plain float, °C). Derived as `{prefix}/input/combi_hp/{name}/temp_c`. |
-| `inputs.topic_heat_needed_kwh` | string or null | derived | MQTT topic for the SH heat demand over the horizon (plain float, kWh). Required when `building_thermal` is not configured. Derived as `{prefix}/input/combi_hp/{name}/sh_heat_needed_kwh`. |
-| `building_thermal` | object or null | null | Optional building thermal model. Same structure and semantics as for `space_heating_hps`. Only SH mode is affected; DHW tank dynamics are independent. |
-
-#### `readiness` (optional)
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `min_horizon_hours` | float ≥ 0 | 1.0 | Minimum forecast coverage in hours required before a solve is permitted. A trigger received with less coverage is ignored. |
-| `warn_below_hours` | float ≥ 0 | 8.0 | Log a warning when forecast coverage is below this threshold, but proceed with the solve. |
-| `max_gap_hours` | float ≥ 0 | 2.0 | Log a warning when any forecast series has a gap wider than this threshold within the active horizon. |
-
-#### `objectives` (optional)
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `balanced_weights.cost_weight` | float ≥ 0 | 1.0 | Weight on revenue/cost terms when strategy is `balanced`. |
-| `balanced_weights.self_sufficiency_weight` | float ≥ 0 | 1.0 | Weight on grid import penalty. |
-| `min_dispatch_gain_eur` | float ≥ 0 | 0.0 | Minimum projected saving in EUR required to dispatch storage. Below this threshold mimirheim publishes an idle schedule. 0.0 disables. The saving is measured against the naive baseline (`naive_cost_eur`): storage idle, a plugged-in charge-only EV charged at full power (capped by any charge derating) from the first step with the energy the plan gives it, and a scheduled deferrable load started at the start of its window. Not applied while an EV charge deadline is active or a deferrable load has a window, is running, or has a committed start. |
-| `exchange_shaping_weight` | float ≥ 0 | 0.0 | Weight for the optional secondary term `lambda × Σ_t(import_t + export_t)`. Breaks solver indifference on flat or near-symmetric tariffs by favouring lower total exchange. Must be orders of magnitude smaller than typical prices (e.g. `1e-4`). 0.0 disables. |
-
-#### `constraints` (optional)
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `max_import_kw` | float or null | null | Hard cap on grid import across the horizon. |
-| `max_export_kw` | float or null | null | Hard cap on grid export. `0.0` enforces zero export. |
-
-#### `homeassistant` (optional)
-
-See [Section 11](#11-home-assistant-integration).
-
-#### `debug` (optional)
-
-| Field | Type | Default | Description |
-|---|---|---|---|
-| `dump_dir` | path or null | null | Directory for solve dump files. Null = disabled. |
-| `max_dumps` | int ≥ 0 | 50 | Maximum retained dump file pairs. 0 = unlimited. |
-
 ### Topic naming convention
 
 All MQTT topics mimirheim reads and writes follow a predictable naming convention
 derived from `mqtt.topic_prefix`. No topic string needs to appear in the
-configuration for a standard single-broker deployment; every topic field
-defaults to `None` and is filled in at startup by the schema validator.
+configuration for a standard single-broker deployment; a topic field
+that is left out is filled in at startup by the schema validator. For example,
+`batteries.{name}.inputs.soc.topic` becomes `{prefix}/input/battery/{name}/soc`.
+
+The wiki lists every topic with the config field that changes it: [Topics-Mimirheim](https://github.com/jsimonetti/mimirheim/wiki/Topics-Mimirheim). That page is generated as well. `docs/contract/topics.txt` lists the topics of the version it is in.
 
 To override the derived topic for any field, set it explicitly in the YAML.
 Override only when you need to read a sensor from a non-mimirheim namespace (e.g.
 a Home Assistant entity topic) or when sharing a topic between multiple instances.
 
-**Global topics** (prefix = `mimirheim`):
-
-| Config field | Derived topic |
-|---|---|
-| `outputs.schedule` | `mimir/strategy/schedule` |
-| `outputs.current` | `mimir/strategy/current` |
-| `outputs.last_solve` | `mimir/status/last_solve` |
-| `outputs.availability` | `mimir/status/availability` |
-| `inputs.prices` | `mimir/input/prices` |
-| `reporting.notify_topic` | `mimir/status/dump_available` |
-
-**Device input topics** (`{p}` = topic prefix):
-
-| Config field | Derived topic |
-|---|---|
-| `batteries.{name}.inputs.soc.topic` | `{p}/input/battery/{name}/soc` |
-| `ev_chargers.{name}.inputs.soc.topic` | `{p}/input/ev/{name}/soc` |
-| `ev_chargers.{name}.inputs.plugged_in_topic` | `{p}/input/ev/{name}/plugged_in` |
-| `hybrid_inverters.{name}.inputs.soc.topic` | `{p}/input/hybrid/{name}/soc` |
-| `hybrid_inverters.{name}.topic_pv_forecast` | `{p}/input/hybrid/{name}/pv_forecast` |
-| `pv_arrays.{name}.topic_forecast` | `{p}/input/pv/{name}/forecast` |
-| `static_loads.{name}.topic_forecast` | `{p}/input/baseload/{name}/forecast` |
-| `deferrable_loads.{name}.topic_window_earliest` | `{p}/input/deferrable/{name}/window_earliest` |
-| `deferrable_loads.{name}.topic_window_latest` | `{p}/input/deferrable/{name}/window_latest` |
-| `deferrable_loads.{name}.topic_committed_start_time` | `{p}/input/deferrable/{name}/committed_start` |
-| `thermal_boilers.{name}.inputs.topic_current_temp` | `{p}/input/thermal_boiler/{name}/temp_c` |
-| `space_heating_hps.{name}.inputs.topic_heat_needed_kwh` | `{p}/input/space_heating/{name}/heat_needed_kwh` |
-| `space_heating_hps.{name}.inputs.topic_heat_produced_today_kwh` | `{p}/input/space_heating/{name}/heat_produced_today_kwh` |
-| `space_heating_hps.{name}.building_thermal.inputs.topic_current_indoor_temp_c` | `{p}/input/space_heating/{name}/btm/indoor_temp_c` |
-| `space_heating_hps.{name}.building_thermal.inputs.topic_outdoor_temp_forecast_c` | `{p}/input/space_heating/{name}/btm/outdoor_forecast_c` |
-| `combi_heat_pumps.{name}.inputs.topic_current_temp` | `{p}/input/combi_hp/{name}/temp_c` |
-| `combi_heat_pumps.{name}.inputs.topic_heat_needed_kwh` | `{p}/input/combi_hp/{name}/sh_heat_needed_kwh` |
-| `combi_heat_pumps.{name}.building_thermal.inputs.topic_current_indoor_temp_c` | `{p}/input/combi_hp/{name}/btm/indoor_temp_c` |
-| `combi_heat_pumps.{name}.building_thermal.inputs.topic_outdoor_temp_forecast_c` | `{p}/input/combi_hp/{name}/btm/outdoor_forecast_c` |
-
-**Device output topics:**
-
-| Config field | Derived topic |
-|---|---|
-| `batteries.{name}.outputs.exchange_mode` | `{p}/output/battery/{name}/exchange_mode` |
-| `batteries.{name}.outputs.soc_ratchet` | `{p}/status/battery/{name}/soc_ratchet` |
-| `ev_chargers.{name}.outputs.exchange_mode` | `{p}/output/ev/{name}/exchange_mode` |
-| `ev_chargers.{name}.outputs.loadbalance_cmd` | `{p}/output/ev/{name}/loadbalance` |
-| `pv_arrays.{name}.outputs.power_limit_kw` | `{p}/output/pv/{name}/power_limit_kw` |
-| `pv_arrays.{name}.outputs.zero_export_mode` | `{p}/output/pv/{name}/zero_export_mode` |
-| `pv_arrays.{name}.outputs.on_off_mode` | `{p}/output/pv/{name}/on_off_mode` |
-| `deferrable_loads.{name}.topic_recommended_start_time` | `{p}/output/deferrable/{name}/recommended_start` |
-
-Device output topics are derived for all devices regardless of whether the
-corresponding capability is enabled. A disabled capability means the topic is
-present in the config but never published.
+Output topics are derived regardless of whether the corresponding
+capability is enabled. A disabled capability means the topic is present in the
+config but never published. `hybrid_inverters.{name}.outputs.exchange_mode` is
+the exception: it is not derived and must be set explicitly.
 
 See IMPLEMENTATION_DETAILS §14 for the derivation mechanics and override pattern.
 
@@ -1105,13 +934,13 @@ See IMPLEMENTATION_DETAILS §14 for the derivation mechanics and override patter
 
 ## 10. Readiness and Staleness
 
-mimirheim tracks the freshness of every required input. A solve is attempted only when all required inputs are present, sensor readings are within their staleness window, and forecast data covers at least the minimum horizon.
+A solve is attempted only when all required inputs have been received and forecast data covers at least the minimum horizon.
 
 ### Trigger-driven solves
 
 mimirheim does not solve on a fixed timer. A solve is triggered exclusively by a message on `{prefix}/input/trigger`. The trigger is typically published by an external scheduler (a cron job, an HA automation, or the `mimirheim_helpers/scheduler` companion tool) after all data sources have been updated for the current cycle.
 
-If a trigger arrives while inputs are insufficient, mimirheim logs a warning and takes no action. The trigger is not queued or replayed.
+If a trigger arrives while inputs are insufficient, mimirheim logs a warning, publishes an error status on `outputs.last_solve`, and does not solve. The trigger is not queued or replayed.
 
 ### Sensor inputs
 
@@ -1141,7 +970,7 @@ At trigger time, mimirheim computes:
 
 ```
 solve_start = now, floored to the nearest 15-minute boundary
-horizon_end = min(last_ts for each forecast series that lies at or after solve_start)
+horizon_end = min(last_ts of each PV and static load series, latest last_ts of all price topics)
 n_steps     = (horizon_end − solve_start) in 15-minute steps
 ```
 
@@ -1162,10 +991,8 @@ If any forecast series has a gap wider than `readiness.max_gap_hours` within the
 | Input | Behaviour when absent |
 |---|---|
 | `{prefix}/input/strategy` | Strategy defaults to `minimize_cost`; solve is not blocked |
-| `{deferrable_loads.*.topic_window_earliest}` | Deferrable load excluded from this solve |
-| `{deferrable_loads.*.topic_window_latest}` | Deferrable load excluded from this solve |
-| `{space_heating_hps.*.inputs.topic_heat_needed_kwh}` | Space heating HP excluded when BTM is not configured and no demand is present |
-| `{combi_heat_pumps.*.inputs.topic_heat_needed_kwh}` | Combi HP SH mode excluded when BTM is not configured and no SH demand is present |
+| `{deferrable_loads.*.topic_window_earliest}` | Deferrable load excluded from this solve, unless it is running or committed |
+| `{deferrable_loads.*.topic_window_latest}` | Deferrable load excluded from this solve, unless it is running or committed |
 
 ### Retained messages
 
@@ -1185,7 +1012,7 @@ Enable in config:
 homeassistant:
   enabled: true
   discovery_prefix: homeassistant   # default; change only if HA uses a custom prefix
-  device_name: mimirheim                 # human-readable label in HA device registry
+  device_name: mimirheim            # human-readable label in HA device registry; default: mimir
   # device_id: my-mimirheim              # optional; defaults to mqtt.client_id
 ```
 
@@ -1193,11 +1020,13 @@ Discovery payloads are published retained on every broker connection. The follow
 
 | Entity | HA type | State topic | Value | JSON attributes |
 |---|---|---|---|---|
-| `{device_name} Grid Forecast` | sensor (power) | `outputs.current` | `grid_import_kw - grid_export_kw` (net, positive = import) | `forecast` — array of `{import, export}` per step (kW, 3 dp) |
-| `{device_name} Solve Status` | sensor | `outputs.last_solve` | `status` | — |
-| `{device_name} {device_name} setpoint` | sensor (power) | `{prefix}/device/{name}/setpoint` | `kw` | `forecast` — array of `{kw}` per step (storage devices: also `soc_kwh`) |
+| `{device_name} Grid Forecast` | sensor (power) | `outputs.current` | `grid_import_kw - grid_export_kw` (net, positive = import) | `forecast` — array of `{import, export, ts}` per step (kW, 3 dp) |
+| `{device_name} Solve Status` | sensor | `outputs.last_solve` | `status` | the whole payload |
+| `{device_name} Trigger Run` | button | - | - | - |
+| `{device_name} Strategy` | select | `{prefix}/input/strategy` | `strategy` | - |
+| `{device_name} {name} setpoint` | sensor (power) | `{prefix}/device/{name}/setpoint` | `kw` | `forecast` — array of `{kw, ts}` per step (storage devices: also `soc_kwh`) |
 
-The last row is repeated for every configured device across all device sections.
+The last row is repeated for every configured device across all device sections. Depending on the configuration there are also entities for deferrable load windows and start times, for the control topics of PV arrays, batteries and EV chargers, and for the external inputs of hybrid inverters and heat pumps. The exchange mode of a hybrid inverter has no entity.
 
 All entities use `outputs.availability` as their `availability_topic`, so they appear as unavailable in HA when mimirheim is offline.
 
@@ -1207,9 +1036,9 @@ Every setpoint sensor and the grid sensor carry a `forecast` JSON attribute deri
 
 For battery and EV charger setpoint sensors, each entry contains:
 - `kw` — scheduled power in kW (negative = charging, positive = discharging)
-- `soc_kwh` — terminal state of charge in kWh at the end of the step
+- `soc_kwh` — terminal state of charge in kWh at the end of the step. It is `null` for a car that is not plugged in
 
-For all other device setpoint sensors, each entry contains only `kw`. For the grid sensor, each entry contains `import` and `export` (both in kW, rounded to 3 decimal places).
+For all other device setpoint sensors, each entry contains `kw`. For the grid sensor, each entry contains `import` and `export` (both in kW, rounded to 3 decimal places). Every entry also has `ts`, the start of the step.
 
 In `apexcharts-card`, reference the forecast array via `json_attributes_path: $.forecast`:
 
@@ -1231,12 +1060,12 @@ automation:
   action:
     - service: mqtt.publish
       data:
-        topic: mimir/input/bat/soc
+        topic: mimir/input/battery/home_battery/soc
         retain: true
         payload: "{{ states('sensor.battery_soc_kwh') | float }}"
 ```
 
-For PV and load forecasts, publish a flat JSON array (one value per 15-minute step) retained to the configured `topic_forecast` topic.
+For PV and load forecasts, publish the timestamped JSON array described in [Section 6](#6-input-schema), retained, to the `topic_forecast` topic.
 
 ---
 
@@ -1245,23 +1074,46 @@ For PV and load forecasts, publish a flat JSON array (one value per 15-minute st
 ### Running the tests
 
 ```bash
-uv run pytest          # unit + scenario tests (fast, no broker required)
-uv run pytest -m integration   # integration tests (require in-process broker, ~20 s)
-uv run pytest --update-golden  # regenerate golden files after solver changes
+uv run python scripts/check.py  # lint, import boundaries and all tests except benchmarks (what CI runs)
+uv run pytest          # unit + scenario tests only (fast, no broker required)
+uv run pytest -m integration   # integration tests (in-process broker, slower)
+uv run pytest tests/scenarios/ --update-golden  # update golden files after an intended change in behaviour
 ```
 
 ### Test layers
 
-**Unit tests** (`tests/unit/`) — device constraint logic, objective builder, config schema validation, input parser, MQTT publisher, HA discovery, and readiness state. All run without a broker or solver binary. Coverage includes happy paths and validation rejection (sad paths) for every Pydantic model.
+**Unit tests** (`tests/unit/`) — device constraint logic, objective builder, config schema validation, input parser, MQTT publisher, HA discovery, and readiness state. They run without a broker. Tests of device constraints solve small models with the bundled solver. Coverage includes happy paths and validation rejection (sad paths) for every Pydantic model.
 
-**Scenario tests** (`tests/scenarios/`) — golden file regression. `build_and_solve()` is a pure function; each scenario is a directory with `input.json`, `config.yaml`, and `golden.json`. The test calls the solver and compares the result field-by-field. Golden files are committed and updated only deliberately with `--update-golden`.
+**Scenario tests** (`tests/scenarios/`) — golden file regression. Each scenario is a directory with `input.json`, `config.yaml`, and `golden.json`. The test runs the steps of the solve loop and compares the objective, the costs, the status and the control flags. The schedule itself is not compared, because different schedules can be equally good; it is checked against physical rules instead. Golden files are committed and updated only deliberately with `--update-golden`.
 
 | Scenario | Assertion |
 |---|---|
 | `flat_price` | Battery does not cycle; no economic incentive to do so |
 | `high_price_spread` | Battery charges when prices are low, discharges when high |
 | `ev_not_plugged` | Schedule produced without EV (`available: false`); no crash |
+| `pv_staged_negative_export_medium_battery` | Staged PV picks the highest stage that the battery can absorb |
+| `pv_staged_negative_export_near_full_battery` | Battery makes room for PV at the cheapest export step |
+| `pv_staged_negative_export_near_full_zex` | No export at any step when export is forbidden |
+| `pv_staged_positive_export` | Staged PV picks the highest stage and exports the surplus |
+| `ev_charges_before_departure` | A plugged-in car reaches its target before it leaves, in the cheapest steps until then |
+| `ev_powers_the_house` | Vehicle-to-home: a car charges when power is cheap and feeds the house when it is not |
+| `deferrable_load_in_its_window` | A deferrable load runs once, inside its window, at the start that suits its power profile |
+| `hybrid_inverter_stores_its_panels` | A hybrid inverter stores its own solar power behind the inverter, with the loss of each conversion counted once |
+| `boiler_keeps_its_tank_warm` | A boiler heats when power is cheap, runs for its minimum time, and keeps heat for later |
+| `heat_pump_with_power_stages` | A heat pump with power stages meets the heat demand, within its top stage and with the efficiency of each stage |
+| `house_stays_comfortable` | The building thermal model heats ahead of expensive hours, but not above the comfort band |
+| `combi_heat_pump_takes_turns` | A combined heat pump heats water or the house, never both at once, and one run may do both |
+| `two_different_batteries` | Two batteries each keep their own charge, size, power and efficiency |
+| `two_pv_arrays_limited_and_switched` | One PV array is limited to any power and another is only switched, so that no more is exported at a loss than needed |
+| `battery_with_efficiency_curve` | A battery with an efficiency curve loses more at low power, also between two points of the curve |
+| `battery_slows_down_near_its_limits` | Derating: a battery charges slower when almost full and discharges slower when almost empty |
+| `battery_periodic_full_charge` | The periodic full charge fills the battery before its deadline and holds it full, although that costs money |
+| `uncertain_price_counts_less` | A price with a confidence below 1.0 weighs less in the decision, but not in the reported costs |
+| `strategy_minimize_consumption` | The minimize_consumption strategy first imports as little as possible, and only then as cheaply as possible |
+| `strategy_balanced` | The balanced strategy weighs import against cost, and lands between the other two strategies |
 
-**Integration tests** (`tests/integration/`) — full MQTT round-trip against an `amqtt` in-process broker. Marked `@pytest.mark.integration` and excluded from the default test run. Covers retained message delivery on connect, the happy-path schedule publish, and the infeasible-solve status path.
+**Generated households** (`tests/generated/`): random small households, solved and checked against the rules in `tests/validator/`. A failure names the seed. Run other households than the fixed set with `uv run pytest tests/generated --seeds 1000:2000`.
+
+**Integration tests** (`tests/integration/`) — full MQTT round-trip against an `amqtt` in-process broker. Marked `@pytest.mark.integration` and excluded from the default test run. Covers retained message delivery on connect, the happy-path schedule publish, the infeasible-solve status path, and the config service.
 
 

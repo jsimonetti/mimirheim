@@ -66,6 +66,52 @@ def build_ha_engine(db_url: str) -> sa.Engine:
 # ---------------------------------------------------------------------------
 
 
+def _limited_hours(
+    conn: sa.Connection, entity_id: str, hours: set[int], array_name: str
+) -> set[int]:
+    """Return the hours in which a limiting sensor was above 0.
+
+    Home Assistant stores an hourly mean only for ``sensor`` entities with
+    ``state_class: measurement``. On/off sensors have no hourly statistics, and
+    counters have only a sum. A sensor without a mean in any of the hours has no
+    effect, which is logged as a warning.
+
+    Args:
+        conn: An open SQLAlchemy connection to the HA database (read-only).
+        entity_id: Statistic ID of the limiting sensor.
+        hours: Start times of the hours to check. Must not be empty.
+        array_name: Array being imported, for the log.
+
+    Returns:
+        The subset of ``hours`` in which production was limited.
+    """
+    # The query selects a time range instead of listing the hours: a list needs
+    # one SQL parameter per hour, and databases limit the number of parameters.
+    result = conn.execute(
+        sa.text("""
+            SELECT lts.start_ts, lts.mean
+            FROM statistics lts
+            JOIN statistics_meta ltm ON lts.metadata_id = ltm.id
+            WHERE ltm.statistic_id = :eid
+              AND lts.start_ts BETWEEN :first_ts AND :last_ts
+              AND lts.mean IS NOT NULL
+        """),
+        {"eid": entity_id, "first_ts": min(hours), "last_ts": max(hours)},
+    )
+    means = {int(row[0]): float(row[1]) for row in result if int(row[0]) in hours}
+    if not means:
+        logger.warning(
+            "Array '%s': limiting sensor '%s' has no hourly mean in Home Assistant "
+            "for any of the %d imported hours, so it leaves out no hours. It must be "
+            "a numeric sensor with state_class 'measurement'; an on/off sensor needs "
+            "a numeric helper sensor.",
+            array_name, entity_id, len(hours),
+        )
+    # The mean is weighted by time, so it is above 0 as soon as the sensor was
+    # above 0 for part of the hour. That hour has lost production too.
+    return {hour for hour, mean in means.items() if mean > 0}
+
+
 def compute_hourly_kwh(
     conn: sa.Connection,
     entity_ids: list[str],
@@ -92,9 +138,10 @@ def compute_hourly_kwh(
         entity_ids: Statistic IDs to sum (e.g. ``["sensor.solaredge_energy"]``).
         start_ts: Only return rows with ``start_ts`` strictly greater than this
             value. Typically ``storage.get_latest_actuals_ts()``, or 0 on first run.
-        exclude_limiting_entity_ids: Optional list of binary/numeric sensor
-            entity IDs. Hours where any of these reads True or > 0 in
-            ``statistics`` are excluded. Defaults to None (no exclusion).
+        exclude_limiting_entity_ids: Optional list of numeric sensors that
+            are 0 when production is not limited. Hours in which the ``mean``
+            of any of these is above 0 are excluded; hours without a ``mean``
+            are kept. Defaults to None (no exclusion).
         array_name: Identifier written into each returned ``PvActualRow``. Leave
             empty when constructing rows outside the daemon context.
 
@@ -154,23 +201,9 @@ def compute_hourly_kwh(
     if not candidate_hours:
         return []
 
-    # Build exclusion set if limiting sensors are configured.
     excluded_hours: set[int] = set()
-    if exclude_limiting_entity_ids:
-        for eid in exclude_limiting_entity_ids:
-            result = conn.execute(
-                sa.text("""
-                    SELECT lts.start_ts, lts.sum
-                    FROM statistics lts
-                    JOIN statistics_meta ltm ON lts.metadata_id = ltm.id
-                    WHERE ltm.statistic_id = :eid
-                      AND lts.start_ts IN :hours
-                """),
-                {"eid": eid, "hours": tuple(candidate_hours)},
-            ).fetchall()
-            for ts, val in result:
-                if val is not None and val > 0:
-                    excluded_hours.add(int(ts))
+    for eid in exclude_limiting_entity_ids or []:
+        excluded_hours |= _limited_hours(conn, eid, candidate_hours, array_name)
 
     # Sum across entities per hour and build output rows.
     output: list[PvActualRow] = []

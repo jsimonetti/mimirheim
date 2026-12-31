@@ -130,6 +130,9 @@ dev = [
     # The floor stays at the version core pinned so the lock does not regress.
     "respx>=0.23.1",
     "jinja2>=3.0",
+    # Type checking, run by scripts/type_check.py.
+    "mypy>=2.5.0",
+    "types-pyyaml>=6.0.12.20261230",
 ]
 
 [tool.uv]
@@ -154,7 +157,7 @@ target-version = "py314"
 line-length = 100
 
 [tool.ruff.lint]
-# Deliberately narrow. These four families catch real defects rather than
+# Deliberately narrow. These three rule sets catch real defects rather than
 # style preferences, and the tree is clean under them, so the CI gate is
 # meaningful from the first commit rather than a wall of pre-existing noise.
 #
@@ -172,11 +175,30 @@ line-length = 100
 # Widen this list only together with the work to make the tree pass it.
 select = ["F", "E9", "B"]
 
+[tool.mypy]
+# scripts/type_check.py runs mypy and compares its errors with the recorded ones.
+files = ["mimirheim", "mimirheim_shared/mimirheim_shared"]
+python_version = "3.14"
+mypy_path = "$MYPY_CONFIG_FILE_DIR/mimirheim_shared:$MYPY_CONFIG_FILE_DIR/mimirheim_helpers/common"
+explicit_package_bases = true
+# Report errors only for `files`, not for the helper code that they import.
+follow_imports = "silent"
+disallow_untyped_defs = true
+# An ignore comment must name the error it hides, and must go once it hides none.
+warn_unused_ignores = true
+enable_error_code = ["ignore-without-code"]
+
+[[tool.mypy.overrides]]
+# The solver library has no type information, so every solver expression is Any.
+module = ["mip.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 addopts = "-m 'not integration and not benchmark' --import-mode=importlib"
 testpaths = [
     "tests",
+    "scripts/tests",
     "mimirheim_helpers/common/tests",
     "mimirheim_helpers/scheduler/tests",
     "mimirheim_helpers/prices/nordpool/tests",
@@ -193,7 +215,8 @@ testpaths = [
     "mimirheim_shared/tests",
 ]
 markers = [
-    "integration: marks tests that require a live MQTT broker (run with -m integration)",
+    "rule(id): names the rule in a docs/specs/ file that the test protects (checked by scripts/spec_rules.py)",
+    "integration: marks tests that use an in-process MQTT broker (run with -m integration)",
     "benchmark: marks performance benchmark tests (measured by pytest-benchmark, never fail on timing; run with -m benchmark)",
 ]
 filterwarnings = [

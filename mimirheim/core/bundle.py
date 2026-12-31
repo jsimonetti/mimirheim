@@ -8,7 +8,7 @@ Timestamped forecast step models (carried on MQTT, consumed by ReadinessState):
 Input models (assembled each solve cycle from live MQTT values):
     BatteryInputs, EvInputs, DeferrableWindow, SolveBundle
 
-Output models (produced by build_and_solve and published to MQTT / golden files):
+Output models (produced by build_and_solve and published to MQTT):
     DeviceSetpoint, ScheduleStep, SolveResult
 
 All models use ``extra="forbid"`` so that typos in field names and unexpected
@@ -20,6 +20,7 @@ vocabulary between the IO layer (which populates the models) and the solver core
 """
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -154,8 +155,8 @@ class HybridInverterInputs(BaseModel):
     Attributes:
         soc_kwh: Current battery state of charge in kWh. Must be non-negative.
         pv_forecast_kw: PV DC power forecast in kW for each time step in the
-            current horizon. Must contain at least one value. Length must equal
-            the horizon length used by the current solve.
+            current horizon. ``SolveBundle`` rejects one that is shorter than the
+            horizon. Values beyond the horizon are not used.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -166,6 +167,23 @@ class HybridInverterInputs(BaseModel):
         description="PV DC power forecast in kW per step for this inverter.",
     )
 
+    def panel_ac_power_kw(self, max_pv_kw: float, inverter_efficiency: float) -> list[float]:
+        """Return the AC power per step that the panels deliver while the battery rests.
+
+        The naive baseline and the idle schedule both use this, because they
+        must agree: idling is chosen because it should cost about what the
+        baseline does.
+
+        Args:
+            max_pv_kw: Peak power of the panels in kW, from the configuration.
+            inverter_efficiency: Fraction of DC power that reaches the AC side.
+
+        Returns:
+            Power in kW per step: the forecast clipped to ``[0, max_pv_kw]``,
+            after the conversion loss of the inverter. Never negative.
+        """
+        return [min(max(0.0, kw), max_pv_kw) * inverter_efficiency for kw in self.pv_forecast_kw]
+
 
 class SpaceHeatingInputs(BaseModel):
     """Live space heating demand received from MQTT, validated at the system boundary.
@@ -174,9 +192,9 @@ class SpaceHeatingInputs(BaseModel):
         heat_needed_kwh: Total thermal energy in kWh that the heat pump must
             produce this horizon. Computed externally (e.g. from degree-days)
             and published to MQTT by the home automation system. Zero means no
-            heating is currently needed — the device will stay off for this
-            solve cycle. Ignored when building_thermal is configured on the
-            device; the comfort envelope takes over then.
+            heating is currently needed, and the device stays off at any price.
+            Ignored when building_thermal is configured on the device; the
+            comfort envelope takes over then.
         current_indoor_temp_c: Current mean indoor temperature in degrees
             Celsius. Required when the device has building_thermal configured.
             Provides the initial condition for the BTM dynamics equation at
@@ -212,7 +230,8 @@ class CombiHeatPumpInputs(BaseModel):
             first step's temperature-dynamics constraint.
         heat_needed_kwh: Total space heating thermal energy in kWh required
             this horizon. Computed externally from degree-days data. Zero means
-            no space heating is needed — the HP may still run in DHW mode.
+            no space heating is needed: the HP does not heat the house at any
+            price, and may still run in DHW mode.
             Ignored when building_thermal is configured on the device.
         current_indoor_temp_c: Current mean indoor temperature in degrees
             Celsius. Required when the device has building_thermal configured.
@@ -283,6 +302,10 @@ class SolveBundle(BaseModel):
     at assembly time. Passed as a single validated argument to
     ``build_and_solve()``, which is a pure function with no I/O.
 
+    Every list in this model and in the models inside it has one value per step.
+    The solve loop relies on this when it cuts a bundle to the longest horizon,
+    so another kind of collection must not be a list.
+
     ``model_dump()`` of this object is the canonical format for debug dump
     input files and golden file input files (see IMPLEMENTATION_DETAILS §4, §5).
 
@@ -326,8 +349,8 @@ class SolveBundle(BaseModel):
         static_load_forecasts: Per-load forecast in kW per step, keyed by
             static_loads device name. The power balance gives each load its
             own series. The summed base_load_forecast is retained for the
-            naive-cost baseline, the reporter and backward-compatible dump
-            files.
+            reporter and backward-compatible dump files, and is the
+            baseline's fallback when no static load is configured.
         battery_inputs: Keyed by battery device name (matching config). Empty
             if no batteries are configured or their MQTT state is stale.
         ev_inputs: Keyed by EV device name. Empty if no EV is plugged in.
@@ -426,6 +449,35 @@ class SolveBundle(BaseModel):
     )
 
     @model_validator(mode="after")
+    def _series_cover_the_horizon(self) -> "SolveBundle":
+        """Reject bundles whose series do not have one value per step.
+
+        The horizon is the length of ``horizon_prices``. A shorter series would
+        fail in the middle of the solve, and longer ones mean that the prices
+        are cut short, which would give a shorter plan without a warning.
+
+        The forecast of a hybrid inverter may be longer. The solve reads only
+        the steps that it needs, and recorded inputs have such a forecast. A
+        device checks its outdoor temperatures itself, because they arrive on a
+        topic of their own that may cover more or fewer steps.
+        """
+        steps = len(self.horizon_prices)
+        for field in (
+            "horizon_export_prices", "horizon_confidence", "pv_forecast", "base_load_forecast"
+        ):  # fmt: skip
+            found = len(getattr(self, field))
+            if found != steps:
+                raise ValueError(f"{field} has {found} steps but horizon_prices has {steps}.")
+        for name, inputs in self.hybrid_inverter_inputs.items():
+            found = len(inputs.pv_forecast_kw)
+            if found < steps:
+                raise ValueError(
+                    f"The pv_forecast_kw of hybrid inverter {name!r} has {found} steps but "
+                    f"horizon_prices has {steps}."
+                )
+        return self
+
+    @model_validator(mode="after")
     def _pv_forecasts_consistent(self) -> "SolveBundle":
         """Reject bundles whose per-array series disagree with the summed series.
 
@@ -459,9 +511,9 @@ class SolveBundle(BaseModel):
     def _static_load_forecasts_consistent(self) -> "SolveBundle":
         """Reject bundles whose per-load series disagree with the summed series.
 
-        The power balance is built from ``static_load_forecasts``, while the
-        naive-cost baseline, dump files and the reporter read the summed
-        ``base_load_forecast``. The same 0.005 kW tolerance as for
+        The power balance and the naive-cost baseline use the static loads,
+        while the reporter reads the summed ``base_load_forecast``. The baseline
+        reads that sum only when no static load is configured. The same 0.005 kW tolerance as for
         ``pv_forecasts`` allows for values rounded independently in dumps.
         """
         if not self.static_load_forecasts:
@@ -484,6 +536,21 @@ class SolveBundle(BaseModel):
         return self
 
 
+# Every device type, by the name that its setpoints carry in published payloads.
+# ``mimirheim/devices/registry.py`` has the class for each.
+DeviceType = Literal[
+    "battery",
+    "pv",
+    "ev_charger",
+    "deferrable_load",
+    "static_load",
+    "hybrid_inverter",
+    "thermal_boiler",
+    "space_heating_hp",
+    "combi_heat_pump",
+]
+
+
 class DeviceSetpoint(BaseModel):
     """A single device's power setpoint for one time step.
 
@@ -491,10 +558,8 @@ class DeviceSetpoint(BaseModel):
         kw: Net power in kW. Positive means the device is producing power
             (e.g. V2H discharge, PV generation). Negative means the device is
             consuming power (e.g. battery charging, EV charging).
-        type: Device type string derived from the config section the device
-            belongs to (e.g. ``"battery"``, ``"ev_charger"``, ``"pv"``). Used
-            by the MQTT publisher to route the setpoint to the correct output
-            topic.
+        type: The type of the device. Used by the MQTT publisher to route the
+            setpoint to the correct output topic.
         power_limit_kw: For PV devices only. The production limit setpoint in
             kW that mimirheim instructs the inverter to apply. None for all
             non-PV devices and for PV devices whose inverter does not support
@@ -536,13 +601,14 @@ class DeviceSetpoint(BaseModel):
             Maps to the ``outputs.is_curtailed`` MQTT topic.
         soc_kwh: Terminal state of charge in kWh at the end of this time step.
             Populated for storage devices (batteries, EV chargers, hybrid
-            inverters) only. None for all other device types.
+            inverters) only. None for all other device types, and for an EV
+            charger without a car, whose charge is unknown.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     kw: float
-    type: str
+    type: DeviceType
     power_limit_kw: float | None = None
     zero_exchange_active: bool | None = None
     on_off_active: bool | None = None
@@ -564,7 +630,7 @@ class ScheduleStep(BaseModel):
         devices: Per-device setpoints for this step, keyed by device name.
             Storage devices (batteries, EV chargers, hybrid inverters) have
             their ``soc_kwh`` field populated; all other device types have
-            ``soc_kwh=None``.
+            ``soc_kwh=None``, and so has an EV charger without a car.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -608,7 +674,10 @@ class BatteryCareStatus(BaseModel):
             trajectory reaching the full target was found — usually because the
             load, the import limit or the charge power is outrunning the
             policy, though it can also be a trajectory the probe simply did not
-            find (see ``model_builder._probe_care_targets``). None means
+            find (see ``model_builder._probe_care_targets``). 0 means that the
+            probe finished and found no charge at all for this battery, for
+            example when it is empty and nothing can charge it; it requires
+            nothing of the solve. None means
             nothing was imposed at all: either no target was due, in which case
             ``full_target_kwh`` is None too, or one was due and the probe could
             not settle it within its budget, in which case ``full_target_kwh``
@@ -660,7 +729,10 @@ class BatteryCareStatus(BaseModel):
     enforced_target_kwh: float | None = Field(
         default=None,
         ge=0.0,
-        description="SOC in kWh the solve was actually required to reach.",
+        description=(
+            "SOC in kWh the solve was actually required to reach. 0 when the solver "
+            "finished and found no way to charge the battery."
+        ),
     )
     enforced_step: int | None = Field(
         default=None,
@@ -685,21 +757,22 @@ class SolveResult(BaseModel):
     Returned by ``build_and_solve()`` and consumed by both the MQTT publisher
     and the golden file test infrastructure.
 
-    ``model_dump()`` of this object is written as ``golden.json`` in scenario
-    test directories and is also the payload of the ``mimir/strategy/schedule``
-    MQTT topic (see IMPLEMENTATION_DETAILS §4).
+    ``model_dump()`` of this object is the payload of the
+    ``mimir/strategy/schedule`` MQTT topic. The golden files of the scenario
+    tests record its outcome (see IMPLEMENTATION_DETAILS §4).
 
     Attributes:
         strategy: The strategy that was active during this solve.
         strategy_degraded: True when the requested strategy could not be
             carried out in full and a weaker one produced this schedule. Set by
-            ``minimize_consumption`` on either of the two ways its first phase
-            can fail to establish a minimum: no solution at all, in which case
-            no volume is locked and the second phase solves for cost alone; or
-            a time-limited incumbent, which is locked but is an achievable
-            volume rather than a proven minimum. ``strategy`` still names what
-            was asked for, so this flag is the only thing saying the schedule
-            does not carry the minimum-import guarantee that name implies.
+            ``minimize_consumption`` in three cases: the first phase finds no
+            solution, so no volume is locked and the second phase solves for
+            cost alone; the first phase stops at the time limit, so the locked
+            volume is achievable but not proven to be the minimum; or the
+            second phase finds no solution, so this is the plan of the first
+            phase, which ignores prices. ``strategy`` still names what was
+            asked for, so this flag is the only thing saying that the schedule
+            is not all that this name promises.
         solve_time_utc: The 15-minute slot boundary that step 0 of ``schedule``
             refers to, copied from ``SolveBundle.solve_time_utc``. This is the
             single time origin for the whole result: every consumer that needs
@@ -718,13 +791,18 @@ class SolveResult(BaseModel):
         naive_cost_eur: Estimated cost in EUR of the naive baseline over the
             horizon: the same service as the plan, without any optimisation.
             No storage dispatch; a plugged-in charge-only EV takes the cell
-            energy the plan gives it at full power from the first step,
-            capped by any charge derating at each step's start-of-step SOC; a
-            deferrable load the solver scheduled runs from the start of its
-            window, and a running or committed one as planned. The grid
+            energy the plan gives it at full power from the first step, or
+            from ``window_earliest`` if that is later, capped by any charge
+            derating at each step's start-of-step SOC; a deferrable load the
+            solver scheduled runs from the start of its window, and a running
+            or committed one as planned. Heat pumps and boilers use the
+            electricity the plan gives them at full power from the first
+            step, with power stages at the top stage. The grid
             covers base load plus those loads minus PV (the arrays and any
             hybrid inverter's own panels) at the import price, and a surplus
             is exported at the export price. Zero for infeasible solves.
+            When ``dispatch_suppressed`` is True, all three costs are still
+            those of the plan that was not carried out.
         optimised_cost_eur: Raw grid cash flow in EUR of the solved schedule:
             import cost minus export revenue, with no adjustment for stored
             energy. Computed as
@@ -734,6 +812,8 @@ class SolveResult(BaseModel):
             stored energy across all batteries, hybrid inverters and plugged-in
             V2H-capable EVs over the horizon. A charge-only EV (no discharge
             segments) is consumption, not storage, and contributes nothing.
+            Nor does heat in a tank: the baseline buys the same electricity
+            for it.
             Positive when the horizon ends with more energy stored than it
             started with. Computed as
             ``avg_import_price × soc_delta_cell_kwh × avg_discharge_eff``
@@ -776,16 +856,20 @@ class SolveResult(BaseModel):
         description=(
             "True when the gain over the naive baseline was below "
             "config.objectives.min_dispatch_gain_eur and mimirheim published an idle "
-            "schedule instead of the optimised one."
+            "schedule instead of the optimised one. The costs are still those of the "
+            "optimised one."
         ),
     )
     naive_cost_eur: float = Field(
         default=0.0,
         description=(
             "Estimated cost in EUR of the naive baseline: no storage dispatch, a "
-            "charge-only EV charged at full (derated) power from the first step, a scheduled "
-            "deferrable load started at the start of its window. Base load plus those "
-            "loads minus PV, imported or exported at each step's price."
+            "charge-only EV charged at full (derated) power from the first step or from its "
+            "window_earliest, a scheduled deferrable load started at the start of its window, "
+            "and heat pumps and boilers using the electricity of the plan at full power from "
+            "the first step. Base load plus those loads minus PV, imported or exported at each "
+            "step's price. An idle schedule (dispatch_suppressed) keeps the costs of the plan "
+            "that it replaced."
         ),
     )
     optimised_cost_eur: float = Field(

@@ -15,36 +15,49 @@ class ModelContext:
         self.dt = dt             # time step duration in hours (0.25 for quarter-hourly)
 ```
 
-`ModelContext` does **not** carry `SolveBundle` or `MimirheimConfig`. Those are passed explicitly where needed so that the data flow stays visible at each call site. Devices receive their slice of the bundle via `add_constraints(ctx, inputs)` and read their config from `self.config` (set at construction per §6).
+`ModelContext` does **not** carry `SolveBundle` or `MimirheimConfig`. Those are passed explicitly where needed so that the data flow stays visible at each call site. Devices take their part of the bundle in `add_constraints_from` and read their config from `self.config` (set at construction per §6).
 
-`dt` is always `0.25` (15 minutes). The horizon length $H$ is variable — it equals the number of 15-minute steps between `solve_start` and `horizon_end` as computed by `compute_horizon_steps()`. The time step duration is fixed regardless of horizon length.
+`dt` is always `0.25` (15 minutes). The horizon length $H$ is variable — it equals the number of 15-minute steps between `solve_start` and `horizon_end` as computed by `ReadinessState` (section 7), capped at `solver.max_horizon_steps`. The time step duration is fixed regardless of horizon length. `mimirheim/core/steps.py` holds the length of a step and the only conversion from a time to a step: rounded up for a time from which something may start, and to the last step that has ended for a deadline.
 
 ## Device method contract
 
-Every device class in `mimirheim/devices/` must implement four methods. The model builder calls them in order without knowing the device type:
+`mimirheim/devices/contract.py` defines the `Device` Protocol, which is all that `build_and_solve`, the schedule, the naive baseline and the stored-energy credit know about a device. None of them names a device type, and `scripts/import_boundaries.py` keeps the device modules out of `model_builder.py`. `mimirheim/devices/registry.py` lists the class for each config section, and the type checker verifies there that each class implements the contract. `tests/unit/test_device_type_lists.py` compares every other list of device types with the registry.
+
+The order of the registry is the order of the variables and constraints in the model. Keep it: another order can make CBC return another of several equally good schedules, or take longer.
+
+What only some types do is in three small Protocols beside `Device`: `SharesDirection`, `ChoosesStart` and `ChargesFully`. Two more, `Enforcer` and `LoadBalancer`, are what control arbitration needs. They are in `mimirheim/core/enforcement.py`, because core code must not import device modules. A class takes part by having their members, and central code asks with `isinstance`. `tests/unit/test_device_type_lists.py` records which types take part and why the others do not.
+
+**After the solve.** `apply_gain_threshold` and `assign_control_authority` work on a finished `SolveResult`, which can also be an idle schedule that no solver made. They create new devices with `create_devices` in `model_builder.py` and call only members that need no solver variables: `idle_power_kw`, `must_act` and the two arbitration Protocols. A device answers these from its configuration, the bundle and the published schedule. Passing on the devices of the solve would tie both steps to a solver that is still in memory.
+
+**What a device sends and receives over MQTT is not in the contract**, because device classes must not depend on MQTT. Two tables hold it, each with one entry per config section. `DEVICE_INPUTS` in `mimirheim/core/device_inputs.py` has the input topics, what a solve needs of each, and how they become the inputs in the bundle. `MqttClient` and `ReadinessState` both use it, so it is in core: core code does not import from `mimirheim/io/`. `DEVICE_OUTPUTS` in `mimirheim/io/device_outputs.py` has the control messages and the Home Assistant entities, for `MqttPublisher` and `ha_discovery.py`. `tests/unit/test_device_type_lists.py` compares both with the registry. Policies of one type stay outside the tables: the periodic full charge of batteries in `ReadinessState` and `MqttPublisher`, and the departure target of a car in `ReadinessState`.
+
+**Household totals.** The bundle has a total for the base load and for PV beside the forecasts per device. `Device.baseline_total` says which total the baselines of a type replace. The naive cost counts a total only when no configured device replaces it. The power balance never does: without a device, a total is not in the plan. A hybrid inverter replaces the PV total too, because its panels have their own forecast.
+
+**Heat in a tank.** `stored_energy` of a boiler or combi heat pump returns the heat, so the objective gives it a value at the end of the horizon. It has no `initial_kwh`, so `soc_credit_eur` does not count it. The naive cost has the electricity that the plan uses for heat, so both sides buy the same amount.
+
+**The baseline of heat.** `from_first_step` in `mimirheim/devices/baseline.py` spreads the electricity of the plan from the first step on, at the rated power or the top stage. It ignores the range of the tank or room, so the baseline can be cheaper than any possible plan: when the tank is full at the cheap hours, for instance. The saving is then negative although dispatch is useful, which is why `apply_gain_threshold` never idles a negative saving.
+
+`Grid` is not a `Device`: it has no name and there is always one. It does have the four methods below, which every device class has.
 
 ```python
-class Device(Protocol):
-    name: str
+def add_variables(self, ctx: ModelContext) -> None:
+    """Declare all MIP variables owned by this device."""
 
-    def add_variables(self, ctx: ModelContext) -> None:
-        """Declare all MIP variables owned by this device."""
+def add_constraints(self, ctx: ModelContext, inputs: ...) -> None:
+    """Add physics constraints. inputs is this device's validated MQTT state."""
 
-    def add_constraints(self, ctx: ModelContext, inputs: DeviceInputs) -> None:
-        """Add physics constraints. inputs carries the validated MQTT state for this device."""
+def net_power(self, t: int) -> Any:
+    """Return the net power expression at step t. Positive = producing, negative = consuming.
+    Used by the system power balance constraint."""
 
-    def net_power(self, t: int) -> LinExpr:
-        """Return the net power expression at step t. Positive = producing, negative = consuming.
-        Used by the system power balance constraint."""
-
-    def objective_terms(self, t: int) -> LinExpr:
-        """Return any cost or penalty terms this device contributes to the objective at step t.
-        For most devices this is zero. Battery and EV return a wear cost."""
+def objective_terms(self, t: int) -> Any:
+    """Return the cost or penalty terms this device contributes to the objective at step t:
+    0, one expression, or a list of expressions."""
 ```
 
-`DeviceInputs` is a union of the per-device input models from `SolveBundle` — the model builder slices the bundle and passes the relevant piece to each device.
+`build_and_solve` calls each step in a loop over all devices. The arguments of `add_constraints` differ per device, so it calls `add_constraints_from(ctx, bundle)` instead, in which a device looks up its own inputs and passes them on. `check_inputs` has then already rejected a bundle that does not match the configured devices. `Battery` and `EvDevice` also take `solve_time_utc`; `DeferrableLoad` takes `window`, `solve_time_utc` and `start_time` instead of an inputs model. `PvDevice` creates its variables in `add_constraints`, because their bounds are the forecast.
 
-`LinExpr` is the solver expression type produced when device variables are combined arithmetically (e.g. `self.charge_seg[t, 0] + self.charge_seg[t, 1]`). It is whatever type `SolverBackend.add_var()` returns when added together. Device code must only return expressions formed from its own variables — never raw numeric values, and never variables belonging to another device.
+`LinExpr` is the solver expression type produced when device variables are combined arithmetically (e.g. `self.charge_seg[t, 0] + self.charge_seg[t, 1]`). It is whatever type `SolverBackend.add_var()` returns when added together. Device code must only use its own variables, never variables belonging to another device. A device without a variable at a step returns a plain number, for example a static load or a fixed PV array.
 
 ## Grid device
 
@@ -102,7 +115,9 @@ This adds one binary per time step. The guard is always applied unconditionally 
 
 With two or more batteries (or two or more EV chargers), each device's own `mode[t]` binary (see above) only rules out that device charging and discharging in the same step — it says nothing about two different devices choosing opposite directions in the same step (one charges while another discharges). Because each device's efficiency and wear cost is paid independently, such a roundtrip always delivers less net stored energy than the alternative (both idle, or only one charging). The objective's efficiency and wear terms already penalise this economically, but under edge-case numeric conditions (e.g. a degenerate LP where several solutions tie on cost) the solver can still produce a roundtripping schedule.
 
-`mimirheim/core/model_builder.py` closes this gap directly: when two or more batteries are present, it creates one shared `bat_system_mode[t]` binary per step (before calling `add_variables`, so no device creates its own per-device copy alongside it) and hands it to every battery via `set_external_mode`. All batteries then share the same charge/discharge direction at each step, ruling out the roundtrip by construction rather than relying on the objective to make it unattractive. The same binary is created for EV chargers when two or more are configured, regardless of V2H capability — for a charge-only EV the discharge bound is trivially non-binding, so sharing the binary is harmless but keeps the activation logic uniform across all multi-device cases.
+`mimirheim/core/model_builder.py` closes this gap directly: when two or more devices of a type that implements `SharesDirection` are present, such as two batteries, it creates one shared `shared_mode[t]` binary per step (before calling `add_variables`, so no device creates its own per-device copy alongside it) and hands it to each of them via `set_external_mode`. All batteries then share the same charge/discharge direction at each step, ruling out the roundtrip by construction rather than relying on the objective to make it unattractive. The same binary is created for EV chargers when two or more are configured, but it only binds chargers with V2H.
+
+**A vehicle without V2H is exempt.** It ignores the shared binary, so it may charge while a V2H vehicle discharges. Such a transfer can lower the bill, for example when the vehicle must leave during expensive hours and the other one was charged cheaply. Handing it the binary anyway is harmless, and it spares `build_and_solve` a separate case. V2H vehicles never move in opposite directions among themselves.
 
 With only one battery (or one EV) present, this is unnecessary: there is no second device to roundtrip against, so the per-device `mode[t]` created by `add_variables` is used unchanged. The added cost is one binary variable per time step per device group — negligible at residential MILP scale.
 
@@ -127,7 +142,7 @@ The first two force both directions to zero when at rest (without them the solve
 
 **Why a shared `mode[t]` changes the requirement.** The reasoning above assumes a device owns its `mode[t]`. Once several devices share one direction binary (the anti-roundtrip binary above), a neighbour that wants to charge sets `mode[t] = 1` for everyone, and a device with only `min_charge_kw` set is then forced to charge whether or not it has headroom — one device at capacity would make the entire charging direction infeasible for the group, the opposite of what sharing is for. So when the mode is shared, either floor alone is enough to require `active[t]`, not just both together.
 
-This applies identically to `Battery` (`mimirheim/devices/battery.py`) and `EvDevice` (`mimirheim/devices/ev.py`).
+This applies identically to `Battery` (`mimirheim/devices/battery.py`) and `EvDevice` (`mimirheim/devices/ev.py`). `HybridInverterDevice` uses the same binary, created only when both floors are configured, because it never shares its `mode[t]`.
 
 ## Piecewise efficiency (battery and EV)
 
@@ -154,7 +169,7 @@ batteries:
       - { power_max_kw: 2.5, efficiency: 0.95 }
 ```
 
-For each direction the total power is the sum of the segment variables, each bounded by its segment's `power_max_kw`. The SOC update uses per-segment efficiency:
+For each direction the total power is the sum of the segment variables, each bounded by its segment's `power_max_kw`. Each efficiency is one-way: it applies to its own direction, so the round-trip efficiency is the charge efficiency times the discharge efficiency. The SOC update uses per-segment efficiency:
 
 ```
 charge_seg[t, i]    ∈ [0, segment_i.power_max_kw]
@@ -184,7 +199,15 @@ Battery and EV degradation is modelled as a per-kWh throughput cost added to the
 objective_terms(t)  =  +wear_cost_eur_per_kwh × (total_charge[t] + total_discharge[t]) × dt
 ```
 
-`wear_cost_eur_per_kwh` is a config field on `BatteryConfig` and `EvConfig`. The term is added to the minimisation objective, so a positive value discourages cycling. Setting it to zero disables wear modelling. A typical value for a lithium battery is 0.02–0.05 €/kWh throughput. The correct value depends on the battery's cycle life warranty and replacement cost, so it is left to the user to configure.
+`wear_cost_eur_per_kwh` is a config field on `BatteryConfig` and `EvConfig`. The term is added to the minimisation objective, so a positive value discourages cycling. Setting it to zero disables wear modelling. A typical value for a lithium battery is 0.02–0.05 €/kWh throughput. The correct value depends on the battery's cycle life warranty and replacement cost, so it is left to the user to configure. Both directions count, so a full cycle counts the capacity twice: the calculated value is the replacement cost divided by twice the number of cycles times the capacity. That is an upper limit, because ageing without use does not depend on the schedule.
+
+`HybridInverterConfig` has the same field, and its term counts the battery on the DC bus:
+
+```
+objective_terms(t)  =  +wear_cost_eur_per_kwh × (bat_charge_dc[t] + bat_discharge_dc[t]) × dt
+```
+
+It must not count the AC power of the inverter. `dc_to_ac[t]` includes panel power that goes straight to the house or the grid, so a wear cost above the export price would make the solver curtail the panels, and storing solar energy would cost no more wear than exporting it at once. Everything that comes in from the AC side goes into the battery, so moving energy through the battery always costs wear, twice per round trip. ADR 0005 records the decision.
 
 ## Units of the objective
 
@@ -192,27 +215,32 @@ The objective is in EUR/h. Energy cost enters it as price times power (EUR/kWh �
 
 - **Device costs.** `device.objective_terms(t)` returns EUR for the step, so a device can be understood on its own. `ObjectiveBuilder._device_cost_terms` divides it by `dt`. This covers wear costs and the low-SOC penalty of every device type.
 - **PV tie-break terms.** They pass through the same conversion. They are not costs, and at about 1e-6 they stay far below any price.
-- **Terminal SOC value.** `ObjectiveBuilder._terminal_soc_terms` divides the average import price by `dt`.
+- **Terminal SOC value.** `ObjectiveBuilder._terminal_soc_terms` divides the average import price by `dt`, and multiplies it by `StoredEnergy.output_efficiency`.
+
+**Stored energy counts after losses.** A kWh in the cells saves only `output_efficiency` kWh of import, so the objective gives it `avg_import_price × output_efficiency`. `soc_credit_eur` uses the same value, so the objective equals the reported net cost plus wear, penalties and confidence, apart from a constant and the value of heat. Before, the objective used the full price and stored panel power that was worth more when used at once. The consequences:
+
+- A store serves the house whenever the import price is above the average of the horizon. Before, it had to be above the average divided by the efficiency.
+- At a constant price, using and keeping stored energy are worth the same. Without `wear_cost_eur_per_kwh` the solver may choose either. Where segments or a curve have different efficiencies, it does use the store, at its most efficient power, because the value is based on the average efficiency. A wear cost or `min_dispatch_gain_eur` prevents such cycles.
 
 Before this conversion existed for device costs, they counted at a quarter of their configured value: a device term that includes `dt` looks correct in isolation, and so does the energy term that leaves it out. `tests/unit/test_device_cost_units.py` checks both sides together.
 
 ## Vendor capability flags
 
-`BatteryConfig` and `EvConfig` each carry a `capabilities` sub-object with flags that document hardware behaviour. These do **not** affect the solver model — they control how mimirheim post-processes and publishes the schedule.
+`BatteryConfig` and `EvConfig` each carry a `capabilities` sub-object with flags that document hardware behaviour. These do **not** affect the solver model. `zero_exchange` and `loadbalance` control how mimirheim post-processes and publishes the schedule; `staged_power` currently has no effect.
 
 ```yaml
 batteries:
   battery_main:
     capabilities:
-      staged_power: false    # true = hardware only accepts discrete setpoints (e.g. 0/25/50/100%)
+      staged_power: false    # accepted, but currently has no effect
       zero_exchange: false   # true = inverter has a boolean closed-loop zero-exchange register
     outputs:
-      exchange_mode: null    # MQTT topic; published when zero_exchange capability is true
+      exchange_mode: null    # MQTT topic, derived when null; published when zero_exchange is true
 ```
 
-- **`staged_power: true`** — the hardware cannot accept an arbitrary continuous power value. Before publishing the schedule setpoint, mimirheim rounds it to the nearest supported stage. The solver itself always produces continuous-valued schedules and is not affected by this flag.
+- **`staged_power: true`** states that the hardware only accepts discrete power values. No code reads this flag: the solver produces continuous-valued schedules and mimirheim publishes them without rounding.
 - **`zero_exchange: true`** (battery, EV) / **`zero_export: true`** (PV) — the inverter or charger has a boolean closed-loop mode register. When set to `true`, the hardware uses its own current transformers to continuously prevent grid exchange (or export, for PV) until the flag is cleared. mimirheim publishes `"true"` or `"false"` to `outputs.exchange_mode` (or `outputs.zero_export_mode` for PV) once per solve cycle. The hardware performs all real-time enforcement autonomously.
-- **EV `loadbalance: true`** — the EVSE supports autonomous excess-PV following. When `loadbalance_active=True` is asserted, the charger measures net grid current and clamps charge power to available PV surplus. mimirheim does not publish a numeric kW setpoint when this mode is active.
+- **EV `loadbalance: true`** — the EVSE supports autonomous excess-PV following. When `loadbalance_active=True` is asserted, the charger measures net grid current and clamps charge power to available PV surplus. mimirheim still publishes the planned power on the charger's setpoint topic while this mode is active, as it does for every device.
 
 Only one device may hold the closed-loop enforcer role per time step. The arbitration engine in `mimirheim/core/control_arbitration.py` selects the enforcer and sets `DeviceSetpoint.zero_exchange_active` accordingly (see the Arbitration engine section below).
 
@@ -233,14 +261,14 @@ One other component installs an objective and solves: `_probe_care_targets` in `
 
 Internally it branches on `bundle.strategy`:
 
-- **`minimize_cost`** — weighted objective dominated by `confidence[t] × (import_price[t] × import[t] − export_price[t] × export[t])`. Import and export penalties derived from `constraints` block are added.
-- **`minimize_consumption`** — lexicographic two-solve: first minimise total grid import (Phase 1), then minimise full net cost subject to the import bound found in Phase 1 (Phase 2). Phase 2 uses the same objective as `minimize_cost`, so export revenue and device wear are still optimised within the import constraint. If Phase 1 finds no solution there is no bound to lock and no variable values to read, so the lock is skipped, Phase 2 solves for cost alone, and `SolveResult.strategy_degraded` is set. The same flag is set when Phase 1 returns a time-limited incumbent: the lock is applied, but to an achievable volume rather than a proven minimum. Either way the schedule is published under the requested strategy name, and the flag is what says the strategy's guarantee was not delivered.
+- **`minimize_cost`** — weighted objective dominated by `confidence[t] × (import_price[t] × import[t] − export_price[t] × export[t])`.
+- **`minimize_consumption`** — lexicographic two-solve: first minimise total grid import (Phase 1), then minimise full net cost subject to the import bound found in Phase 1 (Phase 2). Phase 2 uses the same objective as `minimize_cost`, so export revenue and device wear are still optimised within the import constraint. If Phase 1 finds no solution there is no bound to lock and no variable values to read, so the lock is skipped, Phase 2 solves for cost alone, and `SolveResult.strategy_degraded` is set. The same flag is set when Phase 1 returns a time-limited incumbent: the lock is applied, but to an achievable volume rather than a proven minimum. If Phase 2 finds no solution, `build_and_solve` uses the plan of Phase 1, which meets every constraint, and sets the flag too. In each case the schedule is published under the requested strategy name, and the flag is what says the strategy's guarantee was not delivered.
 - **`balanced`** — weighted combination of cost and self-sufficiency terms using `balanced_weights` from config.
 
 All three modes add:
 - Device cost terms from `device.objective_terms(t) / dt` for each device
-- Import/export hard cap enforcement from `constraints.import_limit_kw` / `constraints.export_limit_kw` (added as constraints, not objective terms)
-- Confidence weighting: every economic term is multiplied by `bundle.horizon_confidence[t]`
+- Import/export hard cap enforcement from `constraints.max_import_kw` / `constraints.max_export_kw` (added as constraints, not objective terms)
+- Confidence weighting: the price terms for grid import and export are multiplied by `bundle.horizon_confidence[t]`. Device cost terms are not.
 
 `build_and_solve()` may therefore call the solver more than once: the `minimize_consumption` phase 1, and the full-charge probe on cycles where a target is due. Both are hidden behind the same signature — callers see one call and one `SolveResult` — and both take their time from `solver.time_limit_seconds` rather than adding to it.
 
@@ -259,56 +287,81 @@ This enforces that at every time step, total production equals total consumption
 
 ## Thermal boiler and DHW tank dynamics
 
-`ThermalBoilerDevice` and the DHW portion of `CombiHeatPumpDevice` share the same first-order lumped-capacitance tank model. Tank temperature at each step is a decision variable bounded by the configured safety limits:
+`ThermalBoilerDevice` and the DHW portion of `CombiHeatPumpDevice` use the same tank model. Tank temperature at the end of each step is a decision variable, kept within the configured limits:
 
 ```
-T_tank[t] ∈ [min_temp_c, max_temp_c]
+min_temp_c <= T_tank[t] <= setpoint_c
 ```
 
-The tank dynamics are modelled as a discrete-time energy balance. Let $V$ be the tank volume (litres), $c_p = 0.001163$ kWh/(litre·K) be the specific heat of water, and $L$ be the heat loss coefficient (kW/K):
+These are explicit hard constraints, with both limits rounded to a temperature that the tank can reach (see "Which temperatures a tank can reach"). The variable's own bounds are 5 degrees wider on both sides, as slack for numerical noise. A tank that is measured outside its limits returns to them first, see "Recovery from outside a range".
 
-$$T_{tank}[t] = T_{tank}[t-1] + \frac{\Delta t}{V \cdot c_p} \left( P_{heat}[t] - L \cdot (T_{tank}[t-1] - T_{amb}) \right)$$
+Let $V$ be the tank volume in litres (`volume_liters`), $c_p = 0.001163$ kWh/(litre·K) the specific heat of water (`WATER_KWH_PER_LITRE_K`), and $r$ the cooling rate in K/h (`cooling_rate_k_per_hour`):
 
-This is linearised by moving all $T_{tank}$ terms to the left:
+$$T_{tank}[t] = T_{tank}[t-1] - r \cdot \Delta t + \frac{P_{elec} \cdot cop \cdot \Delta t}{V \cdot c_p} \cdot on[t]$$
 
-$$T_{tank}[t] - \alpha \cdot T_{tank}[t-1] = \frac{\Delta t}{V \cdot c_p} \cdot P_{heat}[t] + \beta_{loss}$$
+Cooling is a constant rate. It covers standing losses and typical hot water use, and does not depend on the tank or ambient temperature. The initial condition uses `current_temp_c` from the MQTT sensor reading.
 
-where $\alpha = 1 - \Delta t \cdot L / (V \cdot c_p)$ is the heat retention factor and $\beta_{loss}$ encodes the ambient heat loss term. The initial condition uses `current_temp_c` from the MQTT sensor reading.
+The binary `on[t]` is `heater_on[t]` in the boiler, with `cop` 1.0 for a resistive element or higher for a hot water heat pump. In the combi heat pump it is `dhw_mode[t]`, with `cop_dhw`. When `min_run_steps > 1`, a minimum run requires at least that many consecutive steps once switched on, which prevents short cycling within one plan. See "Minimum run".
 
-The element/boiler is controlled by a binary variable `on[t]`. When on, `P_heat[t] = element_power_kw * cop`. A minimum run-time constraint (if `min_run_steps > 0`) links consecutive `on[t]` values via a Big-M constraint that requires at least `min_run_steps` of operation once switched on, preventing unrealistic short cycling.
+## Which temperatures a tank can reach
 
-**Minimum run-time via a start sentinel** (used whenever `min_run_steps > 1`). A binary `start[t]` detects the off-to-on transition and propagates the run length forward:
+The heater is on or off for whole steps, so at the end of step $t$ the tank is at `current_temp_c` minus the cooling so far, plus a whole number of steps of heat. Only a few temperatures between `min_temp_c` and `setpoint_c` are left. `reachable_tank_range` returns the lowest and the highest of them for every step, and the constraints use these instead of the configured limits. A temperature between the configured limit and the rounded one cannot occur, so exactly the same schedules are allowed.
+
+The solver needs this. It starts by letting the heater run at any fraction of its power. With the configured limits that relaxed plan keeps the tank just above `min_temp_c` with a little heat in every cheap step, and nothing tells the solver that a real plan needs a whole step of heat by a certain time. With many almost equal prices and 288 steps it then searched for a minute without finding any schedule. With the rounded limits even the relaxed plan must have delivered one, two, three whole steps of heat by the time a real plan must, and the solver finds the best schedule for a boiler of 200 litres in about a second.
+
+## Minimum run
+
+`add_min_run` in `mimirheim/devices/minimum_run.py` keeps a boiler, a space heating heat pump or a combi heat pump on for at least `min_run_steps` steps once it starts.
+
+**The end of the horizon may cut a run short**, for every device with a minimum run. A run may start in the last steps, where fewer than `min_run_steps` remain. That part of the plan is never executed: a later solve, with a longer view, plans it again. Forbidding late starts would only take choices away, and could make a demand that needs those last steps infeasible.
+
+**Known limitation: a run in progress is not protected.** mimirheim has no input that says a device is already running. Every solve treats step 0 as if the device was off before it. A solve can therefore stop a device that started in an earlier solve and has not reached its minimum, and a device that keeps running must again be planned for the full minimum from step 0. Protecting a run in progress would need a new input, which changes the MQTT contract. Until then, a compressor needs its own protection against short cycles.
+
+**A full tank may end a run early.** One minimum run can heat a tank by more than its whole range: an hour at 5 kW of heat warms 200 litres by about 21 C. The minimum run and `setpoint_c` cannot both hold then, and the minimum run gives way. For the boiler and the combi heat pump, a run shorter than `min_run_steps` may end at the start of step $t$ only when nothing can take the heat of step $t$:
+
+- **The tank is full:** one more step of heat would take it above `setpoint_c`.
+- **For a combi heat pump, the house has no use for heat either.** Without a building model, the steps before $t$ have delivered all of `heat_needed_kwh`. With one, a step of heat would take the room above `comfort_max_c`.
+
+A plan is therefore never forced into a minimum run that cannot be completed. While the tank or the house can take heat, the run can continue; when neither can, it may end.
+
+The combi heat pump continues by heating the house because the minimum protects the compressor, which does not care where the heat goes, and because the heat is needed anyway. Two simpler rules were rejected. If a full tank alone could end the run, a unit would make short cycles in winter, when it does not have to. If any heat demand at all kept the run going, a demand of 1 kWh would make the unit heat the house for the rest of every hot water run.
+
+The tank is full before step $t$ when, without heat in step $t$, it still reaches the highest allowed temperature of that step, as described below.
+
+**A space heating heat pump always completes its run.** It passes no conditions to `add_min_run`. A run that does not fit in a warm room therefore has to start later.
+
+**Constraints.** `short_stop[t]` lies between 0 and 1 and must be 1 when a short run ends at $t$. The device stops at $t$ when `on[t-1] - on[t]` is 1. The run was short when it was off `k` steps before $t$, for some `k` up to the minimum, or when the horizon began after that:
 
 ```
-start[t] >= on[t] - on[t-1]                 (forces start[t]=1 on transition to on)
-start[t] <= on[t]                            (start cannot be 1 while off)
-on[t+τ]  >= start[t]   for τ in 1..min_run_steps-1, where t+τ < horizon
+on[t-1] - on[t] - on[t-k] <= short_stop[t]     for k in 2..min_run_steps, where t-k >= 0
+on[t-1] - on[t]           <= short_stop[t]     for t < min_run_steps
+value[t] >= least + (when_full[t] - least) * short_stop[t]     for each condition
 ```
 
-`start[t]` is constrained only from one side (`>=` on transition, `<=` while on), not pinned by equality, so the solver is free to leave it at 0 even while the device runs continuously — a spurious `start=1` would only tighten the run-length constraint further, which a cost-minimising objective never has a reason to do, so the solver naturally drives it to the correct value without an explicit equality. `start[t]` is not created for `t=0` (no prior step to compare against) or when `min_run_steps <= 1` (nothing to enforce).
+In the last row `value` is the tank temperature, the number of steps in which the house was heated, or the part of the room temperature that is left after one step. `least` is the lowest value it can have, so the row asks nothing when `short_stop[t]` is 0. `short_stop` does not have to be a binary: the first two rows already make it 1 when it matters, and 0 is always allowed otherwise.
 
-**Additional refinements in `CombiHeatPumpDevice._add_min_run_constraints` and `SpaceHeatingDevice._add_min_run_constraints`** (both apply the sentinel mechanism to a single on/off indicator — `hp_on[t]` for the combi device):
-
-- *Preventing fresh starts too close to the horizon end.* Without an extra guard, the solver could start a fresh run in the last step or two of the horizon: with no future steps left to constrain, the sentinel inequalities are trivially satisfied by a single-step run, defeating the minimum-run-length guarantee. For every step `t` where `t + min_run_steps > horizon` (a start here could not complete the required run inside the horizon), the constraint set adds `on[t] <= on[t-1]` (no fresh start allowed — the device may still continue a run already in progress) or, at `t=0` specifically, `on[0] == 0` (there is no prior step to continue from, so a run cannot even be in progress).
-
-- *Propagating a `t=0` start explicitly.* `start[t]` is only defined for `t >= 1` (it compares against `t-1`), so the sentinel loop alone does not constrain what happens if the device is already on at `t=0` (e.g. still running from the previous solve cycle, short of the minimum run length). A direct constraint `on[tau] >= on[0]` for `tau` in `1 .. min_run_steps-1` propagates a `t=0` start forward, mirroring what the sentinel enforces for a start at any other step.
+Without conditions `short_stop[t]` is not a variable but the constant 0, so no run can end early. Step 0 needs no rows of its own: the second row covers a run that starts there.
 
 ## Space heating heat pump model
 
-`SpaceHeatingDevice` supports two modes configured via `SpaceHeatingConfig.mode`:
+`SpaceHeatingDevice` supports two modes. `SpaceHeatingConfig` has no mode field: exactly one of `stages`, or `elec_power_kw` with `cop`, must be configured, and that selects the mode.
 
-- **On/off** — `hp_on[t] ∈ {0, 1}`. Heat output at step $t$ is `hp_on[t] * elec_power_kw * cop`. An optional `min_run_steps` constraint prevents frequent cycling.
-- **SOS2 (modulating)** — An SOS2 set allows the heat pump to operate at any power level between `min_power_fraction * elec_power_kw` and `elec_power_kw`, or be completely off. SOS2 encodes a piecewise linear function without additional binaries; only two adjacent breakpoint weights are non-zero at any feasible solution.
+- **On/off** (`elec_power_kw` and `cop`): `hp_on[t] ∈ {0, 1}`. Heat output at step $t$ is `hp_on[t] * elec_power_kw * cop`.
+- **Power stages** (`stages`, SOS2): each stage is an operating point with `elec_kw` and `cop`; the first is the off point with `elec_kw: 0.0`. One weight variable per stage and step, with the weights summing to 1 and at most two adjacent weights non-zero, places the operating point on the line between two adjacent stages. The binary emulation of SOS2 is described in section 2. `hp_on[t]` equals the sum of the weights above the off stage. Because it is binary, the heat pump cannot run between off and its lowest stage, and the minimum run length acts on it. These constraints apply with and without a building thermal model.
 
-**Degree-days path (no BTM):** When `building_thermal` is not configured, a single constraint requires the total heat delivered over the horizon to meet the demand `heat_needed_kwh`:
+`min_run_steps` applies in both modes.
+
+**Degree-days path (no BTM):** When `building_thermal` is not configured, a single hard constraint requires the total heat delivered over the horizon to meet the demand `heat_needed_kwh`:
 
 ```
 Σ_t hp_heat[t] * dt >= heat_needed_kwh
 ```
 
-The device is excluded entirely (no variables added) when `heat_needed_kwh == 0.0` and no BTM is configured.
+The solver chooses when to heat, not whether to. A demand above what the heat pump can deliver within the horizon is lowered to that, with a warning in the log, see "Recovery from outside a range".
 
-**BTM path:** See the Building thermal model section below.
+When `heat_needed_kwh == 0.0` and no BTM is configured, `hp_on[t] == 0` holds the heat pump off at every step. Cost alone would not do that: at a negative price, running earns money.
+
+**BTM path:** See the Building thermal model section below. `heat_needed_kwh` is ignored, also when it is zero.
 
 ## Combi heat pump model
 
@@ -316,11 +369,14 @@ The device is excluded entirely (no variables added) when `heat_needed_kwh == 0.
 
 ```
 dhw_mode[t] + sh_mode[t] <= 1,    dhw_mode[t], sh_mode[t] ∈ {0, 1}
+hp_on[t] == dhw_mode[t] + sh_mode[t]
 ```
 
 The DHW mode feeds the hot-water tank (same dynamics as `ThermalBoilerDevice`). The SH mode delivers space heating power `sh_mode[t] * elec_power_kw * cop_sh` kW of thermal output.
 
-When `building_thermal` is not configured, the SH mode power must satisfy the aggregate demand `heat_needed_kwh` over the horizon (same as the space heating HP degree-days constraint). When `building_thermal` is configured, the BTM replaces the degree-days constraint for the SH portion.
+The minimum run length applies to `hp_on[t]`, so a switch between DHW and SH mode counts as one continuous run. It may end early when neither the tank nor the house can take more heat. See "Minimum run".
+
+When `building_thermal` is not configured, the SH mode power must satisfy the aggregate demand `heat_needed_kwh` over the horizon (same as the space heating HP degree-days constraint). When that demand is zero, `sh_mode[t] == 0` at every step, so the house is not heated at any price; the tank still can be. When `building_thermal` is configured, the BTM replaces the degree-days constraint for the SH portion.
 
 ## Building thermal model (BTM)
 
@@ -346,11 +402,38 @@ $$T_{in}[0] - \frac{\Delta t}{C} \cdot P_{heat}[0] = \alpha \cdot T_{in,0} + \be
 T_indoor[t] ∈ [comfort_min_c, comfort_max_c]
 ```
 
-These are hard bounds in the solver, not soft constraints. If the comfort band cannot physically be maintained (e.g. the outdoor forecast is extremely cold and `elec_power_kw` is insufficient), the solve returns infeasible. The operator must either widen the comfort band or increase HP capacity.
+These are hard bounds in the solver, not soft constraints. A room that is measured outside the band returns to it first, see "Recovery from outside a range". If a room starts inside the band and cannot physically be kept there (e.g. the outdoor forecast is extremely cold and `elec_power_kw` is insufficient), the solve returns infeasible. The operator must either widen the comfort band or increase HP capacity.
 
 **Linearity.** The BTM introduces no bilinear or non-linear terms. `P_heat[t]` is itself a linear expression in existing HP variables (binary × affine, or SOS2), and the ODE coefficients $\alpha$, $\beta_{out}$, $\Delta t / C$ are all scalar constants computed before the model is built. The BTM adds exactly $H$ continuous variables and $H$ equality constraints.
 
 **Outdoor forecast format.** The `outdoor_temp_forecast_c` list is already at 15-minute resolution — one value per solver step. No resampling is applied. If the list is shorter than the active horizon, `add_constraints()` raises `ValueError` with the device name, which the solve loop catches and logs before skipping the solve.
+
+## Recovery from outside a range
+
+A measured state can lie outside its configured range: a tank above its setpoint, a room colder than its comfort band, a battery below `min_soc_kwh`. No schedule can have it back inside at the end of the first step, so with only the normal limits the whole house would get no schedule. `mimirheim/core/recovery.py` handles this for tanks, rooms, batteries, hybrid inverters and connected EVs, and for a heat demand that is out of reach. README, "Measured states outside their range", describes the behaviour.
+
+**A start inside the range changes nothing.** The model then has no extra variables or constraints, so the limits are hard and the solve takes as long as before.
+
+**Two states.** A device keeps its normal variables and limits, called `within[t]` here. For a start below the range, the real state is an expression:
+
+```
+real[t] = within[t] - unavoidable_t - late[t]
+```
+
+For a start above the range both terms are added. The dynamics, the terminal value and the published SOC use the real state. While the device recovers, `within[t]` is the nearest limit. The derating lines and the low-SOC penalty use `within[t]`, because outside the range a derating line would give a negative ceiling.
+
+- `unavoidable_t` is a number, not a decision: how far outside the range the state still is at the end of step $t$ when the device does its best from the start. Its best is full power, or for a tank or room that is too warm no power at all. It is zero from the step in which the device can be back, so from there on the limit is hard.
+- `late[t] >= 0` is a variable: how much further outside the state is because the rest of the house is in the way. Examples are a connection that cannot carry the device, or two batteries that share a direction and must recover in opposite ones. A heater that only has to stay off can always do its best, so there it is left out.
+
+**The probe.** `settle_shortfalls` solves the model once for the smallest total of all `late[t]`, in kWh, before the full-charge probe and before any costs. It then fixes every `late[t]` at the value found. The costs therefore cannot trade recovery for money, and no penalty weight had to be chosen. The total is usually zero, and then the 0.5 percent gap of the solver plays no part. The probe gets a tenth of the time budget. A penalty in the objective was not used: it would need a weight above any price, and `minimize_consumption` has no prices in its first phase.
+
+**A tank** can only reach certain temperatures. `reachable_tank_range` allows a tank that starts above `setpoint_c` its unheated temperature until heat fits again, and a tank that starts below `min_temp_c` the temperature that it has when it is heated in every step. A tank above its setpoint counts as full, so it may end a short run.
+
+**Demand out of reach.** `reachable_demand` lowers `heat_needed_kwh` to what the heat pump can deliver on its own and logs a warning. For a combined heat pump, that is every step that hot water does not need, when the tank is heated as late as its minimum temperature allows. No schedule leaves more steps for the house. A `missing` variable, settled by the same probe, covers a connection that cannot carry that.
+
+A demand that the heat pump itself could meet, but the connection cannot, still makes the solve infeasible, like the departure target of an EV.
+
+**The minimum dispatch gain** does not replace the schedule by an idle one while a battery, hybrid inverter or EV has to recover.
 
 ## Full-charge target probe (two-phase witness solve)
 
@@ -361,6 +444,8 @@ These are hard bounds in the solver, not soft constraints. If the comfort band c
 **Why sum of per-battery gaps, not total stored energy.** An objective of maximising `Σ soc` across all batteries would reward topping up an already-efficient battery past its own target before charging a less efficient one at all — a jointly optimal trajectory could then leave one battery short even when a trajectory satisfying both exists. Summing each battery's own shortfall avoids this: a kWh only counts toward the objective while that specific battery is below its own target, so there is no incentive to over-fill one at another's expense.
 
 **Known under-enforcement cases.** The gap-sum objective can still prefer a trajectory that never reaches a target that is in fact reachable, in two situations: a battery that hovers just below the threshold for many steps can score better than one that touches it once and is then forced back down; and with two batteries, refilling an already-satisfied one can shave more off the total gap than lifting the other to its own threshold. In both cases the function reduces the enforced target to what the witness actually achieved, which is a strictly correct floor (never infeasible), but understates what was achievable. This is a bounded, self-correcting loss — the next cycle's probe retries with fresh state — rather than a proven optimum. The alternative that avoids it (a binary per battery per step asking "can it reach the target at *some* step") is a disjunction, not a sum, and would add one binary variable per battery per step to answer a question that only matters on the rare cycles a charge is due.
+
+**A target of 0.** When the probe is optimal and the best charge in the witness is 0, the target is reported as 0 rather than left empty, because an empty target means that the probe did not settle the question. The three fields `enforced_target_kwh`, `enforced_step` and `enforced_hold_steps` are then set together, as for any other target. No constraint is added, since `soc[t]` is never below 0. The minimum dispatch gain check and arbitration ignore the target. A battery with `min_soc_kwh` above 0 that cannot charge does not get 0: the best charge in its witness is at least that minimum, and that is what is imposed.
 
 The gap variables exist only for this probe solve and are never added to the economic objective, so they cannot be outbid by a priced preference from any strategy. `_CARE_EPS_KWH` is a small tolerance applied when comparing the witness SOC to the target: CBC returns values a few ULPs off the true optimum, so without it a target sitting exactly on the SOC variable's upper bound could fall into the "unreached" branch on every cycle.
 
@@ -388,7 +473,7 @@ Both constraints are safe to add unconditionally: outside the derated region the
 
 ## EV charge derating
 
-`EvConfig` accepts the same `reduce_charge_above_soc_kwh`/`reduce_charge_min_kw` pair as `BatteryConfig`. The ceiling line is built by `charge_derate_line` in `mimirheim/devices/ev.py` from the two points `(reduce_charge_above_soc_kwh, sum of charge_segments power_max_kw)` and `(capacity_kwh, reduce_charge_min_kw)`. The constraint has the same form as the battery's (see "Power derating near SOC extremes") and is evaluated against start-of-step SOC. The deliverability clamp for the departure target uses the same line through `max_charge_energy_kwh`, stepping the SOC with the solver's per-step bound and filling segments highest-efficiency first, so a clamped target is exactly reachable.
+`EvConfig` accepts the same `reduce_charge_above_soc_kwh`/`reduce_charge_min_kw` pair as `BatteryConfig`. The ceiling line is built by `charge_ceiling_line` in `mimirheim/devices/derating.py`, as for the battery, from the two points `(reduce_charge_above_soc_kwh, sum of charge_segments power_max_kw)` and `(capacity_kwh, reduce_charge_min_kw)`. The constraint has the same form as the battery's (see "Power derating near SOC extremes") and is evaluated against start-of-step SOC. The deliverability clamp for the departure target uses the same line through `max_charge_energy_kwh`, stepping the SOC with the solver's per-step bound and filling segments highest-efficiency first, so a clamped target is exactly reachable (see "Departure target and minimum charge power" below).
 
 **Delivered power versus setpoint.** `charge_seg[t, i]` is the delivered power: what the vehicle draws. It is bounded by the ceiling line and drives the SOC balance, the power balance and the wear cost. The setpoint published to the EVSE is computed after the solve in the publisher as `max(delivered, min_charge_kw)` when `delivered` exceeds a small tolerance, and 0 otherwise. No solver variable represents it, because it drives nothing physical. Without derating the two coincide.
 
@@ -408,6 +493,20 @@ soc_break - soc_prev <= big_m * (1 - relaxed[t])
 ```
 
 `big_m = capacity_kwh - min_soc_kwh` is the largest possible gap, so the inactive side is always slack. `relaxed[t]` is subtracted from the floor's indicator term (`min_charge_kw * (active[t] - relaxed[t])`, and the analogous V2H form), which removes the floor in the derated zone and leaves it unchanged in the normal zone. Dropping the floor everywhere instead would allow unphysical sub-floor delivered power in the normal zone, which is why the relaxation is region-specific.
+
+### Departure target and minimum charge power
+
+The departure target is a hard lower bound on the SOC at the last step before the departure. A target that the charger cannot reach would leave the whole house without a schedule, so `ReadinessState.snapshot` lowers it first to what `reachable_soc_kwh` in `mimirheim/devices/ev.py` returns.
+
+Charging flat out does not always give the highest SOC. With `min_charge_kw`, a charging step stores at least `min_charge_kw` for one step, through the least efficient segments. A step that would pass `capacity_kwh` cannot be made, so the last bit before full can be unreachable. With a minimum close to the maximum power there are more gaps: at exactly 8 kW without losses, a vehicle at 15 kWh reaches 17 and 19 kWh, but not its capacity of 20 kWh.
+
+The function therefore counts charging steps. A number of steps can be made when they fit below capacity with each step at its least. Each step can then also be made larger, so the highest SOC after that number of steps is the one from charging flat out, up to capacity. Where the taper lies below `min_charge_kw`, the minimum is relaxed (see "EV charge derating floor relaxation") and a step of any size fits, so such a vehicle can always be filled if there is time.
+
+The bound is `soc >= target`, so a gap below capacity does no harm when a higher SOC is still in reach.
+
+**V2H discharge is not counted.** A V2H vehicle could discharge first to make room for a charging step. That needs a load or export to take the energy, and other V2H vehicles must allow the direction. When they do not, a target that depends on it leaves the whole house without a schedule. The maintainer decided on 2026-12-30 that such a vehicle may leave short instead, by at most one charging step at minimum power.
+
+Only the charger is considered. A grid connection that is too small for the target still makes the solve infeasible.
 
 ## EV availability gate
 

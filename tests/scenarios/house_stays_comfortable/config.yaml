@@ -1,0 +1,36 @@
+# Protects: the building thermal model heats ahead of expensive hours, but not above the comfort band.
+#
+# One step is 15 minutes, so 4 kW during one step is 1 kWh. Amounts are in EUR.
+# It is 0 C outside. Each step the house loses 2.5 % of its temperature, and a step of
+# heating (0.5 kWh of power, 2 kWh of heat) adds 1 C. It must stay between 19.2 and
+# 21 C, and power is cheap in the first four steps only.
+# Heating in all four is too hot: 20 becomes 20.5, 20.99 and then 21.46 C.
+# Heating in three of them only is too cold: even from 21 C the house would end at
+# 21 x 0.975^4 = 18.98 C. So it takes three cheap steps and one expensive one.
+# Heat pump: 0.5 kWh x (3 x 0.10 + 0.40) = 0.35
+# House: 0.1 kWh x 2.00 (sum of the prices) = 0.20
+# Net:   0.55. Objective: 4 x 0.55 = 2.20
+# Naive: the same four steps from step 0, all cheap: 2 kWh x 0.10 = 0.20. With the
+#        house 0.40. It costs less than the plan, because it ignores the comfort band.
+
+mqtt:
+  host: localhost
+  client_id: mimir-test
+
+grid:
+  import_limit_kw: 17.0
+  export_limit_kw: 17.0
+
+static_loads:
+  house: {}
+
+space_heating_hps:
+  heat_pump:
+    elec_power_kw: 2.0
+    cop: 4.0
+    min_run_steps: 1
+    building_thermal:
+      thermal_capacity_kwh_per_k: 2.0
+      heat_loss_coeff_kw_per_k: 0.2
+      comfort_min_c: 19.2
+      comfort_max_c: 21.0

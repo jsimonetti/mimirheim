@@ -59,6 +59,7 @@ model-building code:
 from typing import Any, Protocol
 
 class SolverBackend(Protocol):
+    last_status_proved_infeasible: bool  # tells a proof apart from running out of time
     def add_var(self, lb: float = 0.0, ub: float = 1e30, integer: bool = False) -> Any: ...
     def add_constraint(self, expr) -> None: ...
     def set_objective_minimize(self, expr) -> None: ...
@@ -67,6 +68,8 @@ class SolverBackend(Protocol):
     def var_value(self, var: Any) -> float: ...
     def add_sos2(self, variables: list[Any], weights: list[float]) -> None: ...
     def objective_value(self) -> float: ...
+    def keep_solution(self) -> Any: ...
+    def restore_solution(self, solution: Any) -> None: ...
     def model_stats(self) -> tuple[int, int, int, int]: ...
 ```
 
@@ -81,7 +84,7 @@ class SolverBackend(Protocol):
 | `add_constraint(expr)` | `model += expr` |
 | `set_objective_minimize(expr)` | `model.objective = mip.minimize(expr)` |
 | `set_objective_maximize(expr)` | `model.objective = mip.maximize(expr)` |
-| `solve(t)` | `model.optimize(max_seconds=t)`, then map `OptimizationStatus` |
+| `solve(t)` | `model.optimize`, once or twice within `t`, then check the values and the gap and map `OptimizationStatus` |
 | `var_value(var)` | `var.x` |
 | `objective_value()` | `model.objective_value` |
 | `add_sos2(vars, weights)` | Binary emulation (see below) |
@@ -108,7 +111,11 @@ single segment at a time.
 
 `CBCSolverBackend.__init__` (`mimirheim/core/solver_backend.py`) sets several CBC parameters beyond the defaults, each justified by a specific benchmark observation:
 
+- **`preprocess`** is off in the first attempt of every solve and on in the second, which runs only when the first finds nothing usable. With preprocessing, CBC can report `optimal` for values that break the model, or for a plan that is needlessly expensive. `solve` sets it, not `__init__`. The reasons and measurements are in `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md`.
+- **`boundPropMaxRounds`** is the number of variables in the model, and at most 100, which is CBC's default. Before it solves, CBC narrows the range of each variable in rounds: the limits of one variable give tighter limits for the next. In a loop, such as charging and discharging with losses, each round may win only a little less than the one before. The CBC in `cbcbox` 2.937 reports the model as infeasible when the progress has not halved over as many rounds as there are variables (at least 10). That is not a proof: a house with an empty battery and no import got no schedule, although leaving the battery at rest is one. With this limit CBC never gets that far. It keeps the ranges found so far, which are right, and the solve itself decides whether a schedule exists. Models of 100 variables or more, which includes any battery household from about 15 steps, are solved exactly as before. CBC fixed this on 17 December 2026 (commit `c2c2350`, `CbcBoundPropagation.cpp`), so the setting can go once the bundled CBC has that commit. CBC also tightens ranges inside its search tree, with the same wrong conclusion and without a limit on the rounds. No wrong answer from that has been seen.
 - **`max_mip_gap = 5e-3`** (accept a solution within 0.5% of the true optimum). For a residential energy schedule this is imperceptible in practice — on a EUR 50/day schedule the error is at most 25 cents. The threshold must be at least as large as the model's natural integrality gap, the gap that branch-and-bound cannot close within the 59-second wall-clock limit: the `prosumer_ev_48h` benchmark (192 steps, 768 binary variables) has an integrality gap of approximately 0.18%. 0.5% gives comfortable margin above the observed gap across all benchmark scenarios, so CBC exits as soon as it has a good solution rather than spending the remaining budget proving negligible improvements.
+- **Going on when CBC stops too early.** CBC takes the 0.5% of the objective without its constant part, because `python-mip` adds that part afterwards. Example: CBC stops at -7.407 with a proof that nothing is below -7.438, which is 0.4%. With the constant of 7.736 the plan costs 0.329 and the best could cost 0.298, which is 10%. So `solve` compares the objective and the bound itself, constant included. If they are more than 0.5% apart, it runs CBC again in the time that is left, starting from the plan it has (CBC does that by itself) and with the allowed difference as an amount (`max_mip_gap_abs`). The better plan of the two is kept, and the better bound. If the difference is still too large at the time limit, the plan is used, the status is `feasible` and a warning is logged. A difference of up to 0.001 EUR/h (0.025 cents at 15-minute steps) is always accepted, because near an objective of zero every difference is a large percentage. The measurements are in `mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md`.
 - **`emphasis = mip.SearchEmphasis.FEASIBILITY`** (prioritise finding a first feasible integer solution). On the 672-step `worst_case_7d` scenario, the default heuristic budget is too small to find any feasible solution within 59 seconds. This setting runs 50 feasibility pump passes and enables proximity search before branching, bringing time-to-first-feasible from over 59 seconds to a few seconds on that scenario. It has no effect on the gap acceptance threshold above.
-- **`threads = -1`** by default (use all available CPU cores) — appropriate for a dedicated home server otherwise idle between solve cycles.
+- **`threads = -1`** by default (use all available CPU cores) — appropriate for a dedicated home server otherwise idle between solve cycles. `1` is passed on as `0`, which lets CBC search without a worker thread. In 116 random households and benchmarks of 24 to 72 hours that was as fast as one worker.
+- **Known wait with worker threads.** About one in two thousand solves takes 10 seconds longer. The result is right. At the end of the search the main thread tells each worker to stop, with a signal that is lost when the worker is about to start waiting (`CbcBaseModel::waitForThreadsInTree` and `CbcThread::waitThread` in `CbcThread.cpp`, which use different locks). The worker then looks again after its fixed wait of 10 seconds. It can only be fixed in CBC, so it is accepted. `threads: 1` does not have it.
 - **`INT_PARAM_ROUND_INT_VARS` (LP-rounding heuristic), set via the low-level `cbclib` C binding** since `python-mip` exposes no high-level property for it. After solving the LP relaxation at each branch-and-bound node, CBC rounds fractional binary variables to the nearest integer and checks feasibility. Near-zero cost, and a fast fallback when the feasibility pump does not converge immediately — without it, some models with many near-integer LP solutions spend extra time in the tree before a first feasible incumbent appears.

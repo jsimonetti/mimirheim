@@ -27,7 +27,8 @@ What this module does not do:
   output topics (schedule, current, per-device setpoints).
 - It does not manage entity lifecycle (deletion, renaming) beyond the single
   retained topic.
-- It does not import from mimirheim.core.
+- It does not know what a device type sends or receives. That is in
+  ``mimirheim.io.device_outputs``.
 """
 
 import json
@@ -35,6 +36,8 @@ import logging
 from typing import Any
 
 from mimirheim.config.schema import MimirheimConfig
+from mimirheim.devices.registry import DEVICE_CLASSES
+from mimirheim.io.device_outputs import DEVICE_OUTPUTS
 
 logger = logging.getLogger("mimirheim.ha_discovery")
 
@@ -170,218 +173,48 @@ def publish_discovery(client: Any, config: MimirheimConfig) -> None:
     # forecast array sourced from outputs.schedule, enabling apexcharts-card
     # dashboards without the reporter chart_topic.
 
-    storage_device_names: set[str] = {
-        *config.batteries,
-        *config.ev_chargers,
-        *config.hybrid_inverters,
-    }
-
-    all_device_names = [
-        *config.batteries,
-        *config.pv_arrays,
-        *config.ev_chargers,
-        *config.deferrable_loads,
-        *config.static_loads,
-        *config.hybrid_inverters,
-        *config.thermal_boilers,
-        *config.space_heating_hps,
-        *config.combi_heat_pumps,
-    ]
-
-    for device_name in all_device_names:
-        unique_id = f"{device_id}_{device_name}_setpoint_kw"
-        if device_name in storage_device_names:
-            attr_template = (
-                "{%- set ns = namespace(f=[]) -%}"
-                "{%- for s in value_json.schedule -%}"
-                f'{{%- set ns.f = ns.f + [{{"kw": s.devices["{device_name}"].kw | round(3), '
-                f'"soc_kwh": s.devices["{device_name}"].soc_kwh | round(3), "ts": s.ts}}] -%}}'
-                "{%- endfor -%}"
-                '{{ {"forecast": ns.f} | tojson }}'
-            )
-        else:
-            attr_template = (
-                "{%- set ns = namespace(f=[]) -%}"
-                "{%- for s in value_json.schedule -%}"
-                f'{{%- set ns.f = ns.f + [{{"kw": s.devices["{device_name}"].kw | round(3), "ts": s.ts}}] -%}}'
-                "{%- endfor -%}"
-                '{{ {"forecast": ns.f} | tojson }}'
-            )
-        _add(unique_id, "sensor", {
-            "name": f"{device_name} setpoint",
-            "state_topic": f"{mqtt_prefix}/device/{device_name}/setpoint",
-            "value_template": "{{ value_json.kw | round(2) }}",
-            "unit_of_measurement": "kW",
-            "device_class": "power",
-            "json_attributes_topic": config.outputs.schedule,
-            "json_attributes_template": attr_template,
-        })
-
-    # --- Hybrid inverter input sensors ---
-    # The SOC topic is a native HA battery entity; we do not duplicate it.
-    # The PV forecast is not tracked by HA natively, so a diagnostic sensor
-    # is published to make the raw value visible in the HA device card.
-
-    for name, hi_cfg in config.hybrid_inverters.items():
-        _add(f"{device_id}_{name}_input_forecast", "sensor", {
-            "name": f"{name} PV forecast",
-            "state_topic": hi_cfg.topic_pv_forecast,
-            "entity_category": "diagnostic",
-        })
-
-    # --- Thermal boiler input sensors ---
-    # The tank temperature is a native HA sensor entity; not duplicated here.
-
-    # --- Space heating heat pump input sensors ---
-    # heat_needed_kwh (degree-days derived) and the outdoor temperature
-    # forecast are external model inputs HA does not track natively, so both
-    # get diagnostic sensors. Indoor temperature is a native HA entity and is
-    # not duplicated.
-
-    for name, sh_cfg in config.space_heating_hps.items():
-        if sh_cfg.inputs is not None:
-            _add(f"{device_id}_{name}_heat_needed_kwh", "sensor", {
-                "name": f"{name} heat needed",
-                "state_topic": sh_cfg.inputs.topic_heat_needed_kwh,
-                "unit_of_measurement": "kWh",
-                "entity_category": "diagnostic",
-            })
-        if sh_cfg.building_thermal is not None and sh_cfg.building_thermal.inputs is not None:
-            _add(f"{device_id}_{name}_outdoor_temp_forecast", "sensor", {
-                "name": f"{name} outdoor temperature forecast",
-                "state_topic": sh_cfg.building_thermal.inputs.topic_outdoor_temp_forecast_c,
-                "entity_category": "diagnostic",
-            })
-
-    # --- Combi heat pump input sensors ---
-    # DHW tank temperature and indoor temperature are native HA entities and
-    # not duplicated here; SH heat_needed_kwh and the outdoor temperature
-    # forecast are external model inputs, same reasoning as space heating above.
-
-    for name, chp_cfg in config.combi_heat_pumps.items():
-        if chp_cfg.inputs is not None:
-            _add(f"{device_id}_{name}_heat_needed_kwh", "sensor", {
-                "name": f"{name} SH heat needed",
-                "state_topic": chp_cfg.inputs.topic_heat_needed_kwh,
-                "unit_of_measurement": "kWh",
-                "entity_category": "diagnostic",
-            })
-        if chp_cfg.building_thermal is not None and chp_cfg.building_thermal.inputs is not None:
-            _add(f"{device_id}_{name}_outdoor_temp_forecast", "sensor", {
-                "name": f"{name} outdoor temperature forecast",
-                "state_topic": chp_cfg.building_thermal.inputs.topic_outdoor_temp_forecast_c,
-                "entity_category": "diagnostic",
-            })
-
-    # --- Deferrable load window and start-time datetime entities ---
-    # Use HA MQTT datetime entities so the UI provides native date/time
-    # controls while still publishing user changes via command_topic.
-    # parse_datetime() in input_parser.py accepts both offset-aware and
-    # naive (UTC-assumed) ISO 8601 strings, which matches HA payload formats.
-
-    for name, dl_cfg in config.deferrable_loads.items():
-        _add(f"{device_id}_{name}_window_earliest_input", "datetime", {
-            "name": f"{name} window earliest",
-            "state_topic": dl_cfg.topic_window_earliest,
-            "command_topic": dl_cfg.topic_window_earliest,
-            "retain": True,
-            "entity_category": "config",
-        })
-        _add(f"{device_id}_{name}_window_latest_input", "datetime", {
-            "name": f"{name} window latest",
-            "state_topic": dl_cfg.topic_window_latest,
-            "command_topic": dl_cfg.topic_window_latest,
-            "retain": True,
-            "entity_category": "config",
-        })
-        if dl_cfg.topic_committed_start_time is not None:
-            _add(f"{device_id}_{name}_start_time_input", "datetime", {
-                "name": f"{name} committed start time",
-                "state_topic": dl_cfg.topic_committed_start_time,
-                "command_topic": dl_cfg.topic_committed_start_time,
-                "retain": True,
-                "entity_category": "config",
-            })
-        if dl_cfg.topic_recommended_start_time is not None:
-            _add(f"{device_id}_{name}_recommended_start", "sensor", {
-                "name": f"{name} recommended start",
-                "state_topic": dl_cfg.topic_recommended_start_time,
-                "device_class": "timestamp",
-            })
-
-    # --- PV output sensors ---
-    # Mirror the control outputs mimirheim publishes to PV inverters: power
-    # limit, zero-export mode, on/off mode, and curtailment status. Solver
-    # outputs, not hardware measurements (no state_class; see grid sensor).
-
-    for name, pv_cfg in config.pv_arrays.items():
-        if pv_cfg.has_power_limit_output:
-            _add(f"{device_id}_{name}_power_limit_kw", "sensor", {
-                "name": f"{name} power limit",
-                "state_topic": pv_cfg.outputs.power_limit_kw,
+    # In the order of the solver, and the other entities in that of DEVICE_OUTPUTS.
+    # Another order would change the retained message without changing its meaning.
+    for section in DEVICE_CLASSES:
+        has_charge = DEVICE_OUTPUTS[section].has_charge
+        for device_name in getattr(config, section):
+            unique_id = f"{device_id}_{device_name}_setpoint_kw"
+            if has_charge:
+                # The charge is null for a car that is not plugged in. Rounding
+                # that is an error, which would cost the sensor all attributes.
+                soc = f's.devices["{device_name}"].soc_kwh'
+                attr_template = (
+                    "{%- set ns = namespace(f=[]) -%}"
+                    "{%- for s in value_json.schedule -%}"
+                    f'{{%- set ns.f = ns.f + [{{"kw": s.devices["{device_name}"].kw | round(3), '
+                    f'"soc_kwh": none if {soc} is none else {soc} | round(3), "ts": s.ts}}] -%}}'
+                    "{%- endfor -%}"
+                    '{{ {"forecast": ns.f} | tojson }}'
+                )
+            else:
+                attr_template = (
+                    "{%- set ns = namespace(f=[]) -%}"
+                    "{%- for s in value_json.schedule -%}"
+                    f'{{%- set ns.f = ns.f + [{{"kw": s.devices["{device_name}"].kw | round(3), "ts": s.ts}}] -%}}'
+                    "{%- endfor -%}"
+                    '{{ {"forecast": ns.f} | tojson }}'
+                )
+            _add(unique_id, "sensor", {
+                "name": f"{device_name} setpoint",
+                "state_topic": f"{mqtt_prefix}/device/{device_name}/setpoint",
+                "value_template": "{{ value_json.kw | round(2) }}",
                 "unit_of_measurement": "kW",
                 "device_class": "power",
-            })
-        if pv_cfg.has_zero_export_output:
-            _add(f"{device_id}_{name}_zero_export_mode", "binary_sensor", {
-                "name": f"{name} zero export mode",
-                "state_topic": pv_cfg.outputs.zero_export_mode,
-                "payload_on": "true",
-                "payload_off": "false",
-                "device_class": "running",
-            })
-        if pv_cfg.has_on_off_output:
-            _add(f"{device_id}_{name}_on_off_mode", "binary_sensor", {
-                "name": f"{name} on/off mode",
-                "state_topic": pv_cfg.outputs.on_off_mode,
-                "payload_on": "true",
-                "payload_off": "false",
-                "device_class": "running",
-            })
-        if pv_cfg.has_is_curtailed_output:
-            _add(f"{device_id}_{name}_is_curtailed", "binary_sensor", {
-                "name": f"{name} is curtailed",
-                "state_topic": pv_cfg.outputs.is_curtailed,
-                "payload_on": "true",
-                "payload_off": "false",
-                "device_class": "problem",
+                "json_attributes_topic": config.outputs.schedule,
+                "json_attributes_template": attr_template,
             })
 
-    # --- EV charger output sensors ---
-    # Mirror exchange_mode and loadbalance_cmd control outputs; same
-    # no-state_class reasoning as the PV output sensors above.
+    # --- Other entities per device ---
 
-    for name, ev_cfg in config.ev_chargers.items():
-        if ev_cfg.has_exchange_mode_output:
-            _add(f"{device_id}_{name}_exchange_mode", "binary_sensor", {
-                "name": f"{name} exchange mode",
-                "state_topic": ev_cfg.outputs.exchange_mode,
-                "payload_on": "true",
-                "payload_off": "false",
-                "device_class": "running",
-            })
-        if ev_cfg.has_loadbalance_output:
-            _add(f"{device_id}_{name}_loadbalance_cmd", "binary_sensor", {
-                "name": f"{name} load balance mode",
-                "state_topic": ev_cfg.outputs.loadbalance_cmd,
-                "payload_on": "true",
-                "payload_off": "false",
-                "device_class": "running",
-            })
-
-    # --- Battery output sensors ---
-    # Mirrors the exchange_mode control output for zero-exchange operation;
-    # same no-state_class reasoning as the PV output sensors above.
-
-    for name, bat_cfg in config.batteries.items():
-        if bat_cfg.has_exchange_mode_output:
-            _add(f"{device_id}_{name}_exchange_mode", "binary_sensor", {
-                "name": f"{name} exchange mode",
-                "state_topic": bat_cfg.outputs.exchange_mode,
-                "payload_on": "true",
-                "payload_off": "false",
-                "device_class": "running",
-            })
+    for section, outputs in DEVICE_OUTPUTS.items():
+        for device_name, device in getattr(config, section).items():
+            for entity in outputs.entities(device_name, device):
+                _add(f"{device_id}_{device_name}_{entity.key}", entity.platform, entity.description)
 
     payload: dict[str, Any] = {
         "device": {

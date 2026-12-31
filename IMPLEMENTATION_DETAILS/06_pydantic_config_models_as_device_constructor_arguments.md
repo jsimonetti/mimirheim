@@ -19,17 +19,17 @@ Devices are instantiated in the build pipeline by iterating over the typed confi
 
 ```python
 # mimirheim/core/model_builder.py
-batteries = [
-    Battery(name=name, config=cfg)
-    for name, cfg in hioo_config.batteries.items()
-]
+for section, device_class in DEVICE_CLASSES.items():
+    configured = getattr(config, section)
+    device_class.check_inputs(bundle, configured)
+    groups.append([device_class(name, cfg) for name, cfg in configured.items()])
 ```
 
 ## Rationale
 
 - **No parameter duplication.** Adding a field to `BatteryConfig` (e.g. `soc_init_kwh`) automatically makes it available inside `Battery` without updating a constructor signature. With unpacked arguments, every new field requires two changes.
 - **Validation already done.** By the time a device class is constructed, the config has passed Pydantic validation. No defensive checks are needed inside device classes for missing or out-of-range values.
-- **`model_dump()` is the serialisation path.** When assembling `SolveBundle.device_states` or writing debug dumps, `config.model_dump()` produces the correct JSON with no manual field listing.
+- **`model_dump()` is the serialisation path.** When writing debug dumps, `config.model_dump()` produces the correct JSON with no manual field listing.
 - **Refactoring is safe.** Renaming a field in `BatteryConfig` produces a Pydantic validation error immediately at load time, not a silent wrong value deep in the solver.
 
 ## Boundary rule

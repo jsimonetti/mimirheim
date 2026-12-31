@@ -1,0 +1,23 @@
+{
+  "strategy": "minimize_cost",
+  "strategy_degraded": false,
+  "solve_status": "optimal",
+  "dispatch_suppressed": false,
+  "objective_value": -0.119992,
+  "naive_cost_eur": 0.065,
+  "net_cost_eur": -0.03,
+  "flags": {
+    "garage.pv_is_curtailed": [
+      false,
+      true
+    ],
+    "roof.on_off_active": [
+      false,
+      true
+    ],
+    "roof.pv_is_curtailed": [
+      false,
+      true
+    ]
+  }
+}

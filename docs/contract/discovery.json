@@ -1,0 +1,296 @@
+{
+  "availability": {
+    "payload_available": "online",
+    "payload_not_available": "offline",
+    "topic": "{prefix}/status/availability"
+  },
+  "components": {
+    "{client_id}_grid_forecast": {
+      "device_class": "power",
+      "entity_category": "diagnostic",
+      "json_attributes_template": "{%- set ns = namespace(f=[]) -%}{%- for s in value_json.schedule -%}{%- set ns.f = ns.f + [{\"import\": s.grid_import_kw | round(3), \"export\": s.grid_export_kw | round(3), \"ts\": s.ts}] -%}{%- endfor -%}{{ {\"forecast\": ns.f} | tojson }}",
+      "json_attributes_topic": "{prefix}/strategy/schedule",
+      "name": "Grid Forecast",
+      "platform": "sensor",
+      "state_topic": "{prefix}/strategy/current",
+      "unique_id": "{client_id}_grid_forecast",
+      "unit_of_measurement": "kW",
+      "value_template": "{{ (value_json.grid_import_kw - value_json.grid_export_kw) | round(3) }}"
+    },
+    "{client_id}_solve_status": {
+      "entity_category": "diagnostic",
+      "json_attributes_topic": "{prefix}/status/last_solve",
+      "name": "Solve Status",
+      "platform": "sensor",
+      "state_topic": "{prefix}/status/last_solve",
+      "unique_id": "{client_id}_solve_status",
+      "value_template": "{{ value_json.status }}"
+    },
+    "{client_id}_strategy": {
+      "command_template": "{\"strategy\": \"{{ value }}\"}",
+      "command_topic": "{prefix}/input/strategy",
+      "name": "Strategy",
+      "optimistic": false,
+      "options": [
+        "minimize_cost",
+        "minimize_consumption",
+        "balanced"
+      ],
+      "platform": "select",
+      "retain": true,
+      "state_topic": "{prefix}/input/strategy",
+      "unique_id": "{client_id}_strategy",
+      "value_template": "{{ value_json.strategy }}"
+    },
+    "{client_id}_trigger_run": {
+      "command_topic": "{prefix}/input/trigger",
+      "name": "Trigger Run",
+      "payload_press": "",
+      "platform": "button",
+      "retain": false,
+      "unique_id": "{client_id}_trigger_run"
+    },
+    "{client_id}_{batteries}_exchange_mode": {
+      "device_class": "running",
+      "name": "{batteries} exchange mode",
+      "payload_off": "false",
+      "payload_on": "true",
+      "platform": "binary_sensor",
+      "state_topic": "{prefix}/output/battery/{batteries}/exchange_mode",
+      "unique_id": "{client_id}_{batteries}_exchange_mode"
+    },
+    "{client_id}_{batteries}_setpoint_kw": {
+      "device_class": "power",
+      "json_attributes_template": "{%- set ns = namespace(f=[]) -%}{%- for s in value_json.schedule -%}{%- set ns.f = ns.f + [{\"kw\": s.devices[\"{batteries}\"].kw | round(3), \"soc_kwh\": none if s.devices[\"{batteries}\"].soc_kwh is none else s.devices[\"{batteries}\"].soc_kwh | round(3), \"ts\": s.ts}] -%}{%- endfor -%}{{ {\"forecast\": ns.f} | tojson }}",
+      "json_attributes_topic": "{prefix}/strategy/schedule",
+      "name": "{batteries} setpoint",
+      "platform": "sensor",
+      "state_topic": "{prefix}/device/{batteries}/setpoint",
+      "unique_id": "{client_id}_{batteries}_setpoint_kw",
+      "unit_of_measurement": "kW",
+      "value_template": "{{ value_json.kw | round(2) }}"
+    },
+    "{client_id}_{combi_heat_pumps}_heat_needed_kwh": {
+      "entity_category": "diagnostic",
+      "name": "{combi_heat_pumps} SH heat needed",
+      "platform": "sensor",
+      "state_topic": "{prefix}/input/combi_hp/{combi_heat_pumps}/sh_heat_needed_kwh",
+      "unique_id": "{client_id}_{combi_heat_pumps}_heat_needed_kwh",
+      "unit_of_measurement": "kWh"
+    },
+    "{client_id}_{combi_heat_pumps}_outdoor_temp_forecast": {
+      "entity_category": "diagnostic",
+      "name": "{combi_heat_pumps} outdoor temperature forecast",
+      "platform": "sensor",
+      "state_topic": "{prefix}/input/combi_hp/{combi_heat_pumps}/btm/outdoor_forecast_c",
+      "unique_id": "{client_id}_{combi_heat_pumps}_outdoor_temp_forecast"
+    },
+    "{client_id}_{combi_heat_pumps}_setpoint_kw": {
+      "device_class": "power",
+      "json_attributes_template": "{%- set ns = namespace(f=[]) -%}{%- for s in value_json.schedule -%}{%- set ns.f = ns.f + [{\"kw\": s.devices[\"{combi_heat_pumps}\"].kw | round(3), \"ts\": s.ts}] -%}{%- endfor -%}{{ {\"forecast\": ns.f} | tojson }}",
+      "json_attributes_topic": "{prefix}/strategy/schedule",
+      "name": "{combi_heat_pumps} setpoint",
+      "platform": "sensor",
+      "state_topic": "{prefix}/device/{combi_heat_pumps}/setpoint",
+      "unique_id": "{client_id}_{combi_heat_pumps}_setpoint_kw",
+      "unit_of_measurement": "kW",
+      "value_template": "{{ value_json.kw | round(2) }}"
+    },
+    "{client_id}_{deferrable_loads}_recommended_start": {
+      "device_class": "timestamp",
+      "name": "{deferrable_loads} recommended start",
+      "platform": "sensor",
+      "state_topic": "{prefix}/output/deferrable/{deferrable_loads}/recommended_start",
+      "unique_id": "{client_id}_{deferrable_loads}_recommended_start"
+    },
+    "{client_id}_{deferrable_loads}_setpoint_kw": {
+      "device_class": "power",
+      "json_attributes_template": "{%- set ns = namespace(f=[]) -%}{%- for s in value_json.schedule -%}{%- set ns.f = ns.f + [{\"kw\": s.devices[\"{deferrable_loads}\"].kw | round(3), \"ts\": s.ts}] -%}{%- endfor -%}{{ {\"forecast\": ns.f} | tojson }}",
+      "json_attributes_topic": "{prefix}/strategy/schedule",
+      "name": "{deferrable_loads} setpoint",
+      "platform": "sensor",
+      "state_topic": "{prefix}/device/{deferrable_loads}/setpoint",
+      "unique_id": "{client_id}_{deferrable_loads}_setpoint_kw",
+      "unit_of_measurement": "kW",
+      "value_template": "{{ value_json.kw | round(2) }}"
+    },
+    "{client_id}_{deferrable_loads}_start_time_input": {
+      "command_topic": "{prefix}/input/deferrable/{deferrable_loads}/committed_start",
+      "entity_category": "config",
+      "name": "{deferrable_loads} committed start time",
+      "platform": "datetime",
+      "retain": true,
+      "state_topic": "{prefix}/input/deferrable/{deferrable_loads}/committed_start",
+      "unique_id": "{client_id}_{deferrable_loads}_start_time_input"
+    },
+    "{client_id}_{deferrable_loads}_window_earliest_input": {
+      "command_topic": "{prefix}/input/deferrable/{deferrable_loads}/window_earliest",
+      "entity_category": "config",
+      "name": "{deferrable_loads} window earliest",
+      "platform": "datetime",
+      "retain": true,
+      "state_topic": "{prefix}/input/deferrable/{deferrable_loads}/window_earliest",
+      "unique_id": "{client_id}_{deferrable_loads}_window_earliest_input"
+    },
+    "{client_id}_{deferrable_loads}_window_latest_input": {
+      "command_topic": "{prefix}/input/deferrable/{deferrable_loads}/window_latest",
+      "entity_category": "config",
+      "name": "{deferrable_loads} window latest",
+      "platform": "datetime",
+      "retain": true,
+      "state_topic": "{prefix}/input/deferrable/{deferrable_loads}/window_latest",
+      "unique_id": "{client_id}_{deferrable_loads}_window_latest_input"
+    },
+    "{client_id}_{ev_chargers}_exchange_mode": {
+      "device_class": "running",
+      "name": "{ev_chargers} exchange mode",
+      "payload_off": "false",
+      "payload_on": "true",
+      "platform": "binary_sensor",
+      "state_topic": "{prefix}/output/ev/{ev_chargers}/exchange_mode",
+      "unique_id": "{client_id}_{ev_chargers}_exchange_mode"
+    },
+    "{client_id}_{ev_chargers}_loadbalance_cmd": {
+      "device_class": "running",
+      "name": "{ev_chargers} load balance mode",
+      "payload_off": "false",
+      "payload_on": "true",
+      "platform": "binary_sensor",
+      "state_topic": "{prefix}/output/ev/{ev_chargers}/loadbalance",
+      "unique_id": "{client_id}_{ev_chargers}_loadbalance_cmd"
+    },
+    "{client_id}_{ev_chargers}_setpoint_kw": {
+      "device_class": "power",
+      "json_attributes_template": "{%- set ns = namespace(f=[]) -%}{%- for s in value_json.schedule -%}{%- set ns.f = ns.f + [{\"kw\": s.devices[\"{ev_chargers}\"].kw | round(3), \"soc_kwh\": none if s.devices[\"{ev_chargers}\"].soc_kwh is none else s.devices[\"{ev_chargers}\"].soc_kwh | round(3), \"ts\": s.ts}] -%}{%- endfor -%}{{ {\"forecast\": ns.f} | tojson }}",
+      "json_attributes_topic": "{prefix}/strategy/schedule",
+      "name": "{ev_chargers} setpoint",
+      "platform": "sensor",
+      "state_topic": "{prefix}/device/{ev_chargers}/setpoint",
+      "unique_id": "{client_id}_{ev_chargers}_setpoint_kw",
+      "unit_of_measurement": "kW",
+      "value_template": "{{ value_json.kw | round(2) }}"
+    },
+    "{client_id}_{hybrid_inverters}_input_forecast": {
+      "entity_category": "diagnostic",
+      "name": "{hybrid_inverters} PV forecast",
+      "platform": "sensor",
+      "state_topic": "{prefix}/input/hybrid/{hybrid_inverters}/pv_forecast",
+      "unique_id": "{client_id}_{hybrid_inverters}_input_forecast"
+    },
+    "{client_id}_{hybrid_inverters}_setpoint_kw": {
+      "device_class": "power",
+      "json_attributes_template": "{%- set ns = namespace(f=[]) -%}{%- for s in value_json.schedule -%}{%- set ns.f = ns.f + [{\"kw\": s.devices[\"{hybrid_inverters}\"].kw | round(3), \"soc_kwh\": none if s.devices[\"{hybrid_inverters}\"].soc_kwh is none else s.devices[\"{hybrid_inverters}\"].soc_kwh | round(3), \"ts\": s.ts}] -%}{%- endfor -%}{{ {\"forecast\": ns.f} | tojson }}",
+      "json_attributes_topic": "{prefix}/strategy/schedule",
+      "name": "{hybrid_inverters} setpoint",
+      "platform": "sensor",
+      "state_topic": "{prefix}/device/{hybrid_inverters}/setpoint",
+      "unique_id": "{client_id}_{hybrid_inverters}_setpoint_kw",
+      "unit_of_measurement": "kW",
+      "value_template": "{{ value_json.kw | round(2) }}"
+    },
+    "{client_id}_{pv_arrays}_is_curtailed": {
+      "device_class": "problem",
+      "name": "{pv_arrays} is curtailed",
+      "payload_off": "false",
+      "payload_on": "true",
+      "platform": "binary_sensor",
+      "state_topic": "{prefix}/output/pv/{pv_arrays}/is_curtailed",
+      "unique_id": "{client_id}_{pv_arrays}_is_curtailed"
+    },
+    "{client_id}_{pv_arrays}_on_off_mode": {
+      "device_class": "running",
+      "name": "{pv_arrays} on/off mode",
+      "payload_off": "false",
+      "payload_on": "true",
+      "platform": "binary_sensor",
+      "state_topic": "{prefix}/output/pv/{pv_arrays}/on_off_mode",
+      "unique_id": "{client_id}_{pv_arrays}_on_off_mode"
+    },
+    "{client_id}_{pv_arrays}_power_limit_kw": {
+      "device_class": "power",
+      "name": "{pv_arrays} power limit",
+      "platform": "sensor",
+      "state_topic": "{prefix}/output/pv/{pv_arrays}/power_limit_kw",
+      "unique_id": "{client_id}_{pv_arrays}_power_limit_kw",
+      "unit_of_measurement": "kW"
+    },
+    "{client_id}_{pv_arrays}_setpoint_kw": {
+      "device_class": "power",
+      "json_attributes_template": "{%- set ns = namespace(f=[]) -%}{%- for s in value_json.schedule -%}{%- set ns.f = ns.f + [{\"kw\": s.devices[\"{pv_arrays}\"].kw | round(3), \"ts\": s.ts}] -%}{%- endfor -%}{{ {\"forecast\": ns.f} | tojson }}",
+      "json_attributes_topic": "{prefix}/strategy/schedule",
+      "name": "{pv_arrays} setpoint",
+      "platform": "sensor",
+      "state_topic": "{prefix}/device/{pv_arrays}/setpoint",
+      "unique_id": "{client_id}_{pv_arrays}_setpoint_kw",
+      "unit_of_measurement": "kW",
+      "value_template": "{{ value_json.kw | round(2) }}"
+    },
+    "{client_id}_{pv_arrays}_zero_export_mode": {
+      "device_class": "running",
+      "name": "{pv_arrays} zero export mode",
+      "payload_off": "false",
+      "payload_on": "true",
+      "platform": "binary_sensor",
+      "state_topic": "{prefix}/output/pv/{pv_arrays}/zero_export_mode",
+      "unique_id": "{client_id}_{pv_arrays}_zero_export_mode"
+    },
+    "{client_id}_{space_heating_hps}_heat_needed_kwh": {
+      "entity_category": "diagnostic",
+      "name": "{space_heating_hps} heat needed",
+      "platform": "sensor",
+      "state_topic": "{prefix}/input/space_heating/{space_heating_hps}/heat_needed_kwh",
+      "unique_id": "{client_id}_{space_heating_hps}_heat_needed_kwh",
+      "unit_of_measurement": "kWh"
+    },
+    "{client_id}_{space_heating_hps}_outdoor_temp_forecast": {
+      "entity_category": "diagnostic",
+      "name": "{space_heating_hps} outdoor temperature forecast",
+      "platform": "sensor",
+      "state_topic": "{prefix}/input/space_heating/{space_heating_hps}/btm/outdoor_forecast_c",
+      "unique_id": "{client_id}_{space_heating_hps}_outdoor_temp_forecast"
+    },
+    "{client_id}_{space_heating_hps}_setpoint_kw": {
+      "device_class": "power",
+      "json_attributes_template": "{%- set ns = namespace(f=[]) -%}{%- for s in value_json.schedule -%}{%- set ns.f = ns.f + [{\"kw\": s.devices[\"{space_heating_hps}\"].kw | round(3), \"ts\": s.ts}] -%}{%- endfor -%}{{ {\"forecast\": ns.f} | tojson }}",
+      "json_attributes_topic": "{prefix}/strategy/schedule",
+      "name": "{space_heating_hps} setpoint",
+      "platform": "sensor",
+      "state_topic": "{prefix}/device/{space_heating_hps}/setpoint",
+      "unique_id": "{client_id}_{space_heating_hps}_setpoint_kw",
+      "unit_of_measurement": "kW",
+      "value_template": "{{ value_json.kw | round(2) }}"
+    },
+    "{client_id}_{static_loads}_setpoint_kw": {
+      "device_class": "power",
+      "json_attributes_template": "{%- set ns = namespace(f=[]) -%}{%- for s in value_json.schedule -%}{%- set ns.f = ns.f + [{\"kw\": s.devices[\"{static_loads}\"].kw | round(3), \"ts\": s.ts}] -%}{%- endfor -%}{{ {\"forecast\": ns.f} | tojson }}",
+      "json_attributes_topic": "{prefix}/strategy/schedule",
+      "name": "{static_loads} setpoint",
+      "platform": "sensor",
+      "state_topic": "{prefix}/device/{static_loads}/setpoint",
+      "unique_id": "{client_id}_{static_loads}_setpoint_kw",
+      "unit_of_measurement": "kW",
+      "value_template": "{{ value_json.kw | round(2) }}"
+    },
+    "{client_id}_{thermal_boilers}_setpoint_kw": {
+      "device_class": "power",
+      "json_attributes_template": "{%- set ns = namespace(f=[]) -%}{%- for s in value_json.schedule -%}{%- set ns.f = ns.f + [{\"kw\": s.devices[\"{thermal_boilers}\"].kw | round(3), \"ts\": s.ts}] -%}{%- endfor -%}{{ {\"forecast\": ns.f} | tojson }}",
+      "json_attributes_topic": "{prefix}/strategy/schedule",
+      "name": "{thermal_boilers} setpoint",
+      "platform": "sensor",
+      "state_topic": "{prefix}/device/{thermal_boilers}/setpoint",
+      "unique_id": "{client_id}_{thermal_boilers}_setpoint_kw",
+      "unit_of_measurement": "kW",
+      "value_template": "{{ value_json.kw | round(2) }}"
+    }
+  },
+  "device": {
+    "identifiers": [
+      "{client_id}"
+    ],
+    "manufacturer": "Mimirheim",
+    "name": "mimir"
+  },
+  "origin": {
+    "name": "Mimirheim"
+  }
+}

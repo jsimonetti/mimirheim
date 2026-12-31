@@ -73,6 +73,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 from datetime import datetime, tzinfo
+from itertools import pairwise
 from typing import Any
 
 from reporter.baseline import Overrides, naive_flexible_kw, naive_overrides
@@ -545,7 +546,7 @@ def _discharge_path(inp: dict[str, Any]) -> dict[str, float]:
 
     A hybrid inverter: its battery's discharge efficiency times the inverter.
     A battery: its discharge segments or efficiency curve, an EV charger its
-    discharge segments, averaged as ``_avg_discharge_efficiency`` does. A
+    discharge segments, averaged as ``average_discharge_efficiency`` does. A
     charge-only EV charger (no discharge segments) is left out, as the solver
     leaves it out: its energy can never return to the house.
     """
@@ -566,15 +567,20 @@ def _discharge_path(inp: dict[str, Any]) -> dict[str, float]:
 
 
 def _avg_efficiency(segments: list[Any] | None, curve: list[Any] | None) -> float:
-    """``_avg_discharge_efficiency``: power-weighted over the segments (a plain
-    mean when they carry no power), else the curve's mean, else 1."""
+    """``average_discharge_efficiency``: power-weighted over the segments (a plain
+    mean when they carry no power), else over the curve, where each point has
+    the power between the point before it and itself, else 1."""
     if segments:
         total_kw = sum(float(seg["power_max_kw"]) for seg in segments)
         if total_kw == 0.0:
             return sum(float(seg["efficiency"]) for seg in segments) / len(segments)
         return sum(float(seg["efficiency"]) * float(seg["power_max_kw"]) for seg in segments) / total_kw
     if curve:
-        return sum(float(bp["efficiency"]) for bp in curve) / len(curve)
+        points = [(float(bp["power_kw"]), float(bp["efficiency"])) for bp in curve]
+        total_kw = points[-1][0] - points[0][0]
+        if total_kw == 0.0:
+            return points[0][1]
+        return sum(eff * (kw - before) for (before, _), (kw, eff) in pairwise(points)) / total_kw
     return 1.0
 
 

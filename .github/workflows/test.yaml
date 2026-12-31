@@ -9,14 +9,16 @@ on:
       - ".github/**"
   pull_request:
   workflow_dispatch:
+  # The release build calls this workflow, so it runs the same checks.
+  workflow_call:
 
 concurrency:
   group: test-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  lint:
-    name: Run ruff
+  check:
+    name: Run check command
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -24,6 +26,9 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The review summary needs the merge base of the pull request.
+          fetch-depth: 0
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
@@ -33,47 +38,20 @@ jobs:
       - name: Install dependencies
         run: uv sync --all-extras
 
-      - name: Run ruff
-        run: uv run ruff check .
+      # Informs and does not block. The commits go through the environment, so
+      # that nothing from the pull request becomes part of the shell command.
+      - name: List changes that need the maintainer's attention
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: uv run python scripts/review_summary.py "$BASE_SHA" "$HEAD_SHA"
 
-  test:
-    name: Run pytest
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
+      - name: Run checks
+        run: uv run python scripts/check.py
 
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
-        with:
-          python-version: "3.14"
-
-      - name: Install dependencies
-        run: uv sync --all-extras
-
-      - name: Run tests
-        run: uv run pytest --tb=short -q
-
-  integration-test:
-    name: Run integration tests
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
-        with:
-          python-version: "3.14"
-
-      - name: Install dependencies
-        run: uv sync --all-extras
-
-      - name: Run integration tests
-        run: uv run pytest -m integration --tb=short -q
+      # The check command shortens its report. The runner's files are gone after
+      # the job, so the full output of the failed steps goes into the job log.
+      - name: Show full output of failed steps
+        if: failure()
+        run: tail -n +1 .check-logs/*.log

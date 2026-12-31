@@ -327,7 +327,10 @@ async def test_out_of_process_config_owner_round_trips_and_degrades_gracefully(
             nordpool_process.kill()
             nordpool_process.wait(timeout=10.0)
         core_mqtt_client.stop()
-        editor_mqtt_client.stop()
+        # stop() blocks until the broker has acknowledged the messages that
+        # clear the retained state. The broker runs on this event loop, so the
+        # call needs a thread of its own. See `_get`.
+        await asyncio.to_thread(editor_mqtt_client.stop)
         third_owner_client.loop_stop()
         third_owner_client.disconnect()
         server._httpd.server_close()

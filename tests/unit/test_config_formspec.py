@@ -12,6 +12,7 @@ from mimirheim_shared.formspec import resolve_field_shapes
 
 from mimirheim.config.formspec import MIMIRHEIM_CONFIG_FORM_SPEC
 from mimirheim.config.schema import MimirheimConfig
+from mimirheim.devices.registry import DEVICE_CLASSES
 
 
 def test_form_spec_is_aligned_with_mimirheim_config() -> None:
@@ -55,17 +56,7 @@ def test_battery_charge_segments_is_a_real_ordered_collection() -> None:
     assert field_spec.nested_form_spec is not None
 
 
-_DEVICE_FIELD_NAMES = (
-    "batteries",
-    "pv_arrays",
-    "ev_chargers",
-    "deferrable_loads",
-    "static_loads",
-    "hybrid_inverters",
-    "thermal_boilers",
-    "space_heating_hps",
-    "combi_heat_pumps",
-)
+_DEVICE_FIELD_NAMES = tuple(DEVICE_CLASSES)
 
 
 def test_every_device_type_has_its_own_tab() -> None:

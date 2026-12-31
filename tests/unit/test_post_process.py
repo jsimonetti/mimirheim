@@ -7,6 +7,7 @@ Closed-loop enforcer tests (formerly ``apply_zero_export_flags``) have been
 moved to ``tests/unit/test_control_arbitration.py``.
 """
 
+import logging
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -15,22 +16,29 @@ from mimirheim.config.schema import (
     BatteryConfig,
     DeferrableLoadConfig,
     EfficiencySegment,
+    EvConfig,
     GridConfig,
+    HybridInverterConfig,
     MimirheimConfig,
     MqttConfig,
     ObjectivesConfig,
     OutputsConfig,
 )
 from mimirheim.core.bundle import (
+    BatteryCareStatus,
     BatteryInputs,
     DeviceSetpoint,
     DeferrableWindow,
     EvInputs,
+    HybridInverterInputs,
     ScheduleStep,
     SolveBundle,
     SolveResult,
 )
 from mimirheim.core.post_process import apply_gain_threshold
+from tests.validator import Case
+from tests.validator.rules.costs import grid_cost_eur
+from tests.validator_support import bundle, household, solve
 
 
 # ---------------------------------------------------------------------------
@@ -179,25 +187,131 @@ def test_no_suppression_for_minimize_consumption_strategy() -> None:
     assert not out.dispatch_suppressed
 
 
-def test_no_suppression_when_gain_is_negative() -> None:
-    """When the optimised cost exceeds the naive cost, suppression must not trigger.
+@pytest.mark.parametrize(("gain", "suppressed"), [(-1e-9, True), (-0.004, True), (-0.02, False)])
+def test_a_gain_just_below_zero_counts_as_none(gain: float, suppressed: bool) -> None:
+    """The solver may stop 0.5 percent short of the best plan.
 
-    A negative gain indicates the solver had mandatory work to do (e.g. must
-    charge an EV) that is more expensive than the naive baseline. Idling would
-    make things worse.
+    An objective of 4 EUR/h is 1 EUR in steps of a quarter hour, so 0.005 EUR.
     """
-    config = _make_config(threshold=0.10)
-    res = _result(naive_cost=0.50, optimised_cost=0.60)  # gain = -0.10
+    result = _result(naive_cost=1.0, optimised_cost=1.0 - gain).model_copy(
+        update={"objective_value": 4.0}
+    )
 
-    out = apply_gain_threshold(res, _bundle(), config)
+    out = apply_gain_threshold(result, _bundle(), _make_config(threshold=0.10))
 
-    assert out is res
-    assert not out.dispatch_suppressed
+    assert out.dispatch_suppressed is suppressed
+
+
+# ---------------------------------------------------------------------------
+# The gain counts stored energy: solved examples of an hour
+# ---------------------------------------------------------------------------
+
+
+def _solved(
+    prices: list[float],
+    charge_kw: float,
+    discharge_kw: float,
+    devices: dict | None = None,
+    **inputs: object,
+) -> Case:
+    """A 4 kW house with a lossless battery at 5 of 10 kWh, and a threshold of 0.10 EUR."""
+    battery = {
+        "capacity_kwh": 10.0,
+        "charge_segments": [{"power_max_kw": charge_kw, "efficiency": 1.0}],
+        "discharge_segments": [{"power_max_kw": discharge_kw, "efficiency": 1.0}],
+    }
+    config = household(
+        static_loads={"house": {}},
+        batteries={"bat": battery},
+        objectives={"min_dispatch_gain_eur": 0.10},
+        **(devices or {}),
+    )
+    return solve(
+        config,
+        bundle(4, prices=prices, load=4.0, battery_inputs={"bat": {"soc_kwh": 5.0}}, **inputs),
+    )
+
+
+def test_energy_that_the_plan_stores_counts_as_gain() -> None:
+    """The plan ends with 2 kWh more in the battery, worth 0.395 EUR.
+
+    The cash alone saves only 0.01 EUR.
+    """
+    case = _solved([0.40, 0.13, 0.13, 0.13], charge_kw=4.0, discharge_kw=4.0)
+    assert case.result.naive_cost_eur - case.result.optimised_cost_eur == pytest.approx(0.01)
+    assert case.result.soc_credit_eur == pytest.approx(0.395)
+
+    assert apply_gain_threshold(case.result, case.bundle, case.config) is case.result
+
+
+def test_energy_that_the_plan_uses_up_is_not_gain() -> None:
+    """The cash saves 0.46 EUR, but the battery loses 1.5 kWh, worth 0.435 EUR."""
+    case = _solved([0.30, 0.30, 0.28, 0.28], charge_kw=1.0, discharge_kw=4.0)
+
+    out = apply_gain_threshold(case.result, case.bundle, case.config)
+
+    assert out.dispatch_suppressed
+    # It reports the costs of the plan that it replaces, and costs more itself.
+    assert (out.naive_cost_eur, out.optimised_cost_eur, out.soc_credit_eur) == pytest.approx(
+        (1.16, 0.70, -0.435)
+    )
+    assert grid_cost_eur(case.bundle, out.schedule) == pytest.approx(1.16)
+
+
+def test_a_battery_does_not_cycle_when_the_price_never_changes() -> None:
+    """A battery without wear cost may be used or kept: both are worth the same.
+
+    The solver can then empty it for nothing, and the threshold prevents that.
+    """
+    case = _solved([0.30] * 4, charge_kw=4.0, discharge_kw=4.0)
+
+    out = apply_gain_threshold(case.result, case.bundle, case.config)
+
+    assert out.dispatch_suppressed
+    assert all(step.devices["bat"].kw == 0.0 for step in out.schedule)
+
+
+def test_a_negative_gain_is_not_idled() -> None:
+    """The baseline can be out of reach, and then idling costs money.
+
+    The tank of 0.2 kWh per degree starts at its setpoint of 55 C and loses 2 C
+    per step. One step of heat adds 5 C, so heat fits from step 2 on, and
+    without it the tank is below 48 C after step 3. The baseline heats 1 kWh in
+    step 0 at 0.10 EUR/kWh, the plan has to do it at 0.60: 0.50 EUR more. The
+    battery saves 0.25 EUR by moving 0.5 kWh from 0.10 to 0.60. The gain is
+    -0.25 EUR, but without the battery the same heat costs 0.25 EUR more.
+    """
+    boiler = {
+        "volume_liters": 172.0,
+        "elec_power_kw": 4.0,
+        "setpoint_c": 55.0,
+        "min_temp_c": 48.0,
+        "cooling_rate_k_per_hour": 8.0,
+        "min_run_steps": 1,
+    }
+    case = _solved(
+        [0.10, 0.10, 0.60, 0.60],
+        charge_kw=1.0,
+        discharge_kw=1.0,
+        devices={"thermal_boilers": {"boiler": boiler}},
+        thermal_boiler_inputs={"boiler": {"current_temp_c": 55.0}},
+    )
+    result = case.result
+    gain = result.naive_cost_eur - result.optimised_cost_eur + result.soc_credit_eur
+    assert gain == pytest.approx(-0.25, abs=1e-6)
+
+    assert apply_gain_threshold(result, case.bundle, case.config) is result
+
+
+def _config_with_car(threshold: float) -> MimirheimConfig:
+    """The standard config plus a 50 kWh car."""
+    car = EvConfig(capacity_kwh=50.0, charge_segments=[_seg()])
+    return _make_config(threshold=threshold).model_copy(update={"ev_chargers": {"car": car}})
 
 
 def test_no_suppression_when_ev_has_active_deadline() -> None:
     """Suppression must be bypassed when an EV with a charge deadline is plugged in."""
-    config = _make_config(threshold=0.50)
+    config = _config_with_car(threshold=0.50)
     ev = EvInputs(soc_kwh=10.0, available=True, target_soc_kwh=30.0, window_latest=_LATER)
     res = _result(naive_cost=0.10, optimised_cost=0.09)  # gain = 0.01, below threshold
 
@@ -209,7 +323,7 @@ def test_no_suppression_when_ev_has_active_deadline() -> None:
 
 def test_no_suppression_when_ev_has_no_deadline() -> None:
     """An EV without a target SOC or deadline must not bypass suppression."""
-    config = _make_config(threshold=0.50)
+    config = _config_with_car(threshold=0.50)
     # EV is available but has no hard deadline
     ev = EvInputs(soc_kwh=10.0, available=True, target_soc_kwh=None, window_latest=None)
     res = _result(naive_cost=0.10, optimised_cost=0.09)  # gain = 0.01, below threshold
@@ -222,7 +336,7 @@ def test_no_suppression_when_ev_has_no_deadline() -> None:
 
 def test_no_suppression_when_ev_deadline_is_past() -> None:
     """An EV whose deadline has already passed must not bypass suppression."""
-    config = _make_config(threshold=0.50)
+    config = _config_with_car(threshold=0.50)
     past = _NOW - timedelta(hours=1)
     ev = EvInputs(soc_kwh=10.0, available=True, target_soc_kwh=30.0, window_latest=past)
     res = _result(naive_cost=0.10, optimised_cost=0.09)  # gain below threshold
@@ -234,7 +348,7 @@ def test_no_suppression_when_ev_deadline_is_past() -> None:
 
 def test_no_suppression_when_deferrable_window_active() -> None:
     """Suppression must be bypassed when a deferrable load has an active window."""
-    config = _make_config(threshold=0.50)
+    config = _config_with_dishwasher(threshold=0.50)
     window = DeferrableWindow(earliest=_NOW, latest=_LATER)
     res = _result(naive_cost=0.10, optimised_cost=0.09)
 
@@ -313,15 +427,40 @@ def test_suppression_when_gain_below_threshold() -> None:
     assert out.dispatch_suppressed
 
 
+@pytest.mark.parametrize(("target_kwh", "suppressed"), [(None, True), (0.0, True), (4.0, False)])
+def test_only_a_full_charge_target_above_zero_prevents_suppression(
+    target_kwh: float | None, suppressed: bool
+) -> None:
+    """A target of 0 kWh means that no charge is possible, so it requires nothing."""
+    step = None if target_kwh is None else 0
+    care = BatteryCareStatus(
+        floor_kwh=0.0,
+        full_target_kwh=10.0,
+        deadline_step=0,
+        enforced_target_kwh=target_kwh,
+        enforced_step=step,
+        enforced_hold_steps=step,
+    )
+    res = _result(naive_cost=1.0, optimised_cost=0.99).model_copy(
+        update={"battery_care": {"bat": care}}
+    )
+
+    out = apply_gain_threshold(res, _bundle(), _make_config(threshold=0.05))
+
+    assert out.dispatch_suppressed is suppressed
+
+
 def test_suppressed_result_preserves_cost_figures() -> None:
-    """The suppressed result must preserve original naive_cost_eur and optimised_cost_eur."""
+    """The three costs stay those of the plan that was not carried out."""
     config = _make_config(threshold=0.10)
     res = _result(naive_cost=1.00, optimised_cost=0.97)
+    res = res.model_copy(update={"soc_credit_eur": 0.02})
 
     out = apply_gain_threshold(res, _bundle(), config)
 
     assert out.naive_cost_eur == pytest.approx(1.00)
     assert out.optimised_cost_eur == pytest.approx(0.97)
+    assert out.soc_credit_eur == pytest.approx(0.02)
 
 
 def test_suppressed_result_preserves_strategy_and_status() -> None:
@@ -391,74 +530,165 @@ def test_idle_schedule_has_same_length_as_original() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Hybrid inverter in idle schedule (Plan 55 — F2)
+# Hybrid inverter in idle schedule
 # ---------------------------------------------------------------------------
 
 
-def _result_with_hybrid(
-    naive_cost: float,
-    optimised_cost: float,
-    hi_kw: float = 2.0,
-) -> SolveResult:
-    """Build a SolveResult whose schedule includes a hybrid inverter setpoint."""
-    step = ScheduleStep(
-        t=0,
+def _hybrid_case(
+    forecast: list[float], load_kw: float = 3.0, soc_kwh: float = 5.0
+) -> tuple[SolveResult, SolveBundle, MimirheimConfig]:
+    """A small gain, and a hybrid inverter that the plan runs at 3 kW next to a house.
+
+    Its panels peak at 4 kW and the inverter converts at 0.9.
+    """
+    config = _make_config(threshold=0.10).model_copy(
+        update={
+            "hybrid_inverters": {
+                "hi": HybridInverterConfig(
+                    capacity_kwh=10.0,
+                    max_charge_kw=5.0,
+                    max_discharge_kw=5.0,
+                    inverter_efficiency=0.9,
+                    max_pv_kw=4.0,
+                )
+            }
+        }
+    )
+    bundle = _bundle().model_copy(
+        update={
+            "hybrid_inverter_inputs": {
+                "hi": HybridInverterInputs(soc_kwh=soc_kwh, pv_forecast_kw=forecast)
+            }
+        }
+    )
+    schedule = [
+        ScheduleStep(
+            t=t,
+            grid_import_kw=max(0.0, load_kw - 3.0),
+            grid_export_kw=max(0.0, 3.0 - load_kw),
+            devices={
+                "hi": DeviceSetpoint(
+                    kw=3.0, type="hybrid_inverter", soc_kwh=5.0, zero_exchange_active=False
+                ),
+                "load": DeviceSetpoint(kw=-load_kw, type="static_load"),
+            },
+        )
+        for t in range(len(forecast))
+    ]
+    result = _result(naive_cost=1.00, optimised_cost=0.97).model_copy(update={"schedule": schedule})
+    return result, bundle, config
+
+
+def test_idle_hybrid_inverter_delivers_what_its_panels_give() -> None:
+    """The forecast is clipped to 0 and the 4 kW peak, and loses 10 % in the inverter."""
+    out = apply_gain_threshold(*_hybrid_case([2.0, 0.0, -0.1, 6.0]))
+
+    assert out.dispatch_suppressed
+    assert [s.devices["hi"].kw for s in out.schedule] == pytest.approx([1.8, 0.0, 0.0, 3.6])
+    # The house uses 3 kW; the grid covers the rest or takes the surplus.
+    assert [s.grid_import_kw for s in out.schedule] == pytest.approx([1.2, 3.0, 3.0, 0.0])
+    assert [s.grid_export_kw for s in out.schedule] == pytest.approx([0.0, 0.0, 0.0, 0.6])
+
+
+def test_idle_hybrid_inverter_keeps_its_other_fields() -> None:
+    result, bundle, config = _hybrid_case([2.0])
+
+    setpoint = apply_gain_threshold(result, bundle, config).schedule[0].devices["hi"]
+
+    assert (setpoint.type, setpoint.zero_exchange_active) == ("hybrid_inverter", False)
+
+
+@pytest.mark.parametrize(("export_limit_kw", "idles"), [(2.6, True), (2.5, False)])
+def test_the_panels_of_a_hybrid_inverter_count_for_the_export_limit(
+    export_limit_kw: float, idles: bool
+) -> None:
+    """With a house of 1 kW the panels export 2.6 kW, which the solved schedule avoids."""
+    result, bundle, config = _hybrid_case([2.0, 4.0], load_kw=1.0)
+    grid = config.grid.model_copy(update={"export_limit_kw": export_limit_kw})
+
+    out = apply_gain_threshold(result, bundle, config.model_copy(update={"grid": grid}))
+
+    assert out.dispatch_suppressed is idles
+    if not idles:
+        assert out is result
+
+
+def test_the_panels_of_a_hybrid_inverter_count_for_the_import_limit() -> None:
+    """A house of 3 kW with 1.8 kW from the panels takes 1.2 kW, so a limit of 2 kW allows idling."""
+    result, bundle, config = _hybrid_case([2.0])
+    grid = config.grid.model_copy(update={"import_limit_kw": 2.0})
+
+    out = apply_gain_threshold(result, bundle, config.model_copy(update={"grid": grid}))
+
+    assert out.dispatch_suppressed
+
+
+# ---------------------------------------------------------------------------
+# Grid limits: an idle schedule that breaks one is not published
+# ---------------------------------------------------------------------------
+
+
+def _limited(idle_kw: float, section: str, limits: dict[str, float]) -> tuple[SolveResult, MimirheimConfig]:
+    """A small gain, and a battery that keeps the last step off the grid.
+
+    ``idle_kw`` is the grid power of that step when the battery is idle:
+    positive is import, negative is export. In the other steps it is zero.
+    """
+    config = _make_config(threshold=0.10)
+    section_config = getattr(config, section).model_copy(update=limits)
+    quiet = ScheduleStep(t=0, grid_import_kw=0.0, grid_export_kw=0.0, devices={})
+    busy = ScheduleStep(
+        t=3,
         grid_import_kw=0.0,
-        grid_export_kw=1.0,
+        grid_export_kw=0.0,
         devices={
-            "bat": DeviceSetpoint(kw=-2.0, type="battery"),
-            "hi": DeviceSetpoint(kw=hi_kw, type="hybrid_inverter"),
-            "pv": DeviceSetpoint(kw=2.0, type="pv"),
-            "load": DeviceSetpoint(kw=-3.0, type="static_load"),
+            "bat": DeviceSetpoint(kw=idle_kw, type="battery"),
+            "rest": DeviceSetpoint(kw=-idle_kw, type="static_load" if idle_kw > 0 else "pv"),
         },
     )
-    return SolveResult(
-        strategy="minimize_cost",
-        objective_value=-0.1,
-        solve_status="optimal",
-        naive_cost_eur=naive_cost,
-        optimised_cost_eur=optimised_cost,
-        schedule=[step] * 4,
-    )
+    steps = [quiet.model_copy(update={"t": t}) for t in range(3)] + [busy]
+    result = _result(naive_cost=1.00, optimised_cost=0.97).model_copy(update={"schedule": steps})
+    return result, config.model_copy(update={section: section_config})
 
 
-def test_hybrid_inverter_zeroed_in_idle_schedule() -> None:
-    """When dispatch is suppressed, the hybrid inverter kW is set to 0.0
-    in the idle schedule.
-    """
-    config = _make_config(threshold=0.10)
-    res = _result_with_hybrid(naive_cost=1.00, optimised_cost=0.97, hi_kw=3.0)
-
-    out = apply_gain_threshold(res, _bundle(), config)
-
-    assert out.dispatch_suppressed
-    for step in out.schedule:
-        assert step.devices["hi"].kw == pytest.approx(0.0)
-        assert step.devices["hi"].type == "hybrid_inverter"
+_LIMITS = [
+    pytest.param("grid", "import_limit_kw", 1.0, id="connection-import"),
+    pytest.param("grid", "export_limit_kw", -1.0, id="connection-export"),
+    pytest.param("constraints", "max_import_kw", 1.0, id="cap-import"),
+    pytest.param("constraints", "max_export_kw", -1.0, id="cap-export"),
+]
 
 
-def test_idle_schedule_grid_balance_correct_with_hybrid_inverter() -> None:
-    """The grid_import_kw / grid_export_kw in the idle schedule are computed from
-    the correct power balance when a hybrid inverter is present.
+@pytest.mark.parametrize(("section", "field", "sign"), _LIMITS)
+def test_no_suppression_when_idling_breaks_a_grid_limit(
+    section: str, field: str, sign: float, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The solved schedule is published, and the log says which limit and why."""
+    result, config = _limited(sign * 2.5, section, {field: 2.0})
 
-    Schedule before suppression:
-        battery = -2.0 kW (charging, consuming from AC bus)
-        hybrid  =  3.0 kW (discharging, producing to AC bus)
-        pv      =  2.0 kW (producing)
-        load    = -3.0 kW (consuming)
+    with caplog.at_level(logging.INFO, logger="mimirheim.post_process"):
+        out = apply_gain_threshold(result, _bundle(), config)
 
-    After suppression (battery and hybrid zeroed):
-        net = pv + load = 2.0 - 3.0 = -1.0 kW
-        grid_import = 1.0, grid_export = 0.0
-    """
-    config = _make_config(threshold=0.10)
-    res = _result_with_hybrid(naive_cost=1.00, optimised_cost=0.97, hi_kw=3.0)
+    assert out is result
+    (message,) = [record.getMessage() for record in caplog.records]
+    assert f"{section}.{field}" in message
+    assert "step 3" in message
+    assert "2.5000 kW" in message
+    assert "2.0000 kW" in message
 
-    out = apply_gain_threshold(res, _bundle(), config)
+
+@pytest.mark.parametrize(("section", "field", "sign"), _LIMITS)
+def test_suppression_when_idling_stays_at_the_grid_limit(section: str, field: str, sign: float) -> None:
+    """A limit is a maximum, so an idle schedule that reaches it is allowed."""
+    result, config = _limited(sign * 2.0, section, {field: 2.0})
+
+    out = apply_gain_threshold(result, _bundle(), config)
 
     assert out.dispatch_suppressed
-    for step in out.schedule:
-        # pv=+2.0, load=-3.0, battery zeroed, hybrid zeroed → net = -1.0 → import 1.0
-        assert step.grid_import_kw == pytest.approx(1.0)
-        assert step.grid_export_kw == pytest.approx(0.0)
 
+
+def test_rounded_setpoints_do_not_block_suppression() -> None:
+    """Setpoints are rounded to 0.0001 kW, so a balanced step can seem to export that much."""
+    result, config = _limited(-0.00009, "grid", {"export_limit_kw": 0.0})
+
+    assert apply_gain_threshold(result, _bundle(), config).dispatch_suppressed

@@ -14,7 +14,8 @@ Three strategies are supported:
   solve). The caller must call ``ctx.solver.solve()`` once more to complete
   phase 2, using the budget that ``build`` returns. When phase 1 cannot
   establish the bound, phase 2 runs with a weaker one or none and
-  ``strategy_degraded`` says so; see ``_minimize_consumption``.
+  ``strategy_degraded`` says so; see ``_minimize_consumption``. When phase 2
+  finds nothing, the caller can use the plan of phase 1, ``fallback``.
 - ``balanced``: weighted sum of cost and self-sufficiency objectives, blended
   according to ``config.objectives.balanced_weights``.
 
@@ -30,9 +31,16 @@ from mimirheim.config.schema import BalancedWeightsConfig, MimirheimConfig
 from mimirheim.core.bundle import SolveBundle
 from mimirheim.core.confidence import weight_by_confidence
 from mimirheim.core.context import ModelContext
+from mimirheim.devices.contract import Device
 from mimirheim.devices.grid import Grid
 
 logger = logging.getLogger("mimirheim.solver")
+
+# By how much the import summed over all steps, in kW, may exceed the lowest
+# value. Without it, rounding can make the second solve impossible. CBC can
+# return values that break a bound by exactly this amount, so it must stay well
+# below the violation that the backend accepts. See ADR 0003, "The margin".
+_LOWEST_IMPORT_MARGIN = 1e-5
 
 
 class ObjectiveBuilder:
@@ -42,8 +50,12 @@ class ObjectiveBuilder:
     carried out and a weaker one was used instead; the caller copies it onto
     the result so the substitution is visible rather than silent.
 
-    An instance carries state — ``strategy_degraded`` and whether the hard caps
-    have been added — and ``build()`` resets neither, so a builder is good for
+    ``fallback`` is the solution of the first solve of ``minimize_consumption``,
+    as kept by the solver backend, or None. It meets every constraint of the
+    second solve, so the caller can use it when that one finds nothing.
+
+    An instance carries state — the two above and whether the hard caps have
+    been added — and ``build()`` resets none of it, so a builder is good for
     one solve. ``build_and_solve`` constructs a fresh one each cycle. It is a
     class rather than a plain function so it can be replaced by a test double
     or subclassed to inject alternative objective logic.
@@ -53,6 +65,8 @@ class ObjectiveBuilder:
         # Set when a strategy falls back to a weaker objective. Read by the
         # caller after build().
         self.strategy_degraded = False
+        # A plan for when the last solve finds none. Read by the caller too.
+        self.fallback: Any = None
         # add_hard_cap_constraints is idempotent per builder, so a caller that
         # needs the caps in place before the objective exists can add them
         # early without build() duplicating every row afterwards.
@@ -61,7 +75,7 @@ class ObjectiveBuilder:
     def build(
         self,
         ctx: ModelContext,
-        devices: list[Any],
+        devices: list[Device],
         grid: Grid,
         bundle: SolveBundle,
         config: MimirheimConfig,
@@ -162,7 +176,7 @@ class ObjectiveBuilder:
     def _cost_objective_terms(
         self,
         ctx: ModelContext,
-        devices: list[Any],
+        devices: list[Device],
         grid: Grid,
         bundle: SolveBundle,
         config: MimirheimConfig,
@@ -212,7 +226,7 @@ class ObjectiveBuilder:
         return terms
 
     @staticmethod
-    def _device_cost_terms(ctx: ModelContext, device: Any, t: int) -> list[Any]:
+    def _device_cost_terms(ctx: ModelContext, device: Device, t: int) -> list[Any]:
         """Return a device's objective terms at step ``t``, in objective units.
 
         ``Device.objective_terms`` returns a cost in EUR for the step, such as
@@ -230,7 +244,7 @@ class ObjectiveBuilder:
 
         Args:
             ctx: Model context providing the step length ``dt``.
-            device: Any device implementing ``objective_terms(t)``.
+            device: The device whose cost terms are returned.
             t: Time step index.
 
         Returns:
@@ -266,7 +280,7 @@ class ObjectiveBuilder:
     def _minimize_cost(
         self,
         ctx: ModelContext,
-        devices: list[Any],
+        devices: list[Device],
         grid: Grid,
         bundle: SolveBundle,
         config: MimirheimConfig,
@@ -278,8 +292,8 @@ class ObjectiveBuilder:
             confidence[t] × (import_price[t] × import[t] − export_price[t] × export[t])
             + Σ_d device.objective_terms(t) / dt
 
-        A terminal SoC value term is also added for each storage device (battery
-        and V2H-capable EV when plugged in) — see ``_terminal_soc_terms`` for
+        A terminal SoC value term is also added for each device that stores
+        energy — see ``_terminal_soc_terms`` for
         the coefficient and why the division by ``dt`` is necessary.
 
         The confidence weighting means that steps with low-quality forecasts
@@ -312,7 +326,7 @@ class ObjectiveBuilder:
     def _minimize_consumption(
         self,
         ctx: ModelContext,
-        devices: list[Any],
+        devices: list[Device],
         grid: Grid,
         bundle: SolveBundle,
         config: MimirheimConfig,
@@ -345,8 +359,8 @@ class ObjectiveBuilder:
         import volume and must not be influenced by terminal SoC (which would
         incorrectly incentivise over-charging during phase 1).
 
-        The epsilon value (1e-4 kWh) prevents numeric infeasibility caused by
-        floating-point differences between the two solve calls.
+        The margin ε (``_LOWEST_IMPORT_MARGIN``) prevents numeric infeasibility
+        caused by floating-point differences between the two solve calls.
 
         The exchange-shaping secondary term (when enabled) is added only in
         phase 2, where it acts as a tiebreaker among solutions with equal
@@ -423,6 +437,8 @@ class ObjectiveBuilder:
             )
             return config.solver.time_limit_seconds - phase_budget
 
+        self.fallback = ctx.solver.keep_solution()
+
         # Record the optimal total import and lock it in with a small slack.
         # The slack prevents numeric infeasibility if the phase-1 optimal value
         # is fractionally below the sum of individual var_value readings.
@@ -437,7 +453,7 @@ class ObjectiveBuilder:
         import_sum_for_constr: Any = import_vars[0]
         for v in import_vars[1:]:
             import_sum_for_constr = import_sum_for_constr + v
-        ctx.solver.add_constraint(import_sum_for_constr <= i_star + 1e-4)
+        ctx.solver.add_constraint(import_sum_for_constr <= i_star + _LOWEST_IMPORT_MARGIN)
 
         # Phase 2: minimise confidence-weighted net cost subject to the locked-in
         # import volume from Phase 1. This shifts imports to the cheapest time slots
@@ -452,7 +468,7 @@ class ObjectiveBuilder:
     def _balanced(
         self,
         ctx: ModelContext,
-        devices: list[Any],
+        devices: list[Device],
         grid: Grid,
         bundle: SolveBundle,
         config: MimirheimConfig,
@@ -553,15 +569,15 @@ class ObjectiveBuilder:
     def _terminal_soc_terms(
         self,
         ctx: ModelContext,
-        devices: list[Any],
+        devices: list[Device],
         bundle: SolveBundle,
     ) -> list[Any]:
         """Build terminal SoC value terms for every storage device.
 
-        For each device that exposes a ``terminal_soc_var(ctx)`` method and
-        returns a non-None solver variable, this method produces a term:
+        For each device whose ``stored_energy(ctx)`` is not None, this method
+        produces a term:
 
-            −(avg_import_price / dt) × soc[T-1]
+            −(avg_import_price / dt) × output_efficiency × final_kwh
 
         The negative sign causes the minimiser to prefer higher end-of-horizon
         SoC. The average is taken over the horizon steps actually used by this
@@ -587,17 +603,23 @@ class ObjectiveBuilder:
         a price below what it would cost to refill — the classic end-of-horizon
         artefact in finite-horizon Model Predictive Control.
 
+        **Why the output efficiency?**
+
+        A stored kWh gives the house less than 1 kWh, and only that part saves
+        import. Without the efficiency, storing panel power seems worth more
+        than using it at once, although it loses energy. ``soc_credit_eur``
+        uses the same value, so the solver minimises what is reported.
+
         Args:
             ctx: The current solve context. Determines which step is T-1.
-            devices: All non-grid devices. Only devices with a
-                ``terminal_soc_var`` method contribute terms.
+            devices: All non-grid devices. Only devices that store energy
+                contribute terms.
             bundle: Runtime inputs. Import prices are read from
                 ``bundle.horizon_prices`` to compute the average.
 
         Returns:
-            A list of linear expressions, one per storage device with a
-            non-trivial terminal SoC variable. Empty when no storage devices
-            are present or all return ``None``.
+            A list of linear expressions, one per device that stores energy.
+            Empty when there is none.
         """
         avg_import_price = (
             sum(bundle.horizon_prices[t] for t in ctx.T) / len(ctx.T)
@@ -606,13 +628,11 @@ class ObjectiveBuilder:
 
         terms: list[Any] = []
         for d in devices:
-            get_soc = getattr(d, "terminal_soc_var", None)
-            if get_soc is None:
-                continue
-            soc_var = get_soc(ctx)
-            if soc_var is None or isinstance(soc_var, (int, float)):
+            stored = d.stored_energy(ctx)
+            if stored is None or isinstance(stored.final_kwh, (int, float)):
                 continue
             # Subtract from the minimisation objective: makes the solver prefer
             # higher terminal SoC. The coefficient is in EUR/(kWh·step).
-            terms.append(-terminal_value_coeff * soc_var)
+            value_coeff = terminal_value_coeff * stored.output_efficiency
+            terms.append(-value_coeff * stored.final_kwh)
         return terms

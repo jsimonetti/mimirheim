@@ -17,10 +17,16 @@ to have a real-time hardware reading with a tight validity window.
 This module does not import from ``mimirheim.io`` or ``python-mip``.
 """
 
+from collections.abc import Collection
+from typing import ClassVar
+
 from pydantic import BaseModel, ConfigDict, Field
 
 from mimirheim.config.schema import StaticLoadConfig
+from mimirheim.core.bundle import DeviceSetpoint, DeviceType, SolveBundle
 from mimirheim.core.context import ModelContext
+from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
+from mimirheim.devices.inputs import require_forecasts
 
 
 class StaticLoadInputs(BaseModel):
@@ -51,6 +57,10 @@ class StaticLoad:
             or a well-known name such as ``"base_load"``.
         config: Static configuration for this load.
     """
+
+    setpoint_type: ClassVar[DeviceType] = "static_load"
+    baseline_total: ClassVar[HouseholdTotal | None] = "base_load_forecast"
+    is_load: ClassVar[bool] = True
 
     def __init__(self, name: str, config: StaticLoadConfig) -> None:
         """Initialise the static load device.
@@ -107,3 +117,34 @@ class StaticLoad:
             Zero, always.
         """
         return 0
+
+    def stored_energy(self, ctx: ModelContext) -> StoredEnergy | None:
+        """Return None: a load stores nothing."""
+        return None
+
+    def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
+        """Return the forecast load, which nothing can move."""
+        return [self.net_power(t) for t in ctx.T]
+
+    def idle_power_kw(self, bundle: SolveBundle) -> list[float] | None:
+        """Return None: it follows its forecast."""
+        return None
+
+    def must_act(self, bundle: SolveBundle) -> bool:
+        """Return False: idling does not change this device."""
+        return False
+
+    @classmethod
+    def check_inputs(cls, bundle: SolveBundle, names: Collection[str]) -> None:
+        """Require a forecast for each static load, or the total for a single one."""
+        require_forecasts(bundle, "static_load_forecasts", "base_load_forecast", "static load", names)
+
+    def add_constraints_from(self, ctx: ModelContext, bundle: SolveBundle) -> None:
+        """Add the constraints with the inputs of this device in the bundle."""
+        # Without a forecast of its own this is the only load, so the total is its.
+        forecast_kw = bundle.static_load_forecasts.get(self.name, bundle.base_load_forecast)
+        self.add_constraints(ctx, StaticLoadInputs(forecast_kw=forecast_kw))
+
+    def read_setpoint(self, ctx: ModelContext, t: int, power_kw: float) -> DeviceSetpoint:
+        """Return the solved setpoint for step ``t``."""
+        return DeviceSetpoint(kw=power_kw, type=self.setpoint_type)

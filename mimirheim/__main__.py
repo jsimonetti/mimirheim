@@ -14,7 +14,7 @@ This module is the application's main entry point. It is responsible for:
 5. Starting the MQTT network loop.
 6. Running the solve loop on the main thread until SIGTERM, SIGINT, or a
    Restart Request (ADR-0012).
-7. Exiting cleanly.
+7. Exiting cleanly, or at once when a solve hangs.
 
 What this module does not do:
 - Solving: delegated to ``model_builder.build_and_solve``.
@@ -31,11 +31,16 @@ What this module does not do:
 import argparse
 import json
 import logging
+import os
 import queue
 import signal
 import sys
 import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
+from typing import Any
 
 import paho.mqtt.client as paho
 import yaml
@@ -54,13 +59,19 @@ from mimirheim.io.mqtt_publisher import MqttPublisher
 
 logger = logging.getLogger("mimirheim")
 
+# Exit code when a solve hangs. Startup errors use 1.
+_EXIT_SOLVE_HANGS = 70
+
+# How long reporting a hanging solve may take before the process exits anyway.
+_REPORT_SECONDS = 10.0
+
 
 def _clip_bundle(bundle: SolveBundle, max_steps: int) -> SolveBundle:
     """Trim all per-step arrays in bundle to at most max_steps entries.
 
     If the bundle's horizon is already within the limit, the original object
-    is returned unchanged. Otherwise every list field that tracks the solve
-    horizon is sliced to max_steps and a new validated SolveBundle is returned.
+    is returned unchanged. Otherwise every list in the bundle, at any depth,
+    is sliced to max_steps and a new validated SolveBundle is returned.
 
     Clipping is applied in the solve loop when
     ``config.solver.max_horizon_steps`` is set. It keeps model construction
@@ -78,29 +89,159 @@ def _clip_bundle(bundle: SolveBundle, max_steps: int) -> SolveBundle:
     if len(bundle.horizon_prices) <= max_steps:
         return bundle
 
-    d = bundle.model_dump()
-    for key in ("horizon_prices", "horizon_export_prices", "horizon_confidence",
-                "pv_forecast", "base_load_forecast"):
-        d[key] = d[key][:max_steps]
+    return type(bundle).model_validate(_first_steps(bundle.model_dump(), max_steps))
 
-    for name in d["pv_forecasts"]:
-        d["pv_forecasts"][name] = d["pv_forecasts"][name][:max_steps]
 
-    for name in d["static_load_forecasts"]:
-        d["static_load_forecasts"][name] = d["static_load_forecasts"][name][:max_steps]
+def _first_steps(value: Any, steps: int) -> Any:
+    """Return a dumped model with every list in it cut to its first ``steps`` values.
 
-    for inv in d["hybrid_inverter_inputs"].values():
-        inv["pv_forecast_kw"] = inv["pv_forecast_kw"][:max_steps]
+    Every list in a ``SolveBundle`` has one value per step, at any depth, so this
+    needs no names of fields.
+    """
+    if isinstance(value, list):
+        return value[:steps]
+    if isinstance(value, dict):
+        return {key: _first_steps(child, steps) for key, child in value.items()}
+    return value
 
-    for sh in d["space_heating_inputs"].values():
-        if sh.get("outdoor_temp_forecast_c") is not None:
-            sh["outdoor_temp_forecast_c"] = sh["outdoor_temp_forecast_c"][:max_steps]
 
-    for chp in d["combi_hp_inputs"].values():
-        if chp.get("outdoor_temp_forecast_c") is not None:
-            chp["outdoor_temp_forecast_c"] = chp["outdoor_temp_forecast_c"][:max_steps]
+def solve_steps(
+    bundle: SolveBundle, config: MimirheimConfig
+) -> Iterator[tuple[SolveBundle, SolveResult]]:
+    """Run the steps that turn one bundle into the result to publish.
 
-    return SolveBundle.model_validate(d)
+    The golden scenarios in ``tests/scenarios`` run through this function too,
+    so a step added here is tested there. It does no I/O.
+
+    It is a generator so that the solve loop keeps the result of the last step
+    that succeeded when a later step raises. The loop still reports and dumps
+    that result.
+
+    Args:
+        bundle: The bundle taken from the solve queue.
+        config: The validated static configuration.
+
+    Yields:
+        The bundle clipped to the longest horizon, and the result after each
+        step: the solve, the gain threshold, and control arbitration. The last
+        result is the one to publish.
+    """
+    bundle = _clip_bundle(bundle, config.solver.max_horizon_steps)
+    result = build_and_solve(bundle, config)
+    yield bundle, result
+    # Both functions use model_copy() internally and carry all SolveResult
+    # fields through. Do not replace them with functions that construct
+    # SolveResult(...) explicitly: doing so silently drops any field not
+    # listed in the constructor call.
+    result = apply_gain_threshold(result, bundle, config)
+    yield bundle, result
+    yield bundle, assign_control_authority(result, bundle, config)
+
+
+def _longest_solve_seconds(time_limit_seconds: float) -> float:
+    """Return after how many seconds a solve cycle counts as hanging.
+
+    A healthy cycle can take longer than its limit: the time to build the model
+    does not count towards it, and each run of CBC can wait 10 seconds for
+    nothing. This is far above that, because a restart during a healthy solve is
+    worse than one that comes some minutes late. See IMPLEMENTATION_DETAILS.md
+    §12, subsection "Solve that hangs".
+
+    Args:
+        time_limit_seconds: The configured limit for one solve cycle.
+    """
+    return 2.0 * time_limit_seconds + 300.0
+
+
+@contextmanager
+def _solve_watchdog(seconds: float, report: Callable[[], None]) -> Iterator[None]:
+    """End the process if the enclosed solve takes longer than ``seconds``.
+
+    CBC can ignore its time limit, and nothing in the process can stop it. A
+    normal exit would wait for it, so this ends the process at once. That is
+    left to a thread, which runs during a solve because python-mip releases the
+    interpreter lock while CBC works.
+
+    Args:
+        seconds: How long the enclosed code may take.
+        report: Tells the operator what happened. It gets ``_REPORT_SECONDS``
+            before the process ends, whether or not it is done by then.
+    """
+
+    def _end_process() -> None:
+        try:
+            reporter = threading.Thread(target=report, name="solve-watchdog-report", daemon=True)
+            reporter.start()
+            reporter.join(_REPORT_SECONDS)
+        finally:
+            os._exit(_EXIT_SOLVE_HANGS)
+
+    # A thread cannot wait longer than TIMEOUT_MAX, and the limit has no maximum.
+    timer = threading.Timer(min(seconds, threading.TIMEOUT_MAX), _end_process)
+    timer.name = "solve-watchdog"
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
+
+
+def _report_hanging_solve(
+    bundle: SolveBundle,
+    config: MimirheimConfig,
+    readiness: ReadinessState,
+    publisher: MqttPublisher,
+    paho_client: paho.Client,
+) -> None:
+    """Log and publish that a solve hangs, and wait until the broker has it.
+
+    Runs on a thread of its own while the main thread is stuck in the solver.
+    Each step logs its own failure, so that it does not affect the next one.
+
+    Args:
+        bundle: The bundle of the solve that hangs.
+        config: The validated static configuration.
+        readiness: Holds the full charges observed since the last publish.
+        publisher: Publishes the status and the battery care state.
+        paho_client: The client that ``publisher`` uses.
+    """
+    logger.error(
+        "The solve for the bundle triggered at %s is still running long after its limit "
+        "of %g s, and the solver cannot be stopped. mimirheim exits with code %d so that "
+        "it can be restarted; the published schedule is left unchanged.",
+        (bundle.triggered_at_utc or bundle.solve_time_utc).isoformat(),
+        config.solver.time_limit_seconds,
+        _EXIT_SOLVE_HANGS,
+    )
+    try:
+        publisher.publish_last_solve_status(
+            None,
+            "The solver did not stop at its time limit. mimirheim exited to be restarted; "
+            "the published schedule was not updated.",
+        )
+    except Exception:
+        logger.exception("Could not publish the last-solve status.")
+    try:
+        # A full charge observed since the last cycle is only in memory.
+        publisher.set_battery_care_overrides(
+            readiness.battery_care_observations(),
+            readiness.battery_care_baselines(),
+            readiness.battery_care_history(),
+        )
+        publisher.publish_battery_care(None)
+    except Exception:
+        logger.exception("Could not publish battery care state.")
+    try:
+        # The process ends without a goodbye to the broker. When the broker has
+        # confirmed this message, the ones before it have been sent too.
+        availability = config.outputs.availability
+        assert availability is not None  # The schema fills it in from the topic prefix.
+        paho_client.publish(
+            availability, payload="offline", qos=1, retain=True
+        ).wait_for_publish(_REPORT_SECONDS)
+    except Exception:
+        logger.exception("Could not tell the broker that mimirheim is offline.")
 
 
 def _format_solve_error(exc: BaseException) -> str:
@@ -371,9 +512,15 @@ def main() -> None:
     Each iteration:
     1. Waits for a ``SolveBundle`` on the queue (1 s timeout, then retry).
     2. Calls ``build_and_solve`` to produce a ``SolveResult``.
-    3. If the result is feasible, publishes the full schedule.
+    3. If the result is feasible, publishes the full schedule. If it is
+       infeasible, logs an error with the bundle timestamp.
     4. Publishes the last-solve status (success or error) unconditionally.
-    5. If debug dump is enabled and the logger is at DEBUG, writes dump files.
+    5. If debug mode is enabled, writes dump files.
+    6. If reporting is enabled, writes a reporting dump and announces it.
+
+    A failure in step 4, 5 or 6 is logged and does not affect the other steps
+    or the next iteration. A solve that runs far past its time limit ends the
+    process with a non-zero exit code, see ``_solve_watchdog``.
     """
     parser = argparse.ArgumentParser(
         description="Home Integrated Energy Optimiser — solve and publish energy schedules.",
@@ -411,11 +558,9 @@ def main() -> None:
     )
 
     # solve_queue carries SolveBundle objects from the MQTT on_message callback
-    # to the solve loop below. maxsize=1 means that if a solve is still in
-    # progress when a new bundle arrives, the new bundle is discarded. This
-    # prevents bundles from queuing up during a slow solve: by the time the
-    # solver is free, a freshly-triggered bundle is more useful than a stale one
-    # from several minutes ago.
+    # to the solve loop below. maxsize=1 means that one bundle can wait while a
+    # solve is in progress, and is solved next. A further one is discarded, so
+    # that old bundles do not queue up during a slow solve.
     solve_queue: queue.Queue = queue.Queue(maxsize=1)
 
     readiness = ReadinessState(config)
@@ -460,7 +605,7 @@ def main() -> None:
 
     while running:
         try:
-            bundle = solve_queue.get(timeout=1.0)
+            received = solve_queue.get(timeout=1.0)
         except queue.Empty:
             continue
 
@@ -468,14 +613,16 @@ def main() -> None:
         error_msg: str | None = None
 
         try:
-            bundle = _clip_bundle(bundle, config.solver.max_horizon_steps)
-            result = build_and_solve(bundle, config)
-            # Both functions use model_copy() internally and carry all
-            # SolveResult fields through. Do not replace them with functions
-            # that construct SolveResult(...) explicitly — doing so silently
-            # drops any field not listed in the constructor call.
-            result = apply_gain_threshold(result, bundle, config)
-            result = assign_control_authority(result, bundle, config)
+            with _solve_watchdog(
+                _longest_solve_seconds(config.solver.time_limit_seconds),
+                partial(
+                    _report_hanging_solve, received, config, readiness, publisher, paho_client
+                ),
+            ):
+                for step in solve_steps(received, config):
+                    # Assigned per step, so that the last one is kept if a later one raises.
+                    bundle, result = step
+            assert result is not None  # solve_steps yields at least once, or raises.
             # Hand over any full charge observed since the snapshot was taken,
             # so a slow solve cannot publish a stale timestamp over a fresher
             # one on the retained policy topic.
@@ -487,6 +634,13 @@ def main() -> None:
             if result.solve_status != "infeasible":
                 publisher.publish_result(result)
             else:
+                # Debug dump files are named after triggered_at_utc, so this
+                # timestamp leads the operator to the matching dump.
+                logger.error(
+                    "Solve is infeasible for the bundle triggered at %s; "
+                    "the published schedule is left unchanged.",
+                    (bundle.triggered_at_utc or bundle.solve_time_utc).isoformat(),
+                )
                 # No schedule to publish, but the policy state still has to
                 # reach the broker: it is the only store of the last measured
                 # full charge, and an infeasible cycle must not lose it.
@@ -522,13 +676,25 @@ def main() -> None:
                 # original error.
                 logger.exception("Could not publish battery care state.")
 
-        publisher.publish_last_solve_status(result, error_msg)
+        # The three steps below only report on a solve that is already done.
+        # Each one logs its own failure, so that a full disk or a failed
+        # publish skips neither the other steps nor the next solve.
+        try:
+            publisher.publish_last_solve_status(result, error_msg)
+        except Exception:
+            logger.exception("Could not publish the last-solve status.")
 
         if result is not None and config.debug.enabled:
-            debug_dump(bundle, result, config, config.debug.dump_dir, config.debug.max_dumps)
+            try:
+                debug_dump(bundle, result, config, config.debug.dump_dir, config.debug.max_dumps)
+            except Exception:
+                logger.exception("Could not write the debug dump.")
 
         if result is not None and config.reporting.enabled:
-            _publish_reporting_notification(bundle, result, config, paho_client)
+            try:
+                _publish_reporting_notification(bundle, result, config, paho_client)
+            except Exception:
+                logger.exception("Could not write or announce the reporting dump.")
 
     mqtt_client.stop()
     logger.info("mimirheim stopped.")

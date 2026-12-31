@@ -13,8 +13,9 @@ format (requires HA 2024.2+):
   present.
 - ``publish_discovery`` is a no-op when ``homeassistant.enabled`` is False.
 
-``active_discovery_topics`` and ``cleanup_stale_discovery`` were removed in
-plan 47 and are not tested here.
+One message describes the whole device, so there are no stale messages per entity
+to find and clear. The reasons are in
+``mimirheim/docs/adr/0010-one-discovery-message.md``.
 """
 
 import json
@@ -86,7 +87,7 @@ def _publish_and_get_components(config: MimirheimConfig) -> dict[str, Any]:
 
 
 def _make_config_new_devices() -> MimirheimConfig:
-    """Return a config covering all plan 24-27 device types, each with inputs."""
+    """Return a config covering hybrid inverters and all thermal device types, each with inputs."""
     return MimirheimConfig.model_validate({
         "mqtt": {
             "host": "localhost",
@@ -560,7 +561,7 @@ def test_combi_hp_forecast_inputs_are_diagnostic() -> None:
 
 
 # ---------------------------------------------------------------------------
-# New device types (plans 24-27)
+# Hybrid inverters and thermal devices
 # ---------------------------------------------------------------------------
 
 
@@ -619,7 +620,7 @@ def test_combi_hp_input_sensors() -> None:
 
 
 # ---------------------------------------------------------------------------
-# PV output topics (plan 18)
+# PV output topics
 # ---------------------------------------------------------------------------
 
 
@@ -867,7 +868,7 @@ def test_deferrable_window_inputs_have_entity_category_config() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Helpers for forecast-attribute tests (plan 61)
+# Helpers for forecast-attribute tests
 # ---------------------------------------------------------------------------
 
 
@@ -1107,6 +1108,18 @@ class TestForecastTemplateRendering:
             assert step["ts"] == payload["schedule"][i]["ts"], (
                 f"Battery ts mismatch at step {i}"
             )
+
+    def test_a_charge_without_a_value_stays_null(self) -> None:
+        """A car that is not plugged in has no charge. ``round`` fails on null, as in
+        Home Assistant, and the sensor would then lose all its attributes."""
+        components = _publish_and_get_components(_make_config_with_ev())
+        template = components["mimir-test_car_ev_setpoint_kw"]["json_attributes_template"]
+        payload = _make_mock_schedule(battery_name="car_ev")
+        payload["schedule"][1]["devices"]["car_ev"]["soc_kwh"] = None
+
+        steps = _render_template(template, payload)["forecast"]
+
+        assert [step["soc_kwh"] for step in steps] == [5.0, None, 5.6]
 
     def test_pv_template_renders_forecast_array(self) -> None:
         """PV template renders to a dict with a 'forecast' list of dicts

@@ -35,12 +35,16 @@ exactly one to be active, and uses the precomputed
 This module does not import from ``mimirheim.io``. It does not import ``python-mip``.
 """
 
-from typing import Any
+from collections.abc import Collection
+from typing import Any, ClassVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
 from mimirheim.config.schema import PvConfig
+from mimirheim.core.bundle import DeviceSetpoint, DeviceType, SolveBundle, SolveResult
 from mimirheim.core.context import ModelContext
+from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
+from mimirheim.devices.inputs import require_forecasts
 
 
 def clip_forecast(forecast_kw: list[float], max_power_kw: float) -> list[float]:
@@ -103,6 +107,12 @@ class PvDevice:
         config: Static PV configuration.
     """
 
+    setpoint_type: ClassVar[DeviceType] = "pv"
+    baseline_total: ClassVar[HouseholdTotal | None] = "pv_forecast"
+    is_load: ClassVar[bool] = False
+    enforcer_priority: ClassVar[int] = 1
+    stops_load_balancing: ClassVar[bool] = False
+
     def __init__(self, name: str, config: PvConfig) -> None:
         """Initialise the PV device.
 
@@ -131,7 +141,7 @@ class PvDevice:
     def add_variables(self, ctx: ModelContext) -> None:
         """No-op — PV variables are created in add_constraints where the forecast is available.
 
-        The calling convention in model_builder requires add_variables(ctx) to
+        The device contract requires add_variables(ctx) to
         accept only the context. Because the forecast is not yet known at that
         point, variables are deferred to add_constraints.
 
@@ -422,4 +432,74 @@ class PvDevice:
             f"is_curtailed called on PvDevice '{self.name}' in fixed mode "
             "(no controllable capability configured). This method is only valid "
             "for staged, power_limit, or on_off devices."
+        )
+
+    def stored_energy(self, ctx: ModelContext) -> StoredEnergy | None:
+        """Return None: an array stores nothing."""
+        return None
+
+    def baseline_power_kw(self, ctx: ModelContext) -> list[float]:
+        """Return all power that the array can deliver."""
+        return clip_forecast(self._forecast[: len(ctx.T)], self.max_deliverable_kw)
+
+    def idle_power_kw(self, bundle: SolveBundle) -> list[float] | None:
+        """Return None: it follows its forecast."""
+        return None
+
+    def must_act(self, bundle: SolveBundle) -> bool:
+        """Return False: idling does not change this device."""
+        return False
+
+    @property
+    def can_enforce(self) -> bool:
+        """Whether the inverter has a zero-export mode."""
+        return self.config.capabilities.zero_export
+
+    @property
+    def enforcer_wear_eur_per_kwh(self) -> float:
+        """Zero: panels have no wear cost."""
+        return 0.0
+
+    def enforcer_headroom_kw(
+        self, result: SolveResult, bundle: SolveBundle, margin_kw: float
+    ) -> list[float | None]:
+        """Return the production per step, all of which the inverter can curtail."""
+        setpoints = [step.devices.get(self.name) for step in result.schedule]
+        return [None if sp is None else max(0.0, sp.kw) for sp in setpoints]
+
+    def enforcer_efficiency(self, power_kw: float) -> float:
+        """Return 0: curtailing forfeits free energy, so panels are the last resort."""
+        return 0.0
+
+    @classmethod
+    def check_inputs(cls, bundle: SolveBundle, names: Collection[str]) -> None:
+        """Require a forecast for each PV array, or the total for a single one."""
+        require_forecasts(bundle, "pv_forecasts", "pv_forecast", "PV array", names)
+
+    def add_constraints_from(self, ctx: ModelContext, bundle: SolveBundle) -> None:
+        """Add the constraints with the inputs of this device in the bundle."""
+        # Without a forecast of its own this is the only array, so the total is its.
+        forecast_kw = bundle.pv_forecasts.get(self.name, bundle.pv_forecast)
+        self.add_constraints(ctx, PvInputs(forecast_kw=forecast_kw))
+
+    def read_setpoint(self, ctx: ModelContext, t: int, power_kw: float) -> DeviceSetpoint:
+        """Return the solved setpoint for step ``t``."""
+        caps = self.config.capabilities
+        stages = self.config.production_stages
+        # In staged mode the limit is the stage that the register must hold, and
+        # not the power, which is lower when the sun does not reach the stage.
+        power_limit_kw: float | None = None
+        if stages is not None:
+            power_limit_kw = self.chosen_stage_kw(t)
+        elif caps.power_limit:
+            power_limit_kw = power_kw
+        controllable = stages is not None or caps.power_limit or caps.on_off
+        return DeviceSetpoint(
+            kw=power_kw,
+            type=self.setpoint_type,
+            power_limit_kw=power_limit_kw,
+            # Arbitration sets this flag later. None means no such capability.
+            zero_exchange_active=False if caps.zero_export else None,
+            on_off_active=self.is_on(t) if caps.on_off else None,
+            pv_is_curtailed=self.is_curtailed(t) if controllable else None,
         )

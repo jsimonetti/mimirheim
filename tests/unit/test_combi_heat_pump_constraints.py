@@ -238,45 +238,33 @@ def test_combi_dhw_and_sh_both_needed_within_horizon() -> None:
 
 
 def test_combi_min_run_steps_respected() -> None:
-    """HP runs in consecutive blocks of at least min_run_steps once started.
+    """With min_run_steps=4, the HP runs for four steps where one would do.
 
-    Small heat_needed_kwh (achievable in 1 step) with min_run_steps=4. The
-    solver must run a block of at least 4 steps if it runs at all.
+    The tank needs no heat, and one step covers the space heating. Step 2 is
+    cheap. The last three steps are too expensive for a run that the horizon
+    cuts short.
     """
     cfg = _config(
         cooling_rate_k_per_hour=0.0,  # ignore DHW cooling so tank is stable
         setpoint_c=55.0,
         min_temp_c=40.0,
         min_run_steps=4,
+        volume_liters=2000.0,  # four steps heat it by 7 C, so it does not get full
     )
-    # Start at setpoint — no DHW heating needed. Small SH demand.
+    # No DHW heating needed. Small SH demand.
     ctx = _make_ctx(horizon=8)
     device = CombiHeatPumpDevice(name="chp", config=cfg)
     device.add_variables(ctx)
-    device.add_constraints(ctx, inputs=_inputs(current_temp_c=55.0, heat_needed_kwh=2.0))
+    device.add_constraints(ctx, inputs=_inputs(current_temp_c=45.0, heat_needed_kwh=2.0))
 
-    total_on = sum(device._hp_on[t] for t in ctx.T)
-    ctx.solver.set_objective_minimize(total_on)
+    prices = [1.0, 1.0, 0.01, 1.0, 1.0, 10.0, 10.0, 10.0]
+    ctx.solver.set_objective_minimize(sum(prices[t] * device._hp_on[t] for t in ctx.T))
     ctx.solver.solve()
 
     on = [round(ctx.solver.var_value(device._hp_on[t])) for t in ctx.T]
-    total = sum(on)
-    if total > 0:
-        run_lengths = []
-        i, n = 0, len(on)
-        while i < n:
-            if on[i] == 1:
-                j = i
-                while j < n and on[j] == 1:
-                    j += 1
-                run_lengths.append(j - i)
-                i = j
-            else:
-                i += 1
-        for length in run_lengths:
-            assert length >= 4, (
-                f"Run of length {length} < min_run_steps=4. Schedule: {on}"
-            )
+    assert on[2] == 1, f"The HP must run in the cheap step. Schedule: {on}"
+    start = on.index(1)
+    assert on == [0] * start + [1] * 4 + [0] * (4 - start), f"Not one run of 4: {on}"
 
 
 # ---------------------------------------------------------------------------
@@ -328,7 +316,7 @@ def test_combi_terminal_value_prevents_tank_drain() -> None:
     Setup: T=8, uniform prices, heat_needed_kwh=0 (no SH), current_temp_c=50.
     cooling_rate=4 K/h (1 K/step). Without any heating the tank drifts to 42 °C
     (still above min_temp_c=40, so no forced DHW). Terminal value is accessed via
-    device.terminal_soc_var(ctx).
+    device.stored_energy(ctx).
 
     volume_liters=1500 is chosen so that one DHW step raises the tank by ~2.4 K
     (small enough to stay within setpoint=55, large enough to exceed the 1 °C
@@ -364,8 +352,9 @@ def test_combi_terminal_value_prevents_tank_drain() -> None:
     device2.add_constraints(ctx2, inputs=_inputs(current_temp_c=50.0, heat_needed_kwh=0.0))
 
     total_on2 = sum(device2._hp_on[t] for t in ctx2.T)
-    terminal = device2.terminal_soc_var(ctx2)
-    ctx2.solver.set_objective_minimize(total_on2 - terminal)
+    stored = device2.stored_energy(ctx2)
+    assert stored is not None
+    ctx2.solver.set_objective_minimize(total_on2 - stored.final_kwh)
     ctx2.solver.solve()
 
     tank_final_with_tv = ctx2.solver.var_value(device2._T_tank[ctx2.T[-1]])

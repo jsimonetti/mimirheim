@@ -17,11 +17,78 @@ This module has no I/O and no state. It imports from ``mimirheim.config`` for th
 imports from ``mimirheim.io`` or ``mimirheim.devices``.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from mimirheim.config.schema import BuildingThermalConfig
 from mimirheim.core.context import ModelContext
+from mimirheim.core.recovery import allow_recovery
+
+
+def share_lost_per_step(btm: BuildingThermalConfig, dt: float) -> float:
+    """Return which share of the difference with outdoors a building loses in one step.
+
+    Without heating, the indoor temperature moves by this share towards the
+    outdoor temperature: ``T_next = (1 - share) * T + share * T_outdoor``.
+
+    Args:
+        btm: The building thermal configuration.
+        dt: Length of a step in hours.
+    """
+    return dt * btm.heat_loss_coeff_kw_per_k / btm.thermal_capacity_kwh_per_k
+
+
+def allow_room_recovery(
+    ctx: ModelContext,
+    *,
+    device_name: str,
+    btm: BuildingThermalConfig,
+    indoor_temp: dict[int, Any],
+    current_indoor_temp_c: float | None,
+    outdoor_temp_forecast_c: list[float] | None,
+    most_heat_kw: Sequence[float],
+    cop: float,
+) -> dict[int, Any]:
+    """Return the real indoor temperature, which may start outside the comfort band.
+
+    Args:
+        ctx: The current solve context.
+        device_name: Name of the heat pump, for the log.
+        btm: The device's validated building thermal configuration.
+        indoor_temp: Solver variables that are kept inside the comfort band.
+        current_indoor_temp_c: Measured indoor temperature now.
+        outdoor_temp_forecast_c: Outdoor temperature for each step.
+        most_heat_kw: The most heat that the heat pump can give in each step.
+        cop: Coefficient of performance at that power.
+
+    Returns:
+        The temperature at the end of each step, see ``allow_recovery``.
+        ``indoor_temp`` itself when an input is missing;
+        ``add_building_thermal_constraints`` reports that.
+    """
+    start, outdoor = current_indoor_temp_c, outdoor_temp_forecast_c
+    if start is None or outdoor is None or len(outdoor) < len(ctx.T):
+        return indoor_temp
+    too_cold = start < btm.comfort_min_c
+    lost = share_lost_per_step(btm, ctx.dt)
+
+    def best(t: int, temp: float) -> float:
+        # Heat at full power brings back a cold room, and only the weather a warm one.
+        heat_kw = most_heat_kw[t] if too_cold else 0.0
+        gain = heat_kw * ctx.dt / btm.thermal_capacity_kwh_per_k
+        return (1.0 - lost) * temp + lost * outdoor[t] + gain
+
+    return allow_recovery(
+        ctx,
+        device=device_name,
+        state=indoor_temp,
+        start=start,
+        low=btm.comfort_min_c,
+        high=btm.comfort_max_c,
+        best=best,
+        kwh_per_unit=btm.thermal_capacity_kwh_per_k / cop,
+        always_possible=not too_cold,
+    )
 
 
 def add_building_thermal_constraints(
@@ -81,13 +148,9 @@ def add_building_thermal_constraints(
             f"but the horizon requires {horizon}."
         )
 
-    capacity = btm.thermal_capacity_kwh_per_k
-    loss = btm.heat_loss_coeff_kw_per_k
-    dt = ctx.dt
-
-    alpha = 1.0 - dt * loss / capacity
-    beta_outdoor = dt * loss / capacity
-    dt_over_capacity = dt / capacity
+    beta_outdoor = share_lost_per_step(btm, ctx.dt)
+    alpha = 1.0 - beta_outdoor
+    dt_over_capacity = ctx.dt / btm.thermal_capacity_kwh_per_k
 
     for t in ctx.T:
         t_prev = current_indoor_temp_c if t == 0 else indoor_temp[t - 1]

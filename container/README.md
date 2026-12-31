@@ -71,6 +71,19 @@ own YAML or from `MQTT_HOST`/`MQTT_PORT`/etc. — is `mqtt.host`: without a
 usable broker to connect to, a service cannot serve the Config Service
 protocol either, and exits instead.
 
+### Restart after a failure
+
+mimirheim ends with a non-zero exit code when the solver hangs (70) or when the settings of the MQTT broker are invalid (1). It also ends when the solver crashes. What starts it again depends on how it runs:
+
+| How it runs | What restarts mimirheim |
+|---|---|
+| All-in-one container | s6-overlay restarts only the `mimirheim` service, whatever the exit code. The container and the helpers keep running. No restart policy is needed for this. |
+| Home Assistant add-on | The same image, so also s6-overlay. The add-on itself does not stop, and the Watchdog option of Home Assistant plays no part. |
+| Separate container, without s6-overlay | The container stops. Only a restart policy starts it again, see [Running services in separate containers](#running-services-in-separate-containers). |
+| Without a container | Nothing, unless you run it under a supervisor such as systemd with `Restart=on-failure`. |
+
+The last schedule stays on the broker. After a restart mimirheim makes a new plan at the next trigger.
+
 ### Shared venv
 
 All packages share a single Python virtual environment at `/app/.venv`. This

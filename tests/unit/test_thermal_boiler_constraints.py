@@ -13,7 +13,7 @@ from mimirheim.config.schema import ThermalBoilerConfig
 from mimirheim.core.bundle import ThermalBoilerInputs
 from mimirheim.core.context import ModelContext
 from mimirheim.core.solver_backend import CBCSolverBackend
-from mimirheim.devices.thermal_boiler import ThermalBoilerDevice, _WATER_THERMAL_CAP_KWH_PER_LITRE_K
+from mimirheim.devices.thermal_boiler import WATER_KWH_PER_LITRE_K, ThermalBoilerDevice
 
 
 # ---------------------------------------------------------------------------
@@ -53,7 +53,7 @@ def _make_ctx(horizon: int = 4) -> ModelContext:
 
 def _thermal_cap(volume_liters: float) -> float:
     """Return tank thermal capacity in kWh/K for the given volume."""
-    return volume_liters * _WATER_THERMAL_CAP_KWH_PER_LITRE_K
+    return volume_liters * WATER_KWH_PER_LITRE_K
 
 
 # ---------------------------------------------------------------------------
@@ -291,61 +291,42 @@ def test_boiler_net_power_negative_when_on() -> None:
 
 
 def test_boiler_min_run_steps_consecutive() -> None:
-    """With min_run_steps=4, if the solver starts the heater it must run 4+ steps.
+    """With min_run_steps=4, the heater runs for four steps where one would do.
 
-    T=4. Make step 2 very cheap, all others expensive. The solver can avoid
-    starting entirely, or if it starts it MUST run for 4 consecutive steps
-    (the full horizon). Verify that partial runs (1, 2, or 3 steps) never occur.
+    The tank reaches min_temp_c in step 2, so the heater must start by then,
+    and one step of heat lasts until the end. Step 2 is cheap.
     """
-    ctx = _make_ctx(horizon=4)
-    cfg = _config(min_run_steps=4)
-    device = ThermalBoilerDevice(name="boiler", config=cfg)
+    ctx = _make_ctx(horizon=8)
+    device = ThermalBoilerDevice(name="boiler", config=_config(min_run_steps=4))
     device.add_variables(ctx)
-    device.add_constraints(ctx, inputs=_inputs(current_temp_c=45.0))
+    device.add_constraints(ctx, inputs=_inputs(current_temp_c=41.01))
 
-    # Make step 2 cheap, rest expensive.
-    prices = [1.0, 1.0, 0.001, 1.0]
-    cost = sum(
-        prices[t] * cfg.elec_power_kw * device._heater_on[t] * ctx.dt
-        for t in ctx.T
-    )
-    ctx.solver.set_objective_minimize(cost)
+    prices = [1.0, 1.0, 0.001, 1.0, 1.0, 1.0, 1.0, 1.0]
+    ctx.solver.set_objective_minimize(sum(prices[t] * device._heater_on[t] for t in ctx.T))
     ctx.solver.solve()
 
     on = [round(ctx.solver.var_value(device._heater_on[t])) for t in ctx.T]
-    total_on = sum(on)
-
-    # Either all off, or all on (can't have 1-3 active steps when min_run_steps=4).
-    assert total_on == 0 or total_on == 4, (
-        f"With min_run_steps=4, expected 0 or 4 active steps, got {on}"
-    )
+    assert on[2] == 1, f"The heater must run in the cheap step. Schedule: {on}"
+    start = on.index(1)
+    assert on == [0] * start + [1] * 4 + [0] * (4 - start), f"Not one run of 4: {on}"
 
 
 def test_boiler_min_run_zero_allows_single_step() -> None:
-    """With min_run_steps=0, the solver may heat for exactly one step.
+    """With min_run_steps=0, the heater runs for the one step that is needed.
 
-    Same price setup as above: step 2 cheap, rest expensive. The solver
-    should heat only at step 2.
+    The tank reaches min_temp_c in step 2, which is cheap.
     """
     ctx = _make_ctx(horizon=4)
-    cfg = _config(min_run_steps=0)
-    device = ThermalBoilerDevice(name="boiler", config=cfg)
+    device = ThermalBoilerDevice(name="boiler", config=_config(min_run_steps=0))
     device.add_variables(ctx)
-    device.add_constraints(ctx, inputs=_inputs(current_temp_c=45.0))
+    device.add_constraints(ctx, inputs=_inputs(current_temp_c=41.01))
 
     prices = [1.0, 1.0, 0.001, 1.0]
-    cost = sum(
-        prices[t] * cfg.elec_power_kw * device._heater_on[t] * ctx.dt
-        for t in ctx.T
-    )
-    ctx.solver.set_objective_minimize(cost)
+    ctx.solver.set_objective_minimize(sum(prices[t] * device._heater_on[t] for t in ctx.T))
     ctx.solver.solve()
 
     on = [round(ctx.solver.var_value(device._heater_on[t])) for t in ctx.T]
-    # Solver should target only step 2 (or not heat at all if temp allows).
-    assert on[0] == 0 and on[1] == 0 and on[3] == 0, (
-        f"With min_run_steps=0, expected only step 2 to be on, got {on}"
-    )
+    assert on == [0, 0, 1, 0]
 
 
 # ---------------------------------------------------------------------------
@@ -358,11 +339,10 @@ def test_boiler_terminal_value_prevents_unnecessary_drain() -> None:
 
     T=8. Uniform low price (no benefit from shifting). Start at setpoint.
     Without terminal value, solver drains tank to min_temp_c.
-    With terminal value (via terminal_soc_var), solver leaves tank warm.
+    With terminal value (via stored_energy), solver leaves tank warm.
 
     We do not test the exact ObjectiveBuilder terminal coefficient here.
-    Instead we verify that ``terminal_soc_var`` returns a non-None solver
-    expression (i.e. the method exists and is wired correctly).
+    Instead we verify that ``stored_energy`` returns a solver expression.
     """
     ctx = _make_ctx(horizon=8)
     cfg = _config()
@@ -370,12 +350,9 @@ def test_boiler_terminal_value_prevents_unnecessary_drain() -> None:
     device.add_variables(ctx)
     device.add_constraints(ctx, inputs=_inputs(current_temp_c=55.0))
 
-    # terminal_soc_var must exist and return a non-None expression.
-    terminal = device.terminal_soc_var(ctx)
-    assert terminal is not None, "terminal_soc_var() must return a solver expression, not None"
+    stored = device.stored_energy(ctx)
+    assert stored is not None
 
     # Verify it is a solver variable (not a plain float) so it can be used
     # by ObjectiveBuilder in a linear objective term.
-    assert not isinstance(terminal, (int, float)), (
-        "terminal_soc_var() must return a solver expression, not a plain number"
-    )
+    assert not isinstance(stored.final_kwh, (int, float))

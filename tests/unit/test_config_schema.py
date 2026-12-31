@@ -418,7 +418,7 @@ def test_pv_outputs_can_set_on_off_mode_topic() -> None:
 def test_pv_on_off_capability_requires_output_topic() -> None:
     """capabilities.on_off=True without outputs.on_off_mode no longer raises.
 
-    The per-device validator was removed in Plan 50. The output topic is
+    No per-device validator requires the topic. The output topic is
     auto-derived at MimirheimConfig validation time; direct PvConfig construction
     leaves the field as None.
     """
@@ -684,7 +684,7 @@ def test_hioo_config_duplicate_device_names_rejected() -> None:
 
 
 # ---------------------------------------------------------------------------
-# BatteryConfig — optimal SOC penalty (plan 21)
+# BatteryConfig — optimal SOC penalty
 # ---------------------------------------------------------------------------
 
 
@@ -722,7 +722,7 @@ def test_battery_optimal_lower_soc_cannot_be_below_min_soc() -> None:
 
 
 # ---------------------------------------------------------------------------
-# BatteryConfig — power derating near SOC extremes (plan 22)
+# BatteryConfig — power derating near SOC extremes
 # ---------------------------------------------------------------------------
 
 
@@ -802,7 +802,7 @@ def test_battery_reduce_discharge_below_must_be_in_range() -> None:
 
 
 # ---------------------------------------------------------------------------
-# EfficiencyBreakpoint and BatteryConfig SOS2 curve fields (plan 23)
+# EfficiencyBreakpoint and BatteryConfig SOS2 curve fields
 # ---------------------------------------------------------------------------
 
 from mimirheim.config.schema import EfficiencyBreakpoint  # noqa: E402
@@ -870,6 +870,24 @@ def test_battery_sos2_requires_segments_or_curve_not_both() -> None:
     }
     with pytest.raises(ValidationError):
         BatteryConfig.model_validate(data)
+
+
+@pytest.mark.parametrize(
+    ("with_curve", "with_segments"), [("charge", "discharge"), ("discharge", "charge")]
+)
+def test_battery_rejects_a_curve_in_one_direction_only(with_curve: str, with_segments: str) -> None:
+    data = {
+        "capacity_kwh": 10.0,
+        f"{with_curve}_efficiency_curve": [_bp(0.0, 0.95), _bp(5.0, 0.90)],
+        f"{with_segments}_segments": [{"power_max_kw": 5.0, "efficiency": 0.95}],
+    }
+    with pytest.raises(ValidationError) as caught:
+        BatteryConfig.model_validate(data)
+    [error] = caught.value.errors()
+    assert (
+        f"Replace {with_curve}_efficiency_curve with {with_curve}_segments, "
+        f"or {with_segments}_segments with {with_segments}_efficiency_curve."
+    ) in error["msg"]
 
 
 # ---------------------------------------------------------------------------
@@ -1040,7 +1058,7 @@ def test_combi_min_temp_below_setpoint() -> None:
 
 
 # ---------------------------------------------------------------------------
-# BuildingThermalConfig schema tests (plan 28)
+# BuildingThermalConfig schema tests
 # ---------------------------------------------------------------------------
 
 
@@ -1074,6 +1092,7 @@ def test_btm_heat_loss_coeff_must_be_positive() -> None:
         )
 
 
+@pytest.mark.rule("BTM-07")
 def test_btm_rejects_a_thermally_unstable_parameter_pair() -> None:
     """dt * L / C >= 1 must be rejected rather than solved.
 
@@ -1100,6 +1119,7 @@ def test_btm_rejects_a_thermally_unstable_parameter_pair() -> None:
         )
 
 
+@pytest.mark.rule("BTM-07")
 def test_btm_rejects_the_exact_stability_boundary() -> None:
     """dt * L / C == 1 gives alpha = 0 and must also be rejected.
 
@@ -1139,6 +1159,7 @@ def test_btm_accepts_the_documented_extremes() -> None:
     assert cfg.thermal_capacity_kwh_per_k == 3.0
 
 
+@pytest.mark.rule("BTM-11")
 def test_btm_comfort_min_must_be_below_max() -> None:
     """comfort_min_c >= comfort_max_c must raise ValidationError."""
     from mimirheim.config.schema import BuildingThermalConfig
@@ -1278,7 +1299,7 @@ def test_hioo_config_debug_defaults_to_disabled() -> None:
 
 
 # ---------------------------------------------------------------------------
-# BatteryConfig — min_charge_kw / min_discharge_kw (Plan 38C)
+# BatteryConfig — min_charge_kw / min_discharge_kw
 # ---------------------------------------------------------------------------
 
 
@@ -1325,7 +1346,7 @@ def test_battery_min_discharge_kw_accepts_positive_value() -> None:
 
 
 # ---------------------------------------------------------------------------
-# EvConfig — min_charge_kw / min_discharge_kw (Plan 38C)
+# EvConfig — min_charge_kw / min_discharge_kw
 # ---------------------------------------------------------------------------
 
 
@@ -1372,7 +1393,7 @@ def test_ev_min_discharge_kw_accepts_positive_value() -> None:
 
 
 # ---------------------------------------------------------------------------
-# PvCapabilitiesConfig — mutually exclusive power_limit and on_off (Plan 39)
+# PvCapabilitiesConfig — mutually exclusive power_limit and on_off
 # ---------------------------------------------------------------------------
 
 
@@ -1389,7 +1410,7 @@ def test_pv_power_limit_and_on_off_together_raises() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Plan 42 — Mode semantics: renamed and new capability/output fields
+# Mode semantics: capability and output fields
 # ---------------------------------------------------------------------------
 
 
@@ -1404,7 +1425,7 @@ def test_battery_zero_exchange_false_by_default() -> None:
 def test_battery_zero_exchange_requires_exchange_mode_topic() -> None:
     """BatteryConfig no longer raises when zero_exchange=True and exchange_mode=None.
 
-    The per-device validator was removed in Plan 50. The output topic is now
+    No per-device validator requires the topic. The output topic is now
     auto-derived at MimirheimConfig validation time. Direct construction of
     BatteryConfig leaves the topic as None until derivation runs.
     """
@@ -1439,7 +1460,7 @@ def test_battery_zero_exchange_accepted_with_exchange_mode_topic() -> None:
 def test_legacy_zero_export_mode_field_rejected_battery() -> None:
     """BatteryCapabilitiesConfig rejects the legacy zero_export_mode field name.
 
-    The field was renamed to zero_exchange in Plan 42. extra='forbid' ensures
+    The field is now called zero_exchange. extra='forbid' ensures
     that a config file still using the old name raises a ValidationError at
     startup rather than silently ignoring the stale value.
     """
@@ -1468,7 +1489,7 @@ def test_ev_loadbalance_and_zero_exchange_both_true_accepted() -> None:
 
     The two modes are orthogonal. Hardware that supports bidirectional power
     may concurrently support a charge-following surplus mode. The arbitration
-    engine (Plan 43) selects the active mode per step at runtime.
+    engine selects the active mode per step at runtime.
     """
     from mimirheim.config.schema import EvCapabilitiesConfig
 
@@ -1480,7 +1501,7 @@ def test_ev_loadbalance_and_zero_exchange_both_true_accepted() -> None:
 def test_ev_loadbalance_requires_loadbalance_cmd_topic() -> None:
     """EvConfig no longer raises when loadbalance=True and loadbalance_cmd=None.
 
-    The per-device validator was removed in Plan 50. The output topic is
+    No per-device validator requires the topic. The output topic is
     auto-derived at MimirheimConfig validation time.
     """
     from mimirheim.config.schema import EvCapabilitiesConfig, EvConfig, EvOutputsConfig
@@ -1498,7 +1519,7 @@ def test_ev_loadbalance_requires_loadbalance_cmd_topic() -> None:
 def test_ev_zero_exchange_requires_exchange_mode_topic() -> None:
     """EvConfig no longer raises when zero_exchange=True and exchange_mode=None.
 
-    The per-device validator was removed in Plan 50. The output topic is
+    No per-device validator requires the topic. The output topic is
     auto-derived at MimirheimConfig validation time.
     """
     from mimirheim.config.schema import EvCapabilitiesConfig, EvConfig, EvOutputsConfig
@@ -1516,7 +1537,7 @@ def test_ev_zero_exchange_requires_exchange_mode_topic() -> None:
 def test_legacy_zero_export_mode_field_rejected_ev() -> None:
     """EvCapabilitiesConfig rejects the legacy zero_export_mode field name.
 
-    The field was removed in Plan 42. extra='forbid' ensures stale config
+    The field no longer exists. extra='forbid' ensures stale config
     files using the old name raise a ValidationError.
     """
     from mimirheim.config.schema import EvCapabilitiesConfig
@@ -1534,7 +1555,7 @@ def test_pv_renamed_zero_export_accepted() -> None:
 def test_pv_legacy_zero_export_mode_field_rejected() -> None:
     """PvCapabilitiesConfig rejects the old zero_export_mode field name.
 
-    The capability was renamed to zero_export in Plan 42 to align with the
+    The capability is now called zero_export, in line with the
     goal-oriented naming convention. extra='forbid' ensures the old name
     raises a ValidationError rather than being silently ignored.
     """
@@ -1703,7 +1724,7 @@ def test_hioo_config_reporting_field_defaults() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Plan 49 — Global topic auto-derivation
+# Global topic auto-derivation
 # ---------------------------------------------------------------------------
 
 def _minimal_hioo_config_no_outputs() -> dict:
@@ -1855,7 +1876,7 @@ def test_reporting_notify_topic_uses_custom_prefix() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Plan 50 — Device-level topic auto-derivation
+# Device-level topic auto-derivation
 # ---------------------------------------------------------------------------
 
 def _minimal_battery(name: str = "bat") -> dict:
@@ -2581,7 +2602,7 @@ def test_mqtt_unknown_field_rejected() -> None:
 
 
 # ---------------------------------------------------------------------------
-# HybridInverterConfig — new fields added in plan 54
+# HybridInverterConfig: storage fields shared with BatteryConfig
 # ---------------------------------------------------------------------------
 
 
@@ -2598,7 +2619,7 @@ def _minimal_hybrid(**overrides) -> dict:
 
 
 class TestOutputCapabilityProperties:
-    """Plan 63 — computed output-capability properties on device config models."""
+    """Computed output-capability properties on device config models."""
 
     # --- BatteryConfig.has_exchange_mode_output ---
 
@@ -2841,7 +2862,7 @@ class TestOutputCapabilityProperties:
         assert cfg.has_exchange_mode_output is False
 
 
-class TestHybridInverterConfigPlan54:
+class TestHybridInverterConfigStorageFields:
     def test_minimal_config_accepted(self) -> None:
         """Existing minimal config with no new fields parses correctly."""
         cfg = HybridInverterConfig.model_validate(_minimal_hybrid())

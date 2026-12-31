@@ -72,7 +72,7 @@ def test_pv_objective_terms_zero() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Variable PV production (plan 18)
+# Variable PV production
 # ---------------------------------------------------------------------------
 
 
@@ -249,7 +249,7 @@ def test_pv_zero_export_capability_flag_unchanged() -> None:
 
 
 # ---------------------------------------------------------------------------
-# PV mode mutual exclusion validation (Plan 39)
+# PV mode mutual exclusion validation
 # ---------------------------------------------------------------------------
 
 
@@ -316,7 +316,7 @@ def test_pv_neither_capability_is_fixed_forecast() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Staged power output (Plan 30)
+# Staged power output
 # ---------------------------------------------------------------------------
 
 # Staged-mode helper
@@ -464,7 +464,7 @@ def test_staged_pv_chosen_stage_kw_is_stage_not_effective_output() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Staged mode tie-breaking: prefer highest equivalent stage (Plan fix)
+# Staged mode tie-breaking: prefer highest equivalent stage
 # ---------------------------------------------------------------------------
 
 
@@ -506,7 +506,7 @@ def test_staged_pv_tie_break_prefers_highest_stage_when_indifferent() -> None:
 
 
 # ---------------------------------------------------------------------------
-# is_curtailed() — mode-agnostic curtailment signal (Plan fix)
+# is_curtailed() — mode-agnostic curtailment signal
 # ---------------------------------------------------------------------------
 
 
