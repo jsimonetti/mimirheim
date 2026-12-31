@@ -528,15 +528,20 @@ def test_an_appliance_without_a_proof_starts_late_and_the_warning_says_so(
     assert "as soon as it fits" not in warning
 
 
-# --- What still gives no schedule ---------------------------------------------
+# --- Beside a load that is above the import limit ------------------------------
 
 
-def test_a_load_that_the_connection_cannot_carry_still_gives_no_schedule(
+def test_a_heat_pump_stays_off_beside_a_load_above_the_import_limit(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """No plan changes that. Warnings about the other limits would only mislead."""
+    """The heat pump may not add to the excess, so the room only cools.
+
+    It goes from 20 C to 16, 12.4, 9.16 and 6.24 C, which is 12.76 C too cold.
+    """
     case = _house([0.30] * 4, heat_pump=_HEAT_PUMP, outdoor=[-20.0] * 4, import_kw=1.0, load=2.0)
-    assert case.result.solve_status == "infeasible"
-    assert case.result.schedule == []
-    [warning] = _warnings(caplog)
-    assert "load (2.00 kW)" in warning and "import limit of 1 kW" in warning
+    imports = [step.grid_import_kw for step in case.result.schedule]
+    assert imports == pytest.approx([2.0] * 4, abs=1e-4)
+    assert_valid(arbitrated(case))
+    [grid, room] = _warnings(caplog)
+    assert "load (2.00 kW)" in grid and "import limit of 1 kW" in grid
+    assert room.startswith("hp: ") and "12.76 C" in room

@@ -24,7 +24,9 @@ import yaml
 from paho.mqtt.client import MQTTMessageInfo
 
 import mimirheim.__main__ as entry_point
-from mimirheim.core.bundle import SolveBundle
+from mimirheim.config.schema import MimirheimConfig
+from mimirheim.core.bundle import SolveBundle, SolveResult
+from mimirheim.core.solver_backend import CBCSolverBackend
 
 STATUS_TOPIC = "mimir/status/last_solve"
 AVAILABILITY_TOPIC = "mimir/status/availability"
@@ -236,10 +238,26 @@ def test_failing_reporting_step_does_not_stop_the_loop(
     assert client.notifications() == 0
 
 
+@pytest.fixture
+def no_plan_above_5_kw(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the solver find nothing for a load above 5 kW, as when it runs out of time."""
+    solve = entry_point.build_and_solve
+
+    def _solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult:
+        if max(bundle.base_load_forecast) <= 5.0:
+            return solve(bundle, config)
+        with monkeypatch.context() as patch:
+            patch.setattr(CBCSolverBackend, "solve", lambda self, *args, **options: "infeasible")
+            return solve(bundle, config)
+
+    monkeypatch.setattr(entry_point, "build_and_solve", _solve)
+
+
+@pytest.mark.usefixtures("no_plan_above_5_kw")
 def test_infeasible_solve_is_logged_with_the_bundle_timestamp(
     run_loop: Callable[..., None], client: FakePaho, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A load above the import limit has no solution. The next solve still runs."""
+    """The next solve still runs."""
     run_loop(_bundle(7, load_kw=9.0), _bundle(8))
 
     errors = [
@@ -282,6 +300,7 @@ def test_the_recommended_start_goes_when_the_appliance_no_longer_fits(
     assert first.startswith("2026-04-02T14:") and second == ""
 
 
+@pytest.mark.usefixtures("no_plan_above_5_kw")
 def test_the_recommended_start_stays_after_a_failed_solve(
     run_loop: Callable[..., None], client: FakePaho
 ) -> None:
@@ -317,6 +336,7 @@ def test_a_start_that_is_committed_during_the_solve_keeps_the_recommendation(
     assert _starts(client) == []
 
 
+@pytest.mark.usefixtures("no_plan_above_5_kw")
 def test_a_solve_without_a_schedule_is_still_reported(
     run_loop: Callable[..., None], client: FakePaho, tmp_path: Path
 ) -> None:

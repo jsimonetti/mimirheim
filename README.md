@@ -147,7 +147,7 @@ The heater never takes a tank above `setpoint_c`, also not to keep it warm. When
 
 **Appliances.** A deferrable load that does not fit on the connection in its window starts after it, as soon as it fits. When it does not fit later in the horizon either, the schedule leaves it out. mimirheim logs a warning in both cases, and clears the [recommended start](#deferrable-recommended-start--to-deferrable_loadstopic_recommended_start_time) of a load that is left out. All limits above give way before a window does, so an appliance that fits in its window runs there, with the same exception for a solver that runs out of time. Publish the start on [`topic_committed_start_time`](#deferrable-start-time--from-deferrable_loadstopic_committed_start_time) as soon as your automation has programmed it: once the window has passed, a late run without a published start is no longer in the schedule.
 
-The limits of the grid connection stay hard. A load above the import limit, or panels that cannot be limited above the export limit, still give no schedule. The same holds for an appliance that is already running or has a published start, because its power cannot be moved. The log then names the devices, the limit and the time.
+**Grid limits.** A load can need more than `import_limit_kw` or `max_import_kw`, and panels that cannot be limited can deliver more than `export_limit_kw` or `max_export_kw`. The same holds for an appliance that is already running or has a published start. mimirheim cannot change their power. When nothing else in the house can make up for it, the schedule exceeds the limit in those steps, by as little as possible. mimirheim then logs a warning with the devices, the limit, the time and the largest excess. No other device ever uses the extra room, whatever it would earn, and in all other steps the limit stays hard. A grid limit goes before everything else: a battery helps where it can, a car waits, a heat pump stays off, and an appliance that has not started yet moves or is left out. The limits of the connection go before those under `constraints`. The schedule is no protection: a fuse can still trip, so take the warning seriously.
 
 ### Objective
 
@@ -282,6 +282,8 @@ constraints:
   max_import_kw: 10.0   # null = no cap (default)
   max_export_kw: 0.0    # 0.0 enforces zero export
 ```
+
+Only loads, appliances that already run, and panels that cannot be limited may exceed these limits, and only when nothing in the house can prevent it. See [Limits that cannot be kept](#limits-that-cannot-be-kept).
 
 A limit applies to the plan. The real consumption differs from the forecast within a step, so with `max_export_kw: 0.0` some export can still happen unless a device holds the grid exchange at zero by itself. mimirheim logs a warning at startup when it has a battery, EV charger, PV array or hybrid inverter, and none of them has `capabilities.zero_exchange` or `capabilities.zero_export` enabled.
 

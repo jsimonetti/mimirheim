@@ -12,8 +12,9 @@ or constraints, so its limits stay hard and the solve time does not change. Only
 when that gives no schedule at all, ``build_and_solve`` builds the model again
 with ``ctx.limits_may_give``. ``allow_shortfall`` then lets a comfort band, the
 lowest temperature of a tank, a heat demand or a departure target give way, and
-``allow_overrun`` the window of an appliance. ``settle_shortfalls`` keeps all that
-as small as possible. See ADR 0013.
+``allow_overrun`` the window of an appliance. The grid connection does the same
+for loads and panels whose power is above its limit, see ``Grid.above_limit``.
+``settle_shortfalls`` keeps all that as small as possible. See ADR 0013.
 
 This module is shared by the device classes and called by the model builder. It
 knows nothing about any type of device, reads no configuration and does no I/O.
@@ -24,7 +25,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mimirheim.core.context import ModelContext, Shortfall, WindowOverrun
@@ -229,12 +230,17 @@ def _what_is_proven(*, smallest: bool, must_give: bool) -> tuple[str, str]:
 
 
 def settle_shortfalls(
-    ctx: ModelContext, time_limit_seconds: float, *, must_give: bool = True
+    ctx: ModelContext,
+    time_limit_seconds: float,
+    *,
+    solve_time_utc: datetime,
+    must_give: bool = True,
 ) -> str:
     """Make all shortfalls as small as the household allows, and fix them there.
 
-    Appliances that may run after their window come first, in a solve of their
-    own: every other limit gives way before a window does.
+    Grid power above a limit comes first, then appliances that may run after their
+    window, each in a solve of its own: everything else in the house gives way
+    before a limit of the grid does, and every other limit before a window.
 
     Solves the model once for the smallest total shortfall, without any costs.
     The real objective then cannot trade recovery for money. Call this when the
@@ -244,6 +250,7 @@ def settle_shortfalls(
     Args:
         ctx: The current solve context.
         time_limit_seconds: Time budget for this solve.
+        solve_time_utc: Start of the first step, for the log.
         must_give: Whether it is proven that not every limit can be kept. Without
             that proof, a warning about a limit says so, unless this solve finds
             the smallest shortfall, which is a proof as well.
@@ -254,13 +261,20 @@ def settle_shortfalls(
         given up: nothing keeps its shortfalls small. ``"optimal"`` only if
         every one of these solves was.
     """
-    windows = "optimal"
-    if ctx.overruns:
+    before = "optimal"
+    if ctx.excesses:
+        started = time.monotonic()
+        before = _settle_excesses(
+            ctx, time_limit_seconds / 2, solve_time_utc=solve_time_utc, must_give=must_give
+        )
+        time_limit_seconds -= min(time.monotonic() - started, time_limit_seconds / 2)
+    if ctx.overruns and before != "infeasible":
         started = time.monotonic()
         windows = _settle_overruns(ctx, time_limit_seconds / 2, must_give=must_give)
         time_limit_seconds -= min(time.monotonic() - started, time_limit_seconds / 2)
-    if not ctx.shortfalls or windows == "infeasible":
-        return windows
+        before = before if windows == "optimal" else windows
+    if not ctx.shortfalls or before == "infeasible":
+        return before
     total: Any = 0.0
     for shortfall in ctx.shortfalls:
         for amount in shortfall.amounts:
@@ -294,7 +308,7 @@ def settle_shortfalls(
         if shortfall.limit is not None:
             if max(values) > _WORTH_A_WARNING:
                 claim, proof = _what_is_proven(
-                    smallest=status == windows == "optimal", must_give=must_give
+                    smallest=status == before == "optimal", must_give=must_give
                 )
                 logger.warning(
                     "%s: %s %s. The schedule misses it by %s%.2f %s%s.",
@@ -312,7 +326,65 @@ def settle_shortfalls(
                 "of the rest of the house.",
                 shortfall.device,
             )
-    return windows if status == "optimal" else status
+    return before if status == "optimal" else status
+
+
+def _settle_excesses(
+    ctx: ModelContext, time_limit_seconds: float, *, solve_time_utc: datetime, must_give: bool
+) -> str:
+    """Make the grid power above the limits as small as possible, and fix it there.
+
+    The limits of the connection come before the caps of ``constraints``. The first
+    can trip a fuse, and the second are a wish.
+
+    Args:
+        ctx: The current solve context, with ``ctx.limits_may_give``.
+        time_limit_seconds: Time budget for these solves.
+        solve_time_utc: Start of the first step, for the log.
+        must_give: See ``settle_shortfalls``.
+
+    Returns:
+        The status of the solves: ``"optimal"`` only if each of them was. After
+        ``"infeasible"`` the model must be given up.
+    """
+    groups = [[e for e in ctx.excesses if e.is_connection is kind] for kind in (True, False)]
+    groups = [group for group in groups if group]
+    outcome = "optimal"
+    for group in groups:
+        total: Any = 0.0
+        for excess in group:
+            for above in excess.above_kw.values():
+                total = total + above
+        ctx.solver.set_objective_minimize(total)
+        status = ctx.solver.solve(time_limit_seconds=time_limit_seconds / len(groups), exact=True)
+        if status == "infeasible":
+            return status
+        outcome = outcome if status == "optimal" else status
+        # Read everything before the first new constraint, which discards the solution.
+        settled = [
+            {t: max(0.0, ctx.solver.var_value(above)) for t, above in excess.above_kw.items()}
+            for excess in group
+        ]
+        for excess, values in zip(group, settled, strict=True):
+            # Per step, so that a later solve cannot move the excess for money.
+            for t, above in excess.above_kw.items():
+                ctx.solver.add_constraint(above <= values[t] + _SETTLED_SLACK)
+            worst = max(values, key=lambda t: values[t])
+            if values[worst] <= _WORTH_A_WARNING:
+                continue
+            claim, proof = _what_is_proven(smallest=outcome == "optimal", must_give=must_give)
+            when = solve_time_utc + timedelta(hours=worst * ctx.dt)
+            logger.warning(
+                "%s %s for devices whose power cannot be changed: %s at %s. The schedule "
+                "exceeds it by up to %.2f kW%s.",
+                excess.name[0].upper() + excess.name[1:],
+                claim,
+                excess.devices[worst],
+                when.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC"),
+                values[worst],
+                proof,
+            )
+    return outcome
 
 
 def _settle_overruns(ctx: ModelContext, time_limit_seconds: float, *, must_give: bool) -> str:

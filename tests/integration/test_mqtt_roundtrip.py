@@ -33,6 +33,7 @@ from mimirheim.config.schema import MimirheimConfig
 pytestmark = pytest.mark.integration
 from mimirheim.core.model_builder import build_and_solve
 from mimirheim.core.readiness import ReadinessState
+from mimirheim.core.solver_backend import CBCSolverBackend
 from mimirheim.io.mqtt_client import MqttClient
 from mimirheim.io.mqtt_publisher import MqttPublisher
 
@@ -91,13 +92,8 @@ def _make_battery_config(port: int) -> MimirheimConfig:
     })
 
 
-def _make_infeasible_config(port: int) -> MimirheimConfig:
-    """Return a config that always produces an infeasible solve.
-
-    The grid import limit is set to zero while a static load consumes constant
-    power. With no generation capability and no imports allowed, the power
-    balance constraint cannot be satisfied for any time step.
-    """
+def _make_load_config(port: int) -> MimirheimConfig:
+    """Return a config with only a static load and a grid connection."""
     uid = uuid.uuid4().hex[:8]
     return MimirheimConfig.model_validate({
         "mqtt": {
@@ -112,7 +108,7 @@ def _make_infeasible_config(port: int) -> MimirheimConfig:
             "last_solve": "mimir/status/last_solve",
             "availability": "mimir/status/availability",
         },
-        "grid": {"import_limit_kw": 0.0, "export_limit_kw": 5.0},
+        "grid": {"import_limit_kw": 5.0, "export_limit_kw": 5.0},
         "static_loads": {
             "base": {"topic_forecast": _BASE_FORECAST_TOPIC},
         },
@@ -299,16 +295,18 @@ async def test_full_stack_publishes_schedule(mqtt_broker: str, tmp_path: Path) -
     )
 
 
-async def test_infeasible_solve_publishes_error_status(mqtt_broker: str, tmp_path: Path) -> None:
+async def test_infeasible_solve_publishes_error_status(
+    mqtt_broker: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """An infeasible solve publishes status 'error' on the last_solve topic.
 
-    Configures a system in which no solution can exist (zero grid import with
-    a non-zero static load and no generation). The solver returns 'infeasible',
-    and the publisher must publish a status message with ``"status": "error"``
-    on the configured last_solve topic.
+    The solver finds nothing, as when it runs out of time. The publisher must
+    then publish a status message with ``"status": "error"`` on the configured
+    last_solve topic.
     """
     port = int(mqtt_broker.split(":")[-1])
-    config = _make_infeasible_config(port)
+    config = _make_load_config(port)
+    monkeypatch.setattr(CBCSolverBackend, "solve", lambda self, *args, **options: "infeasible")
 
     stop_event = threading.Event()
     mqtt_client = None

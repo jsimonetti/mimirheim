@@ -409,13 +409,14 @@ def test_empty_storage_without_import_has_a_schedule(storage: str, strategy: str
 
 @pytest.mark.parametrize("strategy", _STRATEGIES)
 @pytest.mark.parametrize("storage", ["battery", "car", "hybrid-inverter"])
-def test_a_load_that_nothing_can_supply_has_no_schedule(storage: str, strategy: str) -> None:
-    """The same house with 0.1 kW more load than its panels give."""
+def test_a_load_that_nothing_can_supply_is_proven_to_be_so_at_once(storage: str, strategy: str) -> None:
+    """The same house with 0.1 kW more load than its panels give, so it must import that."""
     started = time.monotonic()
     case = solve(*_empty_storage_without_import(storage, strategy, load=0.7))
-    assert case.result.solve_status == "infeasible"
-    assert case.result.schedule == []
-    # A proof ends the solve. Without one it would go on for much of the 59 seconds.
+    imports = [step.grid_import_kw for step in case.result.schedule]
+    assert imports == pytest.approx([0.1, 0.1], abs=1e-4)
+    assert_valid(case)
+    # A proof ends the first attempt. Without one it would go on for much of the 59 seconds.
     assert time.monotonic() - started < 15.0
 
 

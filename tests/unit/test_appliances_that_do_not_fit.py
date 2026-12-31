@@ -2,8 +2,9 @@
 
 An appliance with a window must not cost the house its schedule. It starts after
 its window when that helps, and is left out when nothing does. An appliance that
-runs already, a load and fixed panels cannot be moved: they give no schedule, but
-the log says which one is above which limit.
+runs already, a load and fixed panels cannot be moved: they are above the limit
+when nothing can help, and the log says which one is above which limit. More tests
+of that are in ``test_power_above_the_grid_limit.py``.
 
 Every case goes through ``build_and_solve``. What is possible is worked out by
 hand in the comments, or found by trying every combination of starts.
@@ -322,7 +323,7 @@ def test_the_warning_about_a_late_run_says_what_is_not_proven(
     assert "no proof" in warning
 
 
-# --- What cannot move still gives no schedule ---------------------------------
+# --- What cannot move may exceed a limit ---------------------------------------
 
 
 @pytest.mark.rule("DL-06")
@@ -331,9 +332,12 @@ def test_an_appliance_with_a_published_start_is_not_moved(
     start: int, clock: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     case = _house([0.5] * 8, {}, starts={"dishwasher": start}, import_kw=2.0)
-    assert not case.result.schedule
+    _check(case)
+    # The steps of its run that lie in the horizon.
+    above = [t for t, step in enumerate(case.result.schedule) if step.grid_import_kw > 2.0 + 1e-4]
+    assert above == [t for t in (start, start + 1) if t >= 0]
     [message] = _logged(caplog)
-    for part in ("dishwasher (2.00 kW)", "load (0.50 kW)", "2.5", "import limit of 2 kW", clock):
+    for part in ("dishwasher (2.00 kW)", "load (0.50 kW)", "0.50 kW", "import limit of 2 kW", clock):
         assert part in message
 
 
@@ -348,11 +352,15 @@ def test_a_load_above_the_import_limit_is_named(
         import_kw=1.0 if cap == "connection" else 10.0,
         sections={} if cap == "connection" else {"constraints": {"max_import_kw": 1.0}},
     )
-    assert not case.result.schedule
-    [message] = _logged(caplog)
+    _check(case)
+    # The appliance may not add to the excess, so it does not run at all.
+    imports = [step.grid_import_kw for step in case.result.schedule]
+    assert imports == pytest.approx([1.5] * 4 + [2.0] * 4, abs=1e-4)
+    [message, left_out] = _logged(caplog)
     assert "load (2.00 kW)" in message and "13:00" in message
     # Only what cannot move is to blame.
     assert "dishwasher" not in message
+    assert left_out.startswith("dishwasher") and "leaves it out" in left_out
     assert ("max_import_kw of 1 kW" if cap == "constraint" else "import limit of 1 kW") in message
 
 
@@ -370,11 +378,29 @@ def test_fixed_panels_above_the_export_limit_are_named(
         sections={"pv_arrays": {"roof": {"max_power_kw": 5.0}}}
         | ({} if cap == "connection" else {"constraints": {"max_export_kw": 1.0}}),
     )
-    assert not case.result.schedule
+    _check(case)
     [message] = _logged(caplog)
     # The step with the most above the limit: 3 kW, of which the load uses 0.5.
-    assert "roof (3.00 kW)" in message and "12:30" in message and "2.50 kW" in message
+    assert "roof (3.00 kW)" in message and "12:30" in message and "1.50 kW" in message
     assert ("max_export_kw of 1 kW" if cap == "constraint" else "export limit of 1 kW") in message
+
+
+@pytest.mark.rule("DL-02")
+def test_an_excess_elsewhere_does_not_cost_an_appliance_its_window() -> None:
+    """The load is above the limit after the window, and nothing can help that."""
+    case = _house([0.5] * 4 + [4.0] * 2 + [0.5] * 4, {"dishwasher": (0, 4)})
+    start = _start(case)
+    assert start is not None and start <= 2
+    assert case.result.schedule[4].grid_import_kw == pytest.approx(4.0, abs=1e-4)
+    _check(case)
+
+
+@pytest.mark.rule("DL-03")
+def test_an_appliance_never_runs_in_the_extra_room() -> None:
+    """Its window is where the load is above the limit, so it starts right after that."""
+    case = _house([4.0] * 4 + [0.5] * 6, {"dishwasher": (0, 4)}, prices=[-_EXTREME] * 10)
+    assert _start(case) == 4
+    _check(case)
 
 
 def test_a_load_that_a_battery_can_carry_is_no_problem(caplog: pytest.LogCaptureFixture) -> None:

@@ -11,9 +11,9 @@ fixed set, for instance after a change to the solver model::
     uv run pytest tests/generated --seeds 1000:3000
 
 The second takes several minutes, because now and then a household needs up to
-half a minute. Each seed gives four households: a normal one, one whose
-devices start outside their range, one that is asked for too much, and one with
-appliances that often do not fit. Split the range over several terminals to use more cores. On a
+half a minute. Each seed gives five households: a normal one, one whose
+devices start outside their range, one that is asked for too much, one with
+appliances that often do not fit, and one with loads or panels above a limit. Split the range over several terminals to use more cores. On a
 busy machine BAT-08 can fail because the solver ran out of time; the log then
 says "did not prove its limit within the budget".
 """
@@ -27,7 +27,14 @@ import pytest
 
 from mimirheim.core.bundle import SolveBundle, SolveResult
 from mimirheim.core.post_process import apply_gain_threshold
-from tests.generated.households import STRATEGIES, Household, ask_too_much, crowd, generate
+from tests.generated.households import (
+    STRATEGIES,
+    Household,
+    ask_too_much,
+    crowd,
+    generate,
+    overload,
+)
 from tests.generated.known_faults import (
     KNOWN_FAULTS,
     KnownFault,
@@ -86,6 +93,11 @@ DEMANDING_SEEDS += ROUNDING_SEEDS
 # Households with appliances that ask for much of the connection.
 CROWDED_SEEDS = [0, 1, 2, 6, 11, 15, 16, 17, 21, 22, 24, 25, 26, 27, 29, 34]
 CROWDED_SEEDS += ROUNDING_SEEDS
+# Panels that cannot be limited, above the export limit. These once had no schedule.
+PANEL_SEEDS = [1341, 700153]
+DEMANDING_SEEDS += PANEL_SEEDS
+# Households whose loads or panels are above a limit.
+OVERLOADED_SEEDS = list(range(16))
 # Households whose devices start outside their range. Together they have every kind
 # of state outside its range, and every one of them is solved quickly.
 OUTSIDE_SEEDS = [1, 4, 5, 6, 9, 11, 19, 20, 29, 30, 61, 62, 64, 66, 72]
@@ -105,6 +117,7 @@ def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
         ("outside_seed", OUTSIDE_SEEDS),
         ("demanding_seed", DEMANDING_SEEDS),
         ("crowded_seed", CROWDED_SEEDS),
+        ("overloaded_seed", OVERLOADED_SEEDS),
     ):
         if name in metafunc.fixturenames:
             chosen = metafunc.config.getoption("seeds")
@@ -184,6 +197,11 @@ def test_a_household_that_is_asked_too_much_gets_a_valid_schedule(demanding_seed
 def test_a_household_with_too_many_appliances_gets_a_valid_schedule(crowded_seed: int) -> None:
     problems = _violations(crowd(generate(crowded_seed)))
     assert not problems, _report(crowded_seed, list(map(str, problems)), " crowded")
+
+
+def test_a_household_with_too_much_load_or_sun_gets_a_valid_schedule(overloaded_seed: int) -> None:
+    problems = _violations(overload(generate(overloaded_seed)))
+    assert not problems, _report(overloaded_seed, list(map(str, problems)), " overloaded")
 
 
 def test_a_limit_that_can_be_kept_beside_a_lost_one_is_kept_exactly(

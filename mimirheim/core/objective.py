@@ -146,8 +146,9 @@ class ObjectiveBuilder:
         """Add per-step hard caps on import and export power, if configured.
 
         These caps are hard inequality constraints, not objective penalties.
-        The solver will never return a solution that violates them. They are
-        independent of strategy and are applied before any objective is set.
+        The solver will never return a solution that violates them, except where
+        ``Grid.above_limit`` allows it. They are independent of strategy and are
+        applied before any objective is set.
 
         ``build`` calls this itself, so most callers need not. It is public and
         idempotent for the one caller that must: anything solving the model
@@ -164,16 +165,19 @@ class ObjectiveBuilder:
             return
         self._hard_caps_added = True
 
-        if config.constraints.max_import_kw is not None:
+        max_import, max_export = config.constraints.max_import_kw, config.constraints.max_export_kw
+        if max_import is not None:
+            above = grid.above_limit(
+                ctx, "import", max_import, "max_import_kw", is_connection=False
+            )
             for t in ctx.T:
-                ctx.solver.add_constraint(
-                    grid.import_[t] <= config.constraints.max_import_kw
-                )
-        if config.constraints.max_export_kw is not None:
+                ctx.solver.add_constraint(grid.import_[t] <= max_import + above.get(t, 0.0))
+        if max_export is not None:
+            above = grid.above_limit(
+                ctx, "export", max_export, "max_export_kw", is_connection=False
+            )
             for t in ctx.T:
-                ctx.solver.add_constraint(
-                    grid.export_[t] <= config.constraints.max_export_kw
-                )
+                ctx.solver.add_constraint(grid.export_[t] <= max_export + above.get(t, 0.0))
 
     def _cost_objective_terms(
         self,
