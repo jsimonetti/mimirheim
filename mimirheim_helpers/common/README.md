@@ -56,7 +56,7 @@ Adds the trigger-driven cycle the data-input helpers share:
 - Per-cycle stats to `stats_topic`, when configured. The PV learner has two kinds of run and adds `/train` and `/infer` to it.
 - HA discovery on connect and on the HA birth message.
 
-Subclasses implement one method, `_run_cycle(client)`, and set `TOOL_NAME`.
+Subclasses implement one method, `_run_cycle(client)`, and set `TOOL_NAME`. A subclass that starts a run without a trigger passes it to `_run_and_report`, so that errors are logged and statistics published in the same way.
 
 ### Choosing between them
 

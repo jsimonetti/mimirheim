@@ -35,6 +35,7 @@ import ssl
 import sys
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
@@ -511,14 +512,29 @@ class HelperDaemon(MqttDaemon, abc.ABC):
 
         self._last_trigger_at = now_mono
         self._logger.info("Trigger received on %r.", topic)
+        self._run_and_report(lambda: self._run_cycle(client), now_mono)
+
+    def _run_and_report(
+        self, cycle: Callable[[], CycleResult | None], start_mono: float
+    ) -> None:
+        """Run one cycle, log what it raises and publish its statistics.
+
+        ``_on_message`` uses this for every accepted trigger. A subclass that
+        starts a run of its own, without a trigger, calls it as well, so that
+        the run is reported in the same way.
+
+        Args:
+            cycle: The work to do. Its result is used as that of ``_run_cycle``.
+            start_mono: ``time.monotonic()`` at the start of the run.
+        """
         stats_topic: str | None = getattr(self._config, "stats_topic", None)
         start_ts = datetime.now(tz=timezone.utc)
-        start_mono = now_mono
         try:
-            result: CycleResult | None = self._run_cycle(client)
+            result: CycleResult | None = cycle()
         except Exception:
-            # An unhandled exception in _run_cycle would propagate into the
-            # paho network thread and kill it, taking down the whole daemon.
+            # An unhandled exception here would propagate into the thread of
+            # the caller, usually the paho network thread, and kill it. That
+            # would take down the whole daemon.
             # Log the full traceback and continue running so the next trigger
             # can still be processed.
             self._logger.exception(

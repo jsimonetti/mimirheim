@@ -161,7 +161,7 @@ def load_pending(path: Path) -> dict | None:
         return None
 
 
-def save_pending(path: Path, uuid: str, email: str) -> None:
+def save_pending(path: Path, uuid: str, email: str) -> dict:
     """Save a pending-auth state file.
 
     Args:
@@ -169,6 +169,9 @@ def save_pending(path: Path, uuid: str, email: str) -> None:
         uuid: The auth-request UUID returned by ``POST /auth/request``.
         email: The email address used to request the login email, stored so
             the pending state is self-describing.
+
+    Returns:
+        The saved dict, the same as :func:`load_pending` would return.
     """
     data = {
         "uuid": uuid,
@@ -176,6 +179,7 @@ def save_pending(path: Path, uuid: str, email: str) -> None:
         "requested_at": datetime.now(tz=timezone.utc).isoformat(),
     }
     _write_secret_json(path, data)
+    return data
 
 
 def delete_pending(path: Path) -> None:
@@ -191,27 +195,40 @@ def delete_pending(path: Path) -> None:
         pass
 
 
-def is_pending_fresh(pending: dict) -> bool:
-    """Return True if the pending-auth state is within the OTP validity window.
+def pending_seconds_left(pending: dict) -> float:
+    """Return how long the login link of a pending login can still be used.
 
-    Zonneplan OTP links expire after roughly 5 minutes. This function returns
-    True only if the ``requested_at`` timestamp in the pending dict is less than
-    4 minutes old, giving a safety margin to complete the token exchange before
-    the OTP becomes invalid.
+    Zonneplan OTP links expire after roughly 5 minutes. This function counts
+    4 minutes from ``requested_at``, which leaves a safety margin to complete
+    the token exchange before the OTP becomes invalid.
 
     Args:
         pending: Pending-auth dict previously saved by :func:`save_pending`.
             Must contain a ``requested_at`` ISO 8601 string.
 
     Returns:
-        True if the pending state is still fresh, False if it is stale.
+        Seconds between 0 and 240. It is 0 when the link has expired or
+        ``requested_at`` is missing or malformed, and never more than 240, also
+        when the system time was set back after the email was sent.
     """
     requested_at_str = pending.get("requested_at")
     if not requested_at_str:
-        return False
+        return 0.0
     try:
         requested_at = datetime.fromisoformat(requested_at_str)
     except ValueError:
-        return False
-    age = datetime.now(tz=timezone.utc) - requested_at
-    return age.total_seconds() < _PENDING_FRESH_SECONDS
+        return 0.0
+    age = (datetime.now(tz=timezone.utc) - requested_at).total_seconds()
+    return min(max(_PENDING_FRESH_SECONDS - age, 0.0), float(_PENDING_FRESH_SECONDS))
+
+
+def is_pending_fresh(pending: dict) -> bool:
+    """Return True if the login link of a pending login can still be used.
+
+    Args:
+        pending: Pending-auth dict previously saved by :func:`save_pending`.
+
+    Returns:
+        True if :func:`pending_seconds_left` is more than zero.
+    """
+    return pending_seconds_left(pending) > 0

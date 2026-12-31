@@ -133,6 +133,8 @@ class ZonneplanClient:
 
         Raises:
             FetchError: On any HTTP or network failure.
+            AuthError: If the user activated, but the one-time password could
+                not be exchanged for tokens.
         """
         try:
             resp = requests.get(
@@ -142,7 +144,7 @@ class ZonneplanClient:
             )
             if resp.status_code >= 400:
                 raise FetchError(
-                    f"GET /auth/request/{uuid} returned HTTP {resp.status_code}"
+                    f"GET /auth/request/... returned HTTP {resp.status_code}"
                 )
             data = resp.json()["data"]
             if not data.get("is_activated"):
@@ -150,10 +152,14 @@ class ZonneplanClient:
             # Activated — exchange the one-time password for OAuth tokens.
             otp = data["password"]
             return self._exchange_otp(otp, email)
-        except FetchError:
+        except (AuthError, FetchError):
             raise
         except Exception as exc:
-            raise FetchError(f"GET /auth/request/{uuid} failed: {exc}") from exc
+            # The text of a network error holds the URL, and with it the UUID.
+            # This message is logged, so it only names the kind of error.
+            raise FetchError(
+                f"GET /auth/request/... failed: {type(exc).__name__}"
+            ) from exc
 
     def _exchange_otp(self, otp: str, email: str = "") -> dict:
         """Exchange a one-time password for OAuth tokens.
