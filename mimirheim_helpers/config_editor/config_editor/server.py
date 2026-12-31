@@ -53,6 +53,7 @@ from typing import Any, Protocol
 
 import jinja2
 
+from mimirheim_shared.config_repair import describe_failure
 from mimirheim_shared.config_service import (
     Descriptor,
     InvalidConfigFile,
@@ -339,8 +340,19 @@ class ConfigEditorServer:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def log_request(self, code: object = "-", size: object = "-") -> None:
+                # Without the query, and without the text of a request that
+                # cannot be read: both can hold anything.
+                if self.command is None:
+                    logger.debug("Refused an HTTP request that cannot be read.")
+                else:
+                    path = self.path.partition("?")[0]
+                    logger.debug("%s %s from %s", self.command, path, self.client_address[0])
+
             def log_message(self, format: str, *args: Any) -> None:
-                logger.debug(format, *args)
+                # The standard library also logs every refusal here, with the
+                # text of the request. log_request has already logged it.
+                pass
 
         self._httpd = http.server.ThreadingHTTPServer(("0.0.0.0", port), _Handler)
 
@@ -375,6 +387,10 @@ class ConfigEditorServer:
         Called both by the real HTTP handler (`do_GET`) and directly by unit
         tests, which avoids the need for a live socket in unit tests.
 
+        If a page cannot be made, the response is an error page. The server
+        would otherwise print the error with its message, which can quote a
+        setting such as a password.
+
         Args:
             method: HTTP method. "GET" and "POST" are supported.
             path: Request path, optionally with a query string. The query
@@ -395,6 +411,22 @@ class ConfigEditorServer:
         Returns:
             A three-tuple of (HTTP status code, response headers, body bytes).
         """
+        try:
+            return self._dispatch(method, path, body, client_ip, cookie)
+        except Exception as exc:
+            logger.error(
+                "Could not answer %s %s: %s", method, path.partition("?")[0], describe_failure(exc)
+            )
+            return self._html_response(
+                500,
+                "<h1>The config editor could not make this page</h1>"
+                "<p>The log of the config editor says where it failed.</p>",
+            )
+
+    def _dispatch(
+        self, method: str, path: str, body: bytes, client_ip: str | None, cookie: str | None
+    ) -> tuple[int, dict[str, str], bytes]:
+        """Call the handler of one route. See `handle_request` for the arguments."""
         if self._allowed_ip and client_ip is not None and client_ip != self._allowed_ip:
             return self._html_response(403, "<h1>Forbidden</h1>")
 

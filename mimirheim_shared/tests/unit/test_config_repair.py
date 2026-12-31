@@ -4,6 +4,7 @@ The replacement can destroy a user's file, so most tests here break one step of
 it and check that the original is still there, byte for byte.
 """
 
+import errno
 import os
 import stat
 from collections.abc import Callable
@@ -14,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from mimirheim_shared.config_repair import (
     ConfigFileError,
+    describe_failure,
     describe_validation_error,
     next_kept_name,
     read_config_file,
@@ -274,3 +276,32 @@ class TestDescribeValidationError:
         with pytest.raises(ValidationError) as caught:
             _Settings.model_validate({"mqtt": {"port": "x"}})
         assert len(describe_validation_error(caught.value).splitlines()) == 2
+
+
+class TestDescribeFailure:
+    def test_every_error_in_the_chain_has_its_place_and_kind_but_no_message(self) -> None:
+        secret = "hunter2"
+
+        def look_up(value: str) -> None:
+            try:
+                raise KeyError(value)
+            except KeyError as exc:
+                raise RuntimeError(value) from exc
+
+        with pytest.raises(RuntimeError) as caught:
+            look_up(secret)
+
+        text = describe_failure(caught.value)
+        assert text.index("KeyError") < text.rindex("RuntimeError")
+        assert "in look_up" in text
+        assert "hunter2" not in text
+
+    def test_the_reason_of_the_operating_system_is_shown(self) -> None:
+        assert "OSError (No space left on device)" in describe_failure(
+            OSError(errno.ENOSPC, "No space left on device")
+        )
+
+    def test_a_validation_error_names_the_fields(self) -> None:
+        with pytest.raises(ValidationError) as caught:
+            _Settings.model_validate({"mqtt": {"port": "hunter2"}, "topic": "a"})
+        assert describe_failure(caught.value) == describe_validation_error(caught.value)

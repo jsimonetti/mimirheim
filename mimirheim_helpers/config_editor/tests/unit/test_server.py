@@ -24,6 +24,9 @@ into that parameter.
 
 from __future__ import annotations
 
+import logging
+import socket
+import threading
 import urllib.parse
 from collections.abc import Iterator
 from pathlib import Path
@@ -2041,3 +2044,72 @@ def test_index_references_theme_css(server: ConfigEditorServer) -> None:
 
     assert status == 200
     assert "/static/theme.css" in body.decode("utf-8")
+
+
+class TestNoSecretInOutput:
+    """A fault while a page is made shows no configuration in the page or the log."""
+
+    def test_an_answer_that_no_page_can_show_gives_an_error_page(
+        self,
+        server: ConfigEditorServer,
+        registry: ConfigOwnerRegistry,
+        config_service_client: MagicMock,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        registry.update(_simple_owner())
+        config_service_client.get_current_values.side_effect = KeyError("zebra7kiwi")
+
+        with caplog.at_level(logging.DEBUG):
+            status, body = _get(server, "/owners/toy")
+
+        assert status == 500
+        assert "The config editor could not make this page" in body
+        assert "/owners/toy" in caplog.text
+        assert "KeyError" in caplog.text
+        assert "zebra7kiwi" not in body + caplog.text
+
+    def test_a_form_that_cannot_be_read_gives_an_error_page(
+        self, server: ConfigEditorServer, registry: ConfigOwnerRegistry, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        registry.update(_simple_owner())
+
+        status, body = _post(server, "/owners/toy", {"limits.zebra7kiwi": "1"})
+
+        assert status == 500
+        assert "ValueError" in caplog.text
+        assert "zebra7kiwi" not in body + caplog.text
+
+    def test_a_browser_request_is_logged_without_its_query_or_broken_text(
+        self,
+        server: ConfigEditorServer,
+        caplog: pytest.LogCaptureFixture,
+        capfd: pytest.CaptureFixture[str],
+    ) -> None:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with caplog.at_level(logging.DEBUG):
+                for request in (b"GET /?password=zebra7kiwi HTTP/1.0\r\n\r\n", b"password zebra7kiwi x y\r\n\r\n"):
+                    with socket.create_connection(("127.0.0.1", server.server_port), timeout=5) as connection:
+                        connection.sendall(request)
+                        while connection.recv(4096):
+                            pass
+        finally:
+            server.shutdown()
+            thread.join()
+
+        assert "GET / " in caplog.text
+        assert "cannot be read" in caplog.text
+        printed = capfd.readouterr()
+        assert "zebra7kiwi" not in caplog.text + printed.out + printed.err
+
+
+def _simple_owner() -> Descriptor:
+    return Descriptor(
+        owner_id="toy",
+        display_name="Toy",
+        json_schema={"properties": {"limits": {"type": "array", "items": {"type": "number"}}}},
+        form_spec=FormSpec(
+            fields={"limits": FieldSpec(label="Limits", description="Limits.", shape=FieldShape.SCALAR_LIST)}
+        ),
+    )

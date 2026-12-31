@@ -14,7 +14,6 @@ this one module: rendering never touches MQTT itself, it only calls
 
 from __future__ import annotations
 
-import json
 import logging
 import threading
 import uuid
@@ -26,6 +25,7 @@ from typing import Any
 import paho.mqtt.client as mqtt
 from helper_common.config_owner import ConfigOwnerSupport
 from helper_common.daemon import MqttDaemon
+from mimirheim_shared.config_repair import describe_failure
 from mimirheim_shared.config_service import (
     Descriptor,
     GetCurrentValuesRequest,
@@ -223,7 +223,7 @@ class ConfigEditorMqttClient(MqttDaemon):
         owner_id parsed from the topic is removed from the registry.
 
         A payload that fails to parse as JSON or fails Descriptor validation
-        is logged and discarded rather than raised: an unhandled exception
+        is logged without its text and discarded rather than raised: an unhandled exception
         here would propagate into the paho network thread and kill it, taking
         down Descriptor discovery for every other Config Owner along with it.
 
@@ -239,8 +239,10 @@ class ConfigEditorMqttClient(MqttDaemon):
 
         try:
             descriptor = Descriptor.model_validate_json(message.payload)
-        except (ValidationError, json.JSONDecodeError):
-            logger.exception("Discarding malformed Descriptor on %r.", message.topic)
+        except ValidationError as exc:
+            logger.error(
+                "Discarding malformed Descriptor on %r: %s", message.topic, describe_failure(exc)
+            )
             return
 
         self._registry.update(descriptor)
@@ -250,8 +252,8 @@ class ConfigEditorMqttClient(MqttDaemon):
         """Delivers a validate_and_write result to whichever caller is awaiting it.
 
         A payload that fails to parse as JSON or fails
-        `ValidateAndWriteResult` validation is logged and discarded, for the
-        same reason as an unparseable Descriptor (see
+        `ValidateAndWriteResult` validation is logged without its text, which
+        can hold a password, and discarded, for the same reason as an unparseable Descriptor (see
         `_handle_descriptor_message`). A well-formed result whose
         `request_id` matches no pending request (already timed out, or a
         response to a request this process never made) is silently ignored:
@@ -262,17 +264,16 @@ class ConfigEditorMqttClient(MqttDaemon):
         """
         try:
             result = ValidateAndWriteResult.model_validate_json(message.payload)
-        except (ValidationError, json.JSONDecodeError):
-            logger.exception("Discarding malformed validate_and_write result on %r.", message.topic)
+        except ValidationError as exc:
+            logger.error(
+                "Discarding malformed validate_and_write result on %r: %s", message.topic, describe_failure(exc)
+            )
             return
 
         with self._pending_lock:
             pending = self._pending.get(result.request_id)
             if pending is None:
-                logger.debug(
-                    "Discarding validate_and_write result for unknown or timed-out request_id %r.",
-                    result.request_id,
-                )
+                logger.debug("Discarding validate_and_write result on %r: nobody waits for it.", message.topic)
                 return
             pending.result = result
             pending.ready.set()
@@ -288,17 +289,16 @@ class ConfigEditorMqttClient(MqttDaemon):
         """
         try:
             result = GetCurrentValuesResult.model_validate_json(message.payload)
-        except (ValidationError, json.JSONDecodeError):
-            logger.exception("Discarding malformed get_current_values result on %r.", message.topic)
+        except ValidationError as exc:
+            logger.error(
+                "Discarding malformed get_current_values result on %r: %s", message.topic, describe_failure(exc)
+            )
             return
 
         with self._pending_lock:
             pending = self._pending.get(result.request_id)
             if pending is None:
-                logger.debug(
-                    "Discarding get_current_values result for unknown or timed-out request_id %r.",
-                    result.request_id,
-                )
+                logger.debug("Discarding get_current_values result on %r: nobody waits for it.", message.topic)
                 return
             pending.result = result
             pending.ready.set()
@@ -314,17 +314,16 @@ class ConfigEditorMqttClient(MqttDaemon):
         """
         try:
             result = RestartResponse.model_validate_json(message.payload)
-        except (ValidationError, json.JSONDecodeError):
-            logger.exception("Discarding malformed restart_request response on %r.", message.topic)
+        except ValidationError as exc:
+            logger.error(
+                "Discarding malformed restart_request response on %r: %s", message.topic, describe_failure(exc)
+            )
             return
 
         with self._pending_lock:
             pending = self._pending.get(result.request_id)
             if pending is None:
-                logger.debug(
-                    "Discarding restart_request response for unknown or timed-out request_id %r.",
-                    result.request_id,
-                )
+                logger.debug("Discarding restart_request response on %r: nobody waits for it.", message.topic)
                 return
             pending.result = result
             pending.ready.set()

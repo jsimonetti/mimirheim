@@ -64,6 +64,7 @@ from mimirheim.io.input_parser import PARSERS, ParsedEvState, parse_price_steps,
 from mimirheim.io.mqtt_publisher import MqttPublisher
 from mimirheim.io.ha_discovery import publish_discovery
 from mimirheim.io import config_service
+from mimirheim_shared.config_repair import describe_failure
 from mimirheim_shared.config_service import CLEARING_PAYLOAD, handle_get_current_values
 
 logger = logging.getLogger("mimirheim.mqtt")
@@ -456,7 +457,7 @@ class MqttClient:
                 response_payload = config_service.handle_validate_and_write(
                     message.payload, self._config_path
                 )
-            except Exception:
+            except Exception as exc:
                 # Deliberately broad, same reason as the trigger and data
                 # topic handlers: an escaping exception here would take down
                 # MQTT message handling entirely. A malformed request
@@ -465,8 +466,11 @@ class MqttClient:
                 # carrying invalid Candidate Values is not an exception here
                 # at all — handle_validate_and_write reports that as a
                 # published failure result instead.
-                logger.exception(
-                    "Failed to handle validate_and_write request on %r.", topic
+                logger.error(
+                    "Failed to handle validate_and_write request for %r on %r: %s",
+                    config_service.OWNER_ID,
+                    topic,
+                    describe_failure(exc),
                 )
                 return
             client.publish(
@@ -481,11 +485,14 @@ class MqttClient:
         if topic == self._get_current_values_request_topic:
             try:
                 response_payload = handle_get_current_values(message.payload, self._config_path)
-            except Exception:
+            except Exception as exc:
                 # Deliberately broad, same reason as the validate_and_write
                 # handler above.
-                logger.exception(
-                    "Failed to handle get_current_values request on %r.", topic
+                logger.error(
+                    "Failed to handle get_current_values request for %r on %r: %s",
+                    config_service.OWNER_ID,
+                    topic,
+                    describe_failure(exc),
                 )
                 return
             client.publish(
@@ -500,11 +507,16 @@ class MqttClient:
         if topic == self._restart_request_topic:
             try:
                 response_payload = config_service.handle_restart_request(message.payload)
-            except Exception:
+            except Exception as exc:
                 # Deliberately broad, same reason as the validate_and_write
                 # handler above. A malformed request has no request_id to
                 # reply with, and there is nothing to restart yet either.
-                logger.exception("Failed to handle restart_request on %r.", topic)
+                logger.error(
+                    "Failed to handle restart_request for %r on %r: %s",
+                    config_service.OWNER_ID,
+                    topic,
+                    describe_failure(exc),
+                )
                 return
             client.publish(
                 self._restart_response_topic,

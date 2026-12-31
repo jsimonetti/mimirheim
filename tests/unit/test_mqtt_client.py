@@ -405,7 +405,7 @@ class TestConfigServiceValidateAndWrite:
             client._on_message(client._client, None, msg)
 
         assert self._response_publish_calls(client._client) == []
-        assert "Traceback" in caplog.text
+        assert "Invalid JSON" in caplog.text
 
 
 class TestConfigServiceGetCurrentValues:
@@ -469,7 +469,7 @@ class TestConfigServiceGetCurrentValues:
             client._on_message(client._client, None, msg)
 
         assert self._response_publish_calls(client._client) == []
-        assert "Traceback" in caplog.text
+        assert "Invalid JSON" in caplog.text
 
 
 def _fixture_import_limit_kw(config_path: Path) -> float:
@@ -589,4 +589,4 @@ class TestConfigServiceRestartRequest:
 
         assert self._response_publish_calls(client._client) == []
         on_restart_requested.assert_not_called()
-        assert "Traceback" in caplog.text
+        assert "Invalid JSON" in caplog.text
