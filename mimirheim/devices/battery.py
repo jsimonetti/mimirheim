@@ -17,7 +17,7 @@ from itertools import pairwise
 from typing import Any, ClassVar
 
 from mimirheim.config.schema import BatteryConfig, max_power_kw
-from mimirheim.core.battery_care import CarePlan, care_plan
+from mimirheim.core.battery_care import CarePlan, CareTarget, care_plan
 from mimirheim.core.bundle import (
     BatteryCareStatus,
     BatteryInputs,
@@ -126,13 +126,13 @@ class Battery:
         # binary instead of letting it create its own. Set by set_external_mode,
         # which runs before add_variables.
         self._mode_is_shared: bool = False
-        # The full-charge target actually imposed on the model as
-        # (step, soc_kwh, hold_steps), or None when none was. Set by
+        # The full-charge target actually imposed on the model, or None when
+        # none was. Set by
         # enforce_care_target after the builder has probed for a reachable
         # anchor; read for the status topic, where a target below
         # care.full_target_kwh is the signal that the policy could not be
         # honoured in full this cycle.
-        self.care_target: tuple[int, float, int] | None = None
+        self.care_target: CareTarget | None = None
         # The measured SOC this solve started from. Recorded so the probe can
         # tell whether the battery arrived at the top already: the starting
         # state is a boundary like any soc[t], and a hold that begins there
@@ -671,7 +671,7 @@ class Battery:
         # If the horizon clipped the run, the intervals shrink by the same
         # number of boundaries lost.
         lost = max(1, boundaries) - len(run)
-        self.care_target = (step, target_kwh, max(0, hold_steps - lost))
+        self.care_target = CareTarget(step, target_kwh, max(0, hold_steps - lost))
 
     def set_external_mode(self, mode_vars: dict[int, Any]) -> None:
         """Replace per-step mode variables with externally-supplied shared ones.
@@ -997,7 +997,7 @@ class Battery:
         """
         if self.care is None:
             return None
-        step, target_kwh, held_steps = self.care_target or (None, None, None)
+        target = self.care_target
         return BatteryCareStatus(
             last_full_utc=self._last_full_utc,
             care_since_utc=self._care_since_utc,
@@ -1005,10 +1005,10 @@ class Battery:
             hours_since_full=self.care.hours_since_full,
             full_target_kwh=self.care.full_target_kwh,
             deadline_step=self.care.deadline_step,
-            enforced_target_kwh=target_kwh,
-            enforced_step=step,
+            enforced_target_kwh=target.soc_kwh if target else None,
+            enforced_step=target.step if target else None,
             hold_steps=self.care.hold_steps,
-            enforced_hold_steps=held_steps,
+            enforced_hold_steps=target.hold_steps if target else None,
         )
 
 

@@ -39,7 +39,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any, ClassVar, Literal, Protocol, runtime_checkable
 
-from mimirheim.core.battery_care import CarePlan
+from mimirheim.core.battery_care import CarePlan, CareTarget
 from mimirheim.core.bundle import BatteryCareStatus, DeviceSetpoint, DeviceType, SolveBundle
 from mimirheim.core.context import ModelContext
 
@@ -212,8 +212,7 @@ class ChargesFully(Protocol):
         soc: Solver expression for the charge in kWh at the end of each step.
         initial_soc_kwh: The measured charge at the start of the horizon.
         care: What the policy asks in this solve. None if it is disabled.
-        care_target: The target that was imposed: step, charge in kWh and steps
-            to hold it. None if there is none.
+        care_target: The target that was imposed. None if there is none.
     """
 
     name: str
@@ -221,7 +220,7 @@ class ChargesFully(Protocol):
     soc: dict[int, Any]
     initial_soc_kwh: float | None
     care: CarePlan | None
-    care_target: tuple[int, float, int] | None
+    care_target: CareTarget | None
 
     def enforce_care_target(
         self,
