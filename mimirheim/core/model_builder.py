@@ -288,9 +288,9 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     When a limit that a user sets cannot be kept, such as a comfort band in
     severe frost, the first attempt finds no schedule. A second one then lets
     those limits give way, by as little as possible. The limits on grid power give
-    way only for devices whose power is no decision, such as loads. The first attempt has only
-    hard limits, so a limit that can be kept is kept at any price. Part of the
-    time limit is kept for the second attempt. When the first runs out of time
+    way only for devices whose power is no decision, such as loads. The first
+    attempt has only hard limits, so a limit that can be kept is kept at any
+    price. Part of the time limit is kept for the second attempt. When the first runs out of time
     without a plan, a limit that could be kept may therefore be missed. See ADR
     0013, "A limit that cannot be kept" and "When the time runs out".
 

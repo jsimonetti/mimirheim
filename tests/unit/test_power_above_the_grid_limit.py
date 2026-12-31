@@ -260,6 +260,59 @@ def test_a_limit_that_can_be_kept_is_kept_when_another_device_must_give_way(
     _check(case)
 
 
+def test_a_heat_pump_may_run_to_keep_switched_panels_on() -> None:
+    """Export is forbidden, so the panels of 3 kW need a use for all their power.
+
+    The load takes 2.7 kW of it. With the heat pump of 1.5 kW the house imports 1.2 kW,
+    and without it the panels must be off and the house imports 2.7 kW.
+    """
+    case = _house(
+        [2.7],
+        sections={
+            "grid": {"import_limit_kw": 1.0, "export_limit_kw": 0.0},
+            "pv_arrays": {
+                "roof": {"max_power_kw": 20.0},
+                "shed": {"max_power_kw": 5.0, "capabilities": {"on_off": True}},
+            },
+            "space_heating_hps": {"hp": {"elec_power_kw": 1.5, "cop": 4.0, "min_run_steps": 0}},
+        },
+        more_sun={"shed": [3.0]},
+        space_heating_inputs={"hp": {"heat_needed_kwh": 1.5}},
+    )
+    assert _net(case) == pytest.approx([1.2], abs=1e-3)
+    _check(case)
+
+
+def test_a_full_battery_may_give_first_to_take_more_later() -> None:
+    """The car takes 1 kW in step 0, so the battery can give that and still not add to the sun.
+
+    The battery loses half each way: giving 1 kW empties 0.5 kWh, and 4 kW fills that.
+    """
+    lossy = [{"power_max_kw": 4.0, "efficiency": 0.5}]
+    case = _house(
+        [-3.0, -6.0],
+        sections={
+            "batteries": {
+                "battery": {"capacity_kwh": 1.0, "charge_segments": lossy, "discharge_segments": lossy}
+            },
+            "ev_chargers": {
+                "car": {"capacity_kwh": 40.0, "charge_segments": [{"power_max_kw": 1.0, "efficiency": 1.0}]}
+            },
+        },
+        battery_inputs={"battery": {"soc_kwh": 1.0}},
+        ev_inputs={
+            "car": {
+                "available": True,
+                "soc_kwh": 5.0,
+                "target_soc_kwh": 5.0,
+                "window_latest": T0 + timedelta(minutes=15),
+            }
+        },
+    )
+    assert _net(case) == pytest.approx([-3.0, -2.0], abs=1e-3)
+    _check(case)
+
+
 def test_without_a_proof_the_warning_says_so(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

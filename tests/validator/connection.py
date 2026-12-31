@@ -19,6 +19,7 @@ from mimirheim.config.schema import (
 )
 from tests.validator.engine import STEP_HOURS, TOLERANCE, Case
 from tests.validator.forecasts import own_forecast
+from tests.validator.ranges import spare_kw
 from tests.validator.storage import cell_power_range_kw, max_power_kw
 
 _STEP = timedelta(hours=STEP_HOURS)
@@ -59,7 +60,8 @@ def what_could_help(case: Case, t: int, direction: str, excess_kw: float) -> str
 
     Only changes that every house can carry out count, so the answer None does not
     prove that the excess is the least possible. Not looked at: a battery that
-    prepares in earlier steps, and heating at the time of a surplus.
+    prepares in earlier steps, heating at the time of a surplus, and the battery of
+    a hybrid inverter.
 
     Args:
         case: The schedule.
@@ -68,28 +70,34 @@ def what_could_help(case: Case, t: int, direction: str, excess_kw: float) -> str
         excess_kw: How far it is above the limit.
     """
     config, setpoints = case.config, case.result.schedule[t].devices
-    # A charge that is not bought now can be needed later, so these are judged below.
-    stores = {*config.batteries, *_cars_that_discharge(case), *config.hybrid_inverters}
+    # most_kw: a larger change would turn the power around and pass the limit of the other
+    # direction, so it does not help. Panels with only a switch, for example, can be on
+    # just because a heat pump takes what may not be exported.
+    most_kw = spare_kw(case, t, "export" if direction == "import" else "import")
+    # A charge that is not bought now can be needed later, and one that is given now can
+    # make room for later. So these are judged by their charge.
+    stores = {*config.batteries, *_cars_that_discharge(case)}
+    fixed = _without_a_choice(case)
     for name, setpoint in setpoints.items():
-        if name in _without_a_choice(case) or (name in stores and direction == "import"):
+        if name in fixed or name in stores:
             continue
-        # Everything else can stay off: each limit that this breaks may be missed.
+        if name in config.hybrid_inverters and (
+            direction == "import" or _gives_from_its_battery(case, name, t)
+        ):
+            continue
+        # The rest can stay off: each limit that this breaks may be missed.
         kw = setpoint.kw if direction == "export" else -setpoint.kw
-        if name in config.pv_arrays or name in config.hybrid_inverters:
-            # Off, unless a switch takes away so much that the direction turns around.
-            grid_kw = case.result.schedule[t].grid_export_kw
-            if direction == "export" and TOLERANCE < kw <= grid_kw:
-                return f"{name} could be off"
-        elif kw > TOLERANCE:
+        one_step = direction == "export" or name in config.ev_chargers
+        if TOLERANCE < kw <= most_kw and (one_step or _run_can_go(case, name, t)):
             return f"{name} could be off"
     if direction == "import":
         for name, panels in config.pv_arrays.items():
             forecast = own_forecast(
                 name, case.bundle.pv_forecasts, case.bundle.pv_forecast, len(config.pv_arrays)
             )
-            most_kw = min([panels.max_power_kw, *(panels.production_stages or [])[-1:]])
-            more_kw = min(most_kw, max(0.0, forecast[t])) - setpoints[name].kw
-            if TOLERANCE < more_kw <= case.result.schedule[t].grid_import_kw:
+            highest_kw = min([panels.max_power_kw, *(panels.production_stages or [])[-1:]])
+            more_kw = min(highest_kw, max(0.0, forecast[t])) - setpoints[name].kw
+            if TOLERANCE < more_kw <= most_kw:
                 return f"{name} could give {more_kw:.4f} kW more"
     for storage in _storages(case):
         helped_kw = storage.could_help_kw(case, t, direction, excess_kw)
@@ -184,6 +192,30 @@ class _Storage:
 
         new, old = at_cells(new_kw), at_cells(old_kw)
         return max(abs(new[1] - old[0]), abs(new[0] - old[1]))
+
+
+def _run_can_go(case: Case, name: str, t: int) -> bool:
+    """Return whether the house can do without the whole run of a device around step ``t``.
+
+    A heat pump or an appliance cannot stop halfway. Without its run, no step of it may
+    export more than the limit, which could need panels to give less.
+    """
+    drawn = [-step.devices[name].kw for step in case.result.schedule]
+    first = last = t
+    while first > 0 and drawn[first - 1] > TOLERANCE:
+        first -= 1
+    while last + 1 < len(drawn) and drawn[last + 1] > TOLERANCE:
+        last += 1
+    return all(drawn[s] <= spare_kw(case, s, "export") for s in range(first, last + 1))
+
+
+def _gives_from_its_battery(case: Case, inverter: str, t: int) -> bool:
+    """Return whether the charge of a hybrid inverter falls in a step."""
+    before = case.bundle.hybrid_inverter_inputs[inverter].soc_kwh
+    if t > 0:
+        before = case.result.schedule[t - 1].devices[inverter].soc_kwh or 0.0
+    after = case.result.schedule[t].devices[inverter].soc_kwh
+    return after is None or after < before - TOLERANCE
 
 
 def _cars_that_discharge(case: Case) -> list[str]:

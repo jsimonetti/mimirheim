@@ -4,13 +4,15 @@ Every rule is shown to fail on a schedule that breaks only that rule. The
 schedules are written by hand, so these tests do not depend on the solver.
 """
 
+from datetime import timedelta
+
 import pytest
 
 from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.bundle import BatteryInputs, SolveResult
 from tests.validator import Case, assert_valid
 from tests.validator.rules.balance import DEVICE_SECTIONS
-from tests.validator_support import assert_breaks, bundle, check, household, idle_version, schedule, solve
+from tests.validator_support import T0, assert_breaks, bundle, check, household, idle_version, schedule, solve
 
 _HOUSE = {"static_loads": {"house": {}}, "pv_arrays": {"roof": {"max_power_kw": 8.0}}}
 
@@ -183,6 +185,47 @@ def test_a_device_that_could_be_off_must_be_off() -> None:
 
     assert check(case(2.0)) == []
     assert_breaks(case(3.0), "GRID-02", step=0)
+
+
+@pytest.mark.parametrize("export_kw", [0.0, 5.0])
+def test_an_appliance_with_a_run_that_the_panels_need_may_stay(export_kw: float) -> None:
+    """In step 1 the panels with a switch deliver 1 kW more than the load takes.
+
+    Without the appliance that must be exported. If that is not allowed, the panels must
+    be off, and then step 1 imports 4 kW. So its run may also pass through step 0.
+    """
+    config = household(
+        static_loads={"house": {}},
+        pv_arrays={"roof": {"max_power_kw": 8.0, "capabilities": {"on_off": True}}},
+        deferrable_loads={"washer": {"power_profile": [1.0, 1.0]}},
+        batteries={"bat": _LOSSLESS},
+        grid={"import_limit_kw": 3.0, "export_limit_kw": export_kw},
+    )
+    window = {"earliest": T0, "latest": T0 + timedelta(minutes=30)}
+    inputs = bundle(
+        2,
+        load=[7.0, 4.0],
+        pv=[0.0, 5.0],
+        battery_inputs={"bat": {"soc_kwh": 0.5}},
+        deferrable_windows={"washer": window},
+    )
+    result = schedule(
+        [6.0, 0.0],
+        {
+            "house": ("static_load", [-7.0, -4.0], None),
+            "roof": ("pv", [0.0, 5.0], None),
+            "washer": ("deferrable_load", [-1.0, -1.0], None),
+            "bat": ("battery", [2.0, 0.0], [0.0, 0.0]),
+        },
+        deferrable_recommended_starts={"washer": T0},
+    )
+    for step in result.schedule:
+        step.devices["roof"].on_off_active = step.devices["roof"].kw > 0.0
+    case = Case(config=config, bundle=inputs, result=result)
+    if export_kw:
+        assert_breaks(case, "GRID-02", step=0)
+    else:
+        assert check(case) == []
 
 
 def test_panels_that_could_be_off_must_be_off() -> None:
