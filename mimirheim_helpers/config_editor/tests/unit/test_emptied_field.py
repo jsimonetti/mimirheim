@@ -11,7 +11,7 @@ from __future__ import annotations
 import html
 import re
 import urllib.parse
-from collections.abc import Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Literal
@@ -51,6 +51,18 @@ class _Quiet(BaseModel):
     extra: _Part | None = None
 
 
+class _Large(BaseModel):
+    """A section with every kind of field that can be off, and a section of its own."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    password: str | None = None
+    secret_note: str | None = None
+    active: bool = True
+    mode: Literal["a", "b"] = "a"
+    inner: _Part | None = None
+
+
 class _Config(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -64,6 +76,8 @@ class _Config(BaseModel):
     when_enabled: str | None = None
     section: _Part = _Part()
     spare: _Part | None = None
+    large: _Large | None = None
+    gated: _Part | None = None
     devices: dict[str, _Part] = {}
     quiet: dict[str, _Quiet] = {}
     segments: list[_Part] = []
@@ -82,6 +96,16 @@ _FORM_SPEC = FormSpec(
         "secret_note": _spec(hidden=True),
         "when_enabled": _spec(
             visible_if=Comparison(field="enabled", operator=ComparisonOperator.EQ, value=True)
+        ),
+        "gated": _spec(
+            nested_form_spec=_PART,
+            visible_if=Comparison(field="enabled", operator=ComparisonOperator.EQ, value=True),
+        ),
+        "large": _spec(
+            nested_form_spec=FormSpec(
+                fields={name: _spec() for name in ("password", "active", "mode")}
+                | {"secret_note": _spec(hidden=True), "inner": _spec(nested_form_spec=_PART)}
+            )
         ),
         "quiet": _spec(nested_form_spec=FormSpec(fields={"extra": _spec(nested_form_spec=_PART)})),
     }
@@ -124,10 +148,16 @@ stages:
 
 
 class _Browser(HTMLParser):
-    """The form of a page, as a browser would send it."""
+    """The form of a page, as a browser would send it.
 
-    def __init__(self, page: str) -> None:
+    ``switched`` names the sections of which the user clicks the Presence Toggle.
+    As in the script of the page, that turns the fieldset of the section on or off.
+    """
+
+    def __init__(self, page: str, switched: Collection[str] = ()) -> None:
         super().__init__()
+        self._switched = switched
+        self._section_on: bool | None = None
         self.form: dict[str, str] = {}
         self._in_form = False
         self._templates = 0
@@ -137,12 +167,20 @@ class _Browser(HTMLParser):
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         a = {name: value or "" for name, value in attrs}
+        if "data-presence-toggle" in a and a["name"] in self._switched:
+            if "checked" in a:
+                del a["checked"]
+            else:
+                a["checked"] = ""
+            self._section_on = "checked" in a
         if tag == "form":
             self._in_form = a["id"] == "owner-form"
         elif tag == "template":
             self._templates += 1
         elif tag == "fieldset":
-            self._fieldsets.append("disabled" in a)
+            on = "disabled" not in a if self._section_on is None else self._section_on
+            self._section_on = None
+            self._fieldsets.append(not on)
         elif not self._in_form or self._templates or any(self._fieldsets):
             return
         elif tag == "select":
@@ -374,22 +412,22 @@ def test_an_entry_that_sends_no_field_is_not_a_removed_entry(server: ConfigEdito
     assert _settings(path)["quiet"] == {"one": {}}
 
 
-@pytest.mark.parametrize("name", ["spare", "when_enabled"])
-def test_a_section_that_is_switched_off_stays_in_the_file(
+@pytest.mark.parametrize("name", ["when_enabled", "gated"])
+def test_a_field_that_the_page_hides_stays_in_the_file(
     server: ConfigEditorServer, path: Path, name: str
 ) -> None:
     """A browser sends nothing from a disabled fieldset, also not the hidden inputs."""
+    path.write_text(_FILE + "gated:\n  topic: x\n")
+    before = _settings(path)
     page = server.handle_request("GET", "/owners/owner", b"")[2].decode()
-    start = page.index(f'data-field="{name}"')
-    if name == "when_enabled":
-        start = page.rindex("<fieldset", 0, start)
+    start = page.rindex("<fieldset", 0, page.index(f'data-field="{name}"'))
     page = page[:start] + page[start:].replace("<fieldset", "<fieldset disabled", 1)
     form = _Browser(page).form
-    assert not [key for key in form if key.endswith((f"{name}.topic", "when_enabled")) and name in key]
+    assert not [key for key in form if name in key]
 
     _save(server, form)
 
-    assert _settings(path)[name] == yaml.safe_load(_FILE)[name]
+    assert _settings(path)[name] == before[name]
 
 
 @pytest.mark.parametrize(
@@ -475,3 +513,172 @@ def test_an_older_program_gets_no_request_that_it_cannot_do(
     # The field has its value again, so the other changes can be saved now.
     assert "Saved." in _save(server, form)
     assert (_settings(path)["prefix"], _settings(path)["limit"]) == ("own", 7)
+
+
+# What a save makes of the file, because `limit` is a decimal number.
+_SAVED = _FILE.replace("limit: 5\n", "limit: 5.0\n")
+
+_LARGE = """\
+# About the large one
+large:
+  # The key of the cabinet
+  password: zebra7kiwi
+  secret_note: not on the page
+  active: true
+  mode: b
+  inner:
+    topic: inner/topic
+# About the spare one
+"""
+
+
+def _with_large(text: str, large: str = _LARGE) -> str:
+    return text.replace("spare:\n", large + "spare:\n")
+
+
+def _switch(server: ConfigEditorServer, *names: str) -> dict[str, str]:
+    """Open the page and click the switch of sections. Return the form."""
+    return _Browser(server.handle_request("GET", "/owners/owner", b"")[2].decode(), names).form
+
+
+def test_switching_off_a_section_removes_it(server: ConfigEditorServer, path: Path) -> None:
+    page = _save(server, _switch(server, "spare"))
+
+    assert "No longer in the file, because the section was switched off: spare." in _alerts(page)
+    assert path.read_text() == _SAVED.replace("spare:\n  topic: spare/topic\n", "")
+    form = _Browser(page).form
+    assert not [name for name in form if "spare" in name]
+
+
+def test_a_section_with_a_password_and_a_section_of_its_own_goes_as_a_whole(
+    server: ConfigEditorServer, path: Path
+) -> None:
+    path.write_text(_with_large(_FILE))
+
+    page = _save(server, _switch(server, "large"))
+
+    assert path.read_text() == _with_large(_SAVED, "# About the large one\n# About the spare one\n")
+    assert "switched off: large." in _alerts(page)
+    assert "zebra7kiwi" not in page
+
+
+def test_a_section_inside_a_section_goes_alone(server: ConfigEditorServer, path: Path) -> None:
+    path.write_text(_with_large(_FILE))
+    _save(server, _switch(server, "large.inner"))
+    assert path.read_text() == _with_large(
+        _SAVED, _LARGE.replace("  inner:\n    topic: inner/topic\n", "")
+    )
+
+
+def test_a_section_in_an_entry_goes_and_the_entry_stays(server: ConfigEditorServer, path: Path) -> None:
+    path.write_text(_FILE.replace("one: {}", "one:\n    extra:\n      topic: x"))
+
+    _save(server, _switch(server, "quiet.one.extra"))
+
+    assert _settings(path) == yaml.safe_load(_FILE)
+
+
+def test_a_section_that_was_already_off_changes_nothing(server: ConfigEditorServer, path: Path) -> None:
+    form = _open(server).form
+    assert not [name for name in form if "large" in name]
+    path.write_text(_with_large(_FILE))
+
+    page = _save(server, form)
+
+    assert "Saved." in _alerts(page)
+    assert _settings(path)["large"] == yaml.safe_load(_LARGE)["large"]
+
+
+def test_a_section_with_only_null_is_already_off(server: ConfigEditorServer, path: Path) -> None:
+    """For some sections `null` means something else than the default."""
+    path.write_text(_FILE + "large: null\n")
+    _save(server, _open(server).form)
+    assert _settings(path)["large"] is None
+
+
+def test_a_section_that_changed_in_the_file_is_not_removed(server: ConfigEditorServer, path: Path) -> None:
+    form = _switch(server, "spare")
+    changed = _FILE.replace("spare/topic", "by/hand")
+    path.write_text(changed)
+
+    page = _save(server, form | {"limit": "7"})
+
+    assert "spare: The file has another value" in _alerts(page)
+    assert path.read_text() == changed
+    # The section is on again, with the value that the file has now.
+    form = _Browser(page).form
+    assert (form["spare.topic"], form["limit"]) == ("by/hand", "7")
+    _save(server, _Browser(page, ["spare"]).form)
+    assert "spare" not in _settings(path)
+
+
+def test_a_second_save_after_a_refused_one_still_removes_the_section(
+    server: ConfigEditorServer, path: Path
+) -> None:
+    page = _save(server, _switch(server, "spare") | {"host": ""})
+    assert "spare" not in _Browser(page).form
+
+    _save(server, _Browser(page).form | {"host": "broker"})
+
+    assert "spare" not in _settings(path)
+
+
+def test_a_section_that_is_switched_on_again_after_a_refused_save_keeps_its_settings(
+    server: ConfigEditorServer, path: Path
+) -> None:
+    path.write_text(_with_large(_FILE))
+    page = _save(server, _switch(server, "large") | {"host": ""})
+
+    form = _Browser(page, ["large"]).form
+    assert (form["large.password"], form["large.active"], form["large.mode"]) == ("zebra7kiwi", "on", "b")
+    _save(server, form | {"host": "broker"})
+
+    assert _settings(path)["large"] == yaml.safe_load(_LARGE)["large"]
+
+
+@pytest.mark.parametrize("spare", ["{}", "{power: 5 kW}"])
+def test_a_section_that_is_on_without_a_value_on_the_page_is_not_switched_off(
+    server: ConfigEditorServer, path: Path, spare: str
+) -> None:
+    """Also not when the page comes back after a refused save."""
+    text = _FILE.replace("spare:\n  topic: spare/topic", f"spare: {spare}")
+    path.write_text(text)
+
+    page = _save(server, _open(server).form | {"host": ""})
+    form = _Browser(page).form
+    assert form["spare"] == "on"
+    _save(server, form | {"host": "broker"})
+
+    assert _settings(path)["spare"] == yaml.safe_load(text)["spare"]
+
+
+def test_a_section_that_is_switched_on_is_saved_without_a_value(server: ConfigEditorServer, path: Path) -> None:
+    path.write_text("host: broker\n")
+    page = _save(server, _switch(server, "spare"))
+    assert _settings(path)["spare"] == {}
+    assert _Browser(page).form["spare"] == "on"
+
+
+def test_a_page_from_an_older_editor_does_not_remove_a_section(
+    server: ConfigEditorServer, path: Path
+) -> None:
+    form = {name: value for name, value in _switch(server, "spare").items() if not name.startswith("__")}
+    _save(server, form)
+    assert _settings(path)["spare"] == {"topic": "spare/topic"}
+
+
+def test_an_older_program_gets_no_request_to_remove_a_section(
+    server: ConfigEditorServer, registry: ConfigOwnerRegistry, path: Path
+) -> None:
+    descriptor = registry.get("owner")
+    assert descriptor is not None
+    del descriptor.json_schema["can_remove_settings"]
+
+    page = _save(server, _switch(server, "spare") | {"limit": "7"})
+
+    assert "These sections cannot be switched off: spare." in _alerts(page)
+    assert "cannot be empty" not in _alerts(page)
+    assert "Saved." not in page
+    assert path.read_text() == _FILE
+    form = _Browser(page).form
+    assert (form["spare.topic"], form["limit"]) == ("spare/topic", "7")

@@ -5,8 +5,10 @@ the file, or the user wants to remove it. To tell them apart, the page has a
 hidden input beside every field that shows a value from the file, with that
 value as JSON. A setting is removed only if this input comes back together with
 an empty field (mimirheim_shared ADR-0018). Nothing is removed if the page did
-not show the setting, if its section was switched off, or if the page comes from
-an editor without these inputs.
+not show the setting, or if the page comes from an editor without these inputs.
+
+An optional section has such an input beside its Presence Toggle. The section is
+removed as a whole if the input comes back and the toggle does not.
 
 The hidden inputs are in the same `<fieldset>` as their field, so the browser
 leaves out both if the fieldset is disabled. The script that renames an entry
@@ -72,8 +74,10 @@ def _is_visible(field: RenderedField, value: Any) -> bool:
     if field.entries is not None:
         kind = dict if field.spec.shape is FieldShape.NAMED_COLLECTION else list
         return isinstance(value, kind) and len(value) > 0
+    if field.spec.shape is FieldShape.OPTIONAL_OBJECT:
+        return isinstance(value, dict)
     if field.nested_groups is not None or field.options is not None or field.input_type == "checkbox":
-        # Sections have their own fields, and a choice or checkbox is never empty.
+        # A section without a toggle has only its own fields, and a choice or checkbox is never empty.
         return False
     return _is_text_visible(field, value)
 
@@ -90,11 +94,12 @@ def _is_text_visible(field: RenderedField, value: Any) -> bool:
 
 
 def emptied_settings(form_spec: FormSpec, raw: dict[str, str]) -> list[RemovedSetting]:
-    """Return the settings that the page showed and the user emptied.
+    """Return the settings that the page showed and the user emptied or switched off.
 
     For a list or collection this means that no entry with a value is left. A
     field in an entry of an Ordered Collection is not included, because such a
-    list is always replaced as a whole.
+    list is always replaced as a whole. For a section that was switched off, the
+    result has the section and not the settings in it.
 
     Args:
         form_spec: The FormSpec that the page was made from.
@@ -110,6 +115,14 @@ def _emptied(form_spec: FormSpec, raw: dict[str, str], path: list[str]) -> Itera
         own_path = [*path, name]
         field_name = ".".join(own_path)
         nested = spec.nested_form_spec
+
+        if spec.shape is FieldShape.OPTIONAL_OBJECT and field_name not in raw:
+            # Off, or part of something that the page does not show. Only in
+            # the first case the hidden input is there.
+            shown = _shown(raw, field_name)
+            if isinstance(shown, dict) and not _keys(raw, f"{field_name}."):
+                yield RemovedSetting(path=own_path, shown=shown)
+            continue
 
         if spec.shape in (FieldShape.NESTED_OBJECT, FieldShape.OPTIONAL_OBJECT) and nested is not None:
             yield from _emptied(nested, raw, own_path)
@@ -134,6 +147,23 @@ def _emptied(form_spec: FormSpec, raw: dict[str, str], path: list[str]) -> Itera
             emptied = not isinstance(shown, list | dict) and raw.get(field_name) == ""
         if emptied:
             yield RemovedSetting(path=own_path, shown=shown)
+
+
+def is_section(form_spec: FormSpec, path: list[str]) -> bool:
+    """Return whether a setting is a section with a Presence Toggle.
+
+    Args:
+        form_spec: The FormSpec that has the setting.
+        path: The names from the top level to the setting, with the names of
+            the entries of collections.
+    """
+    name, *deeper = path
+    spec = form_spec.fields[name]
+    if spec.shape is FieldShape.NAMED_COLLECTION:
+        deeper = deeper[1:]
+    if deeper and spec.nested_form_spec is not None:
+        return is_section(spec.nested_form_spec, deeper)
+    return spec.shape is FieldShape.OPTIONAL_OBJECT
 
 
 def _shown(raw: dict[str, str], field_name: str) -> Any:

@@ -73,7 +73,14 @@ from config_editor.render import (
     topic_hint,
     visible_if_json,
 )
-from config_editor.shown import ENTRY_PREFIX, SHOWN_PREFIX, emptied_settings, shown_value, with_value
+from config_editor.shown import (
+    ENTRY_PREFIX,
+    SHOWN_PREFIX,
+    emptied_settings,
+    is_section,
+    shown_value,
+    with_value,
+)
 from config_editor.submission import parse_submission
 
 logger = logging.getLogger(__name__)
@@ -528,7 +535,10 @@ class ConfigEditorServer:
             # The program would not understand the request. Without the removals
             # the page would say "Saved" about settings that are still there.
             current_values, invalid_file = self._read_current_values(owner_id)
-            names = ", ".join(".".join(setting.path) for setting in emptied)
+            sections, fields = _names(descriptor, emptied)
+            refused = [f"These fields cannot be empty: {', '.join(fields)}."] if fields else []
+            if sections:
+                refused.append(f"These sections cannot be switched off: {', '.join(sections)}.")
             return self._render_refused_page(
                 descriptor,
                 raw,
@@ -536,9 +546,9 @@ class ConfigEditorServer:
                 emptied,
                 current_values,
                 errors=[
-                    f"These fields cannot be empty: {names}. This program is older than the config "
-                    "editor and cannot remove a setting from its file. Nothing was saved. The fields "
-                    "show their old value again. Update the program, or remove the settings by hand."
+                    f"{' '.join(refused)} This program is older than the config editor and cannot "
+                    "remove a setting from its file. Nothing was saved. The page shows the old values "
+                    "again. Update the program, or remove the settings by hand."
                 ],
                 invalid_file=invalid_file,
                 theme=theme,
@@ -561,15 +571,17 @@ class ConfigEditorServer:
         # after the page was opened.
         current_values, invalid_file = self._read_current_values(owner_id)
         if result.success:
-            # Shows the file and not the form. A section that was switched off is
-            # not in the form, and the hidden inputs must match what is shown.
+            # Shows the file and not the form, because the hidden inputs must
+            # match what is shown.
+            sections, fields = _names(descriptor, emptied)
             return self._render_owner_page(
                 descriptor,
                 values=values if current_values is None else current_values,
                 saved_values=current_values,
                 success=True,
                 kept_as=keep_as,
-                removed=[".".join(setting.path) for setting in emptied],
+                removed=fields,
+                switched_off=sections,
                 theme=theme,
             )
 
@@ -608,15 +620,16 @@ class ConfigEditorServer:
     ) -> tuple[int, dict[str, str], bytes]:
         """Renders the page again after a save that wrote nothing, with what the user entered.
 
-        A field that the user emptied stays empty, and the next save asks again
-        to remove its setting. It shows the value from the file if that is not
-        the value that the user saw, or if the program cannot remove settings.
+        A field that the user emptied stays empty, and a section that is off stays
+        off. The next save asks again to remove the setting. The page shows the
+        value from the file if that is not the value that the user saw, or if
+        the program cannot remove settings.
 
         Args:
             descriptor: The Config Owner's Descriptor.
             raw: The submitted form.
             values: The Candidate Values from that form.
-            emptied: The settings that the user emptied.
+            emptied: The settings that the user emptied or switched off.
             current_values: What the file has now, if known.
             errors: Why nothing was saved.
             invalid_file: What is wrong with the file, if it is not valid YAML.
@@ -626,13 +639,23 @@ class ConfigEditorServer:
             A three-tuple of (status, headers, body).
         """
         restored: list[list[str]] = []
+        # The sections that stay off. Their fields get the values that the user
+        # saw, although the form did not send them. Otherwise a user who switches
+        # the section on again would save a wrong value for every checkbox and
+        # choice in it.
+        off: list[list[str]] = []
+        off_values: dict[str, Any] = {}
         for setting in emptied:
             in_file = find_setting(current_values, setting.path)
             if in_file is MISSING:
                 in_file = setting.shown
             unchanged = json.dumps(in_file) == json.dumps(setting.shown)
             if can_remove_settings(descriptor) and unchanged:
-                with_value(values, setting.path, None)
+                section = is_section(descriptor.form_spec, setting.path)
+                with_value(values, setting.path, setting.shown if section else None)
+                if section:
+                    off.append(setting.path)
+                    with_value(off_values, setting.path, setting.shown)
             else:
                 with_value(values, setting.path, in_file)
                 restored.append(setting.path)
@@ -642,6 +665,8 @@ class ConfigEditorServer:
             path = field.name.split(".")
             if current_values is not None and any(path[: len(top)] == top for top in restored):
                 return shown_value(field, current_values)
+            if any(path != top and path[: len(top)] == top for top in off):
+                return shown_value(field, off_values)
             return raw.get(SHOWN_PREFIX + field.name)
 
         return self._render_owner_page(
@@ -649,6 +674,7 @@ class ConfigEditorServer:
             values=values,
             saved_values=current_values,
             shown=shown,
+            stays_off=[".".join(path) for path in off],
             errors=errors,
             invalid_file=invalid_file,
             theme=theme,
@@ -706,6 +732,8 @@ class ConfigEditorServer:
         errors: list[str] | None = None,
         success: bool = False,
         removed: Sequence[str] = (),
+        switched_off: Sequence[str] = (),
+        stays_off: Sequence[str] = (),
         restart_requested: bool = False,
         invalid_file: InvalidConfigFile | None = None,
         kept_as: str | None = None,
@@ -719,6 +747,8 @@ class ConfigEditorServer:
             shown=shown or functools.partial(shown_value, saved_values=saved_values),
             can_remove=can_remove_settings(descriptor),
             removed=removed,
+            switched_off=switched_off,
+            stays_off=stays_off,
             errors=errors or [],
             success=success,
             restart_requested=restart_requested,
@@ -926,6 +956,15 @@ class ConfigEditorServer:
     def _html_response(status: int, html: str) -> tuple[int, dict[str, str], bytes]:
         body = html.encode("utf-8")
         return status, {"Content-Type": "text/html; charset=utf-8"}, body
+
+
+def _names(descriptor: Descriptor, removed: list[RemovedSetting]) -> tuple[list[str], list[str]]:
+    """Return the names of the removed sections, and those of the other removed settings."""
+    sections, others = [], []
+    for setting in removed:
+        target = sections if is_section(descriptor.form_spec, setting.path) else others
+        target.append(".".join(setting.path))
+    return sections, others
 
 
 def _parse_form_body(body: bytes) -> dict[str, str]:

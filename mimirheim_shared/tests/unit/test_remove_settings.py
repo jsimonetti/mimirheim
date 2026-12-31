@@ -213,8 +213,29 @@ def test_a_required_setting_cannot_go(path: Path) -> None:
     result = _save(path, {"name": "house"}, {"note": "bye"})
 
     assert not result.success
-    assert result.errors == ["name: This setting is required, so its field cannot be empty. Nothing was saved."]
+    assert result.errors == ["name: This setting is required, so it cannot be left out. Nothing was saved."]
     assert path.read_text() == _FILE
+
+
+def test_a_required_section_cannot_go(path: Path) -> None:
+    """Its switch is on the page if the section may be `null` but not absent."""
+
+    class _Strict(_Config):
+        spare: _Section | None
+
+    text = _FILE + "spare:\n  password: zebra7kiwi\n"
+    path.write_text(text)
+    request = ValidateAndWriteRequest(
+        request_id="r",
+        values={},
+        remove=[RemovedSetting(path=["spare"], shown={"password": "zebra7kiwi"})],
+    )
+
+    answer = handle_validate_and_write(request.model_dump_json().encode(), path, _Strict)
+
+    errors = ValidateAndWriteResult.model_validate_json(answer).errors
+    assert errors == ["spare: This setting is required, so it cannot be left out. Nothing was saved."]
+    assert path.read_text() == text
 
 
 def test_a_required_setting_from_the_environment_can_go(path: Path) -> None:
