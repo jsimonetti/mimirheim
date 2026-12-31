@@ -1,10 +1,10 @@
 """check_preservation_ledger.py - Compare the preservation ledger with the documents.
 
-``docs/preservation-ledger.md`` records what happened to every section of the
-retired plans and of IMPLEMENTATION_DETAILS before those files are removed.
-This script compares the ledger with the headings that the documents have now.
-The rows of a document that has been removed stay in the ledger as history, and
-none of them may be open.
+``docs/preservation-ledger.md`` records what happened to every section of
+documents that were retired. For a document that still exists, this script
+compares the ledger with the headings that the document has now. The rows of a
+document that has been removed stay in the ledger as history, and none of them
+may be open.
 
 It does not judge whether an outcome is correct. That needs a reader.
 
@@ -34,7 +34,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 LEDGER = Path("docs/preservation-ledger.md")
-DOCUMENT_GLOBS = ("plans/**/*.md", "IMPLEMENTATION_DETAILS/*.md")
+# Files here need rows even when the ledger does not name them.
+RETIRED_GLOB = "plans/**/*.md"
 OUTCOMES = ("open", "adr", "spec", "generated", "in-code", "ticket", "obsolete")
 
 # A backticked repository path, optionally followed by text that the file must
@@ -136,10 +137,11 @@ def structure_problems(rows: list[Row], root: Path) -> list[str]:
                 f"{row.document}: outcome '{row.outcome}' of '{row.section}' has no location or reason"
             )
 
+    named = (root / document for document in recorded)
+    existing = {path for path in (*root.glob(RETIRED_GLOB), *named) if path.is_file()}
     present = {
-        str(path.relative_to(root)): section_keys(path.read_text(encoding="utf-8"))
-        for pattern in DOCUMENT_GLOBS
-        for path in sorted(root.glob(pattern))
+        path.relative_to(root).as_posix(): section_keys(path.read_text(encoding="utf-8"))
+        for path in sorted(existing)
     }
     for document in dict.fromkeys([*present, *recorded]):
         if document not in present:

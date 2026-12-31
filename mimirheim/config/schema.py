@@ -3267,7 +3267,8 @@ class MimirheimConfig(BaseModel):
         are preserved unchanged. After this validator, no global topic field is
         None; downstream code can read these fields without a fallback.
 
-        See IMPLEMENTATION_DETAILS §14 for the full naming convention.
+        See ADR 0009 for the reasons. docs/contract/topics.txt lists every
+        topic.
         """
         p = self.mqtt.topic_prefix
 
@@ -3293,7 +3294,8 @@ class MimirheimConfig(BaseModel):
         """Fill in per-device topic fields that were not explicitly set.
 
         Topic strings are derived from mqtt.topic_prefix and the device name
-        using the convention documented in IMPLEMENTATION_DETAILS §14.
+        using the same convention as the global topics. See ADR 0009 for the
+        reasons, and docs/contract/topics.txt for every topic.
 
         After this validator, no topic field on any configured device is None.
         Output topics are derived regardless of whether the related capability

@@ -5,8 +5,8 @@ full, and the first two their discharge power near empty. All use the same
 two-point linear model:
 the power ceiling is a straight line in the start-of-step state of charge.
 This module computes that line once so the solver constraints and the control
-arbitration cannot drift apart. See IMPLEMENTATION_DETAILS.md §8, subsection
-"Power derating near SOC extremes".
+arbitration cannot drift apart. See ADR 0005, "Reduced power near full and near
+empty".
 
 What this module does not do:
     - Build solver constraints. Devices do that from the returned line.

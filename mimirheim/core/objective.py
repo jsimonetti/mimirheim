@@ -233,8 +233,8 @@ class ObjectiveBuilder:
         wear or a low-SOC penalty. The objective is in EUR/h, because energy
         cost enters it as price times power without the step length. Dividing
         by ``dt`` brings the two to the same scale. Without it, device costs
-        weigh four times too little at the 15-minute step. See
-        IMPLEMENTATION_DETAILS.md §8, subsection "Units of the objective".
+        weigh four times too little at the 15-minute step. See ADR 0003, "Units
+        of the objective".
 
         ``Device.objective_terms`` has three possible return shapes: a scalar
         zero when the device has no cost to contribute, a single solver
@@ -545,8 +545,8 @@ class ObjectiveBuilder:
 
         Returns ``[w * import[0], w * export[0], w * import[1], ...]`` across
         all steps (empty when ``exchange_shaping_weight == 0.0``). See
-        IMPLEMENTATION_DETAILS.md §10 for why the weight must stay orders of
-        magnitude below real energy prices.
+        ADR 0003, "The size of ``exchange_shaping_weight``", for why the weight
+        must stay orders of magnitude below real energy prices.
 
         Args:
             ctx: Model context providing the time horizon.

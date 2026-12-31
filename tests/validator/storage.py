@@ -1,8 +1,8 @@
 """Physics that rules for every kind of storage can use.
 
-Restated from IMPLEMENTATION_DETAILS section 8, "Piecewise efficiency" and
-"Power derating near SOC extremes", without reference to the device classes.
-Holds no rules.
+Restated from ADR 0005 of mimirheim, "Efficiency segments" and "Reduced power
+near full and near empty", without reference to the device classes. Holds no
+rules.
 """
 
 from collections.abc import Iterator, Sequence

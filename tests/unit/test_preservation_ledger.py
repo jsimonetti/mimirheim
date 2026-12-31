@@ -4,8 +4,7 @@ The tests run the command against a small document tree in a temporary
 directory, and look at its exit code and printed output, because those are what
 callers rely on. They call it in this process, which is much faster than starting
 a new one. One test does start it as a script, against this repository, so that a
-section added to a retired plan or to IMPLEMENTATION_DETAILS without a ledger row
-fails the suite.
+malformed ledger row fails the suite.
 
 These tests do not judge whether an outcome in the ledger is correct.
 """
@@ -53,9 +52,9 @@ LEDGER = """# Ledger
 | Risks | adr | `docs/adr/0001-x.md` |
 | Risks > Detail | ticket | 28 |
 
-## implementation-details
+## details
 
-### IMPLEMENTATION_DETAILS/01_config.md
+### details/01_config.md
 
 | Section | Outcome | Where or why |
 |---|---|---|
@@ -66,7 +65,7 @@ LEDGER = """# Ledger
 def _tree(root: Path, plan: str = PLAN, ledger: str = LEDGER) -> Path:
     files = {
         "plans/done/01_example.md": plan,
-        "IMPLEMENTATION_DETAILS/01_config.md": "# 1. Config\n",
+        "details/01_config.md": "# 1. Config\n",
         "docs/preservation-ledger.md": ledger,
         "docs/adr/0001-x.md": "# ADR\n",
         "src/thing.py": "def thing():\n    pass\n",
@@ -111,7 +110,7 @@ def test_ledger_with_a_row_for_every_section_passes_and_counts_open_rows(tmp_pat
     result = _run(_tree(tmp_path))
     assert result.returncode == 0, result.stdout + result.stderr
     assert "core: 1 of 5 sections open" in result.stdout
-    assert "implementation-details: 1 of 1 sections open" in result.stdout
+    assert "details: 1 of 1 sections open" in result.stdout
 
 
 def test_added_section_without_a_row_fails_and_is_named(tmp_path: Path) -> None:
@@ -133,6 +132,14 @@ def test_document_without_any_row_fails(tmp_path: Path) -> None:
     result = _run(root)
     assert result.returncode == 1
     assert "plans/02_new.md: no row for section 'New plan'" in result.stdout
+
+
+def test_added_section_of_a_recorded_document_outside_plans_fails(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    (root / "details" / "01_config.md").write_text("# 1. Config\n\n## New part\n")
+    result = _run(root)
+    assert result.returncode == 1
+    assert "details/01_config.md: no row for section 'New part'" in result.stdout
 
 
 def test_rows_of_a_removed_document_stay_as_history(tmp_path: Path) -> None:
@@ -176,7 +183,7 @@ def test_group_option_lists_open_sections_of_that_group_only(tmp_path: Path) -> 
     result = _run(_tree(tmp_path), "--group", "core")
     assert result.returncode == 0
     assert "open: plans/done/01_example.md: Goal > Detail" in result.stdout
-    assert "IMPLEMENTATION_DETAILS" not in result.stdout
+    assert "details" not in result.stdout
 
 
 def test_complete_option_fails_while_the_group_has_open_sections(tmp_path: Path) -> None:

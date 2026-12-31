@@ -14,8 +14,10 @@ Before writing any code, read:
   MQTT topic conventions. Authoritative for anything a user can observe.
 - `AGENTS.md` in the repo root — the code standards, testing discipline and
   environment rules that apply to every package here, this one included.
-- `IMPLEMENTATION_DETAILS.md` in the repo root — mimirheim's architectural
-  conventions.
+- `mimirheim_helpers/docs/adr/` in the repo root - decisions about the helpers.
+- `mimirheim/docs/adr/0014-validated-models-at-the-edges.md` and
+  `mimirheim/docs/adr/0015-one-solve-at-a-time-and-keep-the-last-schedule.md` -
+  the mimirheim conventions for Pydantic models and fault resilience.
 
 The wiki provides supplementary user-facing documentation:
 

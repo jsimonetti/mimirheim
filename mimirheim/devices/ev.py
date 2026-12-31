@@ -80,8 +80,8 @@ def reachable_soc_kwh(
 
     A charger with ``min_charge_kw`` cannot store less than one step at that
     power, so a vehicle that is almost full cannot be filled completely. See
-    IMPLEMENTATION_DETAILS.md §8, subsection "Departure target and minimum
-    charge power", also for why V2H discharge is not counted.
+    ADR 0005, "The departure target of a car", also for why V2H discharge is
+    not counted.
 
     Only the charger and the vehicle limit the result. The grid connection and
     other devices are not considered.
@@ -254,8 +254,7 @@ class EvDevice:
             )
 
         # active[t]: idle-state binary, declared only when a minimum power
-        # floor needs an explicit rest state. See IMPLEMENTATION_DETAILS.md
-        # §8, subsection "Idle-state binary (active[t])".
+        # floor needs an explicit rest state. See ADR 0004, "The idle state".
         if self._needs_active_binary():
             for t in ctx.T:
                 self._active[t] = ctx.solver.add_var(lb=0.0, ub=1.0, integer=True)
@@ -263,8 +262,8 @@ class EvDevice:
         # derate_floor_relaxed[t]: region-indicator binary, 1 when start-of-step
         # SOC is far enough into the derated zone that the ceiling itself falls
         # below min_charge_kw, 0 otherwise. Declared only when the floor would
-        # otherwise conflict with the ceiling. See IMPLEMENTATION_DETAILS.md §8,
-        # subsection "EV charge derating floor relaxation".
+        # otherwise conflict with the ceiling. See ADR 0005, "Minimum power of
+        # an EV charger near full".
         if self._needs_derate_floor_relaxation():
             for t in ctx.T:
                 self._derate_floor_relaxed[t] = ctx.solver.add_var(
@@ -379,8 +378,8 @@ class EvDevice:
 
         if not inputs.available:
             # Availability gate: vehicle not plugged in. Force all power to
-            # zero; no SOC update constraint is added. See
-            # IMPLEMENTATION_DETAILS.md §8, subsection "EV availability gate".
+            # zero; no SOC update constraint is added. See ADR 0005, "A car
+            # that is not plugged in".
             for t in ctx.T:
                 for i in range(len(self.config.charge_segments)):
                     ctx.solver.add_constraint(self.charge_seg[t, i] == 0.0)
@@ -479,18 +478,17 @@ class EvDevice:
                     total_discharge <= max_discharge_kw * (1 - self.mode[t])
                 )
 
-            # Minimum operating power floors (min_charge_kw / min_discharge_kw).
-            # See IMPLEMENTATION_DETAILS.md §8, subsection "Idle-state binary
-            # (active[t])" for why mode[t] alone cannot express these and for
-            # the constraint shapes below (V2H-with-both-floors,
-            # charge-only-with-a-floor, and at-most-one-floor-on-V2H).
-            # relaxed[t]: 0 in the normal zone (floor below applies as-is), 1
-            # once the derate ceiling has fallen below min_charge_kw (floor
-            # subtracted out below, see the region-indicator Big-M constraints
-            # added after this loop). .get(t, 0) defaults to the "always
-            # normal zone" constant 0 when _needs_derate_floor_relaxation() is
-            # False, so configs without this interaction keep today's floor
-            # shape unchanged.
+            # Minimum operating power floors (min_charge_kw /
+            # min_discharge_kw). See ADR 0004, "The idle state", for why
+            # mode[t] alone cannot express these and for the constraint shapes
+            # below (V2H-with-both-floors, charge-only-with-a-floor, and
+            # at-most-one-floor-on-V2H). relaxed[t]: 0 in the normal zone
+            # (floor below applies as-is), 1 once the derate ceiling has fallen
+            # below min_charge_kw (floor subtracted out below, see the
+            # region-indicator Big-M constraints added after this loop).
+            # .get(t, 0) defaults to the "always normal zone" constant 0 when
+            # _needs_derate_floor_relaxation() is False, so configs without
+            # this interaction keep today's floor shape unchanged.
             relaxed = self._derate_floor_relaxed.get(t, 0)
 
             if t in self._active:
@@ -537,9 +535,8 @@ class EvDevice:
 
         # Power derating near full capacity: linear charge power reduction
         # evaluated against start-of-step SOC, identical in shape to the
-        # Battery device's charge derating. See IMPLEMENTATION_DETAILS.md §8,
-        # subsection "Power derating near SOC extremes" for the two-point
-        # derivation and why start-of-step SOC.
+        # Battery device's charge derating. See ADR 0005, "Reduced power near
+        # full and near empty", for the two points and why start-of-step SOC.
         derate_line = charge_derate_line(self.config)
         if derate_line is not None:
             slope_c, rhs_c = derate_line
@@ -557,8 +554,8 @@ class EvDevice:
         # Region-indicator binary linking derate_floor_relaxed[t] to start-of-step
         # SOC: 1 once the ceiling at soc_prev has fallen below min_charge_kw, 0
         # below that point. soc_break is the SOC at which the ceiling line
-        # crosses min_charge_kw. See IMPLEMENTATION_DETAILS.md §8, subsection
-        # "EV charge derating floor relaxation" for the Big-M derivation.
+        # crosses min_charge_kw. See ADR 0005, "Minimum power of an EV charger
+        # near full".
         if self._needs_derate_floor_relaxation():
             soc_break = (
                 (self.config.min_charge_kw - rhs_c) / slope_c
@@ -595,8 +592,8 @@ class EvDevice:
         Called by ``build_and_solve`` when two or more EV chargers are present,
         to prevent an anti-roundtrip loss by forcing all EVs with V2H to share
         one charge/discharge direction binary. A charge-only EV ignores it and
-        may charge while another EV discharges. See IMPLEMENTATION_DETAILS.md
-        §8, subsection "Anti-roundtrip direction binary".
+        may charge while another EV discharges. See ADR 0004, "A shared
+        direction".
 
         Must be called before ``add_variables``, which skips creating a
         per-device binary for any step already present in ``self.mode``.

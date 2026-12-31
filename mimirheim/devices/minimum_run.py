@@ -33,8 +33,8 @@ def add_min_run(
     """Keep a device on for its minimum run, or until it has to stop.
 
     A run shorter than ``min_run_steps`` may end only when there are conditions
-    and all of them hold, or at the end of the horizon. See
-    IMPLEMENTATION_DETAILS.md §8, subsection "Minimum run".
+    and all of them hold, or at the end of the horizon. See ADR 0007, "The
+    minimum run".
 
     Args:
         ctx: The current solve context.

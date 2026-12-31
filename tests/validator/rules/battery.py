@@ -222,8 +222,8 @@ def charge_stays_above_the_raised_floor(case: Case) -> Iterator[Finding]:
     """Each missed interval raises the minimum charge.
 
     A battery that starts below the raised floor may not drop below where it
-    started. It may charge and return to that level; IMPLEMENTATION_DETAILS
-    section 8, "SOC ratchet floor clamp", accepts that.
+    started. It may charge and return to that level; ADR 0011 of mimirheim,
+    "The raised minimum", accepts that.
     """
     for name, inputs, due in _policies(case):
         floor = min(due.floor_kwh, inputs.soc_kwh)
@@ -242,8 +242,8 @@ def due_full_charge_is_reached_and_held(case: Case) -> Iterator[Finding]:
     """A full charge that is due within the horizon is planned, reached and held.
 
     The solver may lower the target or shorten the hold when it cannot deliver
-    them, and reports that. Whether it could have is not checked here:
-    IMPLEMENTATION_DETAILS section 8, "Known under-enforcement cases", accepts
+    them, and reports that. Whether it could have is not checked here: ADR 0011
+    of mimirheim, "Two cases in which a reachable target is missed", accepts
     that it sometimes asks for less than was possible.
 
     A target that is due but not enforced at all is reported. That is allowed

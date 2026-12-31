@@ -4,10 +4,10 @@
 # Copy it, remove the sections you do not need, and adjust values for your setup.
 #
 # MQTT topics: all topic fields default to None and are derived automatically
-# from mqtt.topic_prefix at startup (see IMPLEMENTATION_DETAILS §14). You only
-# need to specify a topic explicitly when you want to override the derived default,
-# for example to read a sensor directly from Home Assistant rather than via the
-# mimirheim namespace.
+# from mqtt.topic_prefix at startup (see README.md, "Topic naming convention").
+# You only need to specify a topic explicitly when you want to override the
+# derived default, for example to read a sensor directly from Home Assistant
+# rather than via the mimirheim namespace.
 
 # ---------------------------------------------------------------------------
 # Grid connection

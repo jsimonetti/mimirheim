@@ -103,8 +103,7 @@ def add_tank_limits(
 
     Both limits are rounded to a temperature that the tank can reach, which
     allows the same schedules but lets the solver find one much sooner. See
-    IMPLEMENTATION_DETAILS.md §8, subsection "Which temperatures a tank can
-    reach".
+    ADR 0007, "Which temperatures a tank can reach".
 
     Args:
         ctx: The current solve context.
@@ -288,8 +287,8 @@ class ThermalBoilerDevice:
         explicit constraints because the dynamics can otherwise push past
         tightened variable bounds; a tank measured outside them returns first,
         see ``allow_tank_recovery``), and, when ``min_run_steps > 1``, the
-        minimum run-time constraint. See IMPLEMENTATION_DETAILS.md §8,
-        subsections "Thermal boiler and DHW tank dynamics" and "Minimum run".
+        minimum run-time constraint. See ADR 0007, "The tank" and "The minimum
+        run".
 
         Args:
             ctx: The current solve context.

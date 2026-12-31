@@ -143,9 +143,9 @@ def _longest_solve_seconds(time_limit_seconds: float) -> float:
 
     A healthy cycle can take longer than its limit: the time to build the model
     does not count towards it, and each run of CBC can wait 10 seconds for
-    nothing. This is far above that, because a restart during a healthy solve is
-    worse than one that comes some minutes late. See IMPLEMENTATION_DETAILS.md
-    §12, subsection "Solve that hangs".
+    nothing. This is far above that, because a restart during a healthy solve
+    is worse than one that comes some minutes late. See ADR 0015, "A solve that
+    hangs".
 
     Args:
         time_limit_seconds: The configured limit for one solve cycle.

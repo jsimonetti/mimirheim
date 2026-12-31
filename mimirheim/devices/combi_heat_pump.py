@@ -172,14 +172,13 @@ class CombiHeatPumpDevice:
         one refrigerant circuit cannot serve both at once), the on-indicator
         linkage (``hp_on[t] == dhw_mode[t] + sh_mode[t]``, which stays binary
         because mutual exclusion caps the sum at 1), DHW tank dynamics
-        (identical model to ``ThermalBoilerDevice`` — see
-        IMPLEMENTATION_DETAILS.md §8, subsection "Thermal boiler and DHW tank
-        dynamics" — driven by ``dhw_mode[t]`` only, since the tank still cools
-        at the standard rate during SH-mode steps), and DHW hard bounds. Adds
-        the SH total heat constraint (degree-days, only when
-        ``heat_needed_kwh > 0`` and no BTM is configured) or delegates to
-        ``_add_btm_sh_constraints``. Adds the minimum run length constraint
-        via ``_add_min_run_constraints``, applied to ``hp_on[t]``.
+        (identical model to ``ThermalBoilerDevice`` — see ADR 0007, "The tank"
+        — driven by ``dhw_mode[t]`` only, since the tank still cools at the
+        standard rate during SH-mode steps), and DHW hard bounds. Adds the SH
+        total heat constraint (degree-days, only when ``heat_needed_kwh > 0``
+        and no BTM is configured) or delegates to ``_add_btm_sh_constraints``.
+        Adds the minimum run length constraint via
+        ``_add_min_run_constraints``, applied to ``hp_on[t]``.
 
         Args:
             ctx: The current solve context.
@@ -364,7 +363,7 @@ class CombiHeatPumpDevice:
         within a running block counts as continuous operation. A run may end
         early when nothing can take more heat: the tank is full, and the house
         has no use for heat either. The end of the horizon may cut a run short
-        too. See IMPLEMENTATION_DETAILS.md §8, subsection "Minimum run".
+        too. See ADR 0007, "The minimum run".
 
         Args:
             ctx: The current solve context.

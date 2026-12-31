@@ -106,11 +106,10 @@ def add_building_thermal_constraints(
     ``T_indoor[t] = alpha * T_prev + (dt / C) * P_heat[t] + beta_outdoor *
     T_outdoor[t]``, where ``C`` is ``thermal_capacity_kwh_per_k``, ``L`` is
     ``heat_loss_coeff_kw_per_k``, and ``T_prev`` is ``current_indoor_temp_c``
-    at ``t=0`` or the previous step's variable thereafter. See
-    IMPLEMENTATION_DETAILS.md §8, subsection "Building thermal model (BTM)",
-    for the derivation of ``alpha``/``beta_outdoor`` and the linearity
-    argument. The comfort band is not enforced here — it is expressed as
-    bounds on the ``indoor_temp`` variables, which the calling device
+    at ``t=0`` or the previous step's variable thereafter. See ADR 0007, "The
+    building", for the derivation of ``alpha``/``beta_outdoor`` and the
+    linearity argument. The comfort band is not enforced here — it is expressed
+    as bounds on the ``indoor_temp`` variables, which the calling device
     declares.
 
     Args:

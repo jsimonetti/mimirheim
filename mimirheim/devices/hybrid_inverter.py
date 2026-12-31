@@ -97,8 +97,7 @@ class HybridInverterDevice:
         # Populated only when optimal_lower_soc_kwh > min_soc_kwh.
         self._soc_low: dict[int, Any] = {}
         # active[t]: idle-state binary, populated only when both power floors
-        # are set. See IMPLEMENTATION_DETAILS.md §8, subsection "Idle-state
-        # binary (active[t])".
+        # are set. See ADR 0004, "The idle state".
         self._active: dict[int, Any] = {}
 
         self._dt: float = 0.25  # set from ctx in add_variables
@@ -197,8 +196,7 @@ class HybridInverterDevice:
                 self._soc_low[t] = ctx.solver.add_var(lb=0.0, ub=soc_low_ub)
 
         # active[t] is added only when both power floors are configured; see
-        # IMPLEMENTATION_DETAILS.md §8, subsection "Idle-state binary
-        # (active[t])".
+        # ADR 0004, "The idle state".
         if (
             self.config.min_charge_kw is not None
             and self.config.min_discharge_kw is not None
@@ -213,11 +211,10 @@ class HybridInverterDevice:
         per-step forecast, clipped to ``max_pv_kw`` — the solver may curtail
         below this to avoid over-charging the battery or exceeding the grid
         export limit), the DC bus power balance, the battery direction Big-M
-        guard, and the inverter direction Big-M guard. See
-        IMPLEMENTATION_DETAILS.md §8, subsection "Hybrid inverter DC bus power
-        balance", for the full constraint equations and why two independent
-        direction binaries (battery ``mode[t]`` and inverter ``inv_mode[t]``)
-        are needed.
+        guard, and the inverter direction Big-M guard. See ADR 0005, "The DC
+        bus of a hybrid inverter", for the full constraint equations and why
+        two independent direction binaries (battery ``mode[t]`` and inverter
+        ``inv_mode[t]``) are needed.
 
         SOC dynamics: ``soc[t] = soc[t-1] + (bat_charge_dc[t] * eff_bat_charge
         - bat_discharge_dc[t] / eff_bat_discharge) * dt``, using
@@ -270,8 +267,8 @@ class HybridInverterDevice:
             # solver may curtail below it.
             ctx.solver.add_constraint(self.pv_dc[t] <= pv_cap[t])
 
-            # DC bus power balance. See IMPLEMENTATION_DETAILS.md §8,
-            # subsection "Hybrid inverter DC bus power balance".
+            # DC bus power balance. See ADR 0005, "The DC bus of a hybrid
+            # inverter".
             ctx.solver.add_constraint(
                 self.pv_dc[t]
                 + self.bat_discharge_dc[t]
@@ -281,9 +278,8 @@ class HybridInverterDevice:
                 == 0
             )
 
-            # SOC dynamics: same efficiency asymmetry as Battery (see
-            # IMPLEMENTATION_DETAILS.md §8, subsection "Piecewise efficiency
-            # (battery and EV)").
+            # SOC dynamics: same efficiency asymmetry as Battery (see ADR 0005,
+            # "Efficiency segments").
             if t == 0:
                 ctx.solver.add_constraint(
                     self.soc[t]
@@ -314,8 +310,8 @@ class HybridInverterDevice:
             )
 
             # Inverter direction Big-M guard (inv_mode[t]): a second,
-            # independent direction binary — see IMPLEMENTATION_DETAILS.md §8,
-            # subsection "Hybrid inverter DC bus power balance".
+            # independent direction binary — see ADR 0005, "The DC bus of a
+            # hybrid inverter".
             ctx.solver.add_constraint(
                 self.ac_to_dc[t] <= max_ac_import_kw * self.inv_mode[t]
             )
@@ -334,8 +330,7 @@ class HybridInverterDevice:
                     self._soc_low[t] >= cfg.optimal_lower_soc_kwh - within_range[t]
                 )
 
-            # Minimum operating power floors: see IMPLEMENTATION_DETAILS.md §8,
-            # subsection "Idle-state binary (active[t])".
+            # Minimum operating power floors: see ADR 0004, "The idle state".
             if t in self._active:
                 ctx.solver.add_constraint(
                     self.bat_charge_dc[t] <= cfg.max_charge_kw * self._active[t]
@@ -363,8 +358,7 @@ class HybridInverterDevice:
                     )
 
         # Charge derating near full: same two-point linear model as Battery.
-        # See IMPLEMENTATION_DETAILS.md §8, subsection "Power derating near
-        # SOC extremes".
+        # See ADR 0005, "Reduced power near full and near empty".
         charge_line = charge_ceiling_line(
             cfg.max_charge_kw,
             cfg.capacity_kwh,
@@ -422,7 +416,7 @@ class HybridInverterDevice:
         **Wear cost**: the configured cost per kWh that enters or leaves the
         battery, measured on the DC bus. Panel power that goes straight to the
         house or the grid does not wear the battery and costs nothing. See
-        IMPLEMENTATION_DETAILS.md §8, subsection "Wear cost in objective terms".
+        ADR 0005, "Wear of a hybrid inverter".
 
         **Soft SOC lower bound**: when ``soc_low_penalty_eur_per_kwh_h`` > 0,
         accrues a penalty proportional to the SOC deficit below
@@ -509,8 +503,8 @@ class HybridInverterDevice:
 
         The setpoint is net AC power, which includes the panels, so how much more
         the battery can supply cannot be read from the schedule. A battery near
-        full or near empty is therefore ruled out altogether. See
-        IMPLEMENTATION_DETAILS.md §9, subsection "Hybrid inverter eligibility".
+        full or near empty is therefore ruled out altogether. See ARB-13 in
+        ``mimirheim/docs/specs/closed-loop-enforcer.md``.
         """
         cfg = self.config
         inputs = bundle.hybrid_inverter_inputs.get(self.name)

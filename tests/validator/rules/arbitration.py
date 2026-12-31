@@ -1,7 +1,7 @@
 """Rules for closed-loop control: ARB-01 and ARB-02.
 
 An enforcer measures the current at the grid connection and holds it at zero by
-itself. Restated from IMPLEMENTATION_DETAILS section 9.
+itself. Restated from mimirheim/docs/specs/closed-loop-enforcer.md.
 
 The flags are set after the solve. In a schedule straight from the solver they
 are all off, and these rules find nothing. Validate the schedule after control

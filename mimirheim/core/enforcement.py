@@ -24,9 +24,9 @@ from mimirheim.core.bundle import SolveBundle, SolveResult
 
 # Tolerance for solver rounding, in kW for power, in kWh for energy, and as a
 # fraction for efficiency. A plan often lies exactly on a limit, and two devices
-# are often equal; without a tolerance the last bit of the solver's answer would
-# decide the comparison. See IMPLEMENTATION_DETAILS.md §9, subsections "Plans
-# exactly on a limit" and "Equal devices".
+# are often equal; without a tolerance the last bit of the solver's answer
+# would decide the comparison. See ADR 0008, "Rounding does not decide" and
+# "How equal devices are compared".
 ROUNDING_TOLERANCE: float = 1e-4
 
 
