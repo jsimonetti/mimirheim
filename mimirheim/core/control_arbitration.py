@@ -16,6 +16,7 @@ What this module does:
 - Sets ``DeviceSetpoint.zero_exchange_active`` and
   ``DeviceSetpoint.loadbalance_active`` as appropriate.
 - Applies hysteresis (switch_delta) and minimum dwell to prevent rapid switching.
+- Warns at startup when export is forbidden and no device can be the enforcer.
 
 What this module does not do:
 
@@ -170,6 +171,33 @@ def _build_candidates(
             )
         )
     return candidates
+
+
+def warn_if_zero_export_cannot_be_enforced(config: MimirheimConfig) -> None:
+    """Log a warning when export is forbidden but no device can hold it at zero.
+
+    With ``constraints.max_export_kw`` at 0 the plan never exports. The real
+    consumption differs from the forecast within a step, so some export still
+    happens unless a device regulates the exchange by itself.
+
+    It is a warning and not an error, because the user may solve this outside
+    mimirheim. Nothing is logged for a household without a battery, car charger,
+    PV array or hybrid inverter, where there is no setting to change.
+
+    Args:
+        config: Static system configuration.
+    """
+    if config.constraints.max_export_kw != 0:
+        return
+    possible = [d for d in create_devices(config) if isinstance(d, Enforcer)]
+    if possible and not any(d.can_enforce for d in possible):
+        logger.warning(
+            "constraints.max_export_kw is 0, but no device can hold the grid export at zero "
+            "between two solves, so some export can still happen. If the hardware supports it, "
+            "enable capabilities.zero_exchange (battery, EV charger, hybrid inverter) or "
+            "capabilities.zero_export (PV array) for one of: %s.",
+            ", ".join(d.name for d in possible),
+        )
 
 
 def assign_control_authority(

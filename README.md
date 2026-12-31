@@ -278,6 +278,8 @@ constraints:
   max_export_kw: 0.0    # 0.0 enforces zero export
 ```
 
+A limit applies to the plan. The real consumption differs from the forecast within a step, so with `max_export_kw: 0.0` some export can still happen unless a device holds the grid exchange at zero by itself. mimirheim logs a warning at startup when it has a battery, EV charger, PV array or hybrid inverter, and none of them has `capabilities.zero_exchange` or `capabilities.zero_export` enabled.
+
 ---
 
 ## 5. Confidence Model
