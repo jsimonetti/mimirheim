@@ -259,9 +259,13 @@ class MqttPublisher:
                     outputs, device = self._devices[device_name]
                     kw = outputs.setpoint_kw(device, setpoint)
                     controls = list(outputs.controls(device, setpoint))
+                message: dict[str, Any] = {"kw": kw, "type": setpoint.type}
+                if setpoint.mode is not None:
+                    # In the same message as the power, so that an automation
+                    # never combines a new power with an old mode.
+                    message["mode"] = setpoint.mode
                 self._publish_retained(
-                    f"{prefix}/device/{device_name}/setpoint",
-                    json.dumps({"kw": kw, "type": setpoint.type}),
+                    f"{prefix}/device/{device_name}/setpoint", json.dumps(message)
                 )
                 for topic, payload in controls:
                     self._publish_retained(topic, payload)

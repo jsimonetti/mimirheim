@@ -2041,3 +2041,52 @@ def test_published_load_types_match_the_reporter() -> None:
     this keeps the two lists from drifting apart.
     """
     assert _LOAD_TYPES == REPORTER_LOAD_TYPES
+
+
+def _published_combi(mode: str | None) -> dict[str, str]:
+    """Publish one step with a combi heat pump and a boiler; return the payload per topic."""
+    client = MagicMock()
+    publisher = MqttPublisher(client=client, config=_make_config())
+    combi = {"kw": -2.0, "type": "combi_heat_pump"} | ({"mode": mode} if mode else {})
+    step = ScheduleStep(
+        t=0, grid_import_kw=3.0, grid_export_kw=0.0,
+        devices={
+            "combi": DeviceSetpoint(**combi),
+            "boiler": DeviceSetpoint(kw=-1.0, type="thermal_boiler"),
+        },
+    )
+    publisher.publish_result(SolveResult(
+        strategy="minimize_cost", objective_value=0.5, solve_status="optimal", schedule=[step],
+    ))
+    first = {c.args[0]: c.args[1] for c in client.publish.call_args_list}
+    client.reset_mock()
+    publisher.republish_last_result()
+    again = {c.args[0]: c.args[1] for c in client.publish.call_args_list}
+    assert again == first
+    return first
+
+
+@pytest.mark.parametrize("mode", ["dhw", "sh", "off"])
+def test_combi_mode_is_in_the_setpoint_and_the_schedule(mode: str) -> None:
+    """Power and mode are in one message, also when it is published again after a reconnect."""
+    sent = _published_combi(mode)
+
+    assert json.loads(sent["mimir/device/combi/setpoint"]) == {
+        "kw": -2.0, "type": "combi_heat_pump", "mode": mode,
+    }
+    assert json.loads(sent["mimir/strategy/schedule"])["schedule"][0]["devices"]["combi"]["mode"] == mode
+    assert json.loads(sent["mimir/strategy/current"])["devices"]["combi"]["mode"] == mode
+
+
+def test_a_device_without_a_mode_publishes_what_it_did_before_the_field_existed() -> None:
+    """There is no ``"mode": null``: other devices keep their payload byte for byte."""
+    sent = _published_combi("dhw")
+
+    assert sent["mimir/device/boiler/setpoint"] == '{"kw": -1.0, "type": "thermal_boiler"}'
+    boiler = json.loads(sent["mimir/strategy/schedule"])["schedule"][0]["devices"]["boiler"]
+    assert json.dumps(boiler) == (
+        '{"kw": -1.0, "type": "thermal_boiler", "power_limit_kw": null, '
+        '"zero_exchange_active": null, "on_off_active": null, "loadbalance_active": null, '
+        '"pv_is_curtailed": null, "soc_kwh": null}'
+    )
+    assert all('"mode"' not in payload for payload in _published_combi(None).values())

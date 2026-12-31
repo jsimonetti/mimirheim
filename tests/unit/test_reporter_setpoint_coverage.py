@@ -61,7 +61,9 @@ _REPORTER_DISPLAYED_FIELDS: frozenset[str] = frozenset(
 # Each entry must have a comment explaining why.
 _REPORTER_EXPLICITLY_EXCLUDED_FIELDS: frozenset[str] = frozenset(
     {
-        # None currently.
+        # The use of a combined heat pump. The reports show its power, which is
+        # the same for hot water and space heating, and do not split it by use.
+        "mode",
     }
 )
 

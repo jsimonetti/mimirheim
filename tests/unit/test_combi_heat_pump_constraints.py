@@ -9,6 +9,10 @@ cooling_rate_k_per_hour=2.0, min_run_steps=4.
 Default inputs: CombiHeatPumpInputs with current_temp_c=45.0, heat_needed_kwh=5.0.
 """
 
+from unittest.mock import Mock
+
+import pytest
+
 from mimirheim.config.schema import CombiHeatPumpConfig
 from mimirheim.core.bundle import CombiHeatPumpInputs
 from mimirheim.core.context import ModelContext
@@ -418,3 +422,33 @@ def test_combi_cop_difference_affects_mode_preference() -> None:
         f"Expected SH mode at cheap step 0 (better COP), got sh_mode[0]={sh_at_cheap}. "
         f"dhw_mode[0]={round(ctx.solver.var_value(device._dhw_mode[0]))}"
     )
+
+
+# ---------------------------------------------------------------------------
+# Published mode
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("dhw", "sh", "mode"),
+    [
+        (1.0, 0.0, "dhw"),
+        (0.0, 1.0, "sh"),
+        (0.0, 0.0, "off"),
+        # The solver accepts values this close to a whole number.
+        (0.999999, 0.000001, "dhw"),
+        (0.000001, 0.999999, "sh"),
+        (0.000001, 0.000001, "off"),
+        (-0.000001, 0.0, "off"),
+    ],
+)
+def test_combi_setpoint_mode_follows_the_mode_variables(dhw: float, sh: float, mode: str) -> None:
+    """The mode is what the solver chose, also when its value is not exactly 0 or 1."""
+    device = CombiHeatPumpDevice(name="chp", config=_config())
+    device._dhw_mode[0], device._sh_mode[0] = "dhw", "sh"
+    solver = Mock(var_value={"dhw": dhw, "sh": sh}.__getitem__)
+
+    setpoint = device.read_setpoint(Mock(solver=solver), 0, -6.0 * (dhw + sh))
+
+    assert setpoint.mode == mode
+    assert setpoint.kw == -6.0 * (dhw + sh)

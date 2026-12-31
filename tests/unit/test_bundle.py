@@ -216,3 +216,18 @@ def test_the_panels_of_a_hybrid_inverter_have_a_forecast_for_every_step() -> Non
     bundle_with(6)
     with pytest.raises(ValidationError, match="'hybrid'.* 3 steps but horizon_prices has 4"):
         bundle_with(3)
+
+
+def test_a_schedule_from_before_the_mode_field_can_still_be_read() -> None:
+    """Saved schedules of a combined heat pump have no ``mode``, and reading them adds none."""
+    old = '{"kw":-2.0,"type":"combi_heat_pump","soc_kwh":null}'
+
+    setpoint = DeviceSetpoint.model_validate_json(old)
+
+    assert setpoint.mode is None
+    assert "mode" not in setpoint.model_dump()
+
+
+def test_an_unknown_mode_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        DeviceSetpoint(kw=-2.0, type="combi_heat_pump", mode="cooling")

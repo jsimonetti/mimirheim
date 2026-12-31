@@ -18,7 +18,7 @@ the objective also counts wear, and because the ``balanced`` strategy counts
 costs for half. When this was measured, on seven scenarios, the largest
 deviation was 1.14 times the gap.
 
-**Flags** follow the schedule per step, so they are compared as the set of values
+**Flags**, and the mode of a combined heat pump, follow the schedule per step, so they are compared as the set of values
 that occur: ``[false]`` is never on, ``[true]`` always. That finds a flag that is
 stuck, missing or never set. A count of steps is not stable: equally good
 schedules of ``pv_staged_negative_export_near_full_zex`` have an enforcer in two
@@ -50,7 +50,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from mimirheim.__main__ import solve_steps
 from mimirheim.config.schema import MimirheimConfig
-from mimirheim.core.bundle import DeviceSetpoint, SolveBundle, SolveResult
+from mimirheim.core.bundle import DeviceSetpoint, HeatPumpMode, SolveBundle, SolveResult
 from tests.solver_internals import call_with_internals
 from tests.validator import Case, assert_valid
 from tests.validator.engine import STEP_HOURS
@@ -68,8 +68,12 @@ COST_MARGIN = 2.0
 # Smallest tolerance, for an objective close to zero.
 MIN_TOLERANCE = 1e-4
 
-# The setpoint fields that are flags: true, false, or absent.
+# The setpoint fields that are flags: true, false, or absent. The mode of a
+# combined heat pump is compared in the same way.
 FLAGS = [n for n, f in DeviceSetpoint.model_fields.items() if f.annotation == bool | None]
+FLAGS.append("mode")
+type Flag = bool | HeatPumpMode | None
+_FLAG_ORDER: list[Flag] = [None, False, True, "dhw", "sh", "off"]
 
 
 class Outcome(BaseModel):
@@ -97,7 +101,7 @@ class Outcome(BaseModel):
     objective_value: float
     naive_cost_eur: float
     net_cost_eur: float
-    flags: dict[str, list[bool | None]]
+    flags: dict[str, list[Flag]]
 
     @classmethod
     def of(cls, case: Case) -> Outcome:
@@ -121,14 +125,14 @@ def _tidy(value: float) -> float:
     return round(value, 6) + 0.0
 
 
-def _flags(result: SolveResult) -> dict[str, list[bool | None]]:
-    values: dict[str, set[bool | None]] = {}
+def _flags(result: SolveResult) -> dict[str, list[Flag]]:
+    values: dict[str, set[Flag]] = {}
     for step in result.schedule:
         for device, setpoint in step.devices.items():
             for flag in FLAGS:
                 values.setdefault(f"{device}.{flag}", set()).add(getattr(setpoint, flag))
     return {
-        name: sorted(seen, key=[None, False, True].index)
+        name: sorted(seen, key=_FLAG_ORDER.index)
         for name, seen in sorted(values.items())
         if seen != {None}
     }

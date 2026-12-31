@@ -577,7 +577,7 @@ Published retained after every successful solve. Contains the complete dispatch 
 }
 ```
 
-The example is shortened. Every device entry also carries the control flags that apply to its type, with `null` for the others. `soc_kwh` is also `null` for a car that is not plugged in, because its charge is then unknown. The payload also carries the cost figures that `outputs.last_solve` summarises.
+The example is shortened. Every device entry also carries the control flags that apply to its type, with `null` for the others. `soc_kwh` is also `null` for a car that is not plugged in, because its charge is then unknown. A combi heat pump also has `mode`, see [Combi heat pump mode](#combi-heat-pump-mode); other devices do not have that field. The payload also carries the cost figures that `outputs.last_solve` summarises.
 
 `solve_time_utc` is the 15-minute slot boundary that step `t=0` refers to, and `ts` is the wall-clock start of each step derived from it. Both are anchored to the solve, not to the moment of publication. mimirheim re-publishes the retained schedule whenever the broker connection is restored, so a consumer should compare `solve_time_utc` against its own clock rather than assuming the first step is current.
 
@@ -616,6 +616,22 @@ Published retained for each device in the current step (`t=0`):
 ```
 
 HA automations can subscribe directly to `mimir/device/home_battery/setpoint` rather than parsing the full schedule JSON.
+
+#### Combi heat pump mode
+
+For a combi heat pump, the setpoint and its entry in every step of `outputs.schedule` and in `outputs.current` also carry `mode`, which says what the unit should do:
+
+```json
+{"kw": -2.0, "type": "combi_heat_pump", "mode": "dhw"}
+```
+
+| `mode` | Meaning |
+|---|---|
+| `"dhw"` | Heat the hot water tank. |
+| `"sh"` | Heat the house. |
+| `"off"` | Do not run. `kw` is 0. |
+
+Power and mode are in one message, so they always belong together. A schedule that an older version of mimirheim published has no `mode`. Other device types never have the field.
 
 ### `outputs.last_solve`
 

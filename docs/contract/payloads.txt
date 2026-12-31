@@ -61,6 +61,7 @@ model ValidateAndWriteRequest  values: object; required
 {MQTT_PREFIX}/config-service/mimirheim-core/validate_and_write/response  sends .request_id: text
 {MQTT_PREFIX}/config-service/mimirheim-core/validate_and_write/response  sends .success: boolean
 {prefix}/device/{name}/setpoint  sends .kw: number
+{prefix}/device/{name}/setpoint  sends .mode: "dhw" or "off" or "sh"
 {prefix}/device/{name}/setpoint  sends .type: "battery" or "combi_heat_pump" or "deferrable_load" or "ev_charger" or "hybrid_inverter" or "pv" or "space_heating_hp" or "static_load" or "thermal_boiler"
 {prefix}/input/baseload/{name}/forecast  accepts [{"ts": "2026-01-01T00:00:00+00:00", "kw": 1.0, "confidence": 0.5}] -> list of PowerForecastStep
 {prefix}/input/baseload/{name}/forecast  accepts [{"ts": "2026-01-01T00:00:00+00:00", "kw": 1.0}] -> list of PowerForecastStep
@@ -191,6 +192,7 @@ model ValidateAndWriteRequest  values: object; required
 {prefix}/strategy/current  sends .devices.<battery>.type: "battery"
 {prefix}/strategy/current  sends .devices.<battery>.zero_exchange_active: boolean
 {prefix}/strategy/current  sends .devices.<combi_heat_pump>.kw: number
+{prefix}/strategy/current  sends .devices.<combi_heat_pump>.mode: "dhw" or "off" or "sh"
 {prefix}/strategy/current  sends .devices.<combi_heat_pump>.type: "combi_heat_pump"
 {prefix}/strategy/current  sends .devices.<deferrable_load>.kw: number
 {prefix}/strategy/current  sends .devices.<deferrable_load>.recommended_start: UTC time ending in Z
@@ -247,6 +249,7 @@ model ValidateAndWriteRequest  values: object; required
 {prefix}/strategy/schedule  sends .schedule[].devices.<battery>.zero_exchange_active: boolean or null
 {prefix}/strategy/schedule  sends .schedule[].devices.<combi_heat_pump>.kw: number
 {prefix}/strategy/schedule  sends .schedule[].devices.<combi_heat_pump>.loadbalance_active: null
+{prefix}/strategy/schedule  sends .schedule[].devices.<combi_heat_pump>.mode: "dhw" or "off" or "sh"
 {prefix}/strategy/schedule  sends .schedule[].devices.<combi_heat_pump>.on_off_active: null
 {prefix}/strategy/schedule  sends .schedule[].devices.<combi_heat_pump>.power_limit_kw: null
 {prefix}/strategy/schedule  sends .schedule[].devices.<combi_heat_pump>.pv_is_curtailed: null

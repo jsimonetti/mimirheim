@@ -869,6 +869,13 @@ def _water_when_needed(
     return settings, for_water
 
 
+def _combi_modes(water: Sequence[float], space: Sequence[float]) -> list[dict[str, Any]]:
+    """Return the mode of each step, as extra fields of the setpoints."""
+    return [
+        {"mode": "dhw" if w else "sh" if s else "off"} for w, s in zip(water, space, strict=True)
+    ]
+
+
 def _add_combi_outside(draft: _Draft, config: dict[str, Any], side: int) -> None:
     """Add a unit that heats water only when it must, and otherwise the house or nothing.
 
@@ -893,7 +900,8 @@ def _add_combi_outside(draft: _Draft, config: dict[str, Any], side: int) -> None
     draft.internals["combi", "hot_water_kw"] = water
     draft.internals["combi", "space_heating_kw"] = space
     power = [-w - s for w, s in zip(water, space, strict=True)]
-    draft.add("combi_heat_pumps", "combi", config | tank, "combi_heat_pump", power)
+    modes = _combi_modes(water, space)
+    draft.add("combi_heat_pumps", "combi", config | tank, "combi_heat_pump", power, modes)
     draft.inputs["combi_hp_inputs"] = {"combi": inputs}
 
 
@@ -927,7 +935,8 @@ def _add_combi(draft: _Draft) -> None:
     draft.internals["combi", "hot_water_kw"] = water
     draft.internals["combi", "space_heating_kw"] = space
     power = [-kw * step for step in on]
-    draft.add("combi_heat_pumps", "combi", config | tank, "combi_heat_pump", power)
+    modes = _combi_modes(water, space)
+    draft.add("combi_heat_pumps", "combi", config | tank, "combi_heat_pump", power, modes)
     draft.inputs["combi_hp_inputs"] = {"combi": inputs}
 
 

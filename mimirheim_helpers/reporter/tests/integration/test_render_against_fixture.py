@@ -6,9 +6,12 @@ document given a real dump pair, and that the HTML references
 """
 from __future__ import annotations
 
+import copy
+import re
 from pathlib import Path
 
 
+from reporter.household import build_household_html
 from reporter.render import build_report_html
 
 
@@ -80,3 +83,25 @@ def test_render_html_can_be_written_to_file(
         "HTML appears to contain an inlined plotly bundle. "
         "Expected external sidecar reference only."
     )
+
+
+def test_reports_accept_a_combined_heat_pump_with_and_without_mode(
+    fixture_inp: dict, fixture_out: dict
+) -> None:
+    """Dumps from before the ``mode`` field have none. Both kinds give the same reports."""
+    inp, old = copy.deepcopy(fixture_inp), copy.deepcopy(fixture_out)
+    inp["config"]["combi_heat_pumps"] = {"heat_pump": {"elec_power_kw": 2.0}}
+    for step in old["schedule"]:
+        step["devices"]["heat_pump"] = {"kw": -2.0, "type": "combi_heat_pump"}
+    new = copy.deepcopy(old)
+    for t, step in enumerate(new["schedule"]):
+        step["devices"]["heat_pump"]["mode"] = ("dhw", "sh")[t % 2]
+
+    def reports(out: dict) -> list[str]:
+        # Plotly gives each chart a random id.
+        html = [build_report_html(inp, out), build_household_html(inp, out)]
+        return [re.sub(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", "ID", page) for page in html]
+
+    assert reports(new) == reports(old)
+    # The reports do read the heat pump: without it they are different.
+    assert reports(old) != reports(fixture_out)

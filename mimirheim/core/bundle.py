@@ -552,6 +552,11 @@ DeviceType = Literal[
 ]
 
 
+# What a combined heat pump does in a step: heat the hot water tank, heat the
+# house, or nothing.
+HeatPumpMode = Literal["dhw", "sh", "off"]
+
+
 class DeviceSetpoint(BaseModel):
     """A single device's power setpoint for one time step.
 
@@ -604,6 +609,11 @@ class DeviceSetpoint(BaseModel):
             Populated for storage devices (batteries, EV chargers, hybrid
             inverters) only. None for all other device types, and for an EV
             charger without a car, whose charge is unknown.
+        mode: For combined heat pumps only. ``dhw`` when the unit heats the hot
+            water tank in this step, ``sh`` when it heats the house and ``off``
+            when it does not run. None for all other device types, and in a
+            schedule from before this field existed. A None is left out when
+            the setpoint is written, so other devices have no ``mode`` at all.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -616,6 +626,7 @@ class DeviceSetpoint(BaseModel):
     loadbalance_active: bool | None = None
     pv_is_curtailed: bool | None = None
     soc_kwh: float | None = None
+    mode: HeatPumpMode | None = Field(default=None, exclude_if=lambda mode: mode is None)
 
 
 class ScheduleStep(BaseModel):
