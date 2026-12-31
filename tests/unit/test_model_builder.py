@@ -1178,3 +1178,20 @@ def test_the_objective_values_stored_energy_as_the_credit_does(
     start_eur = 5.0 * 0.8 * 0.30
     net_cost = result.optimised_cost_eur - result.soc_credit_eur
     assert result.objective_value == pytest.approx(4 * (net_cost - start_eur), abs=1e-6)
+
+
+def test_a_cap_is_added_to_the_model_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two caps over four steps are eight rows. A second copy only makes the model larger."""
+    rows: list[int] = []
+    solve = CBCSolverBackend.solve
+
+    def recording(self: CBCSolverBackend, time_limit_seconds: float = 59.0) -> str:
+        rows.append(self.model_stats()[1])
+        return solve(self, time_limit_seconds)
+
+    monkeypatch.setattr(CBCSolverBackend, "solve", recording)
+    inputs = bundle(4, load=1.0, static_load_forecasts={"base": [1.0] * 4})
+    caps = {"max_import_kw": 5.0, "max_export_kw": 5.0}
+    build_and_solve(inputs, household(static_loads={"base": {}}))
+    build_and_solve(inputs, household(static_loads={"base": {}}, constraints=caps))
+    assert rows[1] - rows[0] == 8

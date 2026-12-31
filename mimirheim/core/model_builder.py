@@ -366,8 +366,7 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     # Added here, after every other constraint and before the objective, so
     # the probe below sees the complete model, including the grid hard caps
     # (otherwise its witness could rely on import the final model forbids).
-    # add_hard_cap_constraints is idempotent — ObjectiveBuilder.build() also
-    # calls it later.
+    # build() adds the caps too, unless the same builder has already done so.
     objective_builder = ObjectiveBuilder()
     objective_builder.add_hard_cap_constraints(ctx, grid, config)
 
@@ -402,7 +401,6 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     # minimize_consumption is lexicographic and spends part of it on its
     # phase-1 solve inside build(). Passing the returned value through is what
     # keeps a two-phase solve inside the configured budget.
-    objective_builder = ObjectiveBuilder()
     solve_budget_seconds = objective_builder.build(
         ctx, all_devices, grid, bundle, config
     )
