@@ -469,7 +469,7 @@ def test_unchecking_a_boolean_field_submits_false_rather_than_omitting_it(
 
     assert status == 200
     config_service_client.submit_validate_and_write.assert_called_once_with(
-        "ha-helper", {"enabled": "false"}, keep_invalid_file_as=None, remove=[]
+        "ha-helper", {"enabled": "false"}, keep_invalid_file_as=None, remove=[], renamed=[]
     )
 
 
@@ -486,7 +486,7 @@ def test_checking_a_boolean_field_submits_on_even_with_the_hidden_fallback_prese
 
     assert status == 200
     config_service_client.submit_validate_and_write.assert_called_once_with(
-        "ha-helper", {"enabled": "on"}, keep_invalid_file_as=None, remove=[]
+        "ha-helper", {"enabled": "on"}, keep_invalid_file_as=None, remove=[], renamed=[]
     )
 
 
@@ -888,7 +888,7 @@ def test_scalar_list_submission_rebuilds_the_list_from_indexed_bare_inputs(
 
     assert status == 200
     config_service_client.submit_validate_and_write.assert_called_once_with(
-        "scalar-list-owner", {"production_stages": ["0.0", "1.5", "3.0"]}, keep_invalid_file_as=None, remove=[]
+        "scalar-list-owner", {"production_stages": ["0.0", "1.5", "3.0"]}, keep_invalid_file_as=None, remove=[], renamed=[]
     )
 
 
@@ -1243,7 +1243,7 @@ def test_post_success_shows_confirmation_and_forwards_values(
     assert "Saved" in body
     assert "restart is required" in body
     config_service_client.submit_validate_and_write.assert_called_once_with(
-        "nordpool", {"area": "SE3"}, keep_invalid_file_as=None, remove=[]
+        "nordpool", {"area": "SE3"}, keep_invalid_file_as=None, remove=[], renamed=[]
     )
     config_service_client.submit_restart_request.assert_not_called()
 
@@ -2077,7 +2077,7 @@ class TestNoSecretInOutput:
     ) -> None:
         registry.update(_simple_owner())
 
-        status, body = _post(server, "/owners/toy", {"limits.zebra7kiwi": "1"})
+        status, body = _post(server, "/owners/toy", {"__names": "escaped", "limits.zebra7kiwi": "1"})
 
         assert status == 500
         assert "ValueError" in caplog.text

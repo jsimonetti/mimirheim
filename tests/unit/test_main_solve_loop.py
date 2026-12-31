@@ -38,6 +38,8 @@ class FakePaho:
     def __init__(self) -> None:
         self.messages: list[tuple[str, Any]] = []
         self.on_publish: Callable[[str], None] = lambda topic: None
+        # The inputs of the running program, for a message that arrives during a solve.
+        self.readiness: Any = None
 
     def publish(self, topic: str, payload: Any = None, **_kwargs: Any) -> MQTTMessageInfo:
         self.on_publish(topic)
@@ -113,8 +115,9 @@ def run_loop(
 
         class FakeMqttClient:
             def __init__(
-                self, *, solve_queue: Any, on_restart_requested: Any, **_kwargs: Any
+                self, *, solve_queue: Any, on_restart_requested: Any, readiness: Any, **_: Any
             ) -> None:
+                client.readiness = readiness
                 self._queue = solve_queue
                 self._stop_loop = on_restart_requested
 
@@ -248,6 +251,70 @@ def test_infeasible_solve_is_logged_with_the_bundle_timestamp(
     assert "infeasible" in errors[0]
     assert "2026-04-02T14:07:00+00:00" in errors[0]
     assert client.statuses() == ["error", "ok"]
+
+
+_START_TOPIC = "mimir/output/deferrable/washer/recommended_start"
+_WASHER = {"deferrable_loads": {"washer": {"power_profile": [2.0, 2.0]}}}
+
+
+def _washer_bundle(
+    minute: int, load_kw: float = 1.0, start: datetime | None = None
+) -> SolveBundle:
+    """Return a bundle with an open window for the washer, or with a published start."""
+    window = {"earliest": SLOT, "latest": SLOT + timedelta(hours=1)}
+    bundle = _bundle(minute, load_kw).model_dump() | {"deferrable_windows": {"washer": window}}
+    if start is not None:
+        bundle["deferrable_start_times"] = {"washer": start}
+    return SolveBundle.model_validate(bundle)
+
+
+def _starts(client: FakePaho) -> list[str]:
+    return [payload for topic, payload in client.messages if topic == _START_TOPIC]
+
+
+@pytest.mark.rule("DL-04")
+def test_the_recommended_start_goes_when_the_appliance_no_longer_fits(
+    run_loop: Callable[..., None], client: FakePaho
+) -> None:
+    """A load of 4 kW leaves 1 kW of the connection, and the washer needs 2 kW."""
+    run_loop(_washer_bundle(1), _washer_bundle(2, load_kw=4.0), sections=_WASHER)
+    first, second = _starts(client)
+    assert first.startswith("2026-04-02T14:") and second == ""
+
+
+def test_the_recommended_start_stays_after_a_failed_solve(
+    run_loop: Callable[..., None], client: FakePaho
+) -> None:
+    """The last schedule stays, and it still contains the run."""
+    run_loop(_washer_bundle(1), _washer_bundle(2, load_kw=9.0), sections=_WASHER)
+    assert client.statuses() == ["ok", "error"]
+    [start] = _starts(client)
+    assert start.startswith("2026-04-02T14:")
+
+
+@pytest.mark.rule("DL-06")
+def test_the_recommended_start_of_a_running_appliance_stays(
+    run_loop: Callable[..., None], client: FakePaho
+) -> None:
+    run_loop(_washer_bundle(1), _washer_bundle(2, start=SLOT), sections=_WASHER)
+    assert len(_starts(client)) == 1
+
+
+@pytest.mark.rule("DL-06")
+def test_a_start_that_is_committed_during_the_solve_keeps_the_recommendation(
+    run_loop: Callable[..., None], client: FakePaho, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The schedule leaves the washer out, because it does not know about the start yet."""
+    solve = entry_point.build_and_solve
+
+    def _solve(*args: Any, **kwargs: Any) -> Any:
+        client.readiness.update("mimir/input/deferrable/washer/committed_start", SLOT)
+        return solve(*args, **kwargs)
+
+    monkeypatch.setattr(entry_point, "build_and_solve", _solve)
+    run_loop(_washer_bundle(2, load_kw=4.0), sections=_WASHER)
+    assert client.statuses() == ["ok"]
+    assert _starts(client) == []
 
 
 def test_a_solve_without_a_schedule_is_still_reported(

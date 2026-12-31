@@ -55,6 +55,7 @@ from mimirheim.config.schema import (
     EvConfig,
     HeatingStage,
     MimirheimConfig,
+    SolverConfig,
 )
 from mimirheim.core.bundle import (
     DeferrableWindow,
@@ -196,6 +197,19 @@ def generate(seed: int, *, outside: bool = False) -> Household:
     return Household(seed, config, bundle, Case(config, bundle, plan, draft.internals))
 
 
+def _with_time_for_a_proof(config: MimirheimConfig) -> MimirheimConfig:
+    """Return the configuration with the default time limit of the solver.
+
+    The validator asks for the smallest amount by which a demand can be missed. To
+    prove that amount, the solver runs several times within one time limit, and one
+    run can take some seconds. The short limit of `generate` leaves too little for it.
+    """
+    solver = config.solver.model_copy(
+        update={"time_limit_seconds": SolverConfig().time_limit_seconds}
+    )
+    return config.model_copy(update={"solver": solver})
+
+
 def ask_too_much(household: Household) -> Household:
     """Return the household with demands that its plan does not meet.
 
@@ -257,7 +271,7 @@ def ask_too_much(household: Household) -> Household:
             states["base_load_forecast"] = [
                 sum(kw) for kw in zip(*forecasts.values(), strict=True)
             ]
-    config = config.model_copy(update=rooms)
+    config = _with_time_for_a_proof(config.model_copy(update=rooms))
     bundle = bundle.model_copy(update=states | {"ev_inputs": cars})
     return Household(
         household.seed, config, bundle, Case(config, bundle, plan, household.plan.internals)
@@ -329,7 +343,7 @@ def crowd(household: Household) -> Household:
         schedule = [
             step.model_copy(update={"devices": step.devices | {name: off}}) for step in schedule
         ]
-    config = config.model_copy(update={"deferrable_loads": loads})
+    config = _with_time_for_a_proof(config.model_copy(update={"deferrable_loads": loads}))
     bundle = bundle.model_copy(update={"deferrable_windows": windows})
     plan = plan.model_copy(update={"schedule": schedule})
     return Household(

@@ -213,6 +213,37 @@ def test_balanced_carries_out_a_plan_that_imports_less_than_idling(
     assert out.dispatch_suppressed is suppressed
 
 
+@pytest.mark.parametrize(
+    ("less_kwh", "charged_kwh", "suppressed"),
+    [
+        pytest.param(0.45, -0.5, True, id="only empties the battery"),
+        pytest.param(0.5, -0.5, True, id="only empties a battery without losses"),
+        pytest.param(0.0, 0.45, False, id="stores sun"),
+        pytest.param(-0.5, 0.45, True, id="fills the battery from the grid"),
+        pytest.param(-0.5, 0.5, True, id="fills a battery without losses from the grid"),
+        pytest.param(0.9, -0.5, False, id="uses sun and empties the battery"),
+        pytest.param(-0.2, 0.45, False, id="stores more sun than it buys"),
+    ],
+)
+def test_balanced_counts_the_change_in_charge_as_import(
+    less_kwh: float, charged_kwh: float, suppressed: bool
+) -> None:
+    """The plan gains no money, so only its import decides. The idle schedule imports 1 kWh."""
+    result = _result(naive_cost=0.0, optimised_cost=0.20, strategy="balanced")
+    battery = DeviceSetpoint(kw=-2.0, type="battery", soc_kwh=5.0 + charged_kwh)
+    steps = [
+        step.model_copy(
+            update={"grid_import_kw": 1.0 - less_kwh, "devices": step.devices | {"bat": battery}}
+        )
+        for step in result.schedule
+    ]
+    result = result.model_copy(update={"schedule": steps})
+
+    out = apply_gain_threshold(result, _bundle("balanced"), _make_config(threshold=0.10))
+
+    assert out.dispatch_suppressed is suppressed
+
+
 # ---------------------------------------------------------------------------
 # The gain counts stored energy: solved examples of an hour
 # ---------------------------------------------------------------------------

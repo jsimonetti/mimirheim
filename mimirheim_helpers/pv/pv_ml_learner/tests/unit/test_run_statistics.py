@@ -18,6 +18,7 @@ from helper_common.cycle import CycleResult
 
 from pv_ml_learner.__main__ import PvLearnerDaemon
 from pv_ml_learner.config import PvLearnerConfig
+from pv_ml_learner.open_meteo_fetcher import ConfigurationError, FetchError
 from pv_ml_learner.predictor import ModelNotReadyError
 from pv_ml_learner.trainer import InsufficientDataError
 
@@ -159,7 +160,7 @@ def test_a_training_run_that_starts_without_a_model_is_reported_once(
     # The training itself is real up to its data sources, so that the prediction
     # it ends with takes part.
     with (
-        patch.object(daemon, "_ingest_array_actuals"),
+        patch("pv_ml_learner.__main__._ingest_pv_actuals_from_ha", return_value=[]),
         patch("pv_ml_learner.__main__.fetch_weather_history_ranges", return_value=[]),
         patch("pv_ml_learner.__main__.train_model"),
         patch.object(daemon, "run_inference_cycle", predict),
@@ -190,12 +191,18 @@ def test_a_failed_training_run_without_a_model_is_reported_once(
 
 
 def _train_with(
-    daemon: PvLearnerDaemon, tmp_path: Path, errors: dict[str, Exception]
+    daemon: PvLearnerDaemon,
+    tmp_path: Path,
+    errors: dict[str, Exception],
+    ingest: Any = lambda *_: [],
+    history: Exception | None = None,
 ) -> list[str]:
     """Trigger a training run in which the training of the arrays in ``errors`` fails.
 
     The data sources, the training of one model and the prediction with one model
-    are replaced. An array has a model if its model file exists.
+    are replaced. An array has a model if its model file exists. ``ingest`` reads
+    the production of an array from Home Assistant, and ``history`` is the error
+    that fetching the weather history raises.
 
     Returns:
         The topics on which the run published a forecast.
@@ -213,8 +220,12 @@ def _train_with(
         return [None] * 48
 
     with (
-        patch.object(daemon, "_ingest_array_actuals"),
-        patch("pv_ml_learner.__main__.fetch_weather_history_ranges", return_value=[]),
+        patch("pv_ml_learner.__main__._ingest_pv_actuals_from_ha", ingest),
+        patch(
+            "pv_ml_learner.__main__.fetch_weather_history_ranges",
+            side_effect=history,
+            return_value=[],
+        ),
         patch("pv_ml_learner.__main__.fetch_forecast_snapshot", return_value=[]),
         patch("pv_ml_learner.__main__.train_model", train),
         patch("pv_ml_learner.__main__.predict_forecast", predict),
@@ -291,6 +302,183 @@ def test_a_training_run_without_any_model_has_no_horizon(
     assert (stats["success"], stats["horizon_hours"]) == (False, None)
     # No payload field was added or removed.
     assert set(stats) == {"ts", "success", "duration_s", "horizon_hours", "exit_code", "exit_message"}
+
+
+def test_an_unread_source_of_one_array_makes_the_training_run_fail(
+    tmp_path: Path, clock: SimpleNamespace, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Every array gets a model from the stored data, and still the run did not do its work."""
+    daemon = _make_daemon(tmp_path, arrays=("east", "west"))
+    ingested: list[str] = []
+
+    def ingest(array_name: str, *_: Any) -> list[None]:
+        ingested.append(array_name)
+        if array_name == "east":
+            raise RuntimeError("database is locked")
+        return []
+
+    published = _train_with(daemon, tmp_path, errors={}, ingest=ingest)
+
+    assert ingested == ["east", "west"]
+    assert published == ["pv/east", "pv/west"]
+    [(topic, stats)] = _stats_messages(daemon)
+    assert (topic, stats["success"], stats["horizon_hours"]) == ("stats/pv/train", False, 48)
+    assert any("Array east" in m and "database is locked" in m for m in caplog.messages)
+
+
+@pytest.mark.parametrize("error", [FetchError("timed out"), ConfigurationError("unknown model")])
+def test_a_training_run_without_new_weather_history_is_not_a_success(
+    tmp_path: Path, clock: SimpleNamespace, caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    daemon = _make_daemon(tmp_path, arrays=("east", "west"))
+
+    published = _train_with(daemon, tmp_path, errors={}, history=error)
+
+    assert published == ["pv/east", "pv/west"]
+    [(topic, stats)] = _stats_messages(daemon)
+    assert (topic, stats["success"], stats["horizon_hours"]) == ("stats/pv/train", False, 48)
+    assert any("Weather history" in m and str(error) in m for m in caplog.messages)
+
+
+def _predict_with(
+    daemon: PvLearnerDaemon,
+    results: dict[str, int | Exception],
+    snapshot: Exception | None = None,
+    publish_error: dict[str, Exception] | None = None,
+    trigger: str = _INFER_TRIGGER,
+) -> list[str]:
+    """Trigger a run and return the topics on which it published a forecast.
+
+    Args:
+        daemon: The daemon under test.
+        results: The number of steps that the model of each array predicts, or
+            the error that the prediction raises.
+        snapshot: The error that fetching the weather forecast raises.
+        publish_error: The error that publishing raises, by topic.
+        trigger: The trigger topic. A training run here succeeds up to the
+            prediction at its end.
+    """
+    published: list[str] = []
+
+    def predict(rows: object, model_path: str, *_: Any, **__: Any) -> list[None]:
+        result = results[Path(model_path).stem.removeprefix("model_")]
+        if isinstance(result, Exception):
+            raise result
+        return [None] * result
+
+    def publish(client: object, topic: str, *_: Any, **__: Any) -> None:
+        if publish_error and topic in publish_error:
+            raise publish_error[topic]
+        published.append(topic)
+
+    with (
+        patch("pv_ml_learner.__main__._ingest_pv_actuals_from_ha", return_value=[]),
+        patch("pv_ml_learner.__main__.fetch_weather_history_ranges", return_value=[]),
+        patch("pv_ml_learner.__main__.train_model"),
+        patch(
+            "pv_ml_learner.__main__.fetch_forecast_snapshot",
+            side_effect=snapshot,
+            return_value=[],
+        ),
+        patch("pv_ml_learner.__main__.predict_forecast", predict),
+        patch("pv_ml_learner.__main__.publish_forecast", publish),
+    ):
+        _trigger(daemon, trigger)
+    return published
+
+
+def test_a_prediction_for_every_array_is_a_success(tmp_path: Path, clock: SimpleNamespace) -> None:
+    daemon = _make_daemon(tmp_path, arrays=("east", "west"))
+
+    assert _predict_with(daemon, {"east": 24, "west": 48}) == ["pv/east", "pv/west"]
+
+    [(topic, stats)] = _stats_messages(daemon)
+    assert (topic, stats["success"], stats["horizon_hours"]) == ("stats/pv/infer", True, 48)
+
+
+@pytest.mark.parametrize(
+    ("results", "publish_error", "reason", "topics"),
+    [
+        pytest.param(
+            {"east": RuntimeError("bad model file"), "west": 48},
+            None,
+            "bad model file",
+            ["pv/west"],
+            id="prediction",
+        ),
+        pytest.param(
+            {"east": 48, "west": 48},
+            {"pv/east": RuntimeError("message dropped")},
+            "message dropped",
+            ["pv/west"],
+            id="publishing",
+        ),
+        # Open-Meteo answered, but without a usable hour.
+        pytest.param(
+            {"east": 0, "west": 48}, None, "no hours", ["pv/east", "pv/west"], id="empty forecast"
+        ),
+    ],
+)
+def test_a_prediction_that_fails_for_one_array_is_not_a_success(
+    tmp_path: Path,
+    clock: SimpleNamespace,
+    caplog: pytest.LogCaptureFixture,
+    results: dict[str, int | Exception],
+    publish_error: dict[str, Exception] | None,
+    reason: str,
+    topics: list[str],
+) -> None:
+    daemon = _make_daemon(tmp_path, arrays=("east", "west"))
+
+    # The first array fails, so this also shows that the second still gets its forecast.
+    assert _predict_with(daemon, results, publish_error=publish_error) == topics
+
+    [(topic, stats)] = _stats_messages(daemon)
+    assert (topic, stats["success"], stats["horizon_hours"]) == ("stats/pv/infer", False, 48)
+    assert any("Array east" in m and reason in m for m in caplog.messages)
+
+
+@pytest.mark.parametrize("error", [FetchError("timed out"), ConfigurationError("unknown model")])
+def test_a_prediction_without_a_weather_forecast_is_not_a_success(
+    tmp_path: Path, clock: SimpleNamespace, caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    daemon = _make_daemon(tmp_path)
+
+    assert _predict_with(daemon, {"main": 48}, snapshot=error) == []
+
+    [(topic, stats)] = _stats_messages(daemon)
+    assert (topic, stats["success"], stats["horizon_hours"]) == ("stats/pv/infer", False, None)
+    assert any("Forecast snapshot" in m and str(error) in m for m in caplog.messages)
+    # No payload field was added or removed.
+    assert set(stats) == {"ts", "success", "duration_s", "horizon_hours", "exit_code", "exit_message"}
+
+
+@pytest.mark.parametrize(
+    ("west", "horizon"),
+    [pytest.param(48, 48, id="one array"), pytest.param(ModelNotReadyError("none"), None, id="all")],
+)
+def test_an_array_without_a_model_does_not_make_a_prediction_fail(
+    tmp_path: Path, clock: SimpleNamespace, west: int | Exception, horizon: int | None
+) -> None:
+    """The training reports a missing model. Without any model the horizon is empty."""
+    daemon = _make_daemon(tmp_path, arrays=("east", "west"))
+
+    _predict_with(daemon, {"east": ModelNotReadyError("no model file"), "west": west})
+
+    [(topic, stats)] = _stats_messages(daemon)
+    assert (topic, stats["success"], stats["horizon_hours"]) == ("stats/pv/infer", True, horizon)
+
+
+def test_a_training_run_whose_prediction_fails_is_not_a_success(
+    tmp_path: Path, clock: SimpleNamespace
+) -> None:
+    """That prediction has no report of its own."""
+    daemon = _make_daemon(tmp_path)
+
+    _predict_with(daemon, {"main": RuntimeError("bad model file")}, trigger=_TRAIN_TRIGGER)
+
+    [(topic, stats)] = _stats_messages(daemon)
+    assert (topic, stats["success"], stats["horizon_hours"]) == ("stats/pv/train", False, None)
 
 
 def test_connecting_with_a_model_reports_no_run(tmp_path: Path) -> None:

@@ -18,7 +18,7 @@
     var parts = placeholder.split(".").map(function (part, i) {
       return part === "*" ? own[i] : part;
     });
-    if (placeholder.endsWith("*")) return parts[parts.length - 1];
+    if (placeholder.endsWith("*")) return entryName.decode(parts[parts.length - 1]);
     var control = controlNamed(parts.join("."));
     if (!control) return null;
     if (control.value) return control.value;

@@ -48,6 +48,7 @@ import os
 import time
 import urllib.parse
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -58,23 +59,43 @@ from mimirheim_shared.config_service import (
     Descriptor,
     InvalidConfigFile,
     RemovedSetting,
+    RenamedEntry,
     RestartResponse,
     ValidateAndWriteResult,
 )
 from mimirheim_shared.formspec import option_label
 from mimirheim_shared.remove_settings import MISSING, find_setting
 
+from config_editor.field_name import (
+    ENTRY_PREFIX,
+    NAMES_ESCAPED,
+    NAMES_INPUT,
+    SHOWN_PREFIX,
+    escaped_form,
+    join_path,
+    split_path,
+)
 from config_editor.registry import ConfigOwnerRegistry
 from config_editor.render import (
     UNGROUPED_LABEL,
     RenderedField,
     build_tabs,
     can_remove_settings,
+    can_rename_entries,
     topic_hint,
     visible_if_json,
 )
-from config_editor.shown import ENTRY_PREFIX, SHOWN_PREFIX, emptied_settings, shown_value, with_value
-from config_editor.submission import parse_submission
+from config_editor.shown import (
+    emptied_settings,
+    entry_origin,
+    is_section,
+    mixed_up_entries,
+    renamed_entries,
+    shown_value,
+    unusable_names,
+    with_value,
+)
+from config_editor.submission import fits_settings, parse_submission
 
 logger = logging.getLogger(__name__)
 
@@ -130,6 +151,9 @@ _TEMPLATES.globals["KEEP_INVALID_FILE_AS_INPUT"] = _KEEP_INVALID_FILE_AS_INPUT
 # The hidden inputs that tell an emptied field from one that was empty (shown.py).
 _TEMPLATES.globals["SHOWN_PREFIX"] = SHOWN_PREFIX
 _TEMPLATES.globals["ENTRY_PREFIX"] = ENTRY_PREFIX
+# The hidden input that says how the names on the page are written (field_name.py).
+_TEMPLATES.globals["NAMES_INPUT"] = NAMES_INPUT
+_TEMPLATES.globals["NAMES_ESCAPED"] = NAMES_ESCAPED
 
 # How long a fetched reporting section is reused before asking the reporter
 # again. A single /reports page load serves several files (index, css, js,
@@ -203,6 +227,30 @@ class InvalidConfigFileError(Exception):
         self.invalid_file = invalid_file
 
 
+class UnreadableConfigFileError(Exception):
+    """A Config Owner answered that it could not read its configuration file.
+
+    The message is the reason that the Config Owner gave, for the user.
+    """
+
+
+@dataclass(frozen=True)
+class _FileState:
+    """What a Config Owner says about its configuration file.
+
+    Attributes:
+        values: The settings in the file, or None if there are none to show.
+        invalid_file: What is wrong with the file if it is not valid YAML. The
+            user can replace such a file.
+        read_error: Why the Config Owner could not read the file at all. The
+            page then offers no save.
+    """
+
+    values: dict[str, Any] | None = None
+    invalid_file: InvalidConfigFile | None = None
+    read_error: str | None = None
+
+
 class ConfigServiceClient(Protocol):
     """The one piece of MQTT behaviour `ConfigEditorServer` depends on.
 
@@ -219,6 +267,7 @@ class ConfigServiceClient(Protocol):
         timeout: float = 10.0,
         keep_invalid_file_as: str | None = None,
         remove: Sequence[RemovedSetting] = (),
+        renamed: Sequence[RenamedEntry] = (),
     ) -> ValidateAndWriteResult:
         """Submits Candidate Values to a Config Owner and awaits its result.
 
@@ -230,6 +279,8 @@ class ConfigServiceClient(Protocol):
                 to replace a file that is not valid YAML.
             remove: The settings to remove from the file. Only for a Config
                 Owner whose Descriptor has `can_remove_settings`.
+            renamed: The entries that got another name. Only for a Config Owner
+                whose Descriptor has `can_rename_entries`.
 
         Returns:
             The Config Owner's `ValidateAndWriteResult`.
@@ -251,6 +302,7 @@ class ConfigServiceClient(Protocol):
 
         Raises:
             InvalidConfigFileError: If the Config Owner's file is not valid YAML.
+            UnreadableConfigFileError: If the Config Owner could not read its file.
             TimeoutError: If no response arrives within `timeout` seconds.
         """
         ...
@@ -484,33 +536,36 @@ class ConfigEditorServer:
         if descriptor is None:
             return self._html_response(404, "<h1>Unknown Config Owner</h1>")
 
-        current_values, invalid_file = self._read_current_values(owner_id)
+        state = self._read_file_state(owner_id)
         return self._render_owner_page(
             descriptor,
-            values=current_values,
-            saved_values=current_values,
-            invalid_file=invalid_file,
+            values=state.values,
+            saved_values=state.values,
+            invalid_file=state.invalid_file,
+            read_error=state.read_error,
             theme=theme,
         )
 
-    def _read_current_values(self, owner_id: str) -> tuple[dict[str, Any] | None, InvalidConfigFile | None]:
+    def _read_file_state(self, owner_id: str) -> _FileState:
         """Fetches what a Config Owner has on disk, for display.
 
         Args:
             owner_id: The Config Owner's stable identifier.
 
         Returns:
-            The current values, or None if there are none to show, and what is
-            wrong with the file if it is not valid YAML. The page then shows
-            the defaults of the schema.
+            The settings, or what is wrong with the file. Nothing at all if the
+            Config Owner does not answer: the page then shows the defaults of
+            the schema.
         """
         try:
-            return self._config_service_client.get_current_values(owner_id), None
+            return _FileState(values=self._config_service_client.get_current_values(owner_id))
         except InvalidConfigFileError as exc:
-            return None, exc.invalid_file
+            return _FileState(invalid_file=exc.invalid_file)
+        except UnreadableConfigFileError as exc:
+            return _FileState(read_error=str(exc))
         except TimeoutError:
             logger.warning("Timed out fetching current values from %r; showing schema defaults.", owner_id)
-            return None, None
+            return _FileState()
 
     def _submit_owner(
         self, owner_id: str, body: bytes, *, theme: str | None
@@ -519,67 +574,110 @@ class ConfigEditorServer:
         if descriptor is None:
             return self._html_response(404, "<h1>Unknown Config Owner</h1>")
 
-        raw = _parse_form_body(body)
+        raw, is_older_page = escaped_form(_parse_form_body(body))
+        if is_older_page and not fits_settings(descriptor.form_spec, raw):
+            # The page cannot come back with what the user entered, because it
+            # is not known which entry a value belongs to.
+            state = self._read_file_state(owner_id)
+            return self._render_owner_page(
+                descriptor,
+                values=state.values,
+                saved_values=state.values,
+                invalid_file=state.invalid_file,
+                read_error=state.read_error,
+                errors=[
+                    "This page was loaded before the config editor was updated, and has a name that is no "
+                    "longer read in the same way, such as that of a device with a dot. Nothing was saved. "
+                    "The page now shows the settings from the file. Make your changes again."
+                ],
+                theme=theme,
+            )
         values = parse_submission(descriptor.form_spec, raw)
         keep_as = raw.get(_KEEP_INVALID_FILE_AS_INPUT)
         emptied = emptied_settings(descriptor.form_spec, raw)
 
+        # A file that is replaced has no entries to rename.
+        renamed = renamed_entries(descriptor.form_spec, raw) if keep_as is None else []
+
+        refused = []
+        if unusable := unusable_names(raw):
+            refused.append(
+                f"These names cannot be used: {', '.join(unusable)}. The program uses the name in MQTT "
+                "topics, which cannot have the characters + and #. Nothing was saved."
+            )
         if emptied and not can_remove_settings(descriptor):
             # The program would not understand the request. Without the removals
             # the page would say "Saved" about settings that are still there.
-            current_values, invalid_file = self._read_current_values(owner_id)
-            names = ", ".join(".".join(setting.path) for setting in emptied)
+            sections, fields = _names(descriptor, emptied)
+            if fields:
+                refused.append(f"These fields cannot be empty: {', '.join(fields)}.")
+            if sections:
+                refused.append(f"These sections cannot be switched off: {', '.join(sections)}.")
+            refused.append(
+                "This program is older than the config editor and cannot remove a setting from its "
+                "file. Nothing was saved. The page shows the old values again. Update the program, or "
+                "remove the settings by hand."
+            )
+        if renamed and not can_rename_entries(descriptor):
+            wrong = mixed_up_entries(raw, values, emptied, renamed)
+            if wrong:
+                names = ", ".join(".".join(entry.path) for entry in wrong)
+                refused.append(
+                    f"These entries cannot have this name: {names}. This program is older than the "
+                    "config editor, and would lose settings of an entry or mix it up with another one. "
+                    "Nothing was saved. Update the program, or rename the entries in the file by hand."
+                )
+            renamed = []
+        if refused:
             return self._render_refused_page(
                 descriptor,
                 raw,
                 values,
                 emptied,
-                current_values,
-                errors=[
-                    f"These fields cannot be empty: {names}. This program is older than the config "
-                    "editor and cannot remove a setting from its file. Nothing was saved. The fields "
-                    "show their old value again. Update the program, or remove the settings by hand."
-                ],
-                invalid_file=invalid_file,
+                self._read_file_state(owner_id),
+                errors=[" ".join(refused)],
                 theme=theme,
             )
 
         try:
             result = self._config_service_client.submit_validate_and_write(
-                owner_id, values, keep_invalid_file_as=keep_as, remove=emptied
+                owner_id, values, keep_invalid_file_as=keep_as, remove=emptied, renamed=renamed
             )
         except TimeoutError:
             logger.warning("Timed out awaiting validate_and_write response from %r.", owner_id)
             errors = ["Timed out waiting for a response from this Config Owner."]
             return self._render_refused_page(
-                descriptor, raw, values, emptied, None, errors=errors, theme=theme
+                descriptor, raw, values, emptied, _FileState(), errors=errors, theme=theme
             )
 
         # What is in the file now decides which topic an empty field means. If
         # the save was refused, the file can also be the reason. The page then
         # shows the warning again, or for the first time if the file broke
         # after the page was opened.
-        current_values, invalid_file = self._read_current_values(owner_id)
+        state = self._read_file_state(owner_id)
         if result.success:
-            # Shows the file and not the form. A section that was switched off is
-            # not in the form, and the hidden inputs must match what is shown.
+            # Shows the file and not the form, because the hidden inputs must
+            # match what is shown.
+            sections, fields = _names(descriptor, emptied)
             return self._render_owner_page(
                 descriptor,
-                values=values if current_values is None else current_values,
-                saved_values=current_values,
+                values=values if state.values is None else state.values,
+                saved_values=state.values,
+                read_error=state.read_error,
                 success=True,
                 kept_as=keep_as,
-                removed=[".".join(setting.path) for setting in emptied],
+                removed=fields,
+                switched_off=sections,
                 theme=theme,
             )
 
-        if keep_as is not None and current_values is not None:
+        if keep_as is not None and state.values is not None:
             # The file was repaired by hand since the page was opened. The page
             # held defaults, so another save of it would undo the repair.
             return self._render_owner_page(
                 descriptor,
-                values=current_values,
-                saved_values=current_values,
+                values=state.values,
+                saved_values=state.values,
                 errors=result.errors,
                 theme=theme,
             )
@@ -588,9 +686,8 @@ class ConfigEditorServer:
             raw,
             values,
             emptied,
-            current_values,
+            state,
             errors=result.errors,
-            invalid_file=invalid_file,
             theme=theme,
         )
 
@@ -600,48 +697,60 @@ class ConfigEditorServer:
         raw: dict[str, str],
         values: dict[str, Any],
         emptied: list[RemovedSetting],
-        current_values: dict[str, Any] | None,
+        state: _FileState,
         *,
         errors: list[str],
-        invalid_file: InvalidConfigFile | None = None,
         theme: str | None,
     ) -> tuple[int, dict[str, str], bytes]:
         """Renders the page again after a save that wrote nothing, with what the user entered.
 
-        A field that the user emptied stays empty, and the next save asks again
-        to remove its setting. It shows the value from the file if that is not
-        the value that the user saw, or if the program cannot remove settings.
+        A field that the user emptied stays empty, and a section that is off stays
+        off. The next save asks again to remove the setting. The page shows the
+        value from the file if that is not the value that the user saw, or if
+        the program cannot remove settings.
 
         Args:
             descriptor: The Config Owner's Descriptor.
             raw: The submitted form.
             values: The Candidate Values from that form.
-            emptied: The settings that the user emptied.
-            current_values: What the file has now, if known.
+            emptied: The settings that the user emptied or switched off.
+            state: What the file has now, if known.
             errors: Why nothing was saved.
-            invalid_file: What is wrong with the file, if it is not valid YAML.
             theme: The visitor's theme cookie override.
 
         Returns:
             A three-tuple of (status, headers, body).
         """
+        current_values = state.values
         restored: list[list[str]] = []
+        # The sections that stay off. Their fields get the values that the user
+        # saw, although the form did not send them. Otherwise a user who switches
+        # the section on again would save a wrong value for every checkbox and
+        # choice in it.
+        off: list[list[str]] = []
+        off_values: dict[str, Any] = {}
         for setting in emptied:
             in_file = find_setting(current_values, setting.path)
             if in_file is MISSING:
                 in_file = setting.shown
             unchanged = json.dumps(in_file) == json.dumps(setting.shown)
             if can_remove_settings(descriptor) and unchanged:
-                with_value(values, setting.path, None)
+                section = is_section(descriptor.form_spec, setting.path)
+                with_value(values, setting.path, setting.shown if section else None)
+                if section:
+                    off.append(setting.path)
+                    with_value(off_values, setting.path, setting.shown)
             else:
                 with_value(values, setting.path, in_file)
                 restored.append(setting.path)
 
         def shown(field: RenderedField) -> str | None:
             """Return what the user saw in the page before this one, not what the file has now."""
-            path = field.name.split(".")
+            path = split_path(field.name)
             if current_values is not None and any(path[: len(top)] == top for top in restored):
                 return shown_value(field, current_values)
+            if any(path != top and path[: len(top)] == top for top in off):
+                return shown_value(field, off_values)
             return raw.get(SHOWN_PREFIX + field.name)
 
         return self._render_owner_page(
@@ -649,8 +758,11 @@ class ConfigEditorServer:
             values=values,
             saved_values=current_values,
             shown=shown,
+            raw=raw,
+            stays_off=[join_path(path) for path in off],
             errors=errors,
-            invalid_file=invalid_file,
+            invalid_file=state.invalid_file,
+            read_error=state.read_error,
             theme=theme,
         )
 
@@ -686,13 +798,14 @@ class ConfigEditorServer:
         # longer be reachable; fall back to schema defaults rather than
         # surfacing a second, unrelated timeout error alongside the restart
         # confirmation.
-        current_values, invalid_file = self._read_current_values(owner_id)
+        state = self._read_file_state(owner_id)
         return self._render_owner_page(
             descriptor,
-            values=current_values,
-            saved_values=current_values,
+            values=state.values,
+            saved_values=state.values,
             restart_requested=True,
-            invalid_file=invalid_file,
+            invalid_file=state.invalid_file,
+            read_error=state.read_error,
             theme=theme,
         )
 
@@ -703,11 +816,15 @@ class ConfigEditorServer:
         values: dict[str, Any] | None = None,
         saved_values: dict[str, Any] | None = None,
         shown: Callable[[RenderedField], str | None] | None = None,
+        raw: dict[str, str] | None = None,
         errors: list[str] | None = None,
         success: bool = False,
         removed: Sequence[str] = (),
+        switched_off: Sequence[str] = (),
+        stays_off: Sequence[str] = (),
         restart_requested: bool = False,
         invalid_file: InvalidConfigFile | None = None,
+        read_error: str | None = None,
         kept_as: str | None = None,
         theme: str | None = None,
     ) -> tuple[int, dict[str, str], bytes]:
@@ -717,12 +834,17 @@ class ConfigEditorServer:
             tabs=build_tabs(descriptor, values=values),
             topic_hint=functools.partial(topic_hint, descriptor, saved_values),
             shown=shown or functools.partial(shown_value, saved_values=saved_values),
+            entry_origin=functools.partial(entry_origin, raw=raw or {}, saved_values=saved_values),
             can_remove=can_remove_settings(descriptor),
             removed=removed,
+            switched_off=switched_off,
+            stays_off=stays_off,
             errors=errors or [],
             success=success,
             restart_requested=restart_requested,
             invalid_file=invalid_file,
+            read_error=read_error,
+            show_fields=read_error is None or raw is not None,
             kept_as=kept_as,
             theme=theme,
             current_path=f"/owners/{urllib.parse.quote(descriptor.owner_id)}",
@@ -811,7 +933,7 @@ class ConfigEditorServer:
 
         try:
             values = self._config_service_client.get_current_values(_REPORTER_OWNER_ID)
-        except (TimeoutError, InvalidConfigFileError) as exc:
+        except (TimeoutError, InvalidConfigFileError, UnreadableConfigFileError) as exc:
             logger.warning("Could not fetch the reporter's configuration; reports proxy unavailable: %s", exc)
             # Keep serving the last known-good section rather than blanking
             # out /reports for the rest of the TTL over one transient
@@ -926,6 +1048,15 @@ class ConfigEditorServer:
     def _html_response(status: int, html: str) -> tuple[int, dict[str, str], bytes]:
         body = html.encode("utf-8")
         return status, {"Content-Type": "text/html; charset=utf-8"}, body
+
+
+def _names(descriptor: Descriptor, removed: list[RemovedSetting]) -> tuple[list[str], list[str]]:
+    """Return the names of the removed sections, and those of the other removed settings."""
+    sections, others = [], []
+    for setting in removed:
+        target = sections if is_section(descriptor.form_spec, setting.path) else others
+        target.append(".".join(setting.path))
+    return sections, others
 
 
 def _parse_form_body(body: bytes) -> dict[str, str]:

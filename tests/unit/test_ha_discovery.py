@@ -902,6 +902,10 @@ def test_deferrable_recommended_start_sensor_published() -> None:
     entity = next(iter(matching.values()))
     assert entity["device_class"] == "timestamp"
     assert entity["state_topic"] == "mimir/load/wash/recommended_start"
+    # Home Assistant reads "None" as unknown. Jinja renders none that way.
+    template = jinja2.Environment().from_string(entity["value_template"])
+    assert template.render(value="") == "None"
+    assert template.render(value="2026-03-30T15:00:00Z") == "2026-03-30T15:00:00Z"
     assert "entity_category" not in entity, (
         "recommended_start must not have entity_category so it appears in the "
         f"main section of the device card: {entity}"

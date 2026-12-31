@@ -59,6 +59,7 @@ from mimirheim_shared.remove_settings import (
     find_setting,
     settings_without,
 )
+from mimirheim_shared.rename_entries import EntryNotRenamableError, settings_renamed
 
 logger = logging.getLogger(__name__)
 
@@ -104,8 +105,8 @@ class Descriptor(BaseModel):
         display_name: Human-readable name shown by the Config Editor.
         json_schema: The Config Owner's validation model, as a JSON Schema
             (``model.model_json_schema()``), with the topics of empty fields
-            added as ``default_topics``, and ``can_remove_settings`` (see
-            ``build_descriptor``).
+            added as ``default_topics``, and ``can_remove_settings`` and
+            ``can_rename_entries`` (see ``build_descriptor``).
         form_spec: The presentation-only FormSpec paired with the model.
     """
 
@@ -145,10 +146,12 @@ def build_descriptor(
         know it. If the model derives topics for empty fields, ``json_schema``
         has a template for each of them under ``default_topics`` (ADR-0017).
         ``can_remove_settings`` in ``json_schema`` tells the Config Editor that
-        it may send ``ValidateAndWriteRequest.remove`` (ADR-0018).
+        it may send ``ValidateAndWriteRequest.remove`` (ADR-0018), and
+        ``can_rename_entries`` that it may send ``renamed`` (ADR-0019).
     """
     json_schema = model.model_json_schema()
     json_schema["can_remove_settings"] = True
+    json_schema["can_rename_entries"] = True
     fixed_values = apply_env_overrides({}) if apply_env_overrides is not None else {}
     if templates := default_topic_templates(model, fixed_values):
         json_schema["default_topics"] = templates
@@ -244,6 +247,9 @@ class GetCurrentValuesResult(BaseModel):
         invalid_file: Set only if the file is not valid YAML. Left out of the
             message otherwise, because an older Config Editor refuses a
             message with a field that it does not know (ADR-0016).
+        read_error: Why the Config Owner could not read its file or send the
+            values, for example because it has no access. Holds no value from the
+            configuration. Left out of the message if there is no such error.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -251,6 +257,7 @@ class GetCurrentValuesResult(BaseModel):
     request_id: str
     values: dict[str, Any]
     invalid_file: InvalidConfigFile | None = Field(default=None, exclude_if=lambda value: value is None)
+    read_error: str | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def get_current_values_result_payload(result: GetCurrentValuesResult) -> bytes:
@@ -277,6 +284,10 @@ def handle_get_current_values(payload: bytes, config_path: Path) -> bytes:
     If the file is not valid YAML, the response has no values. It says what is
     wrong and under which name the file is kept if the user replaces it.
 
+    Any other error, such as a file that this process may not read, also gives a
+    response without values, with the reason. The answer and the log leave out the
+    message of an unexpected error, because it can quote a value.
+
     Args:
         payload: The raw MQTT message payload received on the Config Owner's
             ``get_current_values`` request topic.
@@ -296,6 +307,23 @@ def handle_get_current_values(payload: bytes, config_path: Path) -> bytes:
     request = GetCurrentValuesRequest.model_validate_json(payload)
 
     try:
+        return _read_values(request, config_path)
+    except Exception as exc:
+        # Broad, because the Config Editor waits for an answer.
+        logger.error("Could not read %s: %s", config_path, describe_failure(exc))
+        return get_current_values_result_payload(
+            GetCurrentValuesResult(
+                request_id=request.request_id, values={}, read_error=_explain_failed_read(exc, config_path)
+            )
+        )
+
+
+def _read_values(request: GetCurrentValuesRequest, config_path: Path) -> bytes:
+    """Read the file and return the answer.
+
+    See ``handle_get_current_values``, which also answers if this raises.
+    """
+    try:
         result = GetCurrentValuesResult(
             request_id=request.request_id, values=read_config_file(config_path)
         )
@@ -306,6 +334,26 @@ def handle_get_current_values(payload: bytes, config_path: Path) -> bytes:
             invalid_file=InvalidConfigFile(error=str(exc), keep_as=next_kept_name(config_path)),
         )
     return get_current_values_result_payload(result)
+
+
+def _explain_failure(action: str, exc: Exception, config_path: Path) -> str:
+    """Say what a program could not do with its file, without a value from the configuration."""
+    if isinstance(exc, OSError) and exc.strerror:
+        return f"The program could not {action} {config_path}: {exc.strerror}."
+    return (
+        f"The program could not {action} {config_path}, because of an unexpected error "
+        f"({type(exc).__name__}). Its log says where."
+    )
+
+
+def _explain_failed_read(exc: Exception, config_path: Path) -> str:
+    """Say why the file could not be read, with what to do about it if that is known."""
+    message = _explain_failure("read", exc, config_path)
+    if isinstance(exc, OSError) and exc.errno in (errno.EACCES, errno.EPERM):
+        message += (
+            f" The program must be allowed to read the file and to open the directory {config_path.parent}."
+        )
+    return message
 
 
 def validate_and_write_request_topic(owner_id: str) -> str:
@@ -335,7 +383,7 @@ def validate_and_write_response_topic(owner_id: str) -> str:
 
 
 class RemovedSetting(BaseModel):
-    """A setting that the user removed by emptying its field.
+    """A setting that the user removed by emptying its field or switching off its section.
 
     Attributes:
         path: The names from the top level to the setting.
@@ -347,6 +395,23 @@ class RemovedSetting(BaseModel):
 
     path: list[str] = Field(min_length=1)
     shown: Any
+
+
+class RenamedEntry(BaseModel):
+    """An entry of a Named Collection that has another name, or the name of another entry.
+
+    Attributes:
+        path: The names from the top level to the entry, with its new name. If
+            the entry is in another renamed entry, that one has its new name too.
+        was: The name of the entry in the file, whose settings and comments it
+            keeps. None for a new entry with a name that is in the file: it gets
+            nothing from the entry that had the name.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: list[str] = Field(min_length=2)
+    was: str | None
 
 
 class ValidateAndWriteRequest(BaseModel):
@@ -367,7 +432,11 @@ class ValidateAndWriteRequest(BaseModel):
         remove: The settings to remove from the file. A setting that is only
             absent from ``values`` stays. Left out of the message if empty, and
             sent only to a Config Owner whose Descriptor has
-            ``can_remove_settings`` (ADR-0018).
+            ``can_remove_settings`` (ADR-0018). The paths have the new names of
+            renamed entries.
+        renamed: The entries that got another name. Left out of the message if
+            empty, and sent only to a Config Owner whose Descriptor has
+            ``can_rename_entries`` (ADR-0019).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -376,6 +445,7 @@ class ValidateAndWriteRequest(BaseModel):
     values: dict[str, Any]
     keep_invalid_file_as: str | None = Field(default=None, exclude_if=lambda value: value is None)
     remove: list[RemovedSetting] = Field(default_factory=list, exclude_if=lambda value: not value)
+    renamed: list[RenamedEntry] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
 class ValidateAndWriteResult(BaseModel):
@@ -414,7 +484,7 @@ def _format_validation_error(error: ErrorDetails, removed: list[list[str]]) -> s
     Args:
         error: One entry of ``ValidationError.errors()``.
         removed: The paths of the settings that the user removed. If one is
-            missing now, the message says that its field cannot be empty.
+            missing now, the message says that it cannot be left out.
 
     Returns:
         ``"<dotted.field.path>: <message>"``, or just the message when the
@@ -423,7 +493,7 @@ def _format_validation_error(error: ErrorDetails, removed: list[list[str]]) -> s
     names = [str(part) for part in error["loc"]]
     loc = ".".join(names)
     if error["type"] == "missing" and names in removed:
-        return f"{loc}: This setting is required, so its field cannot be empty. Nothing was saved."
+        return f"{loc}: This setting is required, so it cannot be left out. Nothing was saved."
     return f"{loc}: {error['msg']}" if loc else error["msg"]
 
 
@@ -497,6 +567,9 @@ def handle_validate_and_write(
     without them. If one of them is required, or has another value than the user
     saw, the result is a failure and nothing is written. See ADR-0018.
 
+    Entries in ``renamed`` first get their new names in the file, so that they
+    keep the settings that are not in ``values``. See ADR-0019.
+
     Any other error, such as a full disk or a directory without write access,
     also gives a failure with the reason, and the file stays as it was. The
     answer and the log leave out the message of an unexpected error, because it
@@ -553,13 +626,10 @@ def _explain_failed_save(exc: Exception, config_path: Path) -> str:
     Returns:
         A message for the user, with what to do about it if that is known.
     """
-    if not isinstance(exc, OSError) or not exc.strerror:
-        return (
-            f"The program could not save {config_path}, because of an unexpected error "
-            f"({type(exc).__name__}). Its log says where. Nothing was saved."
-        )
     advice = ""
-    if exc.errno == errno.EBUSY:
+    if not isinstance(exc, OSError):
+        pass
+    elif exc.errno == errno.EBUSY:
         # A file that is mounted by itself cannot be replaced by another file.
         advice = " This happens if only the file is mounted in a container. Mount its directory instead."
     elif exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS) and exc.filename != str(config_path):
@@ -567,7 +637,7 @@ def _explain_failed_save(exc: Exception, config_path: Path) -> str:
             f" The program must also be allowed to write to the directory {config_path.parent}, "
             "because it makes a new file there."
         )
-    return f"The program could not save {config_path}: {exc.strerror}. Nothing was saved.{advice}"
+    return f"{_explain_failure('save', exc, config_path)} Nothing was saved.{advice}"
 
 
 def _save(
@@ -588,6 +658,14 @@ def _save(
         file_error = exc
     if refusal := _refuse_replacement(config_path, file_error, request.keep_invalid_file_as):
         return _failure_payload(request, [refusal])
+
+    renamed = [(entry.path, entry.was) for entry in request.renamed]
+    if refusals := _refuse_renames(request):
+        return _failure_payload(request, refusals)
+    try:
+        current = settings_renamed(current, renamed)
+    except EntryNotRenamableError as exc:
+        return _failure_payload(request, [str(exc)])
 
     if refusals := _refuse_removals(current, request):
         return _failure_payload(request, refusals)
@@ -610,8 +688,8 @@ def _save(
         replace_keeping_original(config_path, coerced_values, request.keep_invalid_file_as)
     else:
         try:
-            write_yaml_preserving_comments(config_path, coerced_values, model, removed)
-        except SettingNotRemovableError as exc:
+            write_yaml_preserving_comments(config_path, coerced_values, model, removed, renamed)
+        except (SettingNotRemovableError, EntryNotRenamableError) as exc:
             return _failure_payload(request, [str(exc)])
         except RoundTripError as exc:
             # ruamel.yaml is stricter than PyYAML, which read the file above.
@@ -633,11 +711,29 @@ def _failure_payload(request: ValidateAndWriteRequest, errors: list[str]) -> byt
     )
 
 
+def _refuse_renames(request: ValidateAndWriteRequest) -> list[str]:
+    """Say which renames do not fit the values of the request, which has the complete collections."""
+    refusals = []
+    for entry in request.renamed:
+        *collection, name = entry.path
+        entries = find_setting(request.values, collection)
+        new_names = {other.path[-1] for other in request.renamed if other.path[:-1] == collection}
+        if (
+            not isinstance(entries, dict)
+            or name not in entries
+            or (entry.was in entries and entry.was not in new_names)
+        ):
+            refusals.append(
+                f"{'.'.join(entry.path)}: The request does not say what happens to this entry. Nothing was saved."
+            )
+    return refusals
+
+
 def _refuse_removals(current: dict[str, Any], request: ValidateAndWriteRequest) -> list[str]:
     """Say which settings must not be removed, given the settings in the file.
 
     Args:
-        current: The settings in the file, before anything else is applied.
+        current: The settings in the file, with the new names of renamed entries.
         request: The request with the settings to remove.
 
     Returns:

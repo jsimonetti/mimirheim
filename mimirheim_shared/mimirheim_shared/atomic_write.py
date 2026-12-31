@@ -19,7 +19,7 @@ import logging
 import os
 import stat
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -27,7 +27,8 @@ from pydantic import BaseModel
 from ruamel.yaml import YAML
 
 from mimirheim_shared.field_shape import FieldShape, derive_field_shape, nested_model_of
-from mimirheim_shared.remove_settings import document_without
+from mimirheim_shared.remove_settings import SettingNotRemovableError, document_without
+from mimirheim_shared.rename_entries import Rename, document_renamed
 
 logger = logging.getLogger(__name__)
 
@@ -149,6 +150,7 @@ def write_yaml_preserving_comments(
     values: dict[str, Any],
     model: type[BaseModel] | None = None,
     removed: Sequence[Sequence[str]] = (),
+    renamed: Sequence[Rename] = (),
 ) -> None:
     """Atomically overlay ``values`` onto the YAML file at ``file_path``.
 
@@ -169,8 +171,12 @@ def write_yaml_preserving_comments(
             ``overlay_values`` so a Named Collection field is replaced
             wholesale rather than merged key by key. See ``overlay_values``.
         removed: The paths of settings to remove from the file (ADR-0018).
+        renamed: The entries of Named Collections that get another name, before
+            ``values`` and ``removed`` are applied (ADR-0019).
 
     Raises:
+        EntryNotRenamableError: If one of ``renamed`` cannot get its name. The
+            file is left untouched.
         SettingNotRemovableError: If one of ``removed`` cannot be removed
             without changing something else. The file is left untouched.
         OSError: If writing the temp file or renaming it over ``file_path``
@@ -187,6 +193,15 @@ def write_yaml_preserving_comments(
     else:
         document = {}
 
+    if renamed:
+        document = document_renamed(document, renamed, round_trip)
+    for path in list(_stale_entries(document, values, model)):
+        try:
+            document = document_without(document, [path], round_trip)
+        except SettingNotRemovableError:
+            # Linked to another part of the file. overlay_values removes it, and
+            # with it the comment above the next entry.
+            continue
     overlay_values(document, values, model)
     if removed:
         document = document_without(document, removed, round_trip)
@@ -203,6 +218,29 @@ def write_yaml_preserving_comments(
         # Not only OSError: the copy can hold a password, so it never stays.
         tmp_path.unlink(missing_ok=True)
         raise
+
+
+def _stale_entries(
+    document: Any, values: dict[str, Any], model: type[BaseModel] | None, path: tuple[str, ...] = ()
+) -> Iterator[tuple[str, ...]]:
+    """Yield the path of each entry of a Named Collection that ``values`` does not have.
+
+    ``overlay_values`` would remove it as well, but not without the comment above
+    the next entry, which ruamel.yaml keeps with the entry before it.
+    """
+    for key, value in values.items():
+        model_field = model.model_fields.get(key) if model is not None else None
+        if model_field is None or not isinstance(document.get(key), dict) or not isinstance(value, dict):
+            continue
+        nested_model = nested_model_of(model_field.annotation)
+        if derive_field_shape(model_field.annotation) is not FieldShape.NAMED_COLLECTION:
+            yield from _stale_entries(document[key], value, nested_model, (*path, key))
+            continue
+        for name, entry in document[key].items():
+            if name not in value:
+                yield (*path, key, name)
+            elif isinstance(entry, dict) and isinstance(value[name], dict):
+                yield from _stale_entries(entry, value[name], nested_model, (*path, key, name))
 
 
 def overlay_values(document: Any, values: dict[str, Any], model: type[BaseModel] | None = None) -> None:

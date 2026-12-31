@@ -94,7 +94,7 @@ Without a start the results at 20 seconds differ per run: an earlier run gave al
 
 **The price is cost.** These schedules keep the limits, but they are far from the cheapest. For the variant of 5 C the last solve ends at -8.46 EUR over 72 hours with a limit of 59 seconds. With 160 seconds for that one solve it reaches -23.67 EUR. The house was not better off without a start: at 59 seconds that schedule cost 5 EUR more, with a room that was 2 C too cold.
 
-**A start does no harm elsewhere.** As a test, 960 random households went straight to the second attempt, with and without a start: 900 generated ones and 60 of 24 and 48 hours. None lost its schedule or missed a limit by more. Four ended at other costs, all in solves that ran out of time: three lower and one higher (4.18 EUR more over 48 hours). In practice the first attempt finds a schedule for that last house, so it never gets a start.
+**A start does no harm elsewhere.** As a test, 1140 random households went straight to the second attempt, with and without a start: 1080 generated ones and 60 of 24 and 48 hours. None lost its schedule or missed a limit by more. Four ended at other costs, all in solves that ran out of time: three lower and one higher (4.18 EUR more over 48 hours). In practice the first attempt finds a schedule for that last house, so it never gets a start.
 
 ## A tank that cannot stay warm
 
@@ -113,7 +113,9 @@ An appliance (`deferrable_loads`) can need more power than the connection has le
 - **Starting late comes before leaving out.** That solve first leaves out as few appliances as possible, and then makes the total delay in steps as small as possible. Costs play no part in either. Without a proof from the solver, the warning says so, see "When the time runs out". Within the window the later solves still choose the cheapest start.
 - **An appliance with a published start does not move.** It draws its power whatever the plan says, and the automation has already programmed a later start. It counts as a load.
 - **The connection stays hard.** Loads, panels that cannot be limited and appliances with a published start can need more than it carries. A plan that ignores this would trip a fuse. There is no schedule then, and a warning names the devices, the limit and the time at which it is exceeded the most.
-- **Nothing is published as the start of an appliance that is left out**, the same as for a window without room for a run. See the limitations below.
+- **The recommended start of an appliance without a run is cleared**, with an empty retained message. Otherwise an automation could act on the start of an earlier schedule, when there is no room. One rule covers every reason for having no run: left out, a window that has passed or has no room, or no window. The topic then never holds a start that the present schedule does not contain.
+- **Not for an appliance that is running or has a published start**, because its automation has acted on the recommendation. That is judged with the starts known after the solve, so one that arrived during the solve counts. A failed solve clears nothing: the last schedule stays, and its starts with it.
+- **The empty message is sent once.** A new process does not know what an earlier one left on the topic, so it clears it once. After a reconnect the broker may have an older message, so the next solve clears it again. The reconnect itself does not, because the appliance can have started since the last solve.
 
 ## Rejected options
 
@@ -126,7 +128,7 @@ An appliance (`deferrable_loads`) can need more power than the connection has le
 
 - A load above the import limit, and panels that cannot be limited above the export limit, still leave the house without a schedule.
 - A late start is not remembered. Once the window has no room left for a run, the next solve no longer plans the appliance, unless the automation has published the start on `topic_committed_start_time`. mimirheim cannot tell a late run from a window that was never cleared.
-- The recommended start of an earlier solve stays on its topic when an appliance is left out. An automation that acts on it can start the appliance when there is no room.
+- mimirheim knows that an appliance runs only from `topic_committed_start_time`. Without that, the recommended start is cleared during the run, once the window has no room left.
 - A tank that could stay warm can still be too cold, when keeping it warm would cost another device a larger shortfall. In 900 random households that were asked too much, this happened in four. The smallest total decides, as between a room and a car. A combined heat pump can also skip heating its tank ahead of a time without room on the connection, when its house is too cold.
 - The cooling rate of a tank is constant, so a plan can show water colder than its surroundings when a tank gets no heat for days.
 - When the first attempt runs out of time, a limit that could be kept can still be missed. The simple plan does not look ahead: it does not heat early for a time without room on the connection, and it does not count on batteries or on panels that can be limited. With heat pumps with power stages, batteries with an efficiency curve and panels with production stages, the plan leaves choices open that the solver has to complete first.

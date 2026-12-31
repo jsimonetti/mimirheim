@@ -20,6 +20,7 @@ from mimirheim_shared.config_service import (
     GetCurrentValuesResult,
     InvalidConfigFile,
     RemovedSetting,
+    RenamedEntry,
     RestartRequest,
     RestartResponse,
     ValidateAndWriteRequest,
@@ -38,7 +39,7 @@ from pydantic import BaseModel, ConfigDict
 
 from config_editor.mqtt_client import ConfigEditorMqttClient
 from config_editor.registry import ConfigOwnerRegistry
-from config_editor.server import InvalidConfigFileError
+from config_editor.server import InvalidConfigFileError, UnreadableConfigFileError
 
 # Never actually read in these tests: none of them exercise the Config
 # Editor's own Config Owner behaviour (config_editor as a Config Owner of
@@ -243,6 +244,24 @@ def test_get_current_values_raises_when_the_owners_file_is_not_valid_yaml() -> N
     assert client._pending == {}
 
 
+def test_get_current_values_raises_when_the_owner_cannot_read_its_file() -> None:
+    client = ConfigEditorMqttClient(_make_config(), ConfigOwnerRegistry(), _CONFIG_PATH)
+
+    def _publish(topic: str, payload: bytes, qos: int = 0) -> None:
+        request = GetCurrentValuesRequest.model_validate_json(payload)
+        response = GetCurrentValuesResult(request_id=request.request_id, values={}, read_error="No access.")
+        client._on_message(
+            MagicMock(),
+            None,
+            _message(get_current_values_response_topic("nordpool"), get_current_values_result_payload(response)),
+        )
+
+    client._client.publish = MagicMock(side_effect=_publish)
+
+    with pytest.raises(UnreadableConfigFileError, match="No access."):
+        client.get_current_values("nordpool")
+
+
 def test_the_choice_to_replace_a_file_is_sent_only_when_it_is_made() -> None:
     """An older Config Owner refuses a request with a field that it does not know."""
     client = ConfigEditorMqttClient(_make_config(), ConfigOwnerRegistry(), _CONFIG_PATH)
@@ -268,6 +287,19 @@ def test_settings_to_remove_are_sent_with_the_value_that_the_user_saw() -> None:
 
     request = json.loads(client._client.publish.call_args.args[1])
     assert request["remove"] == [{"path": ["mqtt", "port"], "shown": 1883}]
+
+
+def test_renamed_entries_are_sent_with_their_old_name() -> None:
+    client = ConfigEditorMqttClient(_make_config(), ConfigOwnerRegistry(), _CONFIG_PATH)
+    client._client.publish = MagicMock()
+
+    with pytest.raises(TimeoutError):
+        client.submit_validate_and_write(
+            "nordpool", {}, timeout=0.01, renamed=[RenamedEntry(path=["devices", "roof"], was="shed")]
+        )
+
+    request = json.loads(client._client.publish.call_args.args[1])
+    assert request["renamed"] == [{"path": ["devices", "roof"], "was": "shed"}]
 
 
 def test_get_current_values_times_out_when_no_response_arrives() -> None:

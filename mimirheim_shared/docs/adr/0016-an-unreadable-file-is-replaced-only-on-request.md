@@ -15,7 +15,9 @@ A program whose configuration file is not valid YAML waits for a repair from the
 - **The user can replace the file after a warning.** The warning says that comments and all settings that are not entered again are lost, and names the file in which the old content is kept.
 - **The old file is never lost.** It is kept in the same directory as `<file>.invalid-1`, or the next free number. The new file and the copy are both complete and on disk before the new file takes the place of the old one in one step. After a failure at any point, the original is still in place. An earlier kept file is never overwritten. Both files have the permissions of the original.
 - **The user agrees to one name.** The program sends the name, the save repeats it, and the program compares it with the name that is free now. The save is refused if the names differ or if the file can be read again. A repair by hand is thus never overwritten, and a request cannot choose a path.
-- **New fields are sent only when they are needed.** Both sides refuse a message with an unknown field. `invalid_file` is only in the answer about an unreadable file, and `keep_invalid_file_as` only in a save after such an answer. All other messages are the same as before.
+- **A file that the program cannot read at all is never replaced from the editor.** This is a file or directory to which the program has no access, a directory in the place of the file, a disk error, or any other error while the program makes its answer. The content can be perfectly valid. The program answers with the reason in `read_error`, in the wording of ADR-0015: the path of the file and the error of the operating system, or only the kind of an unexpected error. The page shows this with the advice, and has no fields and no button to save. After a save that was refused for this reason, the fields with what the user entered stay on the page, but nothing can send them.
+- **Only a file that does not exist counts as empty.** Python 3.14 also says that a file does not exist if the directory above it is closed. The program therefore tries to open the file.
+- **New fields are sent only when they are needed.** Both sides refuse a message with an unknown field. `invalid_file` is only in the answer about a file that is not valid YAML, `read_error` only in the answer about a file that could not be read, and `keep_invalid_file_as` only in a save after such an answer. All other messages are the same as before.
 
 ## With different versions
 
@@ -25,11 +27,15 @@ A program whose configuration file is not valid YAML waits for a repair from the
 | new | old | A timeout, as before. The editor never sends the new field. |
 | old | new | A timeout when the page opens, as before. A save is refused with the error and the line. |
 
+If the program cannot read the file at all, only a new editor with a new program shows the reason. In the other combinations the page opens after a timeout, as before. A save from that page is refused, because the program first reads its file.
+
 ## Rejected options
 
 - **Only show the error.** A user of the Home Assistant add-on may have no easy way to edit the file.
 - **Overwrite without keeping the old file.** This was the original plan. It destroys the comments and all settings of the user for one wrong character.
 - **Rename the old file first.** Between the two steps there would be no configuration file.
+- **The reason in `invalid_file`.** An editor would offer to replace the file.
+- **An answer without values and without the reason.** An older editor would show the defaults as the settings of the user, and offer to save them.
 - **A flag instead of the name.** The name in the warning could then differ from the name on disk.
 
 ## Known limitations

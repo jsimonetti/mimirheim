@@ -417,15 +417,19 @@ class _FakeBroker:
 
 
 def _run_main(
-    config: dict[str, Any] | None, inputs: dict[str, str] | None, work_dir: Path
+    config: dict[str, Any] | None, inputs: dict[str, str] | None, work_dir: Path, *, readable: bool = True
 ) -> _FakeBroker:
     """Run the program once with a fake broker and return what it recorded.
 
     Without a configuration, the file is not valid YAML. The program then takes
-    the address of the broker from the environment.
+    the address of the broker from the environment. With ``readable`` False there
+    is a directory in the place of the file, which nobody can read as a file.
     """
-    path = work_dir / "config.yaml"
-    path.write_text("not: valid: yaml" if config is None else yaml.safe_dump(config))
+    path = work_dir / ("config.yaml" if readable else "directory.yaml")
+    if readable:
+        path.write_text("not: valid: yaml" if config is None else yaml.safe_dump(config))
+    else:
+        path.mkdir()
     broker = _FakeBroker(inputs)
     environment = {key: value for key, value in os.environ.items() if not key.startswith("MQTT_")}
     if config is None:
@@ -719,12 +723,17 @@ def read_contract() -> Contract:
         work_dir = Path(temporary)
         full = _FULL | {"reporting": {"enabled": True, "dump_dir": str(work_dir / "dumps")}}
         recorder.add(_run_main(_MINIMAL, _inputs(), work_dir), _MINIMAL, always=True)
+        # Without a window, the recommended start of an appliance is cleared.
+        no_window = {key: text for key, text in _inputs().items() if "window" not in key}
+        recorder.add(_run_main(_MINIMAL, no_window, work_dir), _MINIMAL, always=True)
         # Without inputs, the trigger is answered with an error status.
         recorder.add(_run_main(_MINIMAL, None, work_dir), _MINIMAL, always=True)
         # An invalid configuration makes the program wait for a corrected one.
         recorder.add(_run_main(_BASE | {"grid": {}}, None, work_dir), None, always=True)
         # A file that is not valid YAML can be replaced from the config editor.
         recorder.add(_run_main(None, None, work_dir), None, always=True)
+        # The config editor shows why a file cannot be read.
+        recorder.add(_run_main(None, None, work_dir, readable=False), None, always=True)
         recorder.add(_run_main(full, _inputs(), work_dir), full, always=False)
         recorder.add(_run_main(_MAY_IDLE, _inputs(), work_dir), _MAY_IDLE, always=False)
 

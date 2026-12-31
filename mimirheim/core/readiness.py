@@ -388,6 +388,20 @@ class ReadinessState:
         with self._lock:
             return dict(self._care_since_utc)
 
+    def committed_starts(self) -> dict[str, datetime]:
+        """Return the start that the automation published, per appliance that has one.
+
+        The solve loop reads this after a solve. A start that was published in the
+        meantime is not in the bundle, and the recommendation it follows must stay.
+        The start can be of a run that has ended.
+        """
+        with self._lock:
+            return {
+                name: self._entries[load.topic_committed_start_time][0]
+                for name, load in self._config.deferrable_loads.items()
+                if load.topic_committed_start_time in self._entries
+            }
+
     def is_ready(self) -> bool:
         """Return True if all required inputs are present and forecast coverage is sufficient.
 

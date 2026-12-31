@@ -132,7 +132,8 @@ class ObjectivesConfig(BaseModel):
             (``soc_credit_eur``), saves less than this, mimirheim publishes an
             idle schedule instead. The saving is counted against that idle
             schedule. ``balanced`` still carries out a plan that imports less
-            than the idle schedule. Set to 0.0
+            than the idle schedule, with energy that it takes out of storage
+            counted as import. Set to 0.0
             (the default) to disable the check. Does not apply to
             ``minimize_consumption``. Has no effect when an EV with an active
             charge deadline is connected, or when a deferrable load has an
@@ -165,7 +166,8 @@ class ObjectivesConfig(BaseModel):
             "storage counts. Heat runs at the same time in both, so its timing is no benefit. A "
             "plan that costs more than idling is not carried out. "
             "With balanced, a plan that imports less than the idle schedule is carried out "
-            "whatever its benefit is. "
+            "whatever its benefit is. Energy that it takes out of storage counts as import, and "
+            "energy that it adds as import saved. "
             "Not applied while an EV "
             "charge deadline is active or a deferrable load has a window, is running, or has "
             "a committed start. Not applied either when the idle schedule would exceed "
@@ -2452,8 +2454,8 @@ class DeferrableLoadConfig(BaseModel):
             after each solve cycle. An automation can subscribe to this topic
             to program the appliance at the optimal time. The value is the
             UTC datetime of the first nonzero-setpoint step in the schedule
-            for this load. When the load is in running or committed state (no
-            binary optimisation occurred), nothing is published.
+            for this load. An empty message clears the topic when the schedule
+            has no run. Nothing is published in running or committed state.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -2495,8 +2497,9 @@ class DeferrableLoadConfig(BaseModel):
         description=(
             "Optional MQTT topic to which mimirheim publishes the solver-recommended start "
             "datetime (ISO 8601 UTC, retained) after each solve. The value is the UTC "
-            "datetime of the first nonzero-setpoint step for this load. Only published "
-            "when the load is in binary scheduling state (not running/committed)."
+            "datetime of the first nonzero-setpoint step for this load. An empty message "
+            "clears the topic when the schedule has no run for the load. Nothing is published "
+            "while the load is running or has a committed start."
         ),
     )
 

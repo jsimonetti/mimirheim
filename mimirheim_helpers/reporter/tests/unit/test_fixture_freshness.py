@@ -19,7 +19,7 @@ from mimirheim.core.bundle import DeviceSetpoint, ScheduleStep, SolveResult
 _NOT_SHOWN = {"mode"}
 
 # The dump leaves out a value that is null. In the fixture a car has to be charged, so
-# idling is not an option and there is no cost of idling. The reports do not show it.
+# idling is not an option and there is no cost of idling, also after a refresh.
 # ``test_render_against_fixture.py`` adds it and renders the fixture.
 _NULL_IN_FIXTURE = {"idle_cost_eur"}
 

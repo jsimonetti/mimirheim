@@ -11,7 +11,8 @@ Current transformations, applied in order by the solve loop in ``__main__``:
    gains less than ``config.objectives.min_dispatch_gain_eur`` over an idle one
    (all storage idle, grid covers what is left), publish the idle schedule,
    unless that would break a grid limit. Under ``balanced``, a schedule that
-   imports less than the idle one is kept as well.
+   imports less than the idle one is kept as well. Energy that it takes out of
+   storage counts as import.
 
 Closed-loop enforcer assignment (setting ``DeviceSetpoint.zero_exchange_active``)
 is performed by ``mimirheim.core.control_arbitration.assign_control_authority``,
@@ -51,8 +52,8 @@ _LIMIT_TOLERANCE_KW: float = 1e-4
 # rounding of floating-point numbers.
 _SAME_POWER_KW: float = 1e-9
 
-# A plan imports less than its idle schedule only if the difference is larger than
-# this, in kW on average over the horizon. That is 0.0024 kWh in a day. The solver
+# A plan imports less than its idle schedule only if the difference, with the change
+# in stored energy, is larger than this, in kW on average over the horizon. That is 0.0024 kWh in a day. The solver
 # may miss the power balance of a step by this much (``solver_backend``), so a
 # smaller difference can be an error in the numbers.
 _SAME_IMPORT_KW: float = 1e-4
@@ -126,7 +127,8 @@ def apply_gain_threshold(
     - The idle schedule has the same power for every device as the plan. Then
       there is nothing to suppress.
     - Under ``balanced``, the plan imports less than the idle schedule. It may
-      cost money on purpose, for self-sufficiency.
+      cost money on purpose, for self-sufficiency. Energy that it takes out of
+      storage counts as import, and energy that it adds as import saved.
 
     Args:
         result: The output of ``build_and_solve``. Not mutated.
@@ -206,11 +208,24 @@ def _same_power(plan: list[ScheduleStep], idle: list[ScheduleStep]) -> bool:
 
 
 def _imports_less(plan: list[ScheduleStep], idle: list[ScheduleStep]) -> bool:
-    """Return whether the plan takes less energy from the grid than the idle schedule."""
-    less_kw = sum(
+    """Return whether the plan takes less energy from grid and storage than the idle schedule.
+
+    A kWh that the plan takes out of the cells counts as a kWh of import, and a
+    kWh that it adds counts as a kWh less. So storing sun counts as importing
+    less. Emptying storage or filling it from the grid never does, because the
+    losses only make the grid side worse. See ADR 0003, "The gain threshold".
+    """
+    less_kwh = STEP_HOURS * sum(
         other.grid_import_kw - step.grid_import_kw for step, other in zip(plan, idle, strict=True)
     )
-    return less_kw > _SAME_IMPORT_KW * len(plan)
+    at_rest = idle[-1].devices
+    added_kwh = sum(
+        setpoint.soc_kwh - rest_kwh
+        for name, setpoint in plan[-1].devices.items()
+        # Heat has no charge, and neither has a car that is not plugged in.
+        if setpoint.soc_kwh is not None and (rest_kwh := at_rest[name].soc_kwh) is not None
+    )
+    return less_kwh + added_kwh > _SAME_IMPORT_KW * STEP_HOURS * len(plan)
 
 
 def _first_limit_breach(schedule: list[ScheduleStep], config: MimirheimConfig) -> str | None:

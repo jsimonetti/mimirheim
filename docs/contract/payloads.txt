@@ -47,6 +47,9 @@ model ValidateAndWriteRequest  keep_invalid_file_as: string or null; default nul
 model ValidateAndWriteRequest  remove: array of object; optional
 model ValidateAndWriteRequest  remove[].path: array of string (min items 1); required
 model ValidateAndWriteRequest  remove[].shown: any; required
+model ValidateAndWriteRequest  renamed: array of object; optional
+model ValidateAndWriteRequest  renamed[].path: array of string (min items 2); required
+model ValidateAndWriteRequest  renamed[].was: string or null; required
 model ValidateAndWriteRequest  request_id: string; required
 model ValidateAndWriteRequest  values: object; required
 {MQTT_PREFIX}/config-service/mimirheim-core/descriptor  model Descriptor
@@ -54,6 +57,7 @@ model ValidateAndWriteRequest  values: object; required
 {MQTT_PREFIX}/config-service/mimirheim-core/get_current_values/request  model GetCurrentValuesRequest
 {MQTT_PREFIX}/config-service/mimirheim-core/get_current_values/response  sends .invalid_file.error: text
 {MQTT_PREFIX}/config-service/mimirheim-core/get_current_values/response  sends .invalid_file.keep_as: "config.yaml.invalid-1"
+{MQTT_PREFIX}/config-service/mimirheim-core/get_current_values/response  sends .read_error: text
 {MQTT_PREFIX}/config-service/mimirheim-core/get_current_values/response  sends .request_id: text
 {MQTT_PREFIX}/config-service/mimirheim-core/get_current_values/response  sends .values: empty object
 {MQTT_PREFIX}/config-service/mimirheim-core/restart/request  model RestartRequest
@@ -157,7 +161,7 @@ model ValidateAndWriteRequest  values: object; required
 {prefix}/input/thermal_boiler/{name}/temp_c  accepts 1 -> float
 {prefix}/input/thermal_boiler/{name}/temp_c  accepts 1.5 -> float
 {prefix}/output/battery/{name}/exchange_mode  sends (payload): "false" or "true"
-{prefix}/output/deferrable/{name}/recommended_start  sends (payload): UTC time ending in Z
+{prefix}/output/deferrable/{name}/recommended_start  sends (payload): UTC time ending in Z or empty
 {prefix}/output/ev/{name}/exchange_mode  sends (payload): "false" or "true"
 {prefix}/output/ev/{name}/loadbalance  sends (payload): "false" or "true"
 {prefix}/output/pv/{name}/is_curtailed  sends (payload): "false" or "true"

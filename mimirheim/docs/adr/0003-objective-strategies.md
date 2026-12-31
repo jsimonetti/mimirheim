@@ -151,8 +151,24 @@ Added: 2026-12-31. `min_dispatch_gain_eur` prevents that storage works for a gai
 **`balanced` keeps a plan that imports less than its idle schedule**, whatever it gains. It pays for self-sufficiency on purpose. Example: with import at 0.25 and export at 0.24 EUR/kWh, a battery with an efficiency of 0.9 each way stores 1 kWh of sun. That costs 0.0375 EUR more than idling and imports 0.81 kWh less. A plan that imports as much or more has only money as a reason, so it needs the threshold. `minimize_consumption` is never idled.
 
 - **Any real difference in import is enough.** The tolerance is 0.0001 kW on average over the horizon, which is the error that the solver backend accepts in one step. In 1000 random households of at most 4 hours, a difference was either below 0.00001 kWh or above 0.001 kWh, and the tolerance for 4 hours is 0.0004 kWh.
-- **A plan that empties a battery imports less too**, although the energy has to be bought back later. So `balanced` carries out such a plan also when it gains nothing.
+- **Stored energy counts as import.** A kWh that the plan takes out of the cells counts as a kWh of import, and a kWh that it adds as a kWh less. The next section explains why.
 - **Rejected: money only.** It would undo what `balanced` is for.
 - **Rejected: the weighted score that the solver minimises.** It is not in EUR, and what the threshold means would depend on the weights.
+
+**How `balanced` counts stored energy.** Until this rule, a plan that only emptied a battery imported less and was always carried out, although the energy is bought back later. The rule counts a kWh in the cells as a whole kWh, without losses. What enters the house must leave it or be lost, so the rule says the same as: the plan uses more sun that idling would export than it loses in storage. Per kWh, with an efficiency of 0.9 each way:
+
+| Plan | Less import from the grid | Change in the cells | Together | Needs the threshold |
+|---|---|---|---|---|
+| Only empties a battery | 0.90 | -1.00 | -0.10 | yes |
+| Fills a battery from the grid | -1.00 | 0.90 | -0.10 | yes |
+| Stores sun for later | 0 | 0.90 | 0.90 | no |
+| Stores sun and uses it | 0.81 | 0 | 0.81 | no |
+
+- **Losses need no factor.** They are already in the import and in the charge, and they always make the first two plans worse. Even a store without losses reaches only 0 there.
+- **`soc_credit_eur` does count the efficiency of taking energy out**, because it says what stored energy is worth in money. Here only the sign of the sum matters. The average efficiency of the credit would keep plans that only empty a battery: at its most efficient power, a battery gives more than its average. In 1000 random households that kept 34 plans that this rule idles.
+- **Rejected: a kWh in full when it is taken out, and after losses when it is added.** It is more exact for a plan that adds energy, but needs two rules. It decided the same in all 1000 households.
+- **All storage counts**, also a car that can only charge. It never gives energy back, so it has no `soc_credit_eur`, but sun in the car does not have to be bought for it later. Heat in a tank does not count: heat runs at the same time in the idle schedule, so the tank ends the same.
+- **A plan that stores sun is now carried out also when nothing is used within the horizon.** Before, its import was the same as with idling, so it needed the threshold.
+- **Effect.** In 1000 random households with a threshold of 0.10 EUR, 80 more plans are idled and 8 fewer. The 80 imported 339 kWh less than idling, but took 373 kWh out of storage, and cost 1.33 EUR more with that energy at its value in `soc_credit_eur`.
 
 **`idle_cost_eur` is published only when the comparison was made.** It is null when idling is not an option, for instance without a threshold or when the idle schedule breaks a grid limit. The cost of a schedule that mimirheim could never publish would invite the question why it was not chosen. It is null and not absent, as other optional values in a payload are, so an automation can always read it. A number of 0 would be a real cost.

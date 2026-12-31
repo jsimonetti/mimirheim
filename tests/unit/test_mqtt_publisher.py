@@ -5,7 +5,7 @@ QoS settings, retain flags, and JSON payloads of publish() calls.
 """
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
 import pytest
@@ -1144,26 +1144,107 @@ def test_deferrable_recommended_start_not_published_when_topic_not_configured() 
     assert "recommended_start" in calls[0].args[0]
 
 
-def test_deferrable_recommended_start_not_published_when_load_not_scheduled() -> None:
-    """When deferrable_recommended_starts is empty, no recommended-start topic is published."""
-    mock_client = MagicMock()
-    config = _make_config_with_deferrable_rec_start("mimir/load/wash/recommended_start")
-    publisher = MqttPublisher(client=mock_client, config=config)
+_WASH_START_TOPIC = "mimir/load/wash/recommended_start"
+_WASH_SOLVE = datetime(2025, 6, 1, 6, 0, tzinfo=UTC)
+_WASH_START = datetime(2025, 6, 1, 6, 30, tzinfo=UTC)
 
-    result = SolveResult(
-        strategy="minimize_cost",
-        objective_value=0.0,
-        solve_status="optimal",
-        schedule=[],
-        deferrable_recommended_starts={},
-    )
-    publisher.publish_result(result)
 
-    calls = [
-        c for c in mock_client.publish.call_args_list
-        if "recommended_start" in c.args[0]
-    ]
-    assert len(calls) == 0
+class _WashingMachine:
+    """A publisher for a house with one appliance, and what its start topic received.
+
+    A run takes two steps, so half an hour. Every solve is at ``_WASH_SOLVE``.
+    """
+
+    def __init__(self) -> None:
+        self._client = MagicMock()
+        self.publisher = MqttPublisher(
+            client=self._client, config=_make_config_with_deferrable_rec_start(_WASH_START_TOPIC)
+        )
+
+    def publish(
+        self, planned: datetime | None, committed: datetime | None = None, steps: int = 8
+    ) -> None:
+        """Publish a schedule with this planned start, or without a run."""
+        step = ScheduleStep(t=0, grid_import_kw=0.0, grid_export_kw=0.0, devices={})
+        self.publisher.publish_result(
+            SolveResult(
+                strategy="minimize_cost",
+                objective_value=0.0,
+                solve_status="optimal",
+                solve_time_utc=_WASH_SOLVE,
+                schedule=[step] * steps,
+                deferrable_recommended_starts={} if planned is None else {"wash": planned},
+            ),
+            committed_starts={} if committed is None else {"wash": committed},
+        )
+
+    def received(self) -> list[str]:
+        """Return the payloads on the start topic since the last call."""
+        calls = [c for c in self._client.publish.call_args_list if c.args[0] == _WASH_START_TOPIC]
+        assert all(c.kwargs == {"qos": 1, "retain": True} for c in calls)
+        self._client.publish.reset_mock()
+        return [c.args[1] for c in calls]
+
+
+@pytest.mark.rule("DL-04")
+def test_the_start_of_an_appliance_without_a_run_is_cleared_once() -> None:
+    house = _WashingMachine()
+    house.publish(_WASH_START)
+    house.publish(None)
+    house.publish(None)
+    house.publish(_WASH_START)
+    house.publish(None)
+    start = "2025-06-01T06:30:00Z"
+    assert house.received() == [start, "", start, ""]
+
+
+def test_a_start_from_before_a_restart_is_cleared() -> None:
+    """A new process does not know what is on the topic, so it clears it once."""
+    house = _WashingMachine()
+    house.publish(None)
+    assert house.received() == [""]
+
+
+@pytest.mark.rule("DL-06")
+@pytest.mark.parametrize(
+    ("minutes", "cleared"),
+    [
+        pytest.param(300, False, id="committed, beyond the horizon"),
+        pytest.param(15, False, id="committed"),
+        pytest.param(0, False, id="starts now"),
+        pytest.param(-29, False, id="running"),
+        pytest.param(-30, True, id="ended"),
+    ],
+)
+def test_the_start_of_an_appliance_that_runs_or_is_committed_stays(
+    minutes: int, cleared: bool
+) -> None:
+    house = _WashingMachine()
+    house.publish(_WASH_START)
+    house.received()
+    house.publish(None, committed=_WASH_SOLVE + timedelta(minutes=minutes))
+    assert house.received() == ([""] if cleared else [])
+
+
+def test_without_a_schedule_the_start_stays() -> None:
+    house = _WashingMachine()
+    house.publish(None, steps=0)
+    assert house.received() == []
+
+
+def test_a_reconnect_clears_nothing_until_the_next_solve() -> None:
+    """The appliance can have started since the solve, and the publisher cannot tell.
+
+    The next solve clears the topic again, because the broker may have come back
+    with an older message.
+    """
+    house = _WashingMachine()
+    house.publish(None)
+    house.received()
+    house.publisher.republish_last_result()
+    assert house.received() == []
+    house.publish(None)
+    assert house.received() == [""]
 
 
 # ---------------------------------------------------------------------------

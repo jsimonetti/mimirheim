@@ -649,7 +649,10 @@ def main() -> None:
                 readiness.battery_care_history(),
             )
             if result.solve_status != "infeasible":
-                publisher.publish_result(result)
+                publisher.publish_result(
+                    result,
+                    committed_starts=bundle.deferrable_start_times | readiness.committed_starts(),
+                )
             else:
                 # Debug dump files are named after triggered_at_utc, so this
                 # timestamp leads the operator to the matching dump.

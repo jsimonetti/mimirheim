@@ -24,6 +24,7 @@ This module imports from ``mimirheim.core.bundle``, ``mimirheim.config.schema`` 
 import json
 import logging
 import threading
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -36,6 +37,7 @@ from mimirheim.core.bundle import (
 )
 from mimirheim.core.forecast import floor_to_15min
 from mimirheim.core.steps import STEP, STEP_HOURS
+from mimirheim.devices.deferrable_load import run_has_not_ended
 from mimirheim.devices.registry import DEVICE_CLASSES
 from mimirheim.io.device_outputs import DEVICE_OUTPUTS, DeviceOutputs
 
@@ -116,6 +118,13 @@ class MqttPublisher:
             for section, outputs in DEVICE_OUTPUTS.items()
             for name, device in getattr(config, section).items()
         }
+        # The appliances whose start topic is known to be empty, so that an empty
+        # message is not repeated on every solve. A new process knows of none and
+        # clears each topic once. The lock keeps this set in step with the topic:
+        # the solve loop publishes a new result while the network thread may
+        # publish the last one again.
+        self._starts_lock = threading.Lock()
+        self._cleared_starts: set[str] = set()
         # Freshest observed full-charge timestamps, set by the solve loop just
         # before publishing. See set_battery_care_overrides.
         # The solve loop and the MQTT network thread both set and publish care
@@ -155,7 +164,9 @@ class MqttPublisher:
             return result.solve_time_utc
         return floor_to_15min(datetime.now(UTC))
 
-    def publish_result(self, result: SolveResult) -> None:
+    def publish_result(
+        self, result: SolveResult, committed_starts: Mapping[str, datetime] | None = None
+    ) -> None:
         """Publish a ``SolveResult`` to all output topics.
 
         Publishes, in order:
@@ -169,7 +180,8 @@ class MqttPublisher:
         5. EV closed-loop topics: exchange mode and load-balance command.
         6. Battery exchange-mode topics.
         7. Hybrid inverter exchange-mode topics.
-        8. Recommended start times for deferrable loads the solver scheduled.
+        8. Recommended start times for deferrable loads the solver scheduled,
+           and an empty message for those without a run in the schedule.
 
         Items 4 to 8 are published only for devices whose configuration
         declares the matching capability and output topic, so a minimal
@@ -184,6 +196,9 @@ class MqttPublisher:
 
         Args:
             result: The output from the most recent ``build_and_solve`` call.
+            committed_starts: The start that the automation published, per
+                appliance that has one. None if it is not known, and then no
+                recommended start is cleared.
         """
         self._last_result = result
 
@@ -271,7 +286,7 @@ class MqttPublisher:
                     self._publish_retained(topic, payload)
 
             # 8. The starts that the solver recommends.
-            self._publish_recommended_starts(result)
+            self._publish_recommended_starts(result, step_start, committed_starts)
 
         # 9. Full-charge policy status, outside the schedule guard: the floor
         # and the last-full timestamp are true whether or not this solve
@@ -509,23 +524,46 @@ class MqttPublisher:
         """Publish a retained message."""
         self._client.publish(topic, payload, qos=1, retain=True)
 
-    def _publish_recommended_starts(self, result: SolveResult) -> None:
-        """Publish the start that the solver chose for each load it planned.
+    def _publish_recommended_starts(
+        self,
+        result: SolveResult,
+        solve_time: datetime,
+        committed_starts: Mapping[str, datetime] | None,
+    ) -> None:
+        """Publish the start that the solver chose for each load, or clear it.
 
         The payload is an ISO 8601 UTC time with second precision, such as
-        ``2025-06-01T06:30:00Z``. A load that is already running, or whose
-        configuration has no topic for this, gets no message.
+        ``2025-06-01T06:30:00Z``. A load without a run in the schedule gets an
+        empty message, which removes the start of an earlier schedule from the
+        broker. A load that is running or has a committed start gets no message:
+        its automation has acted on that start. See ADR 0013, "An appliance that
+        does not fit".
 
         Args:
             result: The completed ``SolveResult`` from the current solve cycle.
+            solve_time: The start of the schedule.
+            committed_starts: As for ``publish_result``.
         """
-        for device_name, start in result.deferrable_recommended_starts.items():
-            if device_name not in self._devices:
-                continue
-            outputs, device = self._devices[device_name]
-            topic = outputs.recommended_start_topic(device)
-            if topic is not None:
-                self._publish_retained(topic, start.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        with self._starts_lock:
+            if committed_starts is None:
+                # After a reconnect. The broker may have come back with an older
+                # start, so the next solve clears the topic again.
+                self._cleared_starts.clear()
+            for name, (outputs, device) in self._devices.items():
+                topic = outputs.recommended_start_topic(device)
+                if topic is None:
+                    continue
+                start = result.deferrable_recommended_starts.get(name)
+                if start is not None:
+                    self._publish_retained(topic, start.strftime("%Y-%m-%dT%H:%M:%SZ"))
+                    self._cleared_starts.discard(name)
+                    continue
+                if committed_starts is None or name in self._cleared_starts:
+                    continue
+                committed = committed_starts.get(name)
+                if committed is None or not run_has_not_ended(device, committed, solve_time):
+                    self._publish_retained(topic, "")
+                    self._cleared_starts.add(name)
 
     def publish_last_solve_status(
         self, result: SolveResult | None, error: str | None
@@ -594,6 +632,9 @@ class MqttPublisher:
         Called from ``mqtt_client``'s ``on_connect`` callback when the broker
         reconnects. Re-publishing restores the retained topics after a broker
         restart has dropped its retained state.
+
+        A recommended start that the result cleared is not cleared again here:
+        the appliance can have started since then. The next solve does that.
 
         The payloads are byte-identical to the original publication. In
         particular the step time axis still refers to the solve that produced

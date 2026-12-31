@@ -66,6 +66,7 @@ def test_payload_bytes_is_a_valid_descriptor_for_mimirheim_config() -> None:
     assert descriptor.form_spec == resolve_field_shapes(MimirheimConfig, MIMIRHEIM_CONFIG_FORM_SPEC)
     assert descriptor.json_schema == MimirheimConfig.model_json_schema() | {
         "can_remove_settings": True,
+        "can_rename_entries": True,
         "default_topics": default_topic_templates(MimirheimConfig)
     }
 

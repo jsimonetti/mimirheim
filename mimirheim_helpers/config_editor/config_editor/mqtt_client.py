@@ -31,6 +31,7 @@ from mimirheim_shared.config_service import (
     GetCurrentValuesRequest,
     GetCurrentValuesResult,
     RemovedSetting,
+    RenamedEntry,
     RestartRequest,
     RestartResponse,
     ValidateAndWriteRequest,
@@ -48,7 +49,7 @@ from pydantic import ValidationError
 from config_editor.config import CONFIG_OWNER_DISPLAY_NAME, CONFIG_OWNER_ID, ConfigEditorConfig
 from config_editor.formspec import CONFIG_EDITOR_CONFIG_FORM_SPEC
 from config_editor.registry import ConfigOwnerRegistry
-from config_editor.server import InvalidConfigFileError
+from config_editor.server import InvalidConfigFileError, UnreadableConfigFileError
 
 logger = logging.getLogger(__name__)
 
@@ -335,6 +336,7 @@ class ConfigEditorMqttClient(MqttDaemon):
         timeout: float = 10.0,
         keep_invalid_file_as: str | None = None,
         remove: Sequence[RemovedSetting] = (),
+        renamed: Sequence[RenamedEntry] = (),
     ) -> ValidateAndWriteResult:
         """Publishes a validate_and_write request and blocks until the Config Owner replies.
 
@@ -354,6 +356,8 @@ class ConfigEditorMqttClient(MqttDaemon):
                 to replace a file that is not valid YAML.
             remove: The settings to remove from the file. Only for a Config
                 Owner whose Descriptor has `can_remove_settings`.
+            renamed: The entries that got another name. Only for a Config Owner
+                whose Descriptor has `can_rename_entries`.
 
         Returns:
             The Config Owner's `ValidateAndWriteResult`.
@@ -372,6 +376,7 @@ class ConfigEditorMqttClient(MqttDaemon):
                 values=values,
                 keep_invalid_file_as=keep_invalid_file_as,
                 remove=list(remove),
+                renamed=list(renamed),
             )
             self._client.publish(
                 validate_and_write_request_topic(owner_id),
@@ -403,6 +408,7 @@ class ConfigEditorMqttClient(MqttDaemon):
 
         Raises:
             InvalidConfigFileError: If the Config Owner's file is not valid YAML.
+            UnreadableConfigFileError: If the Config Owner could not read its file.
             TimeoutError: If no response arrives within `timeout` seconds.
         """
         request_id = str(uuid.uuid4())
@@ -424,6 +430,8 @@ class ConfigEditorMqttClient(MqttDaemon):
             assert pending.result is not None  # ready implies _handle_get_current_values_response set it
             if pending.result.invalid_file is not None:
                 raise InvalidConfigFileError(pending.result.invalid_file)
+            if pending.result.read_error is not None:
+                raise UnreadableConfigFileError(pending.result.read_error)
             return pending.result.values
         finally:
             with self._pending_lock:

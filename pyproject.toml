@@ -42,7 +42,7 @@ epexpredictor = [
     "requests>=2.34.2",
 ]
 pv-fetcher = [
-    "forecast-solar>=6.0.0",
+    "forecast-solar>=6.1.0",
 ]
 pv-openmeteo = [
     "open-meteo-solar-forecast>=0.1.32",
@@ -75,7 +75,7 @@ baseload-ha-db-mysql = [
     "pymysql>=1.2.4",
 ]
 reporter = [
-    "plotly>=7.2.0",
+    "plotly>=7.3.0",
 ]
 config-editor = [
     "jinja2>=3.0",
@@ -127,7 +127,7 @@ dev = [
     "pytest-asyncio>=1.5.0",
     "pytest-benchmark>=5.3.1",
     "amqtt>=0.11",
-    "plotly>=7.2.0",
+    "plotly>=7.3.0",
     "freezegun>=1.4",
     # Was also a core runtime dependency until it was recognised as test-only.
     # The floor stays at the version core pinned so the lock does not regress.
