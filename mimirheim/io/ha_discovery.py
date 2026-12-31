@@ -4,7 +4,7 @@ This module publishes a single MQTT discovery payload so that Home Assistant
 automatically creates entities for all mimirheim outputs and control inputs without
 manual HA YAML configuration.
 
-The HA MQTT device JSON format is used (requires HA 2024.2+). A single
+The HA MQTT device JSON format is used (requires HA 2024.11+). A single
 retained QoS-1 payload is published to:
 
     {discovery_prefix}/device/{device_id}/config

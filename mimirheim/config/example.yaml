@@ -749,7 +749,7 @@ readiness:
 #   - status: binary_sensor for availability, sensor for last solve info
 
 homeassistant:
-  # Requires Home Assistant 2024.2 or later. Uses the HA MQTT device JSON
+  # Requires Home Assistant 2024.11 or later. Uses the HA MQTT device JSON
   # discovery format: a single retained topic per mimirheim instance at
   # {discovery_prefix}/device/{device_id}/config encodes all entities.
   # Publishing an empty payload to that topic removes the device from HA.

@@ -810,7 +810,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Tests first > Existing tests to update | obsolete | One-time replacement of old tests. |
 | Implementation | obsolete | Heading without text of its own; its subsections have their own rows. |
 | Implementation > `mimirheim/io/ha_discovery.py` — rewrite `publish_discovery()` | in-code | `mimirheim/io/ha_discovery.py::def publish_discovery` |
-| Example config note | in-code | `mimirheim/config/example.yaml::Requires Home Assistant 2024.2 or later` |
+| Example config note | in-code | `mimirheim/config/example.yaml::Requires Home Assistant 2024.11 or later` |
 | Acceptance criteria | obsolete | Commands and checks for finished work, all covered by the test suite. |
 
 ### plans/done/49_topic_autoderiv_global.md
