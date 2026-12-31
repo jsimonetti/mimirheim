@@ -9,7 +9,8 @@ Zonneplan is a Dutch supplier with dynamic prices. Its app interface returns the
 
 ## Decision
 
-- **The daemon handles the login.** It sends the email, waits a short time for the click, and continues at the next trigger if needed. No command inside the container is required.
+- **The daemon handles the login.** It sends the email and looks for the click in the background until the link expires. Then it fetches the prices without another trigger. No command inside the container is required. (Changed on 2026-12-31. Before, it looked for 30 seconds and after that only when a trigger arrived, so a later click was usually missed.)
+- **One login at a time.** While a login is pending, a trigger does nothing and no second email is sent. An expired login is not repeated by itself, because nobody may be there to read the emails. The next trigger starts a new one.
 - **The login state is stored in files.** The token and the pending login survive a restart only if they are on a Docker volume.
 - **A failed login never stops the daemon.** The last published prices stay on the broker.
 - **The export price is a formula.** The interface has no export price per hour. The formula can use the price with and without tax.
@@ -20,10 +21,11 @@ Zonneplan is a Dutch supplier with dynamic prices. Its app interface returns the
 
 ## Rejected options
 
+- **Waiting up to four minutes inside the run.** The helper would not answer triggers, configuration messages or a stop signal during that time.
 - **A separate login command.** The user would need a command line inside the container.
 - **Keeping the summary call next to the new one.** Nothing else used it.
 
 ## Known limitations
 
-- The login email is valid for a few minutes. The daemon looks for the click for 30 seconds and after that only when a trigger arrives. With a few triggers per day, a click after those 30 seconds is missed, and the next trigger sends a new email.
+- The login email is valid for about five minutes. The daemon stops looking after four, to leave time for the token exchange. A click after that has no effect.
 - The rate limits of the interface are not known. The helper does not use conditional requests.

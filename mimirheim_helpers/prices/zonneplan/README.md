@@ -16,8 +16,9 @@ an email OTP flow that the daemon handles automatically.
 1. On each trigger message the daemon checks whether a valid access token is
    available on disk.
 2. If no token exists, or the token has expired and cannot be refreshed, the
-   daemon sends a login email to the configured address and begins polling for
-   activation. **The user must click the link in the email once.**
+   daemon sends a login email to the configured address and looks for the click
+   in the background. **The user must click the link in the email once, within
+   four minutes.**
 3. Once authenticated, the daemon fetches the configured consumer-price chart
    (hourly or quarter-hourly, see `price_interval` below) from
    `GET /api/consumer-prices/charts/{chart_name}`, applies the configured
@@ -108,19 +109,15 @@ volumes:
 
 The daemon handles authentication without any CLI commands:
 
-1. **First run with no token**: The daemon logs a WARNING and sends a login
-   email. Check your inbox and click the activation link.
-2. **Polling**: While waiting for the click, every trigger cycle logs a
-   WARNING (`Still waiting for Zonneplan activation — click the link...`).
-3. **After activation**: The daemon saves the token and immediately continues
-   to fetch prices. No restart is needed.
-4. **Subsequent runs**: The access token is refreshed automatically. The login
-   email is only sent again if the refresh token itself expires (typically
-   after weeks or months).
+1. **First run with no token**: at the first trigger the daemon sends a login email and logs a WARNING. Check your inbox and click the activation link within four minutes.
+2. **Waiting for the click**: the daemon asks Zonneplan every two seconds whether you clicked, in the background. Meanwhile it handles other messages, such as those of the config editor. A trigger does not send a second email and does not fetch prices. It logs a WARNING (`Still waiting for Zonneplan activation`).
+3. **After the click**: the daemon saves the token, and fetches and publishes the prices at once. No restart and no new trigger are needed. If `stats_topic` is set, this fetch is reported as a run of its own.
+4. **No click within four minutes**: the daemon logs once that the link has expired and stops looking. It does not send a new email by itself. The next trigger does, for example the button in Home Assistant.
+5. **Subsequent runs**: the access token is refreshed automatically. The login email is only sent again if the refresh token itself expires (typically after weeks or months).
 
-The pending-auth state is persisted to a `_pending.json` file alongside the
-token file. If the container restarts mid-authentication, the daemon resumes
-polling the same activation UUID rather than sending a new email.
+The pending login is stored in a `_pending.json` file next to the token file. If the container restarts while a login is pending, the daemon continues to look for the click for the rest of the four minutes, without a trigger and without a new email. If you corrected a wrong email address, the new address is used after the pending login has expired.
+
+If the connection to Zonneplan fails while the daemon waits, it keeps trying until the link expires. If Zonneplan refuses the login three times after the click, the daemon stops, and the next trigger sends a new email.
 
 ---
 

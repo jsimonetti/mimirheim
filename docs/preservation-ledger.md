@@ -1417,8 +1417,8 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Configuration schema (`config.py`) | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/config.py::class ZonneplanApiConfig(BaseModel)` |
 | Token and pending-auth state (`token.py`) | adr | `mimirheim_helpers/docs/adr/0004-supplier-prices-from-zonneplan.md::The login state is stored in files` |
 | API client (`api.py`) | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/api.py::class ZonneplanClient` |
-| In-daemon authentication flow (`auth.py`) | ticket | 37: Complete a Zonneplan login that is confirmed late. The function itself is in `mimirheim_helpers/prices/zonneplan/zonneplan_prices/auth.py::def attempt_auth` |
-| In-daemon authentication flow (`auth.py`) > Logging during auth | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/auth.py::Still waiting for Zonneplan activation` |
+| In-daemon authentication flow (`auth.py`) | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/auth.py::class BackgroundLogin` |
+| In-daemon authentication flow (`auth.py`) > Logging during auth | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/__main__.py::Still waiting for Zonneplan activation` |
 | Fetcher (`fetcher.py`) | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/fetcher.py::def fetch_prices` |
 | Daemon (`__main__.py`) | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/__main__.py::class ZonneplanPricesDaemon(HelperDaemon)` |
 | Status reporting | in-code | `mimirheim_helpers/prices/zonneplan/zonneplan_prices/auth.py::Login email sent. Check your inbox` |
@@ -1427,10 +1427,10 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Tests to write first (TDD) > `tests/test_config.py` | in-code | `mimirheim_helpers/prices/zonneplan/tests/test_config.py::def test_invalid_import_formula_rejected`. A missing trigger topic is now derived instead of refused. |
 | Tests to write first (TDD) > `tests/test_token.py` | in-code | `mimirheim_helpers/prices/zonneplan/tests/test_token.py::def test_returns_false_when_requested_at_is_6_minutes_ago` |
 | Tests to write first (TDD) > `tests/test_fetcher.py` | in-code | `mimirheim_helpers/prices/zonneplan/tests/test_fetcher.py::def test_excl_tax_formula_applied` |
-| Tests to write first (TDD) > `tests/test_auth.py` | in-code | `mimirheim_helpers/prices/zonneplan/tests/test_auth.py::def test_resumes_polling_existing_uuid_on_restart` |
+| Tests to write first (TDD) > `tests/test_auth.py` | in-code | `mimirheim_helpers/prices/zonneplan/tests/test_login.py::def test_a_restart_continues_the_pending_login_without_a_trigger` |
 | Tests to write first (TDD) > `tests/test_api.py` | in-code | `mimirheim_helpers/prices/zonneplan/tests/test_api.py::def test_returns_none_when_not_activated` |
 | Implementation sequence | obsolete | Order of work for finished work, or a step without content of its own. |
-| Acceptance criteria | ticket | 37: Complete a Zonneplan login that is confirmed late. "The next trigger cycle completes authentication" only holds within four minutes of the email. The other checks are built. |
+| Acceptance criteria | in-code | `mimirheim_helpers/prices/zonneplan/tests/test_login.py::def test_a_late_click_completes_the_login_and_publishes_prices`. "The next trigger cycle completes authentication" is replaced: the login completes in the background, without a trigger. |
 
 ### plans/done/59_helper_forecast_sensors.md
 

@@ -84,16 +84,16 @@ mimirheim_helpers/prices/zonneplan/
     __init__.py
     __main__.py        # entry point and ZonneplanPricesDaemon
     config.py          # Pydantic config schema (ZonneplanPricesConfig)
-    auth.py            # the email OTP flow, as one function
+    auth.py            # BackgroundLogin: the email OTP flow and its thread
     token.py           # token and pending-auth state files
     api.py             # HTTP calls to the Zonneplan API
     fetcher.py         # turns an API response into price steps
     publisher.py       # formats the payload and publishes it retained
   tests/               # note: flat, not tests/unit/, unlike the other helpers
     test_api.py
-    test_auth.py
     test_config.py
     test_fetcher.py
+    test_login.py      # the login, through the MQTT callbacks of the daemon
     test_main.py
     test_token.py
 ```
@@ -118,18 +118,15 @@ about something else.
 
 ## Authentication: the part to be careful with
 
-There is no API key. The user gives their email address, Zonneplan sends them a
-link, and the daemon polls until they click it. `auth.attempt_auth` runs this
-whole flow and is called from `_run_cycle` whenever there is no valid token.
+There is no API key. The user gives their email address, Zonneplan sends them a link, and the daemon polls until they click it. `auth.BackgroundLogin` runs this whole flow. `_run_cycle` starts it whenever there is no valid token, and returns without prices.
 
-The flow is stateless with respect to the running process. Every step is
-persisted, so a container restart mid-flow resumes rather than starting over
-and sending a second email:
+The polling runs in a thread of its own, because `_run_cycle` runs in the MQTT network thread and would block every other message. While `BackgroundLogin.active` is true, `_run_cycle` does nothing. This prevents a second email, and prevents two cycles at the same time. After the click the login thread runs the fetch itself through `HelperDaemon._run_and_report`.
 
-- No token file and no pending file: send the login email, write the pending
-  file, start polling.
-- Fresh pending file: resume polling the same UUID.
-- Stale pending file: the OTP has expired, so delete it and start again.
+Every step is also persisted, so a container restart mid-flow resumes rather than starting over and sending a second email:
+
+- No pending file: a trigger sends the login email, writes the pending file and starts polling.
+- Fresh pending file: `_on_connect` resumes polling the same UUID for the time that is left.
+- Expired: the pending file is deleted. Only the next trigger sends a new email.
 
 Keep that property. An implementation that holds the UUID only in memory will
 email the user on every restart.

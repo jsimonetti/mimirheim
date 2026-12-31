@@ -1,0 +1,424 @@
+"""Tests for the login that continues in the background after the email.
+
+They drive ``ZonneplanPricesDaemon`` through its MQTT callbacks. A fake server
+replaces the HTTP calls and a fake clock replaces the time between two polls,
+so no test contacts Zonneplan or sleeps.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import threading
+from collections.abc import Callable
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import MagicMock, patch
+
+import pytest
+from paho.mqtt.packettypes import PacketTypes
+from paho.mqtt.reasoncodes import ReasonCode
+
+from mimirheim_shared.config_service import restart_request_topic
+
+from zonneplan_prices.__main__ import CONFIG_OWNER_ID, ZonneplanPricesDaemon
+from zonneplan_prices.auth import LOGIN_THREAD_NAME, SystemClock
+from zonneplan_prices.config import MqttConfig, ZonneplanApiConfig, ZonneplanPricesConfig
+
+_TRIGGER_TOPIC = "mimir/input/tools/prices/trigger"
+_PRICES_TOPIC = "mimir/input/prices"
+_STATS_TOPIC = "stats/zonneplan"
+_EMAIL = "someone@example.com"
+_UUID = "secret-uuid"
+_OTP = "secret-otp"
+_ACCESS_TOKEN = "secret-access-token"
+_REFRESH_TOKEN = "secret-refresh-token"
+_NEVER = float("inf")
+
+# A click after this many seconds was missed when the helper looked for only 30.
+_LATE = 200.0
+# How long the helper treats a login email as valid.
+_LINK_LIFETIME = 240.0
+
+
+class FakeClock:
+    """A clock that stands still until ``run`` is called.
+
+    Until then the login thread stays inside its first wait, so a test can send
+    messages while the login is certainly pending. After that every wait
+    returns at once and moves the time forward.
+    """
+
+    def __init__(self) -> None:
+        self.seconds = 0.0
+        self._running = threading.Event()
+
+    def monotonic(self) -> float:
+        return self.seconds
+
+    def wait(self, stop: threading.Event, seconds: float) -> bool:
+        assert self._running.wait(timeout=10), "the test never let the clock run"
+        self.seconds += seconds
+        return stop.is_set()
+
+    def run(self) -> None:
+        self._running.set()
+
+
+class FakeZonneplan:
+    """The part of the Zonneplan server that a login and a price fetch use."""
+
+    def __init__(self, clock: FakeClock) -> None:
+        self._clock = clock
+        self.clicked_at = _NEVER
+        self.emails: list[str] = []
+        self.polls = 0
+        self.exchanges: list[str] = []
+        self.price_requests = 0
+        self.failing_polls = 0
+        self.exchange_status = 200
+        self.during_price_request: Callable[[], None] = lambda: None
+
+    def post(self, url: str, *, json: dict[str, str], **_: Any) -> SimpleNamespace:
+        if url.endswith("/auth/request"):
+            self.emails.append(json["email"])
+            return _response(200, {"data": {"uuid": _UUID}})
+        assert url.endswith("/oauth/token")
+        assert json["password"] == _OTP
+        self.exchanges.append(json["email"])
+        return _response(
+            self.exchange_status,
+            {
+                "access_token": _ACCESS_TOKEN,
+                "refresh_token": _REFRESH_TOKEN,
+                "token_type": "Bearer",
+                "expires_in": 3600,
+            },
+        )
+
+    def get(self, url: str, **_: Any) -> SimpleNamespace:
+        if "/auth/request/" in url:
+            assert url.endswith(_UUID)
+            self.polls += 1
+            if self.failing_polls:
+                self.failing_polls -= 1
+                raise ConnectionError(f"no route to {url}")
+            if self._clock.seconds < self.clicked_at:
+                return _response(200, {"data": {"is_activated": False}})
+            return _response(200, {"data": {"is_activated": True, "password": _OTP}})
+        self.price_requests += 1
+        self.during_price_request()
+        start = datetime.now(tz=timezone.utc)
+        entry = {
+            "start_date": start.isoformat(),
+            "end_date": (start + timedelta(hours=1)).isoformat(),
+            "price_tax_included": {"amount": 2_500_000},
+            "price_tax_excluded": {"amount": 2_000_000},
+        }
+        return _response(200, {"data": {"chart": {"series": {"prices": [entry]}}}})
+
+
+def _response(status: int, body: dict[str, Any]) -> SimpleNamespace:
+    return SimpleNamespace(status_code=status, json=lambda: body)
+
+
+class Helper:
+    """The daemon under test, with the messages a broker would exchange with it."""
+
+    def __init__(self, directory: Path, clock: FakeClock | SystemClock) -> None:
+        self.token_path = directory / "token.json"
+        self.pending_path = directory / "token_pending.json"
+        config = ZonneplanPricesConfig(
+            mqtt=MqttConfig(host="localhost", client_id="test"),
+            stats_topic=_STATS_TOPIC,
+            zonneplan=ZonneplanApiConfig(email=_EMAIL, token_file=str(self.token_path)),
+        )
+        with patch("helper_common.daemon.mqtt.Client"):
+            self.daemon = ZonneplanPricesDaemon(config, directory / "config.yaml", clock=clock)
+        self.client = MagicMock()
+        self.client.publish.return_value.rc = 0
+        self.daemon._client = self.client
+
+    def receive(self, topic: str, payload: bytes = b"") -> None:
+        message = SimpleNamespace(topic=topic, payload=payload, retain=False)
+        self.daemon._on_message(self.client, None, message)
+
+    def trigger(self) -> None:
+        self.receive(_TRIGGER_TOPIC)
+
+    def connect(self) -> None:
+        accepted = ReasonCode(PacketTypes.CONNACK, "Success")
+        self.daemon._on_connect(self.client, None, None, accepted, None)
+
+    def published(self, topic: str) -> list[Any]:
+        return [
+            json.loads(call.args[1])
+            for call in self.client.publish.call_args_list
+            if call.args and call.args[0] == topic
+        ]
+
+    def write_pending(self, age_seconds: float, email: str = _EMAIL) -> None:
+        requested_at = datetime.now(tz=timezone.utc) - timedelta(seconds=age_seconds)
+        self.pending_path.write_text(
+            json.dumps(
+                {"uuid": _UUID, "email": email, "requested_at": requested_at.isoformat()}
+            )
+        )
+
+
+def _login_threads() -> list[threading.Thread]:
+    return [t for t in threading.enumerate() if t.name == LOGIN_THREAD_NAME]
+
+
+def _finish_login() -> None:
+    for thread in _login_threads():
+        thread.join(timeout=10)
+    assert _login_threads() == []
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> FakeClock:
+    clock = FakeClock()
+    # The base class uses this for its trigger debounce.
+    monkeypatch.setattr(
+        "helper_common.daemon.time", SimpleNamespace(monotonic=clock.monotonic)
+    )
+    return clock
+
+
+@pytest.fixture
+def server(clock: FakeClock, monkeypatch: pytest.MonkeyPatch) -> FakeZonneplan:
+    server = FakeZonneplan(clock)
+    monkeypatch.setattr("zonneplan_prices.api.requests.post", server.post)
+    monkeypatch.setattr("zonneplan_prices.api.requests.get", server.get)
+    return server
+
+
+@pytest.fixture
+def helper(tmp_path: Path, clock: FakeClock, server: FakeZonneplan) -> Helper:
+    return Helper(tmp_path, clock)
+
+
+def test_a_late_click_completes_the_login_and_publishes_prices(
+    helper: Helper, clock: FakeClock, server: FakeZonneplan
+) -> None:
+    server.clicked_at = _LATE
+
+    helper.trigger()
+    clock.run()
+    _finish_login()
+
+    assert server.emails == [_EMAIL]
+    assert json.loads(helper.token_path.read_text())["access_token"] == _ACCESS_TOKEN
+    assert not helper.pending_path.exists()
+    [prices] = helper.published(_PRICES_TOPIC)
+    assert prices[0]["import_eur_per_kwh"] == pytest.approx(0.25)
+    # The trigger that sent the email is one run, the fetch after the click another.
+    assert [run["horizon_hours"] for run in helper.published(_STATS_TOPIC)] == [None, 1.0]
+
+
+def test_messages_are_answered_while_the_login_is_pending(
+    helper: Helper, clock: FakeClock, server: FakeZonneplan, caplog: pytest.LogCaptureFixture
+) -> None:
+    helper.trigger()
+    clock.seconds = 60.0
+
+    with caplog.at_level(logging.INFO):
+        helper.trigger()
+    helper.receive(restart_request_topic(CONFIG_OWNER_ID), b'{"request_id": "1"}')
+
+    assert "Still waiting for Zonneplan activation" in caplog.text
+    assert helper.daemon._config_owner.restart_requested.is_set()
+    assert server.emails == [_EMAIL]
+    assert len(_login_threads()) == 1
+    clock.run()
+    _finish_login()
+
+
+def test_a_trigger_during_the_fetch_after_the_click_does_not_start_another_run(
+    helper: Helper, clock: FakeClock, server: FakeZonneplan
+) -> None:
+    server.clicked_at = _LATE
+    server.during_price_request = helper.trigger
+
+    helper.trigger()
+    clock.run()
+    _finish_login()
+
+    assert server.price_requests == 1
+    assert server.emails == [_EMAIL]
+
+
+def test_the_background_work_ends_when_the_link_expires(
+    helper: Helper, clock: FakeClock, server: FakeZonneplan, caplog: pytest.LogCaptureFixture
+) -> None:
+    helper.trigger()
+    with caplog.at_level(logging.INFO):
+        clock.run()
+        _finish_login()
+
+    assert clock.seconds == pytest.approx(_LINK_LIFETIME, abs=1.0)
+    [message] = [r.getMessage() for r in caplog.records if "expired" in r.getMessage()]
+    assert "next trigger sends a new email" in message
+    assert server.emails == [_EMAIL]
+    assert not helper.pending_path.exists()
+    assert helper.published(_PRICES_TOPIC) == []
+
+    helper.trigger()
+    _finish_login()
+    assert server.emails == [_EMAIL, _EMAIL]
+
+
+def test_a_restart_continues_the_pending_login_without_a_trigger(
+    helper: Helper, clock: FakeClock, server: FakeZonneplan
+) -> None:
+    # The address in the configuration changed after the email was sent.
+    helper.write_pending(age_seconds=60, email="earlier@example.com")
+    server.clicked_at = 100.0
+
+    helper.connect()
+    clock.run()
+    _finish_login()
+
+    assert server.emails == []
+    assert server.exchanges == ["earlier@example.com"]
+    assert len(helper.published(_PRICES_TOPIC)) == 1
+
+
+@pytest.mark.parametrize(
+    ("age_seconds", "time_left"),
+    [
+        (60, _LINK_LIFETIME - 60),
+        # The clock of the machine was set back after the email.
+        (-3600, _LINK_LIFETIME),
+    ],
+)
+def test_a_restart_does_not_extend_the_link(
+    helper: Helper, clock: FakeClock, age_seconds: float, time_left: float
+) -> None:
+    helper.write_pending(age_seconds)
+
+    helper.connect()
+    clock.run()
+    _finish_login()
+
+    assert clock.seconds == pytest.approx(time_left, abs=1.0)
+
+
+def test_a_restart_after_the_link_expired_waits_for_a_trigger(
+    helper: Helper, clock: FakeClock, server: FakeZonneplan
+) -> None:
+    helper.write_pending(age_seconds=600)
+
+    helper.connect()
+
+    assert _login_threads() == []
+    assert (server.polls, server.emails) == (0, [])
+
+    helper.trigger()
+    assert server.emails == [_EMAIL]
+    clock.run()
+    _finish_login()
+
+
+def test_a_reconnect_does_not_start_a_second_login(
+    helper: Helper, clock: FakeClock
+) -> None:
+    helper.trigger()
+    helper.connect()
+
+    assert len(_login_threads()) == 1
+    clock.run()
+    _finish_login()
+
+
+def test_a_restart_with_a_valid_token_ignores_a_leftover_pending_login(
+    helper: Helper, server: FakeZonneplan
+) -> None:
+    """The process can stop between saving the token and deleting the pending file."""
+    helper.token_path.write_text(
+        json.dumps({"access_token": "a", "refresh_token": "r", "expires_at": "2999-01-01T00:00:00+00:00"})
+    )
+    helper.write_pending(age_seconds=60)
+
+    helper.connect()
+
+    assert _login_threads() == []
+    assert server.polls == 0
+    assert not helper.pending_path.exists()
+
+
+def test_a_connection_failure_does_not_end_the_login(
+    helper: Helper, clock: FakeClock, server: FakeZonneplan, caplog: pytest.LogCaptureFixture
+) -> None:
+    server.failing_polls = 20
+    server.clicked_at = _LATE
+
+    helper.trigger()
+    clock.run()
+    _finish_login()
+
+    assert len(helper.published(_PRICES_TOPIC)) == 1
+    # One message for the outage, not one for each poll.
+    assert caplog.text.count("Could not check the Zonneplan login") == 1
+
+
+def test_a_refused_exchange_ends_the_login_after_three_attempts(
+    helper: Helper, clock: FakeClock, server: FakeZonneplan, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A one-time password that keeps failing must not be sent until the link expires."""
+    server.clicked_at = 0.0
+    server.exchange_status = 401
+
+    helper.trigger()
+    clock.run()
+    _finish_login()
+
+    assert len(server.exchanges) == 3
+    assert "next trigger sends a new email" in caplog.text
+    assert not helper.pending_path.exists()
+
+
+def test_an_unexpected_error_is_logged_with_its_traceback_and_ends_the_login(
+    helper: Helper, clock: FakeClock, server: FakeZonneplan, caplog: pytest.LogCaptureFixture
+) -> None:
+    server.clicked_at = _LATE
+    helper.trigger()
+
+    with patch("zonneplan_prices.auth.save_token", side_effect=OSError("disk full")):
+        clock.run()
+        _finish_login()
+
+    assert "disk full" in caplog.text
+    assert "Traceback" in caplog.text
+
+
+def test_a_stop_signal_ends_the_wait_and_keeps_the_login_for_the_next_start(
+    tmp_path: Path, server: FakeZonneplan
+) -> None:
+    # The real clock: the login thread is in a real two-second wait, which the
+    # shutdown must interrupt.
+    helper = Helper(tmp_path, SystemClock())
+    helper.trigger()
+
+    helper.daemon._on_shutdown()
+
+    assert _login_threads() == []
+    assert helper.pending_path.exists()
+
+
+def test_the_log_holds_no_credentials_and_no_email_address(
+    helper: Helper, clock: FakeClock, server: FakeZonneplan, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    server.failing_polls = 1
+    server.clicked_at = _LATE
+
+    helper.trigger()
+    clock.run()
+    _finish_login()
+
+    assert "Login email sent" in caplog.text
+    for secret in (_EMAIL, _UUID, _OTP, _ACCESS_TOKEN, _REFRESH_TOKEN):
+        assert secret not in caplog.text

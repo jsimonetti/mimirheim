@@ -9,14 +9,19 @@ subscription, HA MQTT discovery, retain guard, 5-second debounce, and signal
 handling. This subclass is responsible only for the Zonneplan-specific fetch,
 auth, and publish logic.
 
-Authentication is handled entirely within ``_run_cycle``:
+On each trigger ``_run_cycle`` does the following:
 
 1. Load the token from disk.
 2. If the token has expired, attempt a refresh via the refresh token.
-3. If refresh fails (or no token exists), run ``attempt_auth`` to trigger the
-   email OTP flow. The user must click a link in their inbox; no CLI or exec is
+3. If refresh fails (or no token exists), start ``BackgroundLogin``, which sends
+   a login email. The user must click a link in their inbox; no CLI or exec is
    required.
-4. On successful authentication, fetch prices and publish.
+4. With a token, fetch prices and publish.
+
+After the email the cycle ends. A background thread looks for the click until the
+link expires, and then fetches and publishes the prices itself. A trigger that
+arrives before that does nothing. A login that was pending at a restart continues
+as soon as the daemon is connected.
 
 ``ZonneplanPricesDaemon`` also opts into the Config Service protocol via
 ``helper_common.config_owner.ConfigOwnerSupport``, so its configuration is
@@ -40,7 +45,7 @@ from helper_common.daemon import HelperDaemon
 from helper_common.discovery import PRICE_FORECAST_ATTRIBUTES_TEMPLATE
 
 from zonneplan_prices.api import AuthError, FetchError, ZonneplanClient
-from zonneplan_prices.auth import attempt_auth
+from zonneplan_prices.auth import BackgroundLogin, Clock, SystemClock
 from zonneplan_prices.config import ZonneplanPricesConfig
 from zonneplan_prices.fetcher import fetch_prices
 from zonneplan_prices.formspec import ZONNEPLAN_PRICES_CONFIG_FORM_SPEC
@@ -67,7 +72,7 @@ class ZonneplanPricesDaemon(HelperDaemon):
     configured output topic.
 
     The auth flow is fully self-contained: when no token file exists the daemon
-    sends a login email automatically and waits for the user to click the link.
+    sends a login email automatically and looks for the click in the background.
     No operator intervention beyond clicking the link is required.
     """
 
@@ -77,15 +82,31 @@ class ZonneplanPricesDaemon(HelperDaemon):
     FORECAST_DEVICE_CLASS = None
     FORECAST_ATTRIBUTES_TEMPLATE = PRICE_FORECAST_ATTRIBUTES_TEMPLATE
 
-    def __init__(self, config: ZonneplanPricesConfig, config_path: Path) -> None:
+    def __init__(
+        self,
+        config: ZonneplanPricesConfig,
+        config_path: Path,
+        *,
+        clock: Clock | None = None,
+    ) -> None:
         """Construct the daemon and register it as a Config Service owner.
 
         Args:
             config: Validated tool configuration.
             config_path: Path to the YAML file this daemon was started with;
                 the target of a successful validate_and_write request.
+            clock: Source of time for a pending login. Defaults to the real time.
         """
         super().__init__(config)
+        self._clock = clock or SystemClock()
+        self._token_path = Path(config.zonneplan.token_file)
+        self._login = BackgroundLogin(
+            client=ZonneplanClient(access_token=None),
+            token_path=self._token_path,
+            pending_path=self._token_path.with_stem(self._token_path.stem + "_pending"),
+            on_login=self._run_after_login,
+            clock=self._clock,
+        )
         self._config_owner = ConfigOwnerSupport(
             owner_id=CONFIG_OWNER_ID,
             display_name=CONFIG_OWNER_DISPLAY_NAME,
@@ -108,6 +129,8 @@ class ZonneplanPricesDaemon(HelperDaemon):
         if reason_code.is_failure:
             return
         self._config_owner.on_connect(client)
+        # A click after a restart must be noticed without waiting for a trigger.
+        self._login.resume()
 
     def _on_message(self, client: mqtt.Client, userdata: Any, message: Any) -> None:
         if self._config_owner.handle_message(client, message):
@@ -116,6 +139,20 @@ class ZonneplanPricesDaemon(HelperDaemon):
 
     def _on_shutdown(self) -> None:
         self._config_owner.clear_descriptor(self._client)
+        self._login.stop()
+
+    def _run_after_login(self, token: dict[str, Any]) -> None:
+        """Fetch and publish prices right after a login, as a run of its own.
+
+        Runs in the background thread of the login. A paho client may publish
+        from any thread, and triggers do nothing until this returns.
+
+        Args:
+            token: The token that the login returned.
+        """
+        self._run_and_report(
+            lambda: self._fetch_and_publish(self._client, token), self._clock.monotonic()
+        )
 
     def _run_cycle(self, client: mqtt.Client) -> CycleResult | None:
         """Fetch current Zonneplan prices and publish them.
@@ -131,16 +168,15 @@ class ZonneplanPricesDaemon(HelperDaemon):
             CycleResult with the fetched coverage (in hours) as horizon_hours,
             or None if the cycle did not complete successfully.
         """
-        zp_config = self._config.zonneplan
-        token_path = Path(zp_config.token_file)
-        pending_path = token_path.with_stem(token_path.stem + "_pending")
-
-        output_topic = self._config.output_topic or (
-            f"{self._config.mimir_topic_prefix}/input/prices"
-        )
+        if self._login.active:
+            logger.warning(
+                "Still waiting for Zonneplan activation. Click the link in your "
+                "email. Prices follow without another trigger."
+            )
+            return None
 
         # --- Step 1: Load stored token. ---
-        token = load_token(token_path)
+        token = load_token(self._token_path)
 
         # --- Step 2: Refresh if stale. ---
         if token and not is_token_valid(token):
@@ -148,7 +184,7 @@ class ZonneplanPricesDaemon(HelperDaemon):
             api_client = ZonneplanClient(access_token=None)
             try:
                 token = api_client.refresh_token(token["refresh_token"])
-                save_token(token_path, token)
+                save_token(self._token_path, token)
                 logger.info("Token refreshed successfully.")
             except AuthError:
                 logger.warning(
@@ -156,27 +192,38 @@ class ZonneplanPricesDaemon(HelperDaemon):
                 )
                 token = None
 
-        # --- Step 3: If still no valid token, run the OTP auth flow. ---
+        # --- Step 3: If still no valid token, start the login. ---
         if not token:
-            if not zp_config.email:
+            email = self._config.zonneplan.email
+            if not email:
                 logger.error(
                     "No Zonneplan token found and no email address configured. "
                     "Set zonneplan.email in config.yaml to enable automatic "
                     "authentication."
                 )
                 return None
-            api_client = ZonneplanClient(access_token=None)
-            token = attempt_auth(
-                client=api_client,
-                email=zp_config.email,
-                token_path=token_path,
-                pending_path=pending_path,
-            )
-            if not token:
-                # Still waiting for the user to click the activation link.
-                return None
+            self._login.start(email)
+            return None
 
-        # --- Step 4: Fetch prices. ---
+        return self._fetch_and_publish(client, token)
+
+    def _fetch_and_publish(
+        self, client: mqtt.Client, token: dict[str, Any]
+    ) -> CycleResult | None:
+        """Fetch the prices with a valid token and publish them.
+
+        Args:
+            client: Connected paho MQTT client.
+            token: Token dict with a valid ``access_token``.
+
+        Returns:
+            CycleResult with the fetched coverage (in hours) as horizon_hours,
+            or None if the fetch failed.
+        """
+        zp_config = self._config.zonneplan
+        output_topic = self._config.output_topic or (
+            f"{self._config.mimir_topic_prefix}/input/prices"
+        )
         api_client = ZonneplanClient(access_token=token["access_token"])
         try:
             steps = fetch_prices(
@@ -192,7 +239,6 @@ class ZonneplanPricesDaemon(HelperDaemon):
             )
             return None
 
-        # --- Step 5: Publish. ---
         publish_prices(
             client,
             output_topic,
