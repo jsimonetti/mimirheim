@@ -53,6 +53,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from mimirheim_shared.config_repair import describe_failure
 from mimirheim_shared.config_service import (
     CLEARING_PAYLOAD,
     OperationalState,
@@ -212,14 +213,15 @@ class ConfigOwnerSupport:
         if message.topic == self._get_current_values_request_topic:
             try:
                 response_payload = handle_get_current_values(message.payload, self._config_path)
-            except Exception:
+            except Exception as exc:
                 # Deliberately broad, same reason as the validate_and_write
                 # handler below: this runs on the paho network thread, and a
                 # malformed request envelope has no request_id to reply with.
-                logger.exception(
-                    "Failed to handle get_current_values request for %r on %r.",
+                logger.error(
+                    "Failed to handle get_current_values request for %r on %r: %s",
                     self.owner_id,
                     message.topic,
+                    describe_failure(exc),
                 )
                 return True
             client.publish(
@@ -233,7 +235,7 @@ class ConfigOwnerSupport:
             response_payload = handle_validate_and_write(
                 message.payload, self._config_path, self._model, self._apply_env_overrides
             )
-        except Exception:
+        except Exception as exc:
             # Deliberately broad: this runs on the paho network thread, where
             # an escaping exception would take down MQTT message handling
             # entirely. A malformed request envelope has no request_id to
@@ -241,10 +243,11 @@ class ConfigOwnerSupport:
             # well-formed envelope carrying invalid Candidate Values is not an
             # exception here at all — handle_validate_and_write reports that
             # as a published failure result instead.
-            logger.exception(
-                "Failed to handle validate_and_write request for %r on %r.",
+            logger.error(
+                "Failed to handle validate_and_write request for %r on %r: %s",
                 self.owner_id,
                 message.topic,
+                describe_failure(exc),
             )
             return True
         client.publish(self._response_topic, payload=response_payload, qos=1, retain=False)
@@ -266,14 +269,15 @@ class ConfigOwnerSupport:
         """
         try:
             request = RestartRequest.model_validate_json(message.payload)
-        except Exception:
+        except Exception as exc:
             # Deliberately broad, same reason as validate_and_write's own
             # handler: a malformed request envelope has no request_id to
             # reply with, so it is logged and dropped rather than answered.
-            logger.exception(
-                "Failed to handle restart_request for %r on %r.",
+            logger.error(
+                "Failed to handle restart_request for %r on %r: %s",
                 self.owner_id,
                 message.topic,
+                describe_failure(exc),
             )
             return
         client.publish(

@@ -158,7 +158,7 @@ class TestValidateAndWrite:
         with caplog.at_level(logging.ERROR, logger="mimirheim.mqtt"):
             client._on_message(client._client, None, msg)
 
-        assert "Traceback" in caplog.text
+        assert "Invalid JSON" in caplog.text
         assert not any(
             call.args[0] == config_service.RESPONSE_TOPIC
             for call in client._client.publish.call_args_list
@@ -221,5 +221,5 @@ class TestRestartRequest:
         with caplog.at_level(logging.ERROR, logger="mimirheim.mqtt"):
             client._on_message(client._client, None, msg)
 
-        assert "Traceback" in caplog.text
+        assert "Invalid JSON" in caplog.text
         on_restart_requested.assert_not_called()

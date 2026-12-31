@@ -26,6 +26,7 @@ from typing import Any, Callable
 
 from mimirheim.config.schema import MqttConfig
 from mimirheim.io import config_service
+from mimirheim_shared.config_repair import describe_failure
 from mimirheim_shared.config_service import CLEARING_PAYLOAD, handle_get_current_values
 
 logger = logging.getLogger("mimirheim.mqtt")
@@ -175,9 +176,12 @@ class AwaitingConfigurationClient:
                 response_payload = config_service.handle_validate_and_write(
                     message.payload, self._config_path
                 )
-            except Exception:
-                logger.exception(
-                    "Failed to handle validate_and_write request on %r.", topic
+            except Exception as exc:
+                logger.error(
+                    "Failed to handle validate_and_write request for %r on %r: %s",
+                    config_service.OWNER_ID,
+                    topic,
+                    describe_failure(exc),
                 )
                 return
             client.publish(
@@ -188,9 +192,12 @@ class AwaitingConfigurationClient:
         if topic == config_service.GET_CURRENT_VALUES_REQUEST_TOPIC:
             try:
                 response_payload = handle_get_current_values(message.payload, self._config_path)
-            except Exception:
-                logger.exception(
-                    "Failed to handle get_current_values request on %r.", topic
+            except Exception as exc:
+                logger.error(
+                    "Failed to handle get_current_values request for %r on %r: %s",
+                    config_service.OWNER_ID,
+                    topic,
+                    describe_failure(exc),
                 )
                 return
             client.publish(
@@ -204,8 +211,13 @@ class AwaitingConfigurationClient:
         if topic == config_service.RESTART_REQUEST_TOPIC:
             try:
                 response_payload = config_service.handle_restart_request(message.payload)
-            except Exception:
-                logger.exception("Failed to handle restart_request on %r.", topic)
+            except Exception as exc:
+                logger.error(
+                    "Failed to handle restart_request for %r on %r: %s",
+                    config_service.OWNER_ID,
+                    topic,
+                    describe_failure(exc),
+                )
                 return
             client.publish(
                 config_service.RESTART_RESPONSE_TOPIC,

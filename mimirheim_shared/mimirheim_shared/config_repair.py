@@ -4,8 +4,9 @@ A Config Owner whose configuration file is not valid YAML stays reachable
 (ADR-0009, ADR-0011), so that a user can repair it in the Config Editor. This
 module says what is wrong with the file without quoting it, and replaces it
 with a new one while keeping the old one under another name. See ADR-0016.
-It also words the errors of settings that do not validate, again without
-quoting a value. ``config_service`` and the start of every Config Owner call it.
+It also words the errors of settings and messages that do not validate, and
+other failures for the log, again without quoting a value. ``config_service``,
+the Config Editor and every Config Owner call it.
 
 What this module does not do:
 - It does not change a file that can be read. ``atomic_write`` does that, and
@@ -19,6 +20,7 @@ import errno
 import logging
 import os
 import tempfile
+import traceback
 from pathlib import Path
 from typing import Any
 
@@ -142,6 +144,40 @@ def describe_validation_error(exc: ValidationError) -> str:
         place = ".".join(name if _is_plain_name(name) else "(name not shown)" for name in names)
         lines.append(f"{place}: {error['msg']}" if place else error["msg"])
     return "\n".join(lines)
+
+
+def describe_failure(exc: BaseException) -> str:
+    """Describe an error for the log, without the values that its message can quote.
+
+    Use it instead of ``logger.exception`` where a configuration is handled. The
+    normal traceback ends with the message of the error, and that message can
+    hold a password.
+
+    Args:
+        exc: The error, while it is being handled.
+
+    Returns:
+        For a ``ValidationError``, the wrong fields and what is wrong with them.
+        For another error, the traceback with only the kind of each error. The
+        reason of the operating system is added if there is one.
+    """
+    if isinstance(exc, ValidationError):
+        return describe_validation_error(exc)
+
+    parts: list[str] = []
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        reason = "message not shown"
+        if isinstance(current, OSError) and current.strerror:
+            reason = current.strerror
+        # The frames hold lines of the program, never the values of variables.
+        frames = "".join(traceback.format_tb(current.__traceback__))
+        parts.append(f"Traceback (most recent call last):\n{frames}{type(current).__name__} ({reason})")
+        current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
+    # The first error comes first, as in a normal traceback.
+    return "\nThis led to the next error:\n".join(reversed(parts))
 
 
 def _is_plain_name(text: str) -> bool:
