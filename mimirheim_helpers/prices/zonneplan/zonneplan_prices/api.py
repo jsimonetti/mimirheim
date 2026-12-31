@@ -31,6 +31,12 @@ _DEFAULT_HEADERS = {
     "x-app-environment": "production",
 }
 
+# HTTP statuses that mean that Zonneplan refuses the refresh token itself. OAuth 2
+# prescribes 400 for that (RFC 6749, section 5.2), and some servers send 401. Other
+# statuses, also 403 and 404, can come from a firewall, a rate limit or a changed
+# address, and do not prove that the token is bad. See ADR 0004 of the helpers.
+_TOKEN_REFUSED = frozenset({400, 401})
+
 
 class FetchError(Exception):
     """Raised when a Zonneplan API call fails due to a network or HTTP error.
@@ -216,9 +222,14 @@ class ZonneplanClient:
             ``token_type``, and ``expires_in``.
 
         Raises:
-            AuthError: If the refresh token is expired, revoked, or invalid.
-                The caller must re-authenticate via the OTP flow.
+            AuthError: If Zonneplan refuses the refresh token (see
+                ``_TOKEN_REFUSED``). The caller must log in again.
+            FetchError: On every other failure: no connection, a timeout, any
+                other error status, or an answer without a token. It says nothing
+                about the refresh token, so the caller must keep it and try again.
         """
+        # The messages below are logged. They leave out the answer and the text of
+        # the exception, because either could repeat the token.
         try:
             resp = requests.post(
                 f"{_BASE_URL}/oauth/token",
@@ -226,16 +237,23 @@ class ZonneplanClient:
                 headers=_DEFAULT_HEADERS,
                 timeout=15,
             )
-            if resp.status_code >= 400:
-                raise AuthError(
-                    f"Token refresh returned HTTP {resp.status_code} — "
-                    "refresh token may be expired"
-                )
-            return resp.json()
-        except AuthError:
-            raise
-        except Exception as exc:
-            raise AuthError(f"Token refresh failed: {exc}") from exc
+        except requests.RequestException as exc:
+            raise FetchError(f"Token refresh failed: {type(exc).__name__}") from exc
+        if resp.status_code in _TOKEN_REFUSED:
+            raise AuthError(f"Token refresh returned HTTP {resp.status_code}")
+        if resp.status_code >= 400:
+            raise FetchError(f"Token refresh returned HTTP {resp.status_code}")
+        try:
+            token = resp.json()
+        except ValueError as exc:
+            raise FetchError("The answer to the token refresh is not JSON") from exc
+        if not (
+            isinstance(token, dict)
+            and token.get("access_token")
+            and token.get("refresh_token")
+        ):
+            raise FetchError("The answer to the token refresh holds no token")
+        return token
 
     def get_consumer_prices(self, chart_name: str) -> dict:
         """Fetch a consumer price chart.

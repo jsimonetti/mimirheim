@@ -1,5 +1,8 @@
 """Tests for the login that continues in the background after the email.
 
+They also cover what comes before a login: the renewal of an expired token, which
+leads to an email only if Zonneplan refuses the token.
+
 They drive ``ZonneplanPricesDaemon`` through its MQTT callbacks. A fake server
 replaces the HTTP calls and a fake clock replaces the time between two polls,
 so no test contacts Zonneplan or sleeps.
@@ -17,6 +20,7 @@ from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 from paho.mqtt.packettypes import PacketTypes
 from paho.mqtt.reasoncodes import ReasonCode
 
@@ -34,6 +38,8 @@ _UUID = "secret-uuid"
 _OTP = "secret-otp"
 _ACCESS_TOKEN = "secret-access-token"
 _REFRESH_TOKEN = "secret-refresh-token"
+_OLD_ACCESS_TOKEN = "secret-old-access-token"
+_OLD_REFRESH_TOKEN = "secret-old-refresh-token"
 _NEVER = float("inf")
 
 # A click after this many seconds was missed when the helper looked for only 30.
@@ -78,6 +84,9 @@ class FakeZonneplan:
         self.price_requests = 0
         self.failing_polls = 0
         self.exchange_status = 200
+        self.renewals = 0
+        self.renewal_answer: Callable[[], SimpleNamespace] = _token_response
+        self.authorizations: list[str] = []
         self.during_price_request: Callable[[], None] = lambda: None
 
     def post(self, url: str, *, json: dict[str, str], **_: Any) -> SimpleNamespace:
@@ -85,19 +94,15 @@ class FakeZonneplan:
             self.emails.append(json["email"])
             return _response(200, {"data": {"uuid": _UUID}})
         assert url.endswith("/oauth/token")
+        if json["grant_type"] == "refresh_token":
+            assert json["refresh_token"] == _OLD_REFRESH_TOKEN
+            self.renewals += 1
+            return self.renewal_answer()
         assert json["password"] == _OTP
         self.exchanges.append(json["email"])
-        return _response(
-            self.exchange_status,
-            {
-                "access_token": _ACCESS_TOKEN,
-                "refresh_token": _REFRESH_TOKEN,
-                "token_type": "Bearer",
-                "expires_in": 3600,
-            },
-        )
+        return _token_response(self.exchange_status)
 
-    def get(self, url: str, **_: Any) -> SimpleNamespace:
+    def get(self, url: str, *, headers: dict[str, str], **_: Any) -> SimpleNamespace:
         if "/auth/request/" in url:
             assert url.endswith(_UUID)
             self.polls += 1
@@ -108,6 +113,7 @@ class FakeZonneplan:
                 return _response(200, {"data": {"is_activated": False}})
             return _response(200, {"data": {"is_activated": True, "password": _OTP}})
         self.price_requests += 1
+        self.authorizations.append(headers["Authorization"])
         self.during_price_request()
         start = datetime.now(tz=timezone.utc)
         entry = {
@@ -119,8 +125,32 @@ class FakeZonneplan:
         return _response(200, {"data": {"chart": {"series": {"prices": [entry]}}}})
 
 
-def _response(status: int, body: dict[str, Any]) -> SimpleNamespace:
+def _response(status: int, body: Any) -> SimpleNamespace:
     return SimpleNamespace(status_code=status, json=lambda: body)
+
+
+def _token_response(status: int = 200) -> SimpleNamespace:
+    return _response(
+        status,
+        {
+            "access_token": _ACCESS_TOKEN,
+            "refresh_token": _REFRESH_TOKEN,
+            "token_type": "Bearer",
+            "expires_in": 3600,
+        },
+    )
+
+
+def _html_response(status: int) -> SimpleNamespace:
+    def no_json() -> None:
+        raise requests.exceptions.JSONDecodeError("Expecting value", "<html>", 0)
+
+    return SimpleNamespace(status_code=status, json=no_json)
+
+
+def _no_answer(error: type[requests.RequestException]) -> SimpleNamespace:
+    # An error text that repeats the request must not reach the log.
+    raise error(f"request with {_OLD_REFRESH_TOKEN} failed")
 
 
 class Helper:
@@ -157,6 +187,18 @@ class Helper:
             for call in self.client.publish.call_args_list
             if call.args and call.args[0] == topic
         ]
+
+    def write_expired_token(self) -> None:
+        self.token_path.write_text(
+            json.dumps(
+                {
+                    "access_token": _OLD_ACCESS_TOKEN,
+                    "refresh_token": _OLD_REFRESH_TOKEN,
+                    "token_type": "Bearer",
+                    "expires_at": "2020-01-01T00:00:00+00:00",
+                }
+            )
+        )
 
     def write_pending(self, age_seconds: float, email: str = _EMAIL) -> None:
         requested_at = datetime.now(tz=timezone.utc) - timedelta(seconds=age_seconds)
@@ -421,4 +463,88 @@ def test_the_log_holds_no_credentials_and_no_email_address(
 
     assert "Login email sent" in caplog.text
     for secret in (_EMAIL, _UUID, _OTP, _ACCESS_TOKEN, _REFRESH_TOKEN):
+        assert secret not in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        pytest.param(lambda: _no_answer(requests.ConnectionError), "ConnectionError", id="offline"),
+        pytest.param(lambda: _no_answer(requests.Timeout), "Timeout", id="timeout"),
+        pytest.param(lambda: _response(500, {}), "HTTP 500", id="500"),
+        pytest.param(lambda: _html_response(503), "HTTP 503", id="503"),
+        pytest.param(lambda: _response(429, {}), "HTTP 429", id="429"),
+        pytest.param(lambda: _html_response(403), "HTTP 403", id="403"),
+        pytest.param(lambda: _response(404, {}), "HTTP 404", id="404"),
+        pytest.param(lambda: _html_response(200), "not JSON", id="html"),
+        pytest.param(lambda: _response(200, {"message": "x"}), "no token", id="json-without-token"),
+        pytest.param(lambda: _response(200, []), "no token", id="json-list"),
+    ],
+)
+def test_an_outage_while_renewing_the_token_sends_no_email(
+    helper: Helper,
+    clock: FakeClock,
+    server: FakeZonneplan,
+    caplog: pytest.LogCaptureFixture,
+    answer: Callable[[], SimpleNamespace],
+    reason: str,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    helper.write_expired_token()
+    token_file = helper.token_path.read_text()
+    server.renewal_answer = answer
+
+    helper.trigger()
+
+    assert server.emails == []
+    assert _login_threads() == []
+    assert helper.token_path.read_text() == token_file
+    # The expired access token is not tried, and the last prices stay.
+    assert server.price_requests == 0
+    assert helper.published(_PRICES_TOPIC) == []
+    assert "Could not renew the Zonneplan token" in caplog.text
+    assert reason in caplog.text
+    assert "refused" not in caplog.text
+    for secret in (_OLD_ACCESS_TOKEN, _OLD_REFRESH_TOKEN, _EMAIL):
+        assert secret not in caplog.text
+
+    # The next trigger tries again with the same token.
+    server.renewal_answer = _token_response
+    clock.seconds = 60.0
+    helper.trigger()
+
+    assert server.renewals == 2
+    assert server.authorizations == [f"Bearer {_ACCESS_TOKEN}"]
+    assert len(helper.published(_PRICES_TOPIC)) == 1
+    assert json.loads(helper.token_path.read_text())["refresh_token"] == _REFRESH_TOKEN
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        pytest.param(lambda: _response(400, {"error": "invalid_grant"}), id="400"),
+        pytest.param(lambda: _response(401, {"error": "invalid_request"}), id="401"),
+        pytest.param(lambda: _html_response(401), id="401-without-json"),
+    ],
+)
+def test_a_refused_token_leads_to_a_login_email(
+    helper: Helper,
+    clock: FakeClock,
+    server: FakeZonneplan,
+    caplog: pytest.LogCaptureFixture,
+    answer: Callable[[], SimpleNamespace],
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    helper.write_expired_token()
+    server.renewal_answer = answer
+
+    helper.trigger()
+    clock.run()
+    _finish_login()
+
+    assert server.emails == [_EMAIL]
+    assert server.price_requests == 0
+    assert "Zonneplan refused the stored token" in caplog.text
+    assert "Could not renew" not in caplog.text
+    for secret in (_OLD_ACCESS_TOKEN, _OLD_REFRESH_TOKEN, _EMAIL):
         assert secret not in caplog.text

@@ -15,8 +15,8 @@ an email OTP flow that the daemon handles automatically.
 
 1. On each trigger message the daemon checks whether a valid access token is
    available on disk.
-2. If no token exists, or the token has expired and cannot be refreshed, the
-   daemon sends a login email to the configured address and looks for the click
+2. If no token exists, or the token has expired and Zonneplan refuses to renew
+   it, the daemon sends a login email to the configured address and looks for the click
    in the background. **The user must click the link in the email once, within
    four minutes.**
 3. Once authenticated, the daemon fetches the configured consumer-price chart
@@ -117,7 +117,9 @@ The daemon handles authentication without any CLI commands:
 
 The pending login is stored in a `_pending.json` file next to the token file. If the container restarts while a login is pending, the daemon continues to look for the click for the rest of the four minutes, without a trigger and without a new email. If you corrected a wrong email address, the new address is used after the pending login has expired.
 
-If the connection to Zonneplan fails while the daemon waits, it keeps trying until the link expires. If Zonneplan refuses the login three times after the click, the daemon stops, and the next trigger sends a new email.
+If Zonneplan cannot be reached or reports a fault while the daemon renews the token, the daemon keeps the token and sends no email. It logs a WARNING (`Could not renew the Zonneplan token`) with the reason, leaves the last prices in place, and tries again at the next trigger. Only HTTP 400 or 401 counts as a refused token (`Zonneplan refused the stored token`) and leads to a login email. If the first message keeps coming back while Zonneplan works, delete the token file. The next trigger then sends a login email.
+
+If the connection to Zonneplan fails while the daemon waits for the click, it keeps trying until the link expires. If Zonneplan refuses the login three times after the click, the daemon stops, and the next trigger sends a new email.
 
 ---
 
