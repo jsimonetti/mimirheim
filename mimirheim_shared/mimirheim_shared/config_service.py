@@ -42,7 +42,12 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from pydantic_core import ErrorDetails, to_json
 from ruamel.yaml.error import MarkedYAMLError as RoundTripError
 
-from mimirheim_shared.atomic_write import overlay_values, write_yaml_preserving_comments
+from mimirheim_shared.atomic_write import (
+    SettingsNotKeptError,
+    overlay_values,
+    unlinked,
+    write_yaml_preserving_comments,
+)
 from mimirheim_shared.config_repair import (
     ConfigFileError,
     describe_failure,
@@ -675,7 +680,7 @@ def _save(
 
     if apply_env_overrides is not None:
         current = apply_env_overrides(current)
-    merged = dict(current)
+    merged = unlinked(current)
     overlay_values(merged, request.values, model)
 
     try:
@@ -684,22 +689,22 @@ def _save(
         return _failure_payload(request, [_format_validation_error(error, removed) for error in exc.errors()])
 
     coerced_values = coerced_submission(validated.model_dump(mode="json"), request.values)
-    if request.keep_invalid_file_as is not None:
-        replace_keeping_original(config_path, coerced_values, request.keep_invalid_file_as)
-    else:
-        try:
+    try:
+        if request.keep_invalid_file_as is not None:
+            replace_keeping_original(config_path, coerced_values, request.keep_invalid_file_as)
+        else:
             write_yaml_preserving_comments(config_path, coerced_values, model, removed, renamed)
-        except (SettingNotRemovableError, EntryNotRenamableError) as exc:
-            return _failure_payload(request, [str(exc)])
-        except RoundTripError as exc:
-            # ruamel.yaml is stricter than PyYAML, which read the file above.
-            return _failure_payload(
-                request,
-                [
-                    f"The configuration file cannot be changed{describe_place(exc)}. A setting may "
-                    "occur twice. Correct the file by hand. Nothing was saved."
-                ],
-            )
+    except (SettingNotRemovableError, EntryNotRenamableError, SettingsNotKeptError) as exc:
+        return _failure_payload(request, [str(exc)])
+    except RoundTripError as exc:
+        # ruamel.yaml is stricter than PyYAML, which read the file above.
+        return _failure_payload(
+            request,
+            [
+                f"The configuration file cannot be changed{describe_place(exc)}. A setting may "
+                "occur twice. Correct the file by hand. Nothing was saved."
+            ],
+        )
     result = ValidateAndWriteResult(request_id=request.request_id, success=True)
     return validate_and_write_result_payload(result)
 

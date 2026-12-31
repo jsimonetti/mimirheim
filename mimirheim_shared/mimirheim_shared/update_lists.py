@@ -62,7 +62,7 @@ def document_with_lists(document: Any, values: dict[str, Any], round_trip: YAML)
     if next(_changes(document, values, []), None) is None:
         return document, values
     text = _text_of(document, round_trip)
-    settings = _read(text)
+    settings = read_settings(text)
     if settings is MISSING:
         # Rare: ruamel.yaml writes some texts in a way that PyYAML does not accept.
         return document, values
@@ -87,7 +87,7 @@ def _write(
     for path, value in changes:
         wanted = _with_values(wanted, path, value)
     for change in (_edits, _new_list):
-        if (candidate := _changed(text, changes, change)) is not None and _is_same(_read(candidate), wanted):
+        if (candidate := _changed(text, changes, change)) is not None and _is_same(read_settings(candidate), wanted):
             written = [[*path, name] for path, value in changes if isinstance(value, dict) for name in value]
             return candidate, wanted, written + [path for path, value in changes if isinstance(value, list)]
         if len(changes) > 1:
@@ -143,7 +143,7 @@ def has_settings(document: Any, settings: dict[str, Any], round_trip: YAML) -> b
         settings: The settings that it must have.
         round_trip: The ruamel.yaml instance that reads and writes the file.
     """
-    return _is_same(_read(_text_of(document, round_trip)), settings)
+    return _is_same(read_settings(_text_of(document, round_trip)), settings)
 
 
 def _text_of(document: Any, round_trip: YAML) -> str:
@@ -157,21 +157,45 @@ def _text_of(document: Any, round_trip: YAML) -> str:
 
 def _is_same(one: Any, other: Any) -> bool:
     """Return whether two values are equal and of the same type, whatever the order of settings."""
+    return difference(one, other) is None
+
+
+def difference(one: Any, other: Any) -> list[str] | None:
+    """Return the names down to the first difference between two values, or None if they are the same.
+
+    The type of a value counts, and the order of settings does not. A name that
+    is only in ``one`` is left out, because it can be a value that was read as a
+    name. An entry of a list has no name.
+
+    Args:
+        one: A value, as PyYAML read it, or ``MISSING``.
+        other: The value that it must be.
+    """
     if type(one) is not type(other):
-        return False
+        return []
     if isinstance(one, dict):
-        return one.keys() == other.keys() and all(_is_same(one[name], other[name]) for name in one)
+        for name in other:
+            deeper = difference(one[name], other[name]) if name in one else []
+            if deeper is not None:
+                return [str(name), *deeper]
+        return None if len(one) == len(other) else []
     if isinstance(one, list):
-        return len(one) == len(other) and all(map(_is_same, one, other, strict=True))
+        return None if len(one) == len(other) and all(map(_is_same, one, other, strict=True)) else []
     if isinstance(one, float) and math.isnan(one):
-        return math.isnan(other)
-    return bool(one == other)
+        return None if math.isnan(other) else []
+    return None if one == other else []
 
 
-def _read(text: str) -> Any:
+def read_settings(text: str) -> Any:
+    """Return what a program reads from the text of a file, or ``MISSING`` if it is not valid.
+
+    Args:
+        text: The text of the file.
+    """
     try:
         return yaml.safe_load(text)
-    except yaml.YAMLError:
+    except (yaml.YAMLError, ValueError):
+        # ValueError: a date that does not exist, such as 2026-99-99.
         return MISSING
 
 

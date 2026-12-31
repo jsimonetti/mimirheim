@@ -10,6 +10,9 @@ existing list. ``update_lists`` keeps the comments of that list where it can.
 
 A file that is replaced keeps its owner, group and mode, because it can hold a
 password. ``copy_permissions`` does that, and ``config_repair`` uses it too.
+
+The new text is read again before it replaces the file. If a program would read
+other settings from it, nothing is saved. ``text_with`` does that.
 """
 
 from __future__ import annotations
@@ -20,16 +23,24 @@ import stat
 import tempfile
 from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Any, TextIO
+from typing import Any
 
 import yaml
 from pydantic import BaseModel
 from ruamel.yaml import YAML
 
 from mimirheim_shared.field_shape import FieldShape, derive_field_shape, nested_model_of
-from mimirheim_shared.remove_settings import SettingNotRemovableError, document_without
+from mimirheim_shared.remove_settings import (
+    MISSING,
+    SettingNotRemovableError,
+    document_without,
+    dump_text,
+    find_setting,
+    settings_without,
+)
 from mimirheim_shared.rename_entries import Rename, document_renamed, settings_renamed
-from mimirheim_shared.update_lists import document_with_lists, has_settings
+from mimirheim_shared.update_lists import difference, document_with_lists, has_settings, read_settings
+from mimirheim_shared.yaml_text import is_kept, new_yaml
 
 logger = logging.getLogger(__name__)
 
@@ -37,27 +48,33 @@ logger = logging.getLogger(__name__)
 _ACCESS_LIST = "system.posix_acl_access"
 
 
-def _new_yaml() -> YAML:
-    """Return a reader and writer for one save.
+class SettingsNotKeptError(Exception):
+    """The new text of a file does not have exactly the settings that it must have.
 
-    It is never shared. After an error halfway through a file, such as a full
-    disk, ruamel.yaml keeps the state of that file, and every later save with the
-    same object fails. Two saves at the same time would mix their state too.
+    The message names a setting and never its value.
     """
-    round_trip = YAML()
-    round_trip.preserve_quotes = True
-    round_trip.width = 4096
-    return round_trip
 
 
-def dump_yaml(document: Any, stream: TextIO) -> None:
-    """Write ``document`` as YAML in the layout of every configuration file.
+def text_with(document: Any, settings: dict[str, Any], round_trip: YAML | None = None) -> str:
+    """Return the text for a file, after reading it again to see that it has ``settings``.
 
     Args:
         document: Plain values, or a document that ruamel.yaml read.
-        stream: The open text file to write to.
+        settings: What a program must read from the text, with the same types.
+        round_trip: The ruamel.yaml instance that read the document, if any.
+
+    Raises:
+        SettingsNotKeptError: If a program would read something else.
     """
-    _new_yaml().dump(document, stream)
+    text = dump_text(document, round_trip or new_yaml())
+    path = difference(read_settings(text), settings)
+    if path is not None:
+        raise SettingsNotKeptError(
+            f"{'.'.join(path) or 'The file'}: The new file would have another value here than it must have. "
+            "This happens if the setting is linked to another part of the file. Change it by hand. "
+            "Nothing was saved."
+        )
+    return text
 
 
 def copy_permissions(source: Path, descriptor: int) -> None:
@@ -180,17 +197,19 @@ def write_yaml_preserving_comments(
             file is left untouched.
         SettingNotRemovableError: If one of ``removed`` cannot be removed
             without changing something else. The file is left untouched.
+        SettingsNotKeptError: If the programs would read something else from the
+            new file than they must. The file is left untouched.
         OSError: If writing the temp file or renaming it over ``file_path``
             fails. The original file is left untouched and the temp file is
             removed.
     """
-    round_trip = _new_yaml()
+    round_trip = new_yaml()
     exists = file_path.exists()
     if exists:
         text = file_path.read_text()
         document = round_trip.load(text)
         settings = yaml.safe_load(text)
-        if document is None:
+        if settings is None:
             document, settings = {}, {}
     else:
         document, settings = {}, {}
@@ -205,10 +224,15 @@ def write_yaml_preserving_comments(
             # Linked to another part of the file. overlay_values removes it, and
             # with it the comment above the next entry.
             continue
+    settings = unlinked(settings)
     overlay_values(settings, values, model)
     document = _with_values(document, values, model, settings, round_trip)
     if removed:
         document = document_without(document, removed, round_trip)
+        for setting in removed:
+            if find_setting(settings, setting) is not MISSING:
+                settings = settings_without(settings, setting)
+    text = text_with(document, settings, round_trip)
 
     fd, tmp_name = tempfile.mkstemp(dir=file_path.parent, suffix=".tmp")
     tmp_path = Path(tmp_name)
@@ -216,7 +240,7 @@ def write_yaml_preserving_comments(
         with os.fdopen(fd, "w") as fh:
             if exists:
                 copy_permissions(file_path, fh.fileno())
-            round_trip.dump(document, fh)
+            fh.write(text)
         os.replace(tmp_path, file_path)
     except BaseException:
         # Not only OSError: the copy can hold a password, so it never stays.
@@ -243,6 +267,20 @@ def _with_values(
             return with_comments
         overlay_values(document, values, model)
     return document
+
+
+def unlinked(value: Any) -> Any:
+    """Return a copy of settings in which no two of them share a section or list.
+
+    PyYAML gives a section with an anchor and its aliases as one object, so a
+    change to one of them would change the others too.
+
+    Args:
+        value: Settings, as PyYAML read them.
+    """
+    if isinstance(value, dict):
+        return {name: unlinked(setting) for name, setting in value.items()}
+    return [unlinked(entry) for entry in value] if isinstance(value, list) else value
 
 
 def _stale_entries(
@@ -310,7 +348,8 @@ def overlay_values(document: Any, values: dict[str, Any], model: type[BaseModel]
         nested_model = nested_model_of(model_field.annotation) if model_field is not None else None
 
         if not isinstance(document.get(key), dict) or not isinstance(value, dict):
-            document[key] = value
+            if not is_kept(document.get(key), value):
+                document[key] = value
             continue
 
         existing = document[key]

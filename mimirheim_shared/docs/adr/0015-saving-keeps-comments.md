@@ -21,6 +21,9 @@ Users explain their settings in comments in the YAML file. The first config edit
   - The comments after a list always stay after it.
 - **A new setting comes at the end of its section**, before the comments that follow. ruamel.yaml puts it after them, so the comment about the next section ended up in this one.
 - **The settings come first.** The program reads the new text again. If it does not have exactly the settings that were submitted, with the same types, the list is written without its comments.
+- **A text gets quotes if the programs would read it as something else.** The programs read YAML 1.1 with PyYAML, and `ruamel.yaml` writes YAML 1.2. It wrote the password `yes` without quotes, and the program read it as true. Now PyYAML decides: a new text has no quotes only if PyYAML then reads the same text (`mimirheim_shared/yaml_text.py`). A number is also written so that PyYAML reads a number: `1.0e-05`, not `1e-05`.
+- **What is not submitted stays as it is in the file**, letter for letter. `enabled: yes` stays without quotes, because the programs read it as true.
+- **The new text is read again before it replaces the file.** If it does not have exactly the settings that it must have, nothing is saved. The answer names the setting and not its value. In practice this happens only if two settings are one text in the file, through an anchor (`&a`) and an alias (`*a`), and one of them changes. Before, such a save changed both of them, or neither, without a message.
 - **Every program uses the same function** (`mimirheim_shared/atomic_write.py`), so mimirheim and all helpers behave the same.
 - **New sections get no comments.** The comments in a removed entry and on its lines go with it. The comments on the lines above it stay, because they can be a heading for more entries (ADR-0018). The comments of a renamed entry stay with it (ADR-0019).
 
@@ -28,6 +31,8 @@ Users explain their settings in comments in the YAML file. The first config edit
 
 - **PyYAML.** It drops comments while reading.
 - **Finding the comments and putting them back ourselves.** Fragile.
+- **A list of words that need quotes.** It would be a copy of the rules of PyYAML, and could miss one.
+- **Letting `ruamel.yaml` write YAML 1.1.** It then also reads YAML 1.1, and changes `yes` to `true` and `012` to another notation in settings that nobody changed.
 - **Writing comments from the field descriptions.** Users want their own notes.
 
 ## Known limitations
@@ -38,4 +43,5 @@ Users explain their settings in comments in the YAML file. The first config edit
 - The comments of a file that is not valid YAML cannot be kept in the new file. ADR-0016 describes how the user can replace such a file.
 - If one entry of a list is replaced by another one, the new entry gets the comments of the old one. The program cannot tell this from a changed entry.
 - If the only change is in a list on one line that has comments between its values, those comments can be lost.
+- A text that an earlier version saved without quotes, such as `yes`, is true in the file now. Nothing can tell that it was a text.
 - Comments cannot be edited in the editor.

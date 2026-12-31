@@ -29,7 +29,7 @@ from pydantic import ValidationError
 from yaml.parser import ParserError
 from yaml.reader import ReaderError
 
-from mimirheim_shared.atomic_write import copy_permissions, dump_yaml
+from mimirheim_shared.atomic_write import copy_permissions, text_with
 
 logger = logging.getLogger(__name__)
 
@@ -221,10 +221,13 @@ def replace_keeping_original(path: Path, values: dict[str, Any], kept_name: str)
         kept_name: The name for the old file, in the same directory.
 
     Raises:
+        SettingsNotKeptError: If the programs would read other values from the
+            new file. Nothing is written.
         FileExistsError: If ``kept_name`` exists. It is never overwritten.
         OSError: If a step fails. ``path`` still has its old content, and the
             files that this function made are removed.
     """
+    text = text_with(values, values)
     original = path.read_bytes()
     kept = path.with_name(kept_name)
     new: Path | None = None
@@ -236,7 +239,7 @@ def replace_keeping_original(path: Path, values: dict[str, Any], kept_name: str)
         new = Path(new_name)
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             copy_permissions(path, stream.fileno())
-            dump_yaml(values, stream)
+            stream.write(text)
             stream.flush()
             os.fsync(stream.fileno())
 
