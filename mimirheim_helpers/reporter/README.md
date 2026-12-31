@@ -134,6 +134,13 @@ window.MIMIRHEIM_REPORTS = [
 
 Assigning to a global rather than serving JSON is deliberate: `inventory.py` states the reason as letting `index.html` build its table "without requiring a running web server", which is what makes opening the index straight off the disk work.
 
+The economic summary of a report compares the plan in two ways:
+
+- **Saving vs naive** is what the plan saves compared with a house that optimises nothing.
+- **Gain vs idling** is what the plan gains over a schedule with storage at rest, which costs **Cost of idling**. mimirheim compares this gain with `objectives.min_dispatch_gain_eur`, so it explains **Dispatch suppressed**. A plan can save a lot, because heat or a car runs at a better time, and still gain little.
+
+The figures are those in the dump: the gain is `idle_cost_eur - optimised_cost_eur + soc_credit_eur`. Without `idle_cost_eur` there is no cost of idling, and the gain says "not compared". That is the case when idling was not an option, and in dumps from before mimirheim recorded the cost. If such an older plan was suppressed, the gain says "not recorded".
+
 ### The household view
 
 The `{ts}_report.html` files are the technical report: Plotly flows, per-device SOC, the full data table — what an operator needs to see *why* the solver decided what it did. `household.html` is the opposite audience. It answers one question in plain words — *"what is our house doing with electricity today, and is it smart?"* — with a savings headline, a "right now" card, a colour-coded plan timeline, a friendly price chart, practical tips (when to run the laundry, when to avoid), an hourly flow picture, and a day-in-numbers summary. It has an NL/EN toggle and loads no Plotly.

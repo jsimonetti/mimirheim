@@ -327,6 +327,12 @@ class EconomicMetrics:
             optimised schedule is cheaper.
         saving_pct: Percentage saving vs the naive baseline. Zero when the
             naive cost is zero.
+        idle_cost_eur: Grid cost of the idle schedule, with storage at rest. None
+            when mimirheim did not compare the plan with one, or when the dump is
+            from before it recorded this cost.
+        gain_eur: What the plan gains over the idle schedule
+            (``idle_cost_eur - effective_cost_eur``). mimirheim compares it with
+            ``min_dispatch_gain_eur``. None without an idle cost.
     """
 
     naive_cost_eur: float
@@ -335,6 +341,8 @@ class EconomicMetrics:
     effective_cost_eur: float
     saving_eur: float
     saving_pct: float
+    idle_cost_eur: float | None
+    gain_eur: float | None
 
 
 def compute_economic_metrics(out: dict[str, Any]) -> EconomicMetrics:
@@ -343,7 +351,8 @@ def compute_economic_metrics(out: dict[str, Any]) -> EconomicMetrics:
     Args:
         out: Parsed SolveResult JSON (the ``*_output.json`` dump). The
             function reads ``naive_cost_eur``, ``optimised_cost_eur``, and
-            ``soc_credit_eur``. Missing or null values are treated as zero.
+            ``soc_credit_eur``. Missing or null values are treated as zero. It
+            also reads ``idle_cost_eur``, which stays None in that case.
 
     Returns:
         An ``EconomicMetrics`` instance with all derived cost values.
@@ -355,6 +364,8 @@ def compute_economic_metrics(out: dict[str, Any]) -> EconomicMetrics:
     saving = naive - effective
     saving_pct = round(saving / naive * 100.0, 1) if naive != 0.0 else 0.0
 
+    idle: float | None = out.get("idle_cost_eur")
+
     return EconomicMetrics(
         naive_cost_eur=round(naive, 4),
         optimised_cost_eur=round(optimised, 4),
@@ -362,6 +373,9 @@ def compute_economic_metrics(out: dict[str, Any]) -> EconomicMetrics:
         effective_cost_eur=round(effective, 4),
         saving_eur=round(saving, 4),
         saving_pct=saving_pct,
+        idle_cost_eur=None if idle is None else round(idle, 4),
+        # Adding 0.0 turns a rounded -0.0 into 0.0, which prints without a minus sign.
+        gain_eur=None if idle is None else round(idle - effective, 4) + 0.0,
     )
 
 
