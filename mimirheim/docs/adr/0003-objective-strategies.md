@@ -65,21 +65,21 @@ Added: 2026-12-31. Until then the cost of import was multiplied by the confidenc
 
 | Houses | Strategy | Confidence | Option | Plans changed | Money, EUR | At the new value, EUR | Import, kWh | Charge at the end, kWh | At a loss, before and after |
 |---|---|---|---|---|---|---|---|---|---|
-| 400 of 2-4 h | `minimize_cost` | day-ahead | Average of price times confidence | 175 of 400 | -7.59 | -18.02 | -142 | -250 | 5, 3 |
-| 400 of 2-4 h | `minimize_cost` | day-ahead | Average weighted by confidence | 64 of 400 | -0.17 | -0.33 | -2 | 0 | 5, 4 |
-| 400 of 2-4 h | `minimize_cost` | day-ahead | **Per step (chosen)** | 241 of 400 | -11.76 | -37.96 | -196 | -293 | 5, 1 |
-| 400 of 2-4 h | `minimize_cost` | predicted | Average of price times confidence | 189 of 400 | -11.00 | -27.76 | -198 | -338 | 1, 2 |
-| 400 of 2-4 h | `minimize_cost` | predicted | Average weighted by confidence | 44 of 400 | -0.32 | -0.49 | -3 | -1 | 1, 1 |
-| 400 of 2-4 h | `minimize_cost` | predicted | **Per step (chosen)** | 243 of 400 | -12.22 | -36.93 | -235 | -376 | 1, 1 |
-| 400 of 2-4 h | `minimize_cost` | random | Average of price times confidence | 224 of 400 | -35.73 | -121.52 | -485 | -745 | 23, 14 |
-| 400 of 2-4 h | `minimize_cost` | random | Average weighted by confidence | 79 of 400 | -0.09 | -0.92 | -11 | -8 | 23, 24 |
-| 400 of 2-4 h | `minimize_cost` | random | **Per step (chosen)** | 299 of 400 | -79.02 | -274.45 | -711 | -876 | 23, 1 |
+| 400 of 2-4 h | `minimize_cost` | day-ahead | Average of price times confidence | 175 of 400 | -7.59 | -18.02 | -142 | -250 | 4, 2 |
+| 400 of 2-4 h | `minimize_cost` | day-ahead | Average weighted by confidence | 64 of 400 | -0.17 | -0.33 | -2 | 0 | 4, 3 |
+| 400 of 2-4 h | `minimize_cost` | day-ahead | **Per step (chosen)** | 241 of 400 | -11.76 | -37.96 | -196 | -293 | 4, 0 |
+| 400 of 2-4 h | `minimize_cost` | predicted | Average of price times confidence | 189 of 400 | -11.00 | -27.76 | -198 | -338 | 0, 1 |
+| 400 of 2-4 h | `minimize_cost` | predicted | Average weighted by confidence | 44 of 400 | -0.32 | -0.49 | -3 | -1 | 0, 0 |
+| 400 of 2-4 h | `minimize_cost` | predicted | **Per step (chosen)** | 243 of 400 | -12.22 | -36.93 | -235 | -376 | 0, 0 |
+| 400 of 2-4 h | `minimize_cost` | random | Average of price times confidence | 224 of 400 | -35.73 | -121.52 | -485 | -745 | 22, 14 |
+| 400 of 2-4 h | `minimize_cost` | random | Average weighted by confidence | 79 of 400 | -0.09 | -0.92 | -11 | -8 | 22, 23 |
+| 400 of 2-4 h | `minimize_cost` | random | **Per step (chosen)** | 299 of 400 | -79.02 | -274.45 | -711 | -876 | 22, 1 |
 | 400 of 2-4 h | `balanced` | day-ahead | **Per step (chosen)** | 176 of 400 | 2.33 | -6.78 | -23 | -42 | - |
 | 400 of 2-4 h | `balanced` | predicted | **Per step (chosen)** | 175 of 400 | 1.69 | -4.41 | -26 | -49 | - |
 | 400 of 2-4 h | `balanced` | random | **Per step (chosen)** | 240 of 400 | 6.98 | -50.67 | -76 | -157 | - |
-| 400 of 2-4 h | `minimize_consumption` | day-ahead | **Per step (chosen)** | 166 of 400 | -5.66 | -17.07 | 0 | -111 | - |
-| 400 of 2-4 h | `minimize_consumption` | predicted | **Per step (chosen)** | 170 of 400 | -7.25 | -17.99 | 0 | -165 | - |
-| 400 of 2-4 h | `minimize_consumption` | random | **Per step (chosen)** | 229 of 400 | -18.70 | -81.95 | -0 | -308 | - |
+| 400 of 2-4 h | `minimize_consumption` | day-ahead | **Per step (chosen)** | 165 of 400 | -5.73 | -17.11 | -0 | -111 | - |
+| 400 of 2-4 h | `minimize_consumption` | predicted | **Per step (chosen)** | 169 of 400 | -7.25 | -18.01 | -0 | -165 | - |
+| 400 of 2-4 h | `minimize_consumption` | random | **Per step (chosen)** | 228 of 400 | -18.59 | -81.87 | -1 | -309 | - |
 | 60 of 48 h | `minimize_cost` | day-ahead | Average of price times confidence | 9 of 60 | -2.64 | -5.14 | -22 | -26 | 0, 0 |
 | 60 of 48 h | `minimize_cost` | day-ahead | Average weighted by confidence | 0 of 60 | 0.00 | 0.00 | 0 | 0 | 0, 0 |
 | 60 of 48 h | `minimize_cost` | day-ahead | **Per step (chosen)** | 59 of 60 | -20.06 | -92.44 | -185 | -371 | 0, 0 |
@@ -93,12 +93,12 @@ Added: 2026-12-31. Until then the cost of import was multiplied by the confidenc
 | 40 of 48 h | `balanced` | predicted | **Per step (chosen)** | 31 of 40 | 1.10 | -2.84 | 0 | -0 | - |
 
 - With `minimize_cost`, the plans become cheaper in total, but not each of them: a certain small gain still goes before an uncertain larger one. That is what the confidence is for.
-- Three plans still cost more than idling. For household 1239, in the day-ahead and predicted rows, idling would break a grid limit. The other two have random confidences, some near 0. The solver may also buy at an uncertain 0.40 to use it at a certain 0.38, because it expects less than 0.40. The gain threshold can idle such a plan.
+- Two plans still cost more than idling. Both have random confidences, some near 0. The solver may also buy at an uncertain 0.40 to use it at a certain 0.38, because it expects less than 0.40. The gain threshold can idle such a plan.
 - With `balanced`, the plans of a few hours import less and cost a little more, which is what the strategy pays for. Over 48 hours the import stays the same, and the cost goes down 0.94 EUR or up 1.10 for 40 houses together. Its value of stored energy is not multiplied by the weight of the cost, unlike the prices. That was so before and did not change.
 - The charge at the end is lower, because energy is no longer bought only for its value at the end.
 - With a confidence of 1.0 in every step the model for the solver is the same as before, so no plan changes.
 
-**The reported `soc_credit_eur` does not count the confidence.** All reported costs are money at the published prices, and the gain threshold and the saving add them up. With the confidence in only one of them, the sum would again compare a full price with a reduced value.
+**The reported `soc_credit_eur` does not count the confidence.** All reported costs are money at the published prices, and the gain threshold and the saving add them up. With the confidence in only one of them, the sum would again compare a full price with a reduced value. The gain, `idle_cost_eur - optimised_cost_eur + soc_credit_eur`, would then no longer be money: in the 400 short households with predicted prices, `minimize_cost` and a threshold of 0.10 EUR, 3 more plans would be idled although they gain at least that.
 
 **Known limits.**
 
