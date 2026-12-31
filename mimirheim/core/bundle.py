@@ -828,13 +828,13 @@ class SolveResult(BaseModel):
             Nor does heat in a tank: the baseline buys the same electricity
             for it.
             Positive when the horizon ends with more energy stored than it
-            started with. Computed as
+            started with. Uses the published prices, without their confidence.
+            Computed as
             ``avg_import_price × soc_delta_cell_kwh × avg_discharge_eff``
             per device, summed across all storage devices. Subtract from
             ``optimised_cost_eur`` to compare fairly against ``naive_cost_eur``:
             ``effective_cost = optimised_cost_eur - soc_credit_eur``.
-            Like the other costs it uses the published prices, without their
-            confidence. Zero for infeasible solves.
+            Zero for infeasible solves.
         schedule: Ordered list of ScheduleStep objects, one per time step in
             the horizon. Empty if the solve was infeasible.
         deferrable_recommended_starts: Solver-chosen start datetimes for
