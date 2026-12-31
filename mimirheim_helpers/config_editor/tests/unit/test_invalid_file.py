@@ -1,4 +1,6 @@
-"""Tests for the owner page of a program with a configuration file that is not usable.
+"""Tests for the owner page of a program that cannot give its settings.
+
+Its configuration file is not usable, or it does not answer in time.
 
 The fake client passes every request to the real functions of a Config Owner, so
 these tests cover the page and the file together. MQTT is left out.
@@ -40,8 +42,11 @@ class _DirectClient:
 
     def __init__(self, config_path: Path) -> None:
         self.config_path = config_path
+        self.silent: set[str] = set()  # the requests that get no answer
 
     def get_current_values(self, owner_id: str, timeout: float = 10.0) -> dict[str, Any]:
+        if "read" in self.silent:
+            raise TimeoutError
         request = GetCurrentValuesRequest(request_id="r").model_dump_json().encode()
         result = GetCurrentValuesResult.model_validate_json(
             handle_get_current_values(request, self.config_path)
@@ -61,6 +66,8 @@ class _DirectClient:
         remove: Sequence[RemovedSetting] = (),
         renamed: Sequence[RenamedEntry] = (),
     ) -> ValidateAndWriteResult:
+        if "save" in self.silent:
+            raise TimeoutError
         request = ValidateAndWriteRequest(
             request_id="r", values=values, keep_invalid_file_as=keep_invalid_file_as, remove=list(remove), renamed=list(renamed)
         )
@@ -70,6 +77,8 @@ class _DirectClient:
         return ValidateAndWriteResult.model_validate_json(response)
 
     def submit_restart_request(self, owner_id: str, timeout: float = 10.0) -> RestartResponse:
+        if "restart" in self.silent:
+            raise TimeoutError
         return RestartResponse(request_id="r")
 
 
@@ -81,13 +90,18 @@ def config_path(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def server(config_path: Path) -> Iterator[ConfigEditorServer]:
+def client(config_path: Path) -> _DirectClient:
+    return _DirectClient(config_path)
+
+
+@pytest.fixture
+def server(client: _DirectClient) -> Iterator[ConfigEditorServer]:
     registry = ConfigOwnerRegistry()
     for owner_id in ("editor", "reporter"):
         registry.update(
             build_descriptor(owner_id, "Editor", ConfigEditorConfig, CONFIG_EDITOR_CONFIG_FORM_SPEC)
         )
-    instance = ConfigEditorServer(registry, _DirectClient(config_path))
+    instance = ConfigEditorServer(registry, client)
     yield instance
     instance._httpd.server_close()
 
@@ -252,3 +266,99 @@ def test_other_pages_work_while_a_file_cannot_be_read(server: ConfigEditorServer
     body = server.handle_request("POST", "/owners/editor/restart", b"")[2].decode()
     assert "Restart requested" in body
     assert "Save</button>" not in body
+
+
+_MINE = "mqtt:\n  host: broker\n  port: 8883\n"
+
+
+def _assert_only_a_message(page: str) -> None:
+    """The defaults on the page would look like the settings of the user, and a save would write them."""
+    assert "The program did not answer in time" in page
+    assert "Save</button>" not in page
+    assert 'id="owner-form"' not in page
+    assert 'name="mqtt.host"' not in page
+
+
+def test_a_program_that_does_not_answer_gets_a_page_without_fields(
+    server: ConfigEditorServer, config_path: Path, client: _DirectClient
+) -> None:
+    config_path.write_text(_MINE)
+    client.silent = {"read"}
+    _assert_only_a_message(_open(server))
+
+    client.silent = set()
+    page = _open(server)
+    assert "did not answer" not in page
+    assert 'value="8883"' in page
+    assert "Save</button>" in page
+
+
+def test_a_new_program_without_a_file_can_be_configured(
+    server: ConfigEditorServer, config_path: Path
+) -> None:
+    """It answers that it has no settings, which is not the same as no answer."""
+    config_path.unlink()
+    page = _open(server)
+    assert 'name="mqtt.host"' in page
+    assert "Save</button>" in page
+
+    assert "Saved." in _save(server, _FORM)
+
+    assert yaml.safe_load(config_path.read_text()) == {"mqtt": {"host": "new-broker"}}
+
+
+@pytest.mark.parametrize("silent", [{"read"}, {"restart"}])
+def test_after_a_restart_the_page_shows_no_defaults(
+    server: ConfigEditorServer, config_path: Path, client: _DirectClient, silent: set[str]
+) -> None:
+    config_path.write_text(_MINE)
+    client.silent = silent
+
+    page = server.handle_request("POST", "/owners/editor/restart", b"")[2].decode()
+
+    _assert_only_a_message(page)
+    assert ("Restart requested." in page) == ("restart" not in silent)
+
+
+def test_a_saved_page_without_the_new_settings_offers_no_save(
+    server: ConfigEditorServer, config_path: Path, client: _DirectClient
+) -> None:
+    """The page does not know what is in the file, so a next save could lose a setting."""
+    config_path.write_text(_MINE)
+    client.silent = {"read"}
+
+    page = _save(server, _FORM)
+
+    assert "Saved." in page
+    _assert_only_a_message(page)
+    assert yaml.safe_load(config_path.read_text())["mqtt"] == {"host": "new-broker", "port": 8883}
+
+
+@pytest.mark.parametrize("silent", [{"read"}, {"save"}, {"read", "save"}])
+def test_after_a_refused_save_the_entered_values_stay_and_can_be_saved(
+    server: ConfigEditorServer, config_path: Path, client: _DirectClient, silent: set[str]
+) -> None:
+    """These values come from a page with the settings from the file, so a save is safe."""
+    config_path.write_text(_MINE)
+    client.silent = silent
+
+    page = _save(server, {"mqtt.host": "new-broker", "mqtt.port": "many"})
+
+    assert 'value="new-broker"' in page
+    assert "Save</button>" in page
+    assert config_path.read_text() == _MINE
+
+
+def test_a_page_with_defaults_is_not_saved_again_after_a_timeout(
+    server: ConfigEditorServer, config_path: Path, client: _DirectClient
+) -> None:
+    """The user can repair the file in the meantime. The page would put its defaults over the repair."""
+    choice = _choice(_open(server))
+    client.silent = {"save"}
+
+    page = _save(server, _FORM | choice)
+
+    assert "did not answer in time" in page
+    assert 'value="new-broker"' in page
+    assert "Save</button>" not in page
+    assert 'id="owner-form"' not in page

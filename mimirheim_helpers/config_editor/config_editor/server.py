@@ -242,13 +242,23 @@ class _FileState:
         values: The settings in the file, or None if there are none to show.
         invalid_file: What is wrong with the file if it is not valid YAML. The
             user can replace such a file.
-        read_error: Why the Config Owner could not read the file at all. The
-            page then offers no save.
+        read_error: Why the settings are not known: the Config Owner could not
+            read the file at all, or did not answer. The page then offers no save.
+        answered: Whether the Config Owner answered.
     """
 
     values: dict[str, Any] | None = None
     invalid_file: InvalidConfigFile | None = None
     read_error: str | None = None
+    answered: bool = True
+
+
+# The page must not show the defaults of the schema in this case. They would look
+# like the settings of the user, and a save would write them to the file.
+_NO_ANSWER = _FileState(
+    read_error="The program did not answer in time. It may be busy, starting again or stopped.",
+    answered=False,
+)
 
 
 class ConfigServiceClient(Protocol):
@@ -553,9 +563,8 @@ class ConfigEditorServer:
             owner_id: The Config Owner's stable identifier.
 
         Returns:
-            The settings, or what is wrong with the file. Nothing at all if the
-            Config Owner does not answer: the page then shows the defaults of
-            the schema.
+            The settings, which are empty if there is no file yet. Otherwise what
+            is wrong with the file, or `_NO_ANSWER`.
         """
         try:
             return _FileState(values=self._config_service_client.get_current_values(owner_id))
@@ -564,8 +573,8 @@ class ConfigEditorServer:
         except UnreadableConfigFileError as exc:
             return _FileState(read_error=str(exc))
         except TimeoutError:
-            logger.warning("Timed out fetching current values from %r; showing schema defaults.", owner_id)
-            return _FileState()
+            logger.warning("Timed out fetching current values from %r.", owner_id)
+            return _NO_ANSWER
 
     def _submit_owner(
         self, owner_id: str, body: bytes, *, theme: str | None
@@ -647,7 +656,7 @@ class ConfigEditorServer:
             logger.warning("Timed out awaiting validate_and_write response from %r.", owner_id)
             errors = ["Timed out waiting for a response from this Config Owner."]
             return self._render_refused_page(
-                descriptor, raw, values, emptied, _FileState(), errors=errors, theme=theme
+                descriptor, raw, values, emptied, _NO_ANSWER, errors=errors, theme=theme
             )
 
         # What is in the file now decides which topic an empty field means. If
@@ -661,7 +670,7 @@ class ConfigEditorServer:
             sections, fields = _names(descriptor, emptied)
             return self._render_owner_page(
                 descriptor,
-                values=values if state.values is None else state.values,
+                values=state.values,
                 saved_values=state.values,
                 read_error=state.read_error,
                 success=True,
@@ -709,6 +718,11 @@ class ConfigEditorServer:
         value from the file if that is not the value that the user saw, or if
         the program cannot remove settings.
 
+        If the program did not answer, the user can still save again: the form
+        comes from a page with the settings from the file. The exception is a form
+        that replaces an invalid file. It comes from a page with defaults, and the
+        user can have repaired the file by now.
+
         Args:
             descriptor: The Config Owner's Descriptor.
             raw: The submitted form.
@@ -722,6 +736,7 @@ class ConfigEditorServer:
             A three-tuple of (status, headers, body).
         """
         current_values = state.values
+        can_save_again = not state.answered and _KEEP_INVALID_FILE_AS_INPUT not in raw
         restored: list[list[str]] = []
         # The sections that stay off. Their fields get the values that the user
         # saw, although the form did not send them. Otherwise a user who switches
@@ -762,7 +777,7 @@ class ConfigEditorServer:
             stays_off=[join_path(path) for path in off],
             errors=errors,
             invalid_file=state.invalid_file,
-            read_error=state.read_error,
+            read_error=None if can_save_again else state.read_error,
             theme=theme,
         )
 
@@ -792,12 +807,12 @@ class ConfigEditorServer:
         except TimeoutError:
             logger.warning("Timed out awaiting restart acknowledgement from %r.", owner_id)
             errors = ["Timed out waiting for a restart acknowledgement from this Config Owner."]
-            return self._render_owner_page(descriptor, theme=theme, errors=errors)
+            return self._render_owner_page(
+                descriptor, theme=theme, errors=errors, read_error=_NO_ANSWER.read_error
+            )
 
-        # The owner is about to exit, so its own current values may no
-        # longer be reachable; fall back to schema defaults rather than
-        # surfacing a second, unrelated timeout error alongside the restart
-        # confirmation.
+        # The owner is about to exit, so it may not answer. The page then says so
+        # and shows no settings.
         state = self._read_file_state(owner_id)
         return self._render_owner_page(
             descriptor,
