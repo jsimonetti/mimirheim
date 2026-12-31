@@ -2440,7 +2440,8 @@ class DeferrableLoadConfig(BaseModel):
         topic_window_earliest: MQTT topic publishing the earliest permitted
             start datetime (ISO 8601 UTC).
         topic_window_latest: MQTT topic publishing the latest permitted end
-            datetime. The load must finish by this time.
+            datetime. The load must finish by this time, unless the grid
+            connection has no room for the run before it.
         topic_committed_start_time: Optional MQTT topic to which the external automation
             publishes the actual start datetime (ISO 8601 UTC, retained) when
             the load physically begins. When this topic is absent or not
@@ -2475,7 +2476,8 @@ class DeferrableLoadConfig(BaseModel):
     topic_window_latest: str | None = Field(
         default=None,
         description=(
-            "MQTT topic for the latest permitted end (ISO 8601, UTC). Defaults to "
+            "MQTT topic for the latest permitted end (ISO 8601, UTC). A run ends later only "
+            "when the grid connection has no room for it before that time. Defaults to "
             "'{mqtt.topic_prefix}/input/deferrable/{name}/window_latest' when not set."
         ),
     )

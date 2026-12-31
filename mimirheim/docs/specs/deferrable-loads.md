@@ -1,0 +1,19 @@
+# Spec: deferrable loads
+
+Status: binding once merged to `main` (ADR-0001).
+
+What an appliance (`deferrable_loads`) does in a plan, also when it does not fit on the grid connection.
+
+- **Not here:** rules that hold for every device, such as the power balance; topics and payloads, which are in `docs/contract/`; the naive cost.
+- **Words:** a step is 15 minutes. A run is one pass through `power_profile`. The connection is the lower of `grid.import_limit_kw` and `constraints.max_import_kw`, and the same for export. An appliance fits if some schedule for the whole house has room for its run.
+- **IDs** are shared with the validator in `tests/validator`. A test names the rule it protects with `@pytest.mark.rule("DL-01")`. "Decision" is a decision of the maintainer of 2026-12-31. "Proposal" is a choice made while building ticket 77, which the maintainer decides on by merging this spec.
+
+| ID | Rule | Source |
+|---|---|---|
+| DL-01 | An appliance with a window makes one complete, unbroken run with the power of its profile. It makes none when it has no window, or when the window has no room for a run within the horizon. | README, "Deferrable load" |
+| DL-02 | The run lies inside the window whenever it fits there, whatever it costs. | Decision: an appliance that fits in its window runs in its window |
+| DL-03 | An appliance that does not fit in its window starts after it, as soon as it fits, whatever the prices are. A warning names the appliance, the end of the window and the delay. With several appliances, the total delay is as small as possible. | Decision: an appliance that does not fit must not cost the house its schedule |
+| DL-04 | An appliance is left out only if it does not fit after its window either, within the horizon. As few appliances as possible are left out, also when the others then start later. A warning names the appliance, and the schedule has no recommended start for it. | Decision, as for DL-03. Proposal: the number of appliances counts, not their energy |
+| DL-05 | Every other limit that may be missed gives way before the window of an appliance: the comfort band, the lowest temperature of a tank, the heat demand and the departure target. | Proposal. ADR 0013 of mimirheim, "An appliance that does not fit" |
+| DL-06 | An appliance that is running, or whose start is published for a later time, follows that start. It is never moved or left out, also when it does not fit. | README, "Deferrable start time" |
+| DL-07 | The limits of the connection are never exceeded. When loads, panels that cannot be limited and appliances with a published start need more than that, and nothing in the house can make up for it, there is no schedule. A warning then names those devices with their power, the limit and the time. | Decision: the limits of the connection stay hard |

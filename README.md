@@ -91,7 +91,7 @@ Efficiency varies with power level. Each device direction (charge / discharge) i
 
 ### Deferrable load
 
-A deferrable load follows a fixed power profile $P[0..K-1]$ over $K$ consecutive steps. It must run completely within a window $[t_{earliest}, t_{latest}]$ supplied at runtime via MQTT. The optimiser chooses start time $s$:
+A deferrable load follows a fixed power profile $P[0..K-1]$ over $K$ consecutive steps. It must run completely within a window $[t_{earliest}, t_{latest}]$ supplied at runtime via MQTT. Only when the grid connection has no room for that, it runs later or not at all, see [Limits that cannot be kept](#limits-that-cannot-be-kept). The optimiser chooses start time $s$:
 
 $$p^{load}[t] = \sum_{s: s \le t < s+K} P[t-s] \cdot u[s], \quad \sum_s u[s] = 1, \quad u[s] \in \{0,1\}$$
 
@@ -145,7 +145,9 @@ When a connection is too small for several devices together, the smallest total 
 
 The heater never takes a tank above `setpoint_c`, also not to keep it warm. When one step of 15 minutes warms the tank by more than the difference between `min_temp_c` and `setpoint_c`, the tank therefore cools below `min_temp_c` until a whole step of heat fits. A combined heat pump heats a tank that is too cold before the house.
 
-Other limits stay hard. A load above the import limit still gives no schedule.
+**Appliances.** A deferrable load that does not fit on the connection in its window starts after it, as soon as it fits. When it does not fit later in the horizon either, the schedule leaves it out. mimirheim logs a warning in both cases. All limits above give way before a window does, so an appliance that fits in its window runs there. Publish the start on [`topic_committed_start_time`](#deferrable-start-time--from-deferrable_loadstopic_committed_start_time) as soon as your automation has programmed it: once the window has passed, a late run without a published start is no longer in the schedule.
+
+The limits of the grid connection stay hard. A load above the import limit, or panels that cannot be limited above the export limit, still give no schedule. The same holds for an appliance that is already running or has a published start, because its power cannot be moved. The log then names the devices, the limit and the time.
 
 ### Objective
 
@@ -438,7 +440,7 @@ in a fixed local timezone.
 
 Both `topic_window_earliest` and `topic_window_latest` must be present for the deferrable load to be included in the binary scheduling problem.
 
-A run starts at the beginning of a 15-minute step, never before `topic_window_earliest`, and ends no later than `topic_window_latest`. A window that opens within a step therefore allows a start from the next step on. A window that is exactly as long as the run and opens within a step has no room for it, and the load is not planned.
+A run starts at the beginning of a 15-minute step, never before `topic_window_earliest`, and ends no later than `topic_window_latest`, unless the run [does not fit on the connection](#limits-that-cannot-be-kept) in that time. A window that opens within a step therefore allows a start from the next step on. A window that is exactly as long as the run and opens within a step has no room for it, and the load is not planned.
 
 ### Deferrable start time — from `deferrable_loads.*.topic_committed_start_time`
 
@@ -475,7 +477,7 @@ Published retained by mimirheim after each successful solve. Payload is a bare I
 
 The value is the UTC datetime of the first nonzero-power step in the schedule for this load. It represents the solver's optimal start time given current prices and the configured window.
 
-This topic is only published when the load is in binary scheduling state (i.e. a window is active and the load has not yet physically started). When the load is running or has a committed start time in the future, nothing is published — the previous retained value remains.
+This topic is only published when the load is in binary scheduling state (i.e. a window is active and the load has not yet physically started). When the load is running or has a committed start time in the future, nothing is published — the previous retained value remains. The same holds when the load [does not fit on the connection](#limits-that-cannot-be-kept) and the schedule leaves it out. A load that starts after its window gets that late start.
 
 An HA automation can subscribe to this topic and act on it, for example by pre-programming a smart plug to switch on at the recommended time.
 

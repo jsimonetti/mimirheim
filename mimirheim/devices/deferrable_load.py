@@ -34,6 +34,12 @@ that point mimirheim observes one of four states, determined by comparing
    does not re-optimise. ``net_power`` returns the profile values at the
    committed horizon step offsets, any window is ignored.
 
+A run that does not fit on the grid connection gives no schedule in the first
+attempt of a solve. In the second one (``ctx.limits_may_give``) state 1 also has the
+starts after the window, and a variable that leaves the run out. States 3 and 4
+do not change: the appliance draws its power whatever the plan says. See ADR
+0013, "An appliance that does not fit".
+
 If no window and no start_time are provided, the device adds no variables and
 contributes zero power to the balance.
 
@@ -49,6 +55,7 @@ from typing import Any, ClassVar
 from mimirheim.config.schema import DeferrableLoadConfig
 from mimirheim.core.bundle import DeferrableWindow, DeviceSetpoint, DeviceType, SolveBundle
 from mimirheim.core.context import ModelContext
+from mimirheim.core.recovery import allow_overrun
 from mimirheim.core.steps import STEP, STEP_HOURS, first_step_from, last_step_by, whole_steps
 from mimirheim.devices.contract import HouseholdTotal, StoredEnergy
 
@@ -70,7 +77,8 @@ class DeferrableLoad:
         name: Device name matching the key in ``config.deferrable_loads``.
         config: Static deferrable load configuration.
         start: Maps eligible step indices to their binary start variable
-            handle. Only the steps at which the load may begin appear; the rest
+            handle. Only the steps at which the load may begin appear, in the
+            second attempt of a solve also those after its window; the rest
             of the horizon is absent rather than pinned to zero. Empty before
             ``add_constraints`` is called, if ``window`` is None, or when in
             fixed-draw or committed state.
@@ -85,6 +93,8 @@ class DeferrableLoad:
             the run is scheduled to begin. ``net_power(t)`` returns
             ``-profile[t - _committed_start_step]`` for the run's active steps.
             ``None`` unless in committed state.
+        _left_out: Binary variable that is 1 if the schedule leaves the run out.
+            ``None`` in the first attempt of a solve, where that is not allowed.
     """
 
     setpoint_type: ClassVar[DeviceType] = "deferrable_load"
@@ -104,6 +114,7 @@ class DeferrableLoad:
         self._fixed_steps: int = 0  # non-zero only in "running" (active) state
         self._elapsed_steps: int = 0  # profile steps already consumed before this horizon
         self._committed_start_step: int | None = None  # set in "committed" (future) state
+        self._left_out: Any = None  # set in the second attempt of a solve
 
     def add_variables(self, ctx: ModelContext) -> None:
         """No-op — variables are created in ``add_constraints``.
@@ -179,15 +190,25 @@ class DeferrableLoad:
             return
 
         # start[t]: binary, 1 if the load begins at step t. Declared only for
-        # steps inside the window — every reader of self.start already skips
+        # steps in which it may start — every reader of self.start already skips
         # absent keys, so a fixed-zero variable for the rest of the horizon
         # would add an integer variable that could only ever be zero.
-        for t in starts:
+        # In the second attempt, the steps after the window follow, up to the
+        # last one in which a whole run fits in the horizon.
+        end = max(starts.stop, horizon - duration + 1) if ctx.limits_may_give else starts.stop
+        for t in range(starts.start, end):
             self.start[t] = ctx.solver.add_var(lb=0.0, ub=1.0, integer=True)
 
         # Exactly one start within the window: without this, the solver would
         # either skip the load entirely or start it at every cheap step.
         eligible_starts = sum(self.start.values())
+        if ctx.limits_may_give:
+            # The first late start is one step later than the last one in time.
+            late = {t - starts.stop + 1: self.start[t] for t in range(starts.stop, end)}
+            self._left_out = allow_overrun(
+                ctx, device=self.name, latest=window.latest, late_starts=late
+            )
+            eligible_starts = eligible_starts + self._left_out
         ctx.solver.add_constraint(eligible_starts == 1)
 
     def _possible_starts(
@@ -291,11 +312,14 @@ class DeferrableLoad:
         """Return the power of a run that starts as soon as its window allows.
 
         A load that is running or has a committed start is not planned by this
-        solve, so it draws the same as in the plan.
+        solve, so it draws the same as in the plan. So does one that the plan
+        leaves out, because the baseline delivers the same service.
         """
         if not self.start:
             return [float(self.net_power(t)) for t in ctx.T]
         power = [0.0] * len(ctx.T)
+        if self._left_out is not None and ctx.solver.var_value(self._left_out) > 0.5:
+            return power
         # The run fits: every step in ``start`` leaves room for the whole run.
         first = min(self.start)
         for offset, kw in enumerate(self.config.power_profile):
@@ -342,7 +366,10 @@ class DeferrableLoad:
         return DeviceSetpoint(kw=power_kw, type=self.setpoint_type)
 
     def chosen_start_step(self, ctx: ModelContext) -> int | None:
-        """Return the first step of the planned run in which the load draws power."""
+        """Return the first step of the planned run in which the load draws power.
+
+        None if no run is planned, also when it did not fit and was left out.
+        """
         if not self.start:
             return None
         for t in ctx.T:

@@ -2,7 +2,7 @@
 
 Status: accepted
 Date: 2026-12-30 (recorded; taken over from IMPLEMENTATION_DETAILS)
-Extended: 2026-12-31, with limits that cannot be kept
+Extended: 2026-12-31, with limits that cannot be kept and appliances that do not fit
 
 ## Context
 
@@ -52,14 +52,29 @@ A boiler or the tank of a combined heat pump can start warm enough and still not
 - **For a combined heat pump, hot water comes first.** The house gets no heat in a step that leaves the tank too cold while a step of heat would fit. The smallest total alone would let the water get too cold in frost, also when the heat pump can keep it warm, because a cold house can use the same electricity.
 - **One extra row per step shortens the slow solves.** The heater runs for whole steps, so a tank that is too cold lacks at least a certain number of degrees, and one more step of heat then takes away all of them. The row says so. Without it, the solver counts on a part of a step, as in ADR 0007, "Which temperatures a tank can reach". It removes no schedule. At 72 hours, a boiler with a minimum run took 6 seconds with the row and 18 without it, and cases that take a few seconds became up to 2 seconds slower.
 
+## An appliance that does not fit
+
+An appliance (`deferrable_loads`) can need more power than the connection has left in its window, or two can have to run at the same time. In the second attempt it may therefore start after its window, or be left out. The rules are in `mimirheim/docs/specs/deferrable-loads.md`.
+
+- **A window gives way last.** A solve of its own comes before the one for the smallest total. It lets every other limit give way first, so a window is missed only if the run does not fit even with the heat pump off and the car waiting. A house that already got a schedule in the second attempt therefore keeps every appliance in its window.
+- **Why the window is not in the total.** The total compares kWh, and a late run lacks none. Any number for the delay would be the weight of a penalty that somebody has to choose. The price of this order is that a room can get colder, or a car can leave with less, where a dishwasher that waits an hour would have prevented it.
+- **Starting late comes before leaving out.** That solve first leaves out as few appliances as possible, and then makes the total delay in steps as small as possible. Costs play no part in either. Within the window the later solves still choose the cheapest start.
+- **An appliance with a published start does not move.** It draws its power whatever the plan says, and the automation has already programmed a later start. It counts as a load.
+- **The connection stays hard.** Loads, panels that cannot be limited and appliances with a published start can need more than it carries. A plan that ignores this would trip a fuse. There is no schedule then, and a warning names the devices, the limit and the time at which it is exceeded the most.
+- **Nothing is published as the start of an appliance that is left out**, the same as for a window without room for a run. See the limitations below.
+
 ## Rejected options
 
 - **A penalty in the objective.** It needs a weight above any price, and `minimize_consumption` has no prices in its first solve.
 - **One model that always has the variables for a shortfall.** It would need an extra solve in every cycle, also in the many in which every limit can be kept.
 
+- **A third attempt for the windows of appliances.** It would keep them out of the second model, but it needs a proof that the second attempt has no schedule, and that proof can take all the time.
+
 ## Known limitations
 
-- Some limits still leave the house without a schedule when they cannot be kept: the time window of an appliance that the connection cannot carry, a load above the import limit, and panels that cannot be limited above the export limit.
+- A load above the import limit, and panels that cannot be limited above the export limit, still leave the house without a schedule.
+- A late start is not remembered. Once the window has no room left for a run, the next solve no longer plans the appliance, unless the automation has published the start on `topic_committed_start_time`. mimirheim cannot tell a late run from a window that was never cleared.
+- The recommended start of an earlier solve stays on its topic when an appliance is left out. An automation that acts on it can start the appliance when there is no room.
 - A tank that could stay warm can still be too cold, when keeping it warm would cost another device a larger shortfall. In 900 random households that were asked too much, this happened in four. The smallest total decides, as between a room and a car. A combined heat pump can also skip heating its tank ahead of a time without room on the connection, when its house is too cold.
 - The cooling rate of a tank is constant, so a plan can show water colder than its surroundings when a tank gets no heat for days.
 - It can take the solver longer than the time limit to find out that no schedule exists. That happens when the limits can be kept on average, but not with whole steps and minimum runs over a long horizon. The house then has no schedule either.

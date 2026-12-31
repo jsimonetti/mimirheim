@@ -405,8 +405,9 @@ def test_an_unproven_shortfall_needs_a_proof_that_some_limit_must_give(
 def test_a_load_that_the_connection_cannot_carry_still_gives_no_schedule(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """No plan changes that, and the warnings about limits would only mislead."""
+    """No plan changes that. Warnings about the other limits would only mislead."""
     case = _house([0.30] * 4, heat_pump=_HEAT_PUMP, outdoor=[-20.0] * 4, import_kw=1.0, load=2.0)
     assert case.result.solve_status == "infeasible"
     assert case.result.schedule == []
-    assert not _warnings(caplog)
+    [warning] = _warnings(caplog)
+    assert "load (2.00 kW)" in warning and "import limit of 1 kW" in warning
