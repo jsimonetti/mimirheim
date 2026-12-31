@@ -44,10 +44,10 @@ from mimirheim.devices.registry import DEVICE_CLASSES
 
 logger = logging.getLogger("mimirheim.solver")
 
-# How far, in kWh per step of the horizon, a charge that was read from the solver may
-# lie above what is possible. The solver keeps each constraint to about 1e-7, and the
-# charge adds up the errors of all steps. See ADR 0011, "The margin for rounding".
-_CARE_SLACK_KWH_PER_STEP = 3.5e-7
+# How far, in kWh, a charge that was read from the solver may lie above what is
+# possible. The solver keeps each constraint only to about 1e-6, and the charge adds
+# up the errors of all steps. See ADR 0011, "The margin for rounding".
+_CARE_SLACK_KWH = 5e-5
 
 # Share of the time budget for finding the fastest recovery. Only a cycle in
 # which a device starts outside its range, or has too high a demand, uses it.
@@ -129,8 +129,6 @@ def _probe_care_targets(
     if gap_sum is None:
         return time.monotonic() - started
 
-    # slack_kwh: how far a charge in the plan below may lie above what is possible.
-    slack_kwh = _CARE_SLACK_KWH_PER_STEP * len(ctx.T)
     ctx.solver.set_objective_minimize(gap_sum)
     status = ctx.solver.solve(time_limit_seconds=budget)
     elapsed = time.monotonic() - started
@@ -156,10 +154,10 @@ def _probe_care_targets(
         witness = {t: ctx.solver.var_value(store.soc[t]) for t in window}
 
         # Tolerance on the way in. The enforced value is then never more than
-        # the witness has, and the constraint asks slack_kwh less than that, so
+        # the witness has, and the constraint asks _CARE_SLACK_KWH less than that, so
         # it never asks for more than is possible. That is the one guarantee
         # this function exists to provide.
-        reached = [t for t in window if witness[t] >= target - slack_kwh]
+        reached = [t for t in window if witness[t] >= target - _CARE_SLACK_KWH]
         if reached:
             start = reached[0]
             # soc[t] is measured at step boundaries, so a hold of H intervals
@@ -170,12 +168,12 @@ def _probe_care_targets(
             arrived_full = (
                 start == 0
                 and store.initial_soc_kwh is not None
-                and store.initial_soc_kwh >= target - slack_kwh
+                and store.initial_soc_kwh >= target - _CARE_SLACK_KWH
             )
             want = max(1, asked_hold_steps + (0 if arrived_full else 1))
             run = [start]
             for t in range(start + 1, start + want):
-                if t not in witness or witness[t] < target - slack_kwh:
+                if t not in witness or witness[t] < target - _CARE_SLACK_KWH:
                     break
                 run.append(t)
             # Capped at what was asked: a store that arrived full with a
@@ -197,7 +195,7 @@ def _probe_care_targets(
                     intervals,
                 )
             store.enforce_care_target(
-                ctx, start, enforced, slack_kwh, boundaries=len(run), hold_steps=intervals
+                ctx, start, enforced, _CARE_SLACK_KWH, boundaries=len(run), hold_steps=intervals
             )
             continue
 
@@ -217,7 +215,7 @@ def _probe_care_targets(
         best_step = max(window, key=lambda t: witness[t])
         # A best charge of 0 is reported as well: an empty target would say
         # that the solver ran out of time.
-        best_kwh = witness[best_step] if witness[best_step] > slack_kwh else 0.0
+        best_kwh = witness[best_step] if witness[best_step] > _CARE_SLACK_KWH else 0.0
         logger.info(
             "Battery %s cannot reach its full-charge target of %.2f kWh in "
             "this horizon; requiring %.2f kWh at step %d instead.",
@@ -226,7 +224,7 @@ def _probe_care_targets(
             best_kwh,
             best_step,
         )
-        store.enforce_care_target(ctx, best_step, best_kwh, slack_kwh)
+        store.enforce_care_target(ctx, best_step, best_kwh, _CARE_SLACK_KWH)
 
     return elapsed
 
