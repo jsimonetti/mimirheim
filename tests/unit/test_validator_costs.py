@@ -359,12 +359,39 @@ def test_acc_02_an_idled_plan_that_reaches_the_threshold_is_reported() -> None:
 
 
 def test_acc_02_only_balanced_keeps_a_plan_that_imports_less() -> None:
-    """The gain of 0.09 EUR is too small, but the plan imports 1.1 kWh instead of 2 kWh."""
+    """The plan imports 1.1 kWh instead of 2 kWh, and the sun refills its battery in step 1."""
     case = _idle_case()
+    assert case.solved is not None
+    case.solved.schedule[1].devices["bat"].soc_kwh = 5.0
+    case.result.soc_credit_eur = 0.0
+    case.config.objectives.min_dispatch_gain_eur = 0.50
     assert not cost_violations(case)
 
     case.bundle.strategy = "balanced"
     assert_costs_break(case, "ACC-02", step=None, field="the plan imports 0.900000 kWh less")
+
+
+def test_acc_02_balanced_needs_the_threshold_to_empty_a_battery() -> None:
+    """The plan imports 0.9 kWh less, but takes 1 kWh out of the battery."""
+    case = _idle_case()
+    case.bundle.strategy = "balanced"
+    assert not cost_violations(case)
+
+    case.config.objectives.min_dispatch_gain_eur = 0.08
+    assert_costs_break(case, "ACC-02", step=None, field="the plan is 0.090000 EUR better")
+
+
+def test_acc_02_balanced_keeps_a_plan_that_stores_sun() -> None:
+    """The import is the same, and the battery ends with 0.5 kWh more, worth 0.135 EUR."""
+    case = _idle_case()
+    case.bundle.strategy = "balanced"
+    assert case.solved is not None
+    case.solved.schedule[0].grid_import_kw = 4.0
+    for step in case.solved.schedule:
+        step.devices["bat"].soc_kwh = 5.5
+    case.result.optimised_cost_eur, case.result.soc_credit_eur = 0.60, 0.135
+    case.config.objectives.min_dispatch_gain_eur = 0.20
+    assert_costs_break(case, "ACC-02", step=None, field="the plan imports 0.500000 kWh less")
 
 
 def test_acc_02_balanced_needs_the_threshold_when_the_import_is_the_same() -> None:

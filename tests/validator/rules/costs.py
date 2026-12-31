@@ -42,8 +42,9 @@ hybrid inverter it is battery times inverter efficiency.
 **The gain** that ``min_dispatch_gain_eur`` is compared with is the grid cost of
 the idle schedule minus optimised cost plus credit. **ACC-02** checks that an idle
 schedule replaced a plan with a gain below the threshold. Under ``balanced`` that
-plan also imports no less than the idle schedule, and ``minimize_consumption`` is
-never idled. The other way round, a plan with a small gain that is carried out
+plan also imports no less than the idle schedule. A kWh that it takes out of the
+cells counts as a kWh of import, and a kWh that it adds as a kWh less, both without
+losses. ``minimize_consumption`` is never idled. The other way round, a plan with a small gain that is carried out
 needs a reason; ``tests/generated`` checks that.
 
 **An idle schedule** keeps these three values of the solve that it replaces. They
@@ -56,7 +57,7 @@ its panels give, and every other device does what the plan says. There is no idl
 cost when idling was not an option. The rule knows two such reasons: no threshold,
 and ``minimize_consumption``. ``tests/generated`` checks the others.
 
-The maintainer decided on these definitions in tickets 07 and 48. Whether heat in
+The maintainer decided on these definitions in tickets 07, 48 and 95. Whether heat in
 a tank should get a credit is still a question, in ticket 16. Change this text
 and the rule together with the answer.
 """
@@ -137,10 +138,22 @@ def imported_kwh(schedule: Sequence[ScheduleStep]) -> float:
     return sum(step.grid_import_kw for step in schedule) * STEP_HOURS
 
 
+def import_saved_kwh(plan: Sequence[ScheduleStep], idle: Sequence[ScheduleStep]) -> float:
+    """Return how much less a plan imports than its idle schedule, in kWh.
+
+    The charge at the end counts too: a kWh less in the cells is a kWh imported.
+    """
+    ends = [
+        (setpoint.soc_kwh, idle[-1].devices[name].soc_kwh)
+        for name, setpoint in plan[-1].devices.items()
+    ]
+    stored_kwh = sum(end - rest for end, rest in ends if end is not None and rest is not None)
+    return imported_kwh(idle) - imported_kwh(plan) + stored_kwh
+
+
 def imports_less(plan: Sequence[ScheduleStep], idle: Sequence[ScheduleStep]) -> bool:
-    """Return whether a plan takes less energy from the grid than its idle schedule."""
-    allowed_kwh = IMPORT_TOLERANCE_KW * STEP_HOURS * len(plan)
-    return imported_kwh(idle) - imported_kwh(plan) > allowed_kwh
+    """Return whether a plan imports less than its idle schedule, stored energy included."""
+    return import_saved_kwh(plan, idle) > IMPORT_TOLERANCE_KW * STEP_HOURS * len(plan)
 
 
 @rule("ACC-01")
@@ -166,8 +179,8 @@ def costs_match(case: Case) -> Iterator[Finding]:
 def idle_only_below_the_threshold(case: Case) -> Iterator[Finding]:
     """An idle schedule replaces only a plan that gains less than the threshold over it.
 
-    Under ``balanced`` that plan also imports no less, and ``minimize_consumption``
-    is never idled.
+    Under ``balanced`` that plan also imports no less, with the energy that it takes
+    out of storage counted as import. ``minimize_consumption`` is never idled.
 
     Without a threshold nothing is checked: tests also idle such households.
     """
@@ -184,8 +197,11 @@ def idle_only_below_the_threshold(case: Case) -> Iterator[Finding]:
     if case.bundle.strategy == "balanced" and imports_less(
         case.solved.schedule, case.result.schedule
     ):
-        less_kwh = imported_kwh(case.result.schedule) - imported_kwh(case.solved.schedule)
-        yield Finding(f"the plan imports {less_kwh:.6f} kWh less than idling, but it was idled")
+        less_kwh = import_saved_kwh(case.solved.schedule, case.result.schedule)
+        yield Finding(
+            f"the plan imports {less_kwh:.6f} kWh less than idling, stored energy included, "
+            "but it was idled"
+        )
     costs = recomputed_costs(case)
     gain = grid_cost_eur(case.bundle, case.result.schedule) - costs.optimised + costs.credit
     if not gain < threshold + COST_TOLERANCE_EUR:

@@ -70,9 +70,10 @@ MARGIN_SEEDS = [90165]
 WRONG_PROOF_SEEDS = [201846]
 # Plans that gain less than 0.10 EUR over their idle schedule, but not over the naive
 # baseline: the first gains clearly less than nothing, the others only move heat.
-# The last three are balanced. The plan of 1250 gains nothing but imports less, and
-# those of 1242 and 1690 cost more than idling and import no less.
-GAIN_SEEDS = [154, 474, 523, 1250, 1242, 1690]
+# The last three are balanced and gain nothing. The plan of 1250 only empties a battery,
+# so it is idled. Those of 1242, which stores sun, and 1719, which uses more sun than
+# idling and also empties a battery, are carried out.
+GAIN_SEEDS = [154, 474, 523, 1250, 1242, 1719]
 # Households that are asked for more than they can give. Together they miss every kind
 # of limit that may be missed, and every one of them is solved quickly.
 DEMANDING_SEEDS = [8, 13, 16, 31, 33, 49, 52, 62, 96, 97, 118, 119, 120, 171, 178, 218, 245, 290]
@@ -305,7 +306,8 @@ def _has_scheduled_work(household: Household) -> bool:
 def test_a_plan_with_a_small_gain_is_carried_out_only_for_a_reason(seed: int) -> None:
     """It is work with a deadline, or its idle schedule would break a rule.
 
-    Under ``balanced`` it is also reason enough that the plan imports less.
+    Under ``balanced`` it is also reason enough that the plan imports less, with the
+    energy that it takes out of storage counted as import.
     ACC-02 checks the opposite: that an idled plan had a small gain. The cost of
     idling is reported exactly when there is no such reason, and ACC-03 checks its value.
     """
