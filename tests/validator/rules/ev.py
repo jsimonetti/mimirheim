@@ -30,6 +30,11 @@ _STEP = timedelta(hours=STEP_HOURS)
 # Far below TOLERANCE. Keeps float error from making a step that just fits too large.
 _ROUNDING_KWH = 1e-9
 
+# Allowed when a car cannot have its target. The solver first finds the least by which
+# each limit has to be missed, and then may miss it by a little more. Such a bit of the
+# temperature of a heavy room is some tenths of a Wh of heat, which the car can miss.
+_OUT_OF_REACH_TOLERANCE_KWH = 1e-3
+
 
 @dataclass(frozen=True)
 class _Charger:
@@ -280,7 +285,7 @@ def departure_target_is_met(case: Case) -> Iterator[Finding]:
     """The car leaves with its target charge, or as close to it as it can get.
 
     The charger limits what is reachable, and so does the rest of the house, for
-    instance on a grid connection that is too small.
+    instance on a grid connection that is too small. Then 1 Wh less is allowed.
     """
     for charger in _chargers(case):
         target, last = charger.inputs.target_soc_kwh, charger.last_step
@@ -288,11 +293,13 @@ def departure_target_is_met(case: Case) -> Iterator[Finding]:
             continue
         required = min(target, _reachable_kwh(charger, last))
         required = min(required, _kwh_that_fits(case, charger, last))
+        out_of_reach = required < target - TOLERANCE
+        tolerance = _OUT_OF_REACH_TOLERANCE_KWH if out_of_reach else TOLERANCE
         for step in storage_steps(case, charger.name, charger.inputs.soc_kwh):
             if (
                 step.t == last
                 and step.after_kwh is not None
-                and step.after_kwh < required - TOLERANCE
+                and step.after_kwh < required - tolerance
             ):
                 yield Finding(
                     f"leaves with {step.after_kwh:.4f} kWh; the target is {target} kWh, of which "
