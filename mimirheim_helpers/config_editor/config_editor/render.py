@@ -82,6 +82,55 @@ def schema_default_values(json_schema: dict[str, Any]) -> dict[str, Any]:
     return {name: prop["default"] for name, prop in properties.items() if "default" in prop}
 
 
+@dataclass(frozen=True)
+class TopicHint:
+    """What `static/default-topic.js` needs to say which topic an empty field means.
+
+    Attributes:
+        template: The topic with placeholders for other settings, as the
+            Config Owner sent it (mimirheim_shared ADR-0017).
+        saved: The topic in the Config Owner's file, or None. A save leaves
+            out an empty field, so the file then keeps this topic.
+    """
+
+    template: str
+    saved: str | None
+
+
+def topic_hint(
+    descriptor: Descriptor, saved_values: dict[str, Any] | None, field_name: str
+) -> TopicHint | None:
+    """Return the hint for a field, or None if the field is not a derived topic.
+
+    Args:
+        descriptor: The Config Owner's Descriptor. An older Config Owner sends
+            no templates, and its fields get no hint.
+        saved_values: What the Config Owner has in its file, if known.
+        field_name: The full dotted path of the field.
+
+    Returns:
+        The hint, or None.
+    """
+    path = field_name.split(".")
+    templates: dict[str, str] = descriptor.json_schema.get("default_topics", {})
+    template = next((text for pattern, text in templates.items() if _fits(pattern, path)), None)
+    if template is None:
+        return None
+
+    saved: Any = saved_values
+    for part in path:
+        saved = saved.get(part) if isinstance(saved, dict) else None
+    if isinstance(saved, list):
+        saved = ", ".join(str(item) for item in saved)
+    return TopicHint(template=template, saved=saved or None)
+
+
+def _fits(pattern: str, path: list[str]) -> bool:
+    """Return whether a path such as `pv_arrays.*.topic_forecast` describes `path`."""
+    parts = pattern.split(".")
+    return len(parts) == len(path) and all(a in ("*", b) for a, b in zip(parts, path, strict=True))
+
+
 def _merge_defaults(schema: dict[str, Any], value: Any) -> dict[str, Any]:
     """Merges a nested object's or collection entry's own values on top of its own schema defaults.
 

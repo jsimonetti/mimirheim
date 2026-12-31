@@ -87,7 +87,14 @@ def payload_bytes() -> bytes:
         UTF-8 encoded JSON bytes ready to publish to ``TOPIC``.
     """
     return descriptor_payload(
-        build_descriptor(OWNER_ID, DISPLAY_NAME, MimirheimConfig, MIMIRHEIM_CONFIG_FORM_SPEC)
+        build_descriptor(
+            OWNER_ID,
+            DISPLAY_NAME,
+            MimirheimConfig,
+            MIMIRHEIM_CONFIG_FORM_SPEC,
+            # MQTT_PREFIX replaces mqtt.topic_prefix, which most topics start with.
+            apply_mqtt_env_overrides,
+        )
     )
 
 

@@ -38,6 +38,7 @@ directory is by asking the reporter for its current values over the same
 
 from __future__ import annotations
 
+import functools
 import http.cookies
 import http.server
 import logging
@@ -59,7 +60,7 @@ from mimirheim_shared.config_service import (
 from mimirheim_shared.formspec import option_label
 
 from config_editor.registry import ConfigOwnerRegistry
-from config_editor.render import UNGROUPED_LABEL, build_tabs, visible_if_json
+from config_editor.render import UNGROUPED_LABEL, build_tabs, topic_hint, visible_if_json
 from config_editor.submission import parse_submission
 
 logger = logging.getLogger(__name__)
@@ -434,7 +435,11 @@ class ConfigEditorServer:
 
         current_values, invalid_file = self._read_current_values(owner_id)
         return self._render_owner_page(
-            descriptor, values=current_values, invalid_file=invalid_file, theme=theme
+            descriptor,
+            values=current_values,
+            saved_values=current_values,
+            invalid_file=invalid_file,
+            theme=theme,
         )
 
     def _read_current_values(self, owner_id: str) -> tuple[dict[str, Any] | None, InvalidConfigFile | None]:
@@ -476,21 +481,32 @@ class ConfigEditorServer:
             errors = ["Timed out waiting for a response from this Config Owner."]
             return self._render_owner_page(descriptor, values=values, errors=errors, theme=theme)
 
+        # What is in the file now decides which topic an empty field means. If
+        # the save was refused, the file can also be the reason. The page then
+        # shows the warning again, or for the first time if the file broke
+        # after the page was opened.
+        current_values, invalid_file = self._read_current_values(owner_id)
         if result.success:
             return self._render_owner_page(
-                descriptor, values=values, success=True, kept_as=keep_as, theme=theme
+                descriptor,
+                values=values,
+                saved_values=current_values,
+                success=True,
+                kept_as=keep_as,
+                theme=theme,
             )
 
-        # The file can be the reason, so ask for its state. The page then shows
-        # the warning again, or for the first time if the file broke after the
-        # page was opened.
-        current_values, invalid_file = self._read_current_values(owner_id)
         if keep_as is not None and current_values is not None:
             # The file was repaired by hand since the page was opened. The page
             # held defaults, so another save of it would undo the repair.
             values = current_values
         return self._render_owner_page(
-            descriptor, values=values, errors=result.errors, invalid_file=invalid_file, theme=theme
+            descriptor,
+            values=values,
+            saved_values=current_values,
+            errors=result.errors,
+            invalid_file=invalid_file,
+            theme=theme,
         )
 
     def _request_restart(self, owner_id: str, *, theme: str | None) -> tuple[int, dict[str, str], bytes]:
@@ -529,6 +545,7 @@ class ConfigEditorServer:
         return self._render_owner_page(
             descriptor,
             values=current_values,
+            saved_values=current_values,
             restart_requested=True,
             invalid_file=invalid_file,
             theme=theme,
@@ -539,6 +556,7 @@ class ConfigEditorServer:
         descriptor: Descriptor,
         *,
         values: dict[str, Any] | None = None,
+        saved_values: dict[str, Any] | None = None,
         errors: list[str] | None = None,
         success: bool = False,
         restart_requested: bool = False,
@@ -550,6 +568,7 @@ class ConfigEditorServer:
         html = template.render(
             descriptor=descriptor,
             tabs=build_tabs(descriptor, values=values),
+            topic_hint=functools.partial(topic_hint, descriptor, saved_values),
             errors=errors or [],
             success=success,
             restart_requested=restart_requested,

@@ -8,6 +8,7 @@ Conditional Visibility rule evaluates as expected.
 
 from mimirheim_shared.alignment import assert_form_spec_complete
 from mimirheim_shared.config_service import build_descriptor
+from mimirheim_shared.default_topics import default_topic_templates
 from mimirheim_shared.formspec import resolve_field_shapes
 from mimirheim_shared.visibility import evaluate_condition
 
@@ -31,7 +32,9 @@ def test_form_spec_builds_into_a_descriptor() -> None:
     assert descriptor.form_spec == resolve_field_shapes(
         PvFetcherConfig, PV_FETCHER_CONFIG_FORM_SPEC
     )
-    assert descriptor.json_schema == PvFetcherConfig.model_json_schema()
+    assert descriptor.json_schema == PvFetcherConfig.model_json_schema() | {
+        "default_topics": default_topic_templates(PvFetcherConfig)
+    }
 
 
 def test_form_spec_has_both_tiers_represented() -> None:

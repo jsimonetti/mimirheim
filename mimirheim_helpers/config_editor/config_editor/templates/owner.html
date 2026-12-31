@@ -204,6 +204,18 @@
       </fieldset>
     {% endmacro %}
 
+    {% macro render_topic_hint(field) %}
+      {# Which topic the program uses while this field is empty. The text comes
+         from static/default-topic.js, because it follows the values on the
+         page. `data-topic-field` keeps the name from the file when the entry
+         is renamed, which tells the script that a saved topic no longer
+         applies. #}
+      {% set hint = topic_hint(field.name) %}
+      {% if hint %}
+      <p class="form-text mb-0" data-topic-field="{{ field.name }}" data-default-topic="{{ hint.template }}"{% if hint.saved %} data-saved-topic="{{ hint.saved }}"{% endif %} hidden><span></span> <code></code></p>
+      {% endif %}
+    {% endmacro %}
+
     {% macro render_field(field) %}
     {% if field.entries is not none %}
       {# Named Collection (keyed), Ordered Collection (indexed), or Scalar
@@ -224,6 +236,7 @@
             {% endif %}
           {% endfor %}
         </div>
+        {{ render_topic_hint(field) }}
         <button type="button" class="btn btn-outline-primary btn-sm" data-add-entry
                 data-collection-name="{{ field.name }}" data-collection-shape="{{ field.spec.shape.value }}">
           Add {{ field.spec.label }} entry
@@ -309,6 +322,7 @@
         {% if field.spec.suggested_value is not none %}<p class="form-text suggested-value">Suggested: {{ field.spec.suggested_value }}</p>{% endif %}
         {% if field.spec.doc_link %}<a class="d-inline-block mb-2" href="{{ field.spec.doc_link }}">Learn more</a>{% endif %}
         <input class="form-control" id="field-{{ field.name }}" name="{{ field.name }}" type="text" value="{{ field.value if field.value is not none else '' }}">
+        {{ render_topic_hint(field) }}
       </div>
     {% endif %}
     {% endmacro %}
@@ -765,6 +779,7 @@
       }
     });
   </script>
+  <script src="/static/default-topic.js"></script>
   <script src="/static/mode-toggle.js"></script>
 </body>
 </html>

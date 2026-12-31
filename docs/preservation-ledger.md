@@ -1378,7 +1378,7 @@ Locations are written as a path, optionally followed by `::` and text that occur
 | Motivation | ticket | 33: Show topics and device names in the config editor. The current editor has none of the three parts. |
 | Scope and non-goals | obsolete | Scope of work in the first config editor, which was replaced. |
 | Current behaviour | obsolete | Heading without text of its own; its subsections have their own rows. |
-| Current behaviour > Problem 1 — Placeholders show templates, not values | ticket | 33: Show topics and device names in the config editor. |
+| Current behaviour > Problem 1 — Placeholders show templates, not values | adr | `mimirheim_shared/docs/adr/0017-programs-send-the-topics-of-empty-fields.md::The page only fills in the placeholders` |
 | Current behaviour > Problem 2 — `mimir_topic_prefix` is per-helper and siloed | ticket | 33: Show topics and device names in the config editor. |
 | Current behaviour > Problem 3 — Device names must match but no link is shown | ticket | 33: Show topics and device names in the config editor. |
 | Relevant source locations | obsolete | File list for finished work. |

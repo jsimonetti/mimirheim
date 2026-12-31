@@ -7,6 +7,7 @@ combined with the model into a Config Service Descriptor.
 
 from mimirheim_shared.alignment import assert_form_spec_complete
 from mimirheim_shared.config_service import build_descriptor
+from mimirheim_shared.default_topics import default_topic_templates
 from mimirheim_shared.field_shape import FieldShape, derive_field_shape
 from mimirheim_shared.formspec import resolve_field_shapes
 
@@ -26,7 +27,9 @@ def test_form_spec_builds_into_a_descriptor() -> None:
 
     assert descriptor.owner_id == "mimirheim-core"
     assert descriptor.form_spec == resolve_field_shapes(MimirheimConfig, MIMIRHEIM_CONFIG_FORM_SPEC)
-    assert descriptor.json_schema == MimirheimConfig.model_json_schema()
+    assert descriptor.json_schema == MimirheimConfig.model_json_schema() | {
+        "default_topics": default_topic_templates(MimirheimConfig)
+    }
 
 
 def test_grid_is_a_real_nested_object() -> None:
