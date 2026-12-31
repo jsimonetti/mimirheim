@@ -9,7 +9,7 @@ to do with the schedule. CHP-04 ties the published mode to them.
 The indoor temperature is checked by BTM-01 and BTM-02.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 
 from mimirheim.config.schema import CombiHeatPumpConfig
 from mimirheim.core.bundle import CombiHeatPumpInputs
@@ -20,8 +20,12 @@ from tests.validator.thermal import (
     room_is_warm,
     short_runs,
     steps_that_water_needs,
+    tank_can_stay_warm,
     tank_findings,
     tank_is_full,
+    tank_is_warm,
+    water_as_late_as_allowed,
+    water_as_soon_as_it_fits,
     without_short_runs,
 )
 
@@ -60,6 +64,65 @@ def one_use_at_a_time(case: Case) -> Iterator[Finding]:
         yield from off_or_rated(name, space, config.elec_power_kw)
 
 
+def _simple_water_plan(
+    config: CombiHeatPumpConfig,
+    start_c: float,
+    possible_kw: list[float],
+    water_kw: list[float],
+    total_kw: list[float],
+) -> list[float]:
+    """Return the heat of a simple plan for the tank, which leaves the house its heat.
+
+    With the connection free in every step and no building model, hot water comes
+    first: when the unit heats the tank as late as allowed, every other step is left
+    for the house, and a demand above that is out of reach.
+
+    Otherwise it uses only steps in which the unit does not heat the house. The minimum run
+    counts both uses together, and a full tank does not end it if the house can
+    use the heat. A plan with a run that is too short is no option, so then the
+    plan of the schedule itself is returned.
+    """
+    heat_kw = config.elec_power_kw * config.cop_dhw
+    if config.building_thermal is None and min(possible_kw) >= config.elec_power_kw - TOLERANCE:
+        late = [heat_kw * step for step in water_as_late_as_allowed(config, start_c, len(water_kw))]
+        if tank_can_stay_warm(config, start_c, late):
+            return late
+    can_heat = [
+        kw >= config.elec_power_kw - TOLERANCE and total - water <= TOLERANCE
+        for kw, water, total in zip(possible_kw, water_kw, total_kw, strict=True)
+    ]
+    plan = water_as_soon_as_it_fits(config, start_c, can_heat, heat_kw, 0)
+    runs = [
+        max(kw, total - water)
+        for kw, water, total in zip(plan, water_kw, total_kw, strict=True)
+    ]
+    if without_short_runs(runs, config.min_run_steps) != runs:
+        return [kw * config.cop_dhw for kw in water_kw]
+    return plan
+
+
+def _house_before_water(
+    config: CombiHeatPumpConfig,
+    device: str,
+    start_c: float,
+    water_kw: Sequence[float],
+    space_kw: Sequence[float],
+) -> Iterator[Finding]:
+    """Yield a finding for each step that heats the house and leaves the tank too cold.
+
+    Such a step is right only when a step of heat would take the tank above its
+    setpoint. A tank that starts too cold is left to the rules for recovery.
+    """
+    if start_c < config.min_temp_c:
+        return
+    heat_kw = [kw * config.cop_dhw for kw in water_kw]
+    full = tank_is_full(config, start_c, heat_kw, config.elec_power_kw * config.cop_dhw)
+    warm = tank_is_warm(config, start_c, heat_kw)
+    for t, kw in enumerate(space_kw):
+        if kw > TOLERANCE and not warm[t] and not full[t]:
+            yield Finding("heats the house while the tank is too cold", t, device)
+
+
 @rule("CHP-02")
 def tank_and_heat_demand_are_met(case: Case) -> Iterator[Finding]:
     """The tank stays in its range, and the house gets its ``heat_needed_kwh``.
@@ -71,20 +134,28 @@ def tank_and_heat_demand_are_met(case: Case) -> Iterator[Finding]:
     A demand can be more than the unit can give within the horizon, or than fits
     on the connection beside the other devices. Hot water comes first, and all
     other steps in which the unit can run then heat the house.
+
+    When nothing can keep the tank warm, it is too cold by as little as possible,
+    and heat never takes it above ``setpoint_c`` (ADR 0013 of mimirheim). Water
+    may then take more steps than it would need to stay warm, but a step without
+    any use is still not allowed while the house lacks heat.
     """
     for name, config, inputs in _heat_pumps(case):
         water = case.internal(name, "hot_water_kw")
         possible = possible_power(case, _total_kw(case, name), config.elec_power_kw)
+        simple = _simple_water_plan(config, inputs.current_temp_c, possible, water, _total_kw(case, name))
         yield from tank_findings(
             config,
             name,
             inputs.current_temp_c,
             [kw * config.cop_dhw for kw in water],
             [kw * config.cop_dhw for kw in possible],
+            simple,
         )
+        space = case.internal(name, "space_heating_kw")
+        yield from _house_before_water(config, name, inputs.current_temp_c, water, space)
         if config.building_thermal is not None:
             continue
-        space = case.internal(name, "space_heating_kw")
         if inputs.heat_needed_kwh == 0:
             for t, kw in enumerate(space):
                 if kw > TOLERANCE:
@@ -92,7 +163,10 @@ def tank_and_heat_demand_are_met(case: Case) -> Iterator[Finding]:
             continue
         heat = sum(space) * config.cop_sh * STEP_HOURS
         steps = len(space)
-        free_steps = steps - steps_that_water_needs(config, inputs.current_temp_c, steps)
+        for_water = steps_that_water_needs(config, inputs.current_temp_c, steps)
+        if not tank_can_stay_warm(config, inputs.current_temp_c, simple):
+            for_water = max(for_water, sum(kw > TOLERANCE for kw in water))
+        free_steps = steps - for_water
         required = inputs.heat_needed_kwh
         # Without room on the connection, or in a run that would be too short, the
         # unit cannot run, so the heat of those steps is not asked for either.

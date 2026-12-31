@@ -345,8 +345,9 @@ def _attempt(
     Args:
         bundle: The inputs of ``build_and_solve``.
         config: The configuration, with the time that this attempt may take.
-        limits_may_give: Whether the comfort band, the heat demand and the
-            departure target may be missed, by as little as possible.
+        limits_may_give: Whether the comfort band, the lowest temperature of a
+            tank, the heat demand and the departure target may be missed, by as
+            little as possible.
         needs_proof: Whether to accept only shortfalls that are proven to be the
             smallest. For when the first attempt ran out of time: every limit
             might be possible then, and a shortfall without proof needless.

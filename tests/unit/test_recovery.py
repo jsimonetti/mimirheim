@@ -455,12 +455,6 @@ def test_two_batteries_that_must_move_in_opposite_directions_take_turns() -> Non
 # --- Limits stay hard ---------------------------------------------------------
 
 
-def test_a_tank_that_starts_in_range_may_not_leave_it() -> None:
-    """The heater is too weak, but recovery is only for a state that starts outside."""
-    case = _solve("boiler", _TANK | {"cooling_rate_k_per_hour": 8.0}, {"current_temp_c": 50.5})
-    assert case.result.solve_status == "infeasible"
-
-
 def test_a_small_gain_does_not_idle_a_battery_that_must_recover() -> None:
     case = _solve("battery", _BATTERY, {"soc_kwh": 0.5})
     idle = idle_version(case)

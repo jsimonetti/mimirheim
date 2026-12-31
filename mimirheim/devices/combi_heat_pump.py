@@ -201,6 +201,7 @@ class CombiHeatPumpDevice:
 
         # A tank measured outside its limits returns to them first. The real
         # temperature is then no longer the variable that the limits hold.
+        reachable = reachable_tank_range(ctx, cfg, cfg.cop_dhw, inputs.current_temp_c)
         within_limits = self._T_tank
         self._T_tank = allow_tank_recovery(
             ctx,
@@ -209,8 +210,8 @@ class CombiHeatPumpDevice:
             cop=cfg.cop_dhw,
             tank_temp=within_limits,
             current_temp_c=inputs.current_temp_c,
+            reachable=reachable,
         )
-        reachable = reachable_tank_range(ctx, cfg, cfg.cop_dhw, inputs.current_temp_c)
         for t in ctx.T:
             # Water or house, not both: there is one refrigerant circuit. The
             # next constraint implies this, because _hp_on is at most 1; this one
@@ -233,6 +234,21 @@ class CombiHeatPumpDevice:
                 == prior_temp - cool_per_step + dhw_heat_rise * self._dhw_mode[t]
             )
             add_tank_limits(ctx, cfg, within_limits[t], self._T_tank[t], reachable[t])
+
+        if ctx.limits_may_give:
+            for t in ctx.T:
+                # Hot water comes first: no heat for the house in a step that leaves
+                # the water, in C, below min_temp_c while a step of heat would fit.
+                # Without this row a cold house could take the heat that keeps the
+                # tank warm, because both count in the same total. ``coldest`` is
+                # the temperature without any heat, so without heat for the house
+                # the row asks nothing. See ADR 0013, "A tank that cannot stay warm".
+                coldest = inputs.current_temp_c - cool_per_step * (t + 1)
+                enough = min(reachable[t])
+                ctx.solver.add_constraint(
+                    self._T_tank[t]
+                    >= coldest - TEMP_SLACK_K + (enough - coldest) * self._sh_mode[t]
+                )
 
         # BTM path replaces the degree-days lower bound with indoor
         # temperature dynamics and comfort constraints; heat_needed_kwh is
@@ -269,6 +285,9 @@ class CombiHeatPumpDevice:
         otherwise end that step below ``min_temp_c``. No schedule that keeps the
         tank warm leaves the house more heat by the end of any step.
 
+        With ``ctx.limits_may_give`` the tank may be too cold because a step of
+        heat does not fit below ``setpoint_c``. Such a step is free too.
+
         Args:
             ctx: The current solve context.
             inputs: Live state for this device, with the tank temperature.
@@ -284,7 +303,9 @@ class CombiHeatPumpDevice:
         for _ in ctx.T:
             temp -= cool
             # The small margin absorbs rounding, as in 49.999999 C.
-            free.append(temp >= cfg.min_temp_c - TEMP_SLACK_K)
+            warm = temp >= cfg.min_temp_c - TEMP_SLACK_K
+            fits = temp + rise <= cfg.setpoint_c + TEMP_SLACK_K
+            free.append(warm or (ctx.limits_may_give and not fits))
             if not free[-1]:
                 temp += rise
         return free

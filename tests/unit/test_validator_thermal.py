@@ -131,6 +131,29 @@ def test_tb_02_a_tank_outside_its_range_may_recover(start: float, kw: list[float
     assert check(_boiler(kw, start)) == []
 
 
+def test_tb_02_a_tank_that_cannot_stay_warm_is_as_little_too_cold_as_possible() -> None:
+    # It loses 2 C in a step and gains 1 C, so heat in every step is the best.
+    fast = {"cooling_rate_k_per_hour": 8.0}
+    assert check(_boiler([4.0] * 4, 50.5, **fast)) == []
+    assert_breaks(_boiler([4.0, 4.0, 0.0, 4.0], 50.5, **fast), "TB-02", step=None, device="dev")
+
+
+def test_tb_02_a_tank_that_can_stay_warm_may_not_be_too_cold() -> None:
+    # Heat in step 0 is enough, also without room on the connection later.
+    assert_breaks(_boiler([0.0, 0.0, 4.0], 50.9), "TB-02", step=1, device="dev")
+
+
+def test_tb_02_a_small_connection_excuses_a_cold_tank() -> None:
+    assert check(_on_connection(_boiler([0.0] * 4, 50.6), 3.0)) == []
+
+
+def test_tb_02_a_tank_is_not_heated_above_its_setpoint_to_stay_warm() -> None:
+    # A step of heat adds 10 C, and the range is 1 C.
+    small = {"volume_liters": 360 / 4.186, "setpoint_c": 51.0}
+    assert check(_boiler([0.0] * 4, 50.2, **small)) == []
+    assert_breaks(_boiler([4.0, 0.0, 0.0, 0.0], 50.2, **small), "TB-02", step=0, device="dev")
+
+
 def test_tb_02_a_tank_that_cannot_recover_is_not_blamed() -> None:
     assert check(_boiler([0.0, 0.0], 61.0, cooling_rate_k_per_hour=0.0)) == []
     assert check(_boiler([4.0, 4.0], 45.0, cooling_rate_k_per_hour=8.0)) == []
@@ -444,6 +467,21 @@ def test_chp_02_tank_leaves_its_range(start: float, water: list[float]) -> None:
 def test_chp_02_space_heating_does_not_heat_the_tank() -> None:
     case = _combi([0.0, 0.0], [4.0, 4.0], start=50.9, needed=6.0)
     assert_breaks(case, "CHP-02", step=1, device="dev")
+
+
+def test_chp_02_a_tank_that_cannot_stay_warm_goes_before_the_house() -> None:
+    fast = {"start": 50.5, "needed": 6.0, "cooling_rate_k_per_hour": 8.0}
+    assert check(_combi([4.0] * 3, [0.0] * 3, **fast)) == []
+    late = _combi([4.0, 4.0, 0.0], [0.0, 0.0, 4.0], **fast)
+    assert_breaks(late, "CHP-02", step=2, device="dev")
+
+
+def test_chp_02_the_house_gets_the_steps_in_which_the_water_can_take_no_heat() -> None:
+    small = {
+        "start": 50.2, "needed": 6.0, "volume_liters": 360 / 4.186, "setpoint_c": 51.0
+    }
+    assert check(_combi([0.0] * 2, [4.0] * 2, **small)) == []
+    assert_breaks(_combi([0.0] * 2, [4.0, 0.0], **small), "CHP-02", step=None, device="dev")
 
 
 def test_chp_02_heat_demand_is_not_met() -> None:

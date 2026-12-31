@@ -27,8 +27,8 @@ can meet, and the plan brings them back as fast as the device can. To look at
 such a household, add the word ``outside`` to the command above.
 
 ``ask_too_much`` changes a household so that its plan may no longer be good
-enough: more heat, a fuller car, or a room that has to be warmer in colder
-weather. The plan still proves that a schedule exists, because such a limit may
+enough: more heat, a fuller car, a room that has to be warmer in colder
+weather, or a tank that has to be warmer or cools faster. The plan still proves that a schedule exists, because such a limit may
 be missed when nothing can keep it. Whether that is so is not known here; the
 validator judges it. Add the words ``too much`` to the command to look at one.
 
@@ -233,6 +233,8 @@ def ask_too_much(household: Household) -> Household:
             rooms[section][name] = heat_pump
             states[name_of_inputs][name] = state
 
+    _ask_too_much_of_tanks(household, rooms)
+
     # The start of an appliance can be read in two ways, which takes some room.
     if not config.deferrable_loads and rng.random() < 0.7:
         peak = _ceil(max(step.grid_import_kw for step in plan.schedule), 2)
@@ -249,6 +251,38 @@ def ask_too_much(household: Household) -> Household:
     return Household(
         household.seed, config, bundle, Case(config, bundle, plan, household.plan.internals)
     )
+
+
+def _ask_too_much_of_tanks(household: Household, sections: dict[str, Any]) -> None:
+    """Let about half of the tanks need more heat than the plan gives them.
+
+    The water has to stay warmer, cools faster, or both. It still starts warm
+    enough, and the plan never takes it above ``setpoint_c``: that stays the same.
+
+    Args:
+        household: The household before the change.
+        sections: New values for sections of the configuration. The heat pumps in
+            it are replaced, and the boilers are added.
+    """
+    # A generator of its own, so that the rest of the household does not change.
+    rng = random.Random(f"too much hot water {household.seed}")
+    config, bundle = household.config, household.bundle
+    sections["thermal_boilers"] = dict(config.thermal_boilers)
+    for section, inputs in (
+        ("thermal_boilers", bundle.thermal_boiler_inputs),
+        ("combi_heat_pumps", bundle.combi_hp_inputs),
+    ):
+        for name, tank in sections[section].items():
+            change: dict[str, float] = {}
+            if rng.random() < 0.5:
+                start = inputs[name].current_temp_c
+                lowest = max(tank.min_temp_c, _floor(rng.uniform(tank.min_temp_c, start), 2))
+                # Always below the setpoint, which can be only just above the start.
+                change["min_temp_c"] = min(lowest, tank.setpoint_c - 0.01)
+                if rng.random() < 0.5:
+                    faster = tank.cooling_rate_k_per_hour * rng.uniform(1.0, 5.0)
+                    change["cooling_rate_k_per_hour"] = round(faster, 1)
+            sections[section][name] = tank.model_copy(update=change)
 
 
 def _use_up_the_connection(
