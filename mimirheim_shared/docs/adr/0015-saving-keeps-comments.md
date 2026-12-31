@@ -15,7 +15,7 @@ Users explain their settings in comments in the YAML file. The first config edit
 - **The new file has the owner, group, mode and access control list of the old one.** A file that did not exist gets mode 0600, because it can hold a password. The new file is at no moment open to more users than the old one. Only root can give a file to another user. If the old group cannot be kept, the group and everyone else get only the access that both had. If the access control list cannot be kept, only the owner gets access.
 - **Every save gets an answer.** If the file cannot be written, for any reason, the program answers with that reason in the existing `errors` field, so an older editor shows it too. The answer names the file and the error of the operating system. For an unexpected error it gives only the kind of error, because the message can quote a value.
 - **Every program uses the same function** (`mimirheim_shared/atomic_write.py`), so mimirheim and all helpers behave the same.
-- **New sections get no comments.** The comments of a removed entry go with it.
+- **New sections get no comments.** The comments in a removed entry and on its lines go with it. The comments on the lines above it stay, because they can be a heading for more entries (ADR-0018). The comments of a renamed entry stay with it (ADR-0019).
 
 ## Rejected options
 

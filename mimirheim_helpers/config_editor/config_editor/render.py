@@ -106,6 +106,14 @@ def can_remove_settings(descriptor: Descriptor) -> bool:
     return descriptor.json_schema.get("can_remove_settings") is True
 
 
+def can_rename_entries(descriptor: Descriptor) -> bool:
+    """Return whether a Config Owner can give an entry in its file another name.
+
+    An older one cannot, and refuses a message that asks for it (ADR-0019).
+    """
+    return descriptor.json_schema.get("can_rename_entries") is True
+
+
 def topic_hint(
     descriptor: Descriptor, saved_values: dict[str, Any] | None, field_name: str
 ) -> TopicHint | None:

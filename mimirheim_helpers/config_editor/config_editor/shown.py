@@ -1,4 +1,4 @@
-"""Which settings the page showed, and which of those the user emptied.
+"""Which settings and entries the page showed, and what the user did with them.
 
 An empty field in a submitted form has two meanings: the setting was never in
 the file, or the user wants to remove it. To tell them apart, the page has a
@@ -10,12 +10,16 @@ not show the setting, or if the page comes from an editor without these inputs.
 An optional section has such an input beside its Presence Toggle. The section is
 removed as a whole if the input comes back and the toggle does not.
 
+Every entry of a Named Collection has a hidden input with the name that it has in
+the file. It keeps that value when the user renames the entry, so a renamed entry
+can be told from a removed one and a new one (mimirheim_shared ADR-0019).
+
 The hidden inputs are in the same `<fieldset>` as their field, so the browser
 leaves out both if the fieldset is disabled. The script that renames an entry
 also renames them, because it replaces the path anywhere in a name.
 
 What this module does not do:
-- It does not remove anything. The Config Owner does, after it has compared the
+- It does not remove or rename anything. The Config Owner does, after it has compared the
   value with its file.
 - It does not turn a form into values. `submission.py` does that.
 """
@@ -28,12 +32,12 @@ import re
 from collections.abc import Iterator
 from typing import Any
 
-from mimirheim_shared.config_service import RemovedSetting
+from mimirheim_shared.config_service import RemovedSetting, RenamedEntry
 from mimirheim_shared.field_shape import FieldShape
 from mimirheim_shared.formspec import FormSpec
 from mimirheim_shared.remove_settings import MISSING, find_setting
 
-from config_editor.render import RenderedField
+from config_editor.render import NEW_ENTRY_KEY, RenderedField
 
 # The hidden input beside a field, with the value from the file as JSON. No
 # setting can have such a name, because parse_submission reads only names that
@@ -41,7 +45,9 @@ from config_editor.render import RenderedField
 SHOWN_PREFIX = "__shown."
 
 # The hidden input in every entry of a collection. An entry of which every field
-# is switched off sends nothing else, and must not look like a removed entry.
+# is switched off sends nothing else, and must not look like a removed entry. For a
+# Named Collection the value is the name in the file as JSON, or null for a new
+# entry. An empty value says nothing: it comes from a page of an older editor.
 ENTRY_PREFIX = "__entry."
 
 # The numbers that a browser accepts in <input type="number">. It shows an empty
@@ -166,12 +172,116 @@ def is_section(form_spec: FormSpec, path: list[str]) -> bool:
     return spec.shape is FieldShape.OPTIONAL_OBJECT
 
 
+def entry_origin(
+    collection: str, key: str, raw: dict[str, str], saved_values: dict[str, Any] | None
+) -> str:
+    """Return the value of the hidden input of an entry of a Named Collection.
+
+    Args:
+        collection: The full dotted path of the collection.
+        key: The name of the entry on the page.
+        raw: The submitted form if the page is shown again after a refused save,
+            and otherwise empty. It knows the origin of an entry that is not in
+            the file under this name.
+        saved_values: The settings in the Config Owner's file, if known.
+    """
+    if key == NEW_ENTRY_KEY:
+        return "null"
+    submitted = raw.get(f"{ENTRY_PREFIX}{collection}.{key}")
+    if submitted is not None:
+        return submitted
+    in_file = find_setting(saved_values, [*collection.split("."), key]) is not MISSING
+    return json.dumps(key) if in_file else ""
+
+
+def renamed_entries(form_spec: FormSpec, raw: dict[str, str]) -> list[RenamedEntry]:
+    """Return the entries that have another name than in the file, or the name of another entry.
+
+    Args:
+        form_spec: The FormSpec that the page was made from.
+        raw: The submitted form.
+    """
+    return list(_renamed(form_spec, raw, []))
+
+
+def _renamed(form_spec: FormSpec, raw: dict[str, str], path: list[str]) -> Iterator[RenamedEntry]:
+    for name, spec in form_spec.fields.items():
+        nested = spec.nested_form_spec
+        if spec.hidden or nested is None:
+            continue
+        own_path = [*path, name]
+        field_name = ".".join(own_path)
+        if spec.shape in (FieldShape.NESTED_OBJECT, FieldShape.OPTIONAL_OBJECT):
+            yield from _renamed(nested, raw, own_path)
+        if spec.shape is not FieldShape.NAMED_COLLECTION:
+            # An Ordered Collection is always replaced as a whole.
+            continue
+        in_file = _shown(raw, field_name)
+        for key in _keys(raw, f"{ENTRY_PREFIX}{field_name}."):
+            # Not there for a name with a dot, which the page cannot handle.
+            was = _json(raw.get(f"{ENTRY_PREFIX}{field_name}.{key}", ""))
+            is_renamed = isinstance(was, str) and was != key
+            # A new entry is only of interest if it has the name of another one.
+            if is_renamed or (was is None and isinstance(in_file, dict) and key in in_file):
+                yield RenamedEntry(path=[*own_path, key], was=was)
+            yield from _renamed(nested, raw, [*own_path, key])
+
+
+def mixed_up_entries(
+    raw: dict[str, str],
+    values: dict[str, Any],
+    emptied: list[RemovedSetting],
+    renamed: list[RenamedEntry],
+) -> list[RenamedEntry]:
+    """Return the entries that an older Config Owner would save with wrong or missing settings.
+
+    An older Config Owner writes a renamed entry from the submitted values alone,
+    or puts them on top of the entry that had the name.
+
+    Args:
+        raw: The submitted form.
+        values: The Candidate Values from that form.
+        emptied: The settings that the user emptied.
+        renamed: The renamed entries.
+    """
+    wrong = []
+    for entry in renamed:
+        *collection, name = entry.path
+        in_file = _shown(raw, ".".join(collection))
+        if entry.was is None or not isinstance(in_file, dict) or name in in_file:
+            wrong.append(entry)
+            continue
+        before = in_file.get(entry.was, MISSING)
+        if not _has_all(find_setting(values, entry.path), before, entry.path, emptied):
+            wrong.append(entry)
+    return wrong
+
+
+def _has_all(submitted: Any, before: Any, path: list[str], emptied: list[RemovedSetting]) -> bool:
+    """Return whether each setting that an entry had is submitted, or emptied by the user."""
+    if any(setting.path == path for setting in emptied):
+        return True
+    if submitted is MISSING or before is MISSING:
+        return False
+    if isinstance(before, dict) and isinstance(submitted, dict):
+        return all(
+            _has_all(submitted.get(name, MISSING), value, [*path, name], emptied)
+            for name, value in before.items()
+        )
+    return True
+
+
+def _json(text: str) -> Any:
+    """Return the value of a hidden input, or `MISSING` if it has none."""
+    try:
+        return json.loads(text)
+    except ValueError:
+        return MISSING
+
+
 def _shown(raw: dict[str, str], field_name: str) -> Any:
     """Return the value that the page showed for a field, or `MISSING`."""
-    try:
-        return json.loads(raw[SHOWN_PREFIX + field_name])
-    except (KeyError, ValueError):
-        return MISSING
+    return _json(raw.get(SHOWN_PREFIX + field_name, ""))
 
 
 def _keys(raw: dict[str, str], prefix: str) -> list[str]:

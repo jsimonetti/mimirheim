@@ -151,6 +151,12 @@ is removed from the file. A field that was already empty, a section that was
 already off, or one that the page did not send, is not one.
 _Avoid_: deleted field, null value
 
+**Renamed Entry**:
+An entry of a Named Collection that the user gave another name. It is still the
+same entry, so it keeps its settings and comments. An entry that is new and only
+has the name of an entry in the file is not one: it gets nothing from that entry.
+_Avoid_: moved entry, copied entry
+
 **Restart Request**:
 A Config Service action, parallel to a Candidate Values submission, by
 which the Config Editor asks a Config Owner to give up its process so its

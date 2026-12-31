@@ -59,6 +59,7 @@ from mimirheim_shared.remove_settings import (
     find_setting,
     settings_without,
 )
+from mimirheim_shared.rename_entries import EntryNotRenamableError, settings_renamed
 
 logger = logging.getLogger(__name__)
 
@@ -104,8 +105,8 @@ class Descriptor(BaseModel):
         display_name: Human-readable name shown by the Config Editor.
         json_schema: The Config Owner's validation model, as a JSON Schema
             (``model.model_json_schema()``), with the topics of empty fields
-            added as ``default_topics``, and ``can_remove_settings`` (see
-            ``build_descriptor``).
+            added as ``default_topics``, and ``can_remove_settings`` and
+            ``can_rename_entries`` (see ``build_descriptor``).
         form_spec: The presentation-only FormSpec paired with the model.
     """
 
@@ -145,10 +146,12 @@ def build_descriptor(
         know it. If the model derives topics for empty fields, ``json_schema``
         has a template for each of them under ``default_topics`` (ADR-0017).
         ``can_remove_settings`` in ``json_schema`` tells the Config Editor that
-        it may send ``ValidateAndWriteRequest.remove`` (ADR-0018).
+        it may send ``ValidateAndWriteRequest.remove`` (ADR-0018), and
+        ``can_rename_entries`` that it may send ``renamed`` (ADR-0019).
     """
     json_schema = model.model_json_schema()
     json_schema["can_remove_settings"] = True
+    json_schema["can_rename_entries"] = True
     fixed_values = apply_env_overrides({}) if apply_env_overrides is not None else {}
     if templates := default_topic_templates(model, fixed_values):
         json_schema["default_topics"] = templates
@@ -349,6 +352,23 @@ class RemovedSetting(BaseModel):
     shown: Any
 
 
+class RenamedEntry(BaseModel):
+    """An entry of a Named Collection that has another name, or the name of another entry.
+
+    Attributes:
+        path: The names from the top level to the entry, with its new name. If
+            the entry is in another renamed entry, that one has its new name too.
+        was: The name of the entry in the file, whose settings and comments it
+            keeps. None for a new entry with a name that is in the file: it gets
+            nothing from the entry that had the name.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: list[str] = Field(min_length=2)
+    was: str | None
+
+
 class ValidateAndWriteRequest(BaseModel):
     """Candidate Values a Config Editor submits for validation and writing.
 
@@ -367,7 +387,11 @@ class ValidateAndWriteRequest(BaseModel):
         remove: The settings to remove from the file. A setting that is only
             absent from ``values`` stays. Left out of the message if empty, and
             sent only to a Config Owner whose Descriptor has
-            ``can_remove_settings`` (ADR-0018).
+            ``can_remove_settings`` (ADR-0018). The paths have the new names of
+            renamed entries.
+        renamed: The entries that got another name. Left out of the message if
+            empty, and sent only to a Config Owner whose Descriptor has
+            ``can_rename_entries`` (ADR-0019).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -376,6 +400,7 @@ class ValidateAndWriteRequest(BaseModel):
     values: dict[str, Any]
     keep_invalid_file_as: str | None = Field(default=None, exclude_if=lambda value: value is None)
     remove: list[RemovedSetting] = Field(default_factory=list, exclude_if=lambda value: not value)
+    renamed: list[RenamedEntry] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
 class ValidateAndWriteResult(BaseModel):
@@ -497,6 +522,9 @@ def handle_validate_and_write(
     without them. If one of them is required, or has another value than the user
     saw, the result is a failure and nothing is written. See ADR-0018.
 
+    Entries in ``renamed`` first get their new names in the file, so that they
+    keep the settings that are not in ``values``. See ADR-0019.
+
     Any other error, such as a full disk or a directory without write access,
     also gives a failure with the reason, and the file stays as it was. The
     answer and the log leave out the message of an unexpected error, because it
@@ -589,6 +617,14 @@ def _save(
     if refusal := _refuse_replacement(config_path, file_error, request.keep_invalid_file_as):
         return _failure_payload(request, [refusal])
 
+    renamed = [(entry.path, entry.was) for entry in request.renamed]
+    if refusals := _refuse_renames(request):
+        return _failure_payload(request, refusals)
+    try:
+        current = settings_renamed(current, renamed)
+    except EntryNotRenamableError as exc:
+        return _failure_payload(request, [str(exc)])
+
     if refusals := _refuse_removals(current, request):
         return _failure_payload(request, refusals)
     removed = [s.path for s in request.remove if find_setting(current, s.path) is not MISSING]
@@ -610,8 +646,8 @@ def _save(
         replace_keeping_original(config_path, coerced_values, request.keep_invalid_file_as)
     else:
         try:
-            write_yaml_preserving_comments(config_path, coerced_values, model, removed)
-        except SettingNotRemovableError as exc:
+            write_yaml_preserving_comments(config_path, coerced_values, model, removed, renamed)
+        except (SettingNotRemovableError, EntryNotRenamableError) as exc:
             return _failure_payload(request, [str(exc)])
         except RoundTripError as exc:
             # ruamel.yaml is stricter than PyYAML, which read the file above.
@@ -633,11 +669,29 @@ def _failure_payload(request: ValidateAndWriteRequest, errors: list[str]) -> byt
     )
 
 
+def _refuse_renames(request: ValidateAndWriteRequest) -> list[str]:
+    """Say which renames do not fit the values of the request, which has the complete collections."""
+    refusals = []
+    for entry in request.renamed:
+        *collection, name = entry.path
+        entries = find_setting(request.values, collection)
+        new_names = {other.path[-1] for other in request.renamed if other.path[:-1] == collection}
+        if (
+            not isinstance(entries, dict)
+            or name not in entries
+            or (entry.was in entries and entry.was not in new_names)
+        ):
+            refusals.append(
+                f"{'.'.join(entry.path)}: The request does not say what happens to this entry. Nothing was saved."
+            )
+    return refusals
+
+
 def _refuse_removals(current: dict[str, Any], request: ValidateAndWriteRequest) -> list[str]:
     """Say which settings must not be removed, given the settings in the file.
 
     Args:
-        current: The settings in the file, before anything else is applied.
+        current: The settings in the file, with the new names of renamed entries.
         request: The request with the settings to remove.
 
     Returns:

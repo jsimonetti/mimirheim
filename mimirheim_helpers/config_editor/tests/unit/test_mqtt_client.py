@@ -20,6 +20,7 @@ from mimirheim_shared.config_service import (
     GetCurrentValuesResult,
     InvalidConfigFile,
     RemovedSetting,
+    RenamedEntry,
     RestartRequest,
     RestartResponse,
     ValidateAndWriteRequest,
@@ -268,6 +269,19 @@ def test_settings_to_remove_are_sent_with_the_value_that_the_user_saw() -> None:
 
     request = json.loads(client._client.publish.call_args.args[1])
     assert request["remove"] == [{"path": ["mqtt", "port"], "shown": 1883}]
+
+
+def test_renamed_entries_are_sent_with_their_old_name() -> None:
+    client = ConfigEditorMqttClient(_make_config(), ConfigOwnerRegistry(), _CONFIG_PATH)
+    client._client.publish = MagicMock()
+
+    with pytest.raises(TimeoutError):
+        client.submit_validate_and_write(
+            "nordpool", {}, timeout=0.01, renamed=[RenamedEntry(path=["devices", "roof"], was="shed")]
+        )
+
+    request = json.loads(client._client.publish.call_args.args[1])
+    assert request["renamed"] == [{"path": ["devices", "roof"], "was": "shed"}]
 
 
 def test_get_current_values_times_out_when_no_response_arrives() -> None:

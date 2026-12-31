@@ -21,6 +21,7 @@ from mimirheim_shared.config_service import (
     GetCurrentValuesRequest,
     GetCurrentValuesResult,
     RemovedSetting,
+    RenamedEntry,
     RestartResponse,
     ValidateAndWriteRequest,
     ValidateAndWriteResult,
@@ -56,9 +57,10 @@ class _DirectClient:
         timeout: float = 10.0,
         keep_invalid_file_as: str | None = None,
         remove: Sequence[RemovedSetting] = (),
+        renamed: Sequence[RenamedEntry] = (),
     ) -> ValidateAndWriteResult:
         request = ValidateAndWriteRequest(
-            request_id="r", values=values, keep_invalid_file_as=keep_invalid_file_as, remove=list(remove)
+            request_id="r", values=values, keep_invalid_file_as=keep_invalid_file_as, remove=list(remove), renamed=list(renamed)
         )
         response = handle_validate_and_write(
             request.model_dump_json().encode(), self.config_path, ConfigEditorConfig
