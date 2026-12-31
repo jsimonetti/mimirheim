@@ -176,3 +176,18 @@ def test_other_pages_work_while_a_file_is_invalid(server: ConfigEditorServer) ->
     status, _headers, body = server.handle_request("POST", "/owners/editor/restart", b"")
     assert status == 200
     assert "Restart requested" in body.decode()
+
+
+def test_a_refused_save_does_not_switch_on_what_was_off(server: ConfigEditorServer) -> None:
+    """A browser submits "false" for a box that is not ticked. The page must not tick it."""
+    page = _save(server, {"mqtt.tls": "false"})
+    assert "checked" not in _box(page, "mqtt.tls")
+
+    page = _save(server, {"mqtt.tls": "on"})
+    assert "checked" in _box(page, "mqtt.tls")
+
+
+def _box(page: str, name: str) -> str:
+    tag = re.search(rf'<input[^>]*id="field-{re.escape(name)}"[^>]*>', page)
+    assert tag is not None
+    return tag[0]
