@@ -110,21 +110,21 @@ def idle_version(case: Case) -> Case:
     deadline or a limit rules out idling, or when idling changes nothing. In that
     case the solved schedule is what is published, and what is validated.
 
-    ``balanced`` does not idle a negative gain over the naive baseline, so the
-    naive cost is replaced. It is put back afterwards, as idling keeps it.
+    ``balanced`` never idles a plan that imports less, so its plans are idled as
+    those of ``minimize_cost``.
     """
     config = case.config.model_copy(
         update={
             "objectives": case.config.objectives.model_copy(update={"min_dispatch_gain_eur": math.inf})
         }
     )
-    without_gain = case.result.optimised_cost_eur - case.result.soc_credit_eur
-    no_gain = case.result.model_copy(update={"naive_cost_eur": without_gain})
-    idled = apply_gain_threshold(no_gain, case.bundle, config)
+    inputs = case.bundle
+    if inputs.strategy == "balanced":
+        inputs = inputs.model_copy(update={"strategy": "minimize_cost"})
     return Case(
         config=case.config,
         bundle=case.bundle,
-        result=idled.model_copy(update={"naive_cost_eur": case.result.naive_cost_eur}),
+        result=apply_gain_threshold(case.result, inputs, config),
         internals=case.internals,
         solved=case.result,
     )

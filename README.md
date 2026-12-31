@@ -680,10 +680,12 @@ The costs, in EUR over the whole horizon:
 
 The saving is `naive_cost_eur - optimised_cost_eur + soc_credit_eur`.
 
-If the plan gains less than `objectives.min_dispatch_gain_eur`, mimirheim publishes an idle schedule and `dispatch_suppressed` is `true`. What counts as gain depends on the strategy:
+If the plan gains less than `objectives.min_dispatch_gain_eur`, mimirheim publishes an idle schedule and `dispatch_suppressed` is `true`. The gain is the grid cost of that idle schedule, minus `optimised_cost_eur`, plus `soc_credit_eur`. The timing of heat is no gain, because heat runs at the same time in both. A plan that costs more than idling is idled. The gain itself is only in the log, so a plan with a large saving can still be idled. If the plan uses no storage, idling would change nothing, and `dispatch_suppressed` is `false`.
 
-- `minimize_cost` compares the plan with that idle schedule: the grid cost of the idle schedule, minus `optimised_cost_eur`, plus `soc_credit_eur`. The timing of heat is no gain, because heat runs at the same time in both. A plan that costs more than idling is idled. The gain itself is only in the log, so a plan with a large saving can still be idled. If the plan uses no storage, idling would change nothing, and `dispatch_suppressed` is `false`.
-- `balanced` compares the plan with the naive cost, so the gain is the saving. A saving that is negative by more than the precision of the solver (0.5% of the objective) is not idled: the baseline can heat or export at moments when the house cannot, and the plan can cost money on purpose to import less.
+The strategy decides whether the threshold applies:
+
+- `minimize_cost` idles every plan that gains less than the threshold.
+- `balanced` idles such a plan only if it does not import less than the idle schedule. A plan that imports less can cost money on purpose. A plan that empties a battery imports less too.
 - `minimize_consumption` is never idled.
 
 In an idle schedule storage is at rest, so `soc_kwh` is the measured charge in every step. That also holds for a hybrid inverter with sun: its setpoint is all that its panels give, so nothing is left to charge the battery. The three costs are then still those of the plan that was not carried out. They are not the costs of the idle schedule, while `grid_import_kwh`, `grid_export_kwh` and `self_sufficiency_pct` do describe the idle schedule.

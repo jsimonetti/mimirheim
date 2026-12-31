@@ -7,12 +7,11 @@ do not require re-solving the MILP.
 
 Current transformations, applied in order by the solve loop in ``__main__``:
 
-1. ``apply_gain_threshold`` — if the benefit of the optimised schedule, stored
-   energy included, is below ``config.objectives.min_dispatch_gain_eur``,
-   replace the schedule with an idle one (all storage idle, grid covers what is
-   left), unless that idle schedule would break a grid limit. The benefit is
-   counted against that idle schedule under ``minimize_cost``, and against the
-   naive baseline under ``balanced``.
+1. ``apply_gain_threshold`` — if the optimised schedule, stored energy included,
+   gains less than ``config.objectives.min_dispatch_gain_eur`` over an idle one
+   (all storage idle, grid covers what is left), publish the idle schedule,
+   unless that would break a grid limit. Under ``balanced``, a schedule that
+   imports less than the idle one is kept as well.
 
 Closed-loop enforcer assignment (setting ``DeviceSetpoint.zero_exchange_active``)
 is performed by ``mimirheim.core.control_arbitration.assign_control_authority``,
@@ -52,11 +51,11 @@ _LIMIT_TOLERANCE_KW: float = 1e-4
 # rounding of floating-point numbers.
 _SAME_POWER_KW: float = 1e-9
 
-# The solver may stop at a plan that is this much worse than the best one, as a
-# share of the objective. Without this a plan that saves nothing would be
-# carried out whenever its gain comes out just below zero. Only the comparison
-# with the naive baseline needs this.
-_SOLVER_GAP: float = 5e-3
+# A plan imports less than its idle schedule only if the difference is larger than
+# this, in kW on average over the horizon. That is 0.0024 kWh in a day. The solver
+# may miss the power balance of a step by this much (``solver_backend``), so a
+# smaller difference can be an error in the numbers.
+_SAME_IMPORT_KW: float = 1e-4
 
 
 @runtime_checkable
@@ -88,15 +87,9 @@ def apply_gain_threshold(
     whose ``dispatch_suppressed`` flag is ``True``. The three costs are preserved
     from the original solve.
 
-    What the gain is depends on the strategy. See ADR 0003, "The gain threshold".
-
-    - ``minimize_cost``: the grid cost of the idle schedule, minus
-      ``optimised_cost_eur``, plus ``soc_credit_eur``. That is what idling would
-      lose. A negative gain means that idling is cheaper, so it idles.
-    - ``balanced``: ``naive_cost_eur - optimised_cost_eur + soc_credit_eur``, the
-      saving over the naive baseline. A gain that is negative by more than the
-      solver gap is not idled: the baseline knows no limits, so it can be out of
-      reach, and a plan can cost money on purpose, for self-sufficiency.
+    The gain is the grid cost of the idle schedule, minus ``optimised_cost_eur``,
+    plus ``soc_credit_eur``. That is what idling would lose. A negative gain means
+    that idling is cheaper, so it idles. See ADR 0003, "The gain threshold".
 
     The credit counts the energy that the plan leaves in storage. Without it, a
     plan that stores energy for later would seem to save too little, and one that
@@ -121,8 +114,10 @@ def apply_gain_threshold(
       requires nothing.
     - A battery, a hybrid inverter or a connected EV starts outside its range of
       charge and can return to it. Idle storage would stay outside.
-    - Under ``minimize_cost``, the idle schedule has the same power for every
-      device as the plan. Then there is nothing to suppress.
+    - The idle schedule has the same power for every device as the plan. Then
+      there is nothing to suppress.
+    - Under ``balanced``, the plan imports less than the idle schedule. It may
+      cost money on purpose, for self-sufficiency.
     - The idle schedule would exceed a connection limit (``config.grid``) or a
       configured cap (``config.constraints``) in any step. Dispatch is then
       what keeps the household within its limits. The first breach is logged.
@@ -162,23 +157,16 @@ def apply_gain_threshold(
     idle_soc_kwh = {d.name: d.idle_soc_kwh(bundle) for d in devices if isinstance(d, StoresCharge)}
     idle = _build_idle_result(result, idle_kw, idle_soc_kwh)
 
-    if bundle.strategy == "minimize_cost":
-        # Without storage that moves, plan and idle schedule are the same.
-        if _same_power(result.schedule, idle.schedule):
-            return result
-        without_plan_eur = grid_cost_eur(bundle, idle.schedule, STEP_HOURS)
-    else:
-        without_plan_eur = result.naive_cost_eur
-    gain = without_plan_eur - result.optimised_cost_eur + result.soc_credit_eur
+    # Without storage that moves, plan and idle schedule are the same.
+    if _same_power(result.schedule, idle.schedule):
+        return result
+    idle_cost_eur = grid_cost_eur(bundle, idle.schedule, STEP_HOURS)
+    gain = idle_cost_eur - result.optimised_cost_eur + result.soc_credit_eur
 
     # A gain equal to or above the threshold means dispatch is worthwhile.
     if gain >= threshold:
         return result
-    # A clearly negative gain over the naive baseline does not say that idling is
-    # cheaper. See the docstring. The objective is in EUR/h, so the step length
-    # converts it to EUR.
-    solver_gap_eur = _SOLVER_GAP * abs(result.objective_value) * STEP_HOURS + 1e-6
-    if bundle.strategy == "balanced" and gain < -solver_gap_eur:
+    if bundle.strategy == "balanced" and _imports_less(result.schedule, idle.schedule):
         return result
 
     breach = _first_limit_breach(idle.schedule, config)
@@ -207,6 +195,14 @@ def _same_power(plan: list[ScheduleStep], idle: list[ScheduleStep]) -> bool:
         for step, other in zip(plan, idle, strict=True)
         for name, setpoint in step.devices.items()
     )
+
+
+def _imports_less(plan: list[ScheduleStep], idle: list[ScheduleStep]) -> bool:
+    """Return whether the plan takes less energy from the grid than the idle schedule."""
+    less_kw = sum(
+        other.grid_import_kw - step.grid_import_kw for step, other in zip(plan, idle, strict=True)
+    )
+    return less_kw > _SAME_IMPORT_KW * len(plan)
 
 
 def _first_limit_breach(schedule: list[ScheduleStep], config: MimirheimConfig) -> str | None:
