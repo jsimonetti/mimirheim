@@ -353,13 +353,13 @@
       <p class="mb-2"><a href="/">&laquo; Back to Config Owners</a></p>
       <h1 class="h3 mb-3">{{ descriptor.display_name }}</h1>
       <div class="action-bar d-flex flex-wrap gap-2 mb-3">
-        <button type="submit" form="owner-form" class="btn btn-primary">Save</button>
+        {% if not read_error %}<button type="submit" form="owner-form" class="btn btn-primary">Save</button>{% endif %}
         <button type="button" class="btn btn-outline-secondary" disabled title="Not yet implemented">Diff</button>
         <button type="button" class="btn btn-outline-secondary" disabled title="Not yet implemented">Validate</button>
         <button type="button" class="btn btn-outline-secondary" disabled title="Not yet implemented">Commit</button>
         <button type="button" class="btn btn-outline-danger" data-restart-trigger>Restart</button>
       </div>
-      {{ render_tab_nav(tabs) }}
+      {% if show_fields %}{{ render_tab_nav(tabs) }}{% endif %}
     </header>
 
     {% if success %}<div class="alert alert-success">Saved. {% if kept_as %}The old file was kept as <code>{{ kept_as }}</code>. {% endif %}{% if removed %}No longer in the file, because the field was empty: {{ removed|join(", ") }}. {% endif %}{% if switched_off %}No longer in the file, because the section was switched off: {{ switched_off|join(", ") }}. The program now uses its default for it. {% endif %}A restart is required for this change to take effect.</div>{% endif %}
@@ -389,10 +389,24 @@
     </div>
     {% endif %}
 
+    {# A program that cannot read its file (mimirheim_shared ADR-0016). The
+       fields would show defaults as if they were the settings of the user, so
+       they are left out. After a refused save they show what the user entered.
+       They are then outside a <form>, so that nothing can send them, also not
+       the Enter key. #}
+    {% if read_error %}
+    <div class="alert alert-danger" data-read-error>
+      <h2 class="h5">The settings cannot be shown</h2>
+      <p>{{ read_error }}</p>
+      <p class="mb-0">Nothing can be saved from this page. Solve the problem and reload the page.{% if show_fields %} What you entered is still below.{% endif %}</p>
+    </div>
+    {% if show_fields %}<div>{{ render_tab_content(tabs) }}</div>{% endif %}
+    {% else %}
     <form id="owner-form" method="post" action="/owners/{{ descriptor.owner_id }}">
       {{ render_tab_content(tabs) }}
       <button type="submit" class="btn btn-primary">Save</button>
     </form>
+    {% endif %}
   </main>
 
   {# One reusable Remove confirmation modal (ticket 06) for every collection

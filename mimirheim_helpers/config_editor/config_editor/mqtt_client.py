@@ -49,7 +49,7 @@ from pydantic import ValidationError
 from config_editor.config import CONFIG_OWNER_DISPLAY_NAME, CONFIG_OWNER_ID, ConfigEditorConfig
 from config_editor.formspec import CONFIG_EDITOR_CONFIG_FORM_SPEC
 from config_editor.registry import ConfigOwnerRegistry
-from config_editor.server import InvalidConfigFileError
+from config_editor.server import InvalidConfigFileError, UnreadableConfigFileError
 
 logger = logging.getLogger(__name__)
 
@@ -408,6 +408,7 @@ class ConfigEditorMqttClient(MqttDaemon):
 
         Raises:
             InvalidConfigFileError: If the Config Owner's file is not valid YAML.
+            UnreadableConfigFileError: If the Config Owner could not read its file.
             TimeoutError: If no response arrives within `timeout` seconds.
         """
         request_id = str(uuid.uuid4())
@@ -429,6 +430,8 @@ class ConfigEditorMqttClient(MqttDaemon):
             assert pending.result is not None  # ready implies _handle_get_current_values_response set it
             if pending.result.invalid_file is not None:
                 raise InvalidConfigFileError(pending.result.invalid_file)
+            if pending.result.read_error is not None:
+                raise UnreadableConfigFileError(pending.result.read_error)
             return pending.result.values
         finally:
             with self._pending_lock:
