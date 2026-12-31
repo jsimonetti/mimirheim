@@ -1,0 +1,193 @@
+"""Tests for replacing a configuration file that is not valid YAML from the owner page.
+
+The fake client passes every request to the real functions of a Config Owner, so
+these tests cover the page and the file together. MQTT is left out.
+"""
+
+import html
+import re
+import urllib.parse
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from config_editor.config import ConfigEditorConfig
+from config_editor.formspec import CONFIG_EDITOR_CONFIG_FORM_SPEC
+from config_editor.registry import ConfigOwnerRegistry
+from config_editor.server import ConfigEditorServer, InvalidConfigFileError
+from mimirheim_shared.config_service import (
+    GetCurrentValuesRequest,
+    GetCurrentValuesResult,
+    RestartResponse,
+    ValidateAndWriteRequest,
+    ValidateAndWriteResult,
+    build_descriptor,
+    handle_get_current_values,
+    handle_validate_and_write,
+)
+
+_BROKEN = "mqtt:\n  host: broker  # my note\n  password: hunter2\n  b: }\n"
+_KEPT = "editor.yaml.invalid-1"
+_FORM = {"mqtt.host": "new-broker"}
+
+
+class _DirectClient:
+    """Answers as the Config Owner of one file, without a broker."""
+
+    def __init__(self, config_path: Path) -> None:
+        self.config_path = config_path
+
+    def get_current_values(self, owner_id: str, timeout: float = 10.0) -> dict[str, Any]:
+        request = GetCurrentValuesRequest(request_id="r").model_dump_json().encode()
+        result = GetCurrentValuesResult.model_validate_json(
+            handle_get_current_values(request, self.config_path)
+        )
+        if result.invalid_file is not None:
+            raise InvalidConfigFileError(result.invalid_file)
+        return result.values
+
+    def submit_validate_and_write(
+        self,
+        owner_id: str,
+        values: dict[str, Any],
+        timeout: float = 10.0,
+        keep_invalid_file_as: str | None = None,
+    ) -> ValidateAndWriteResult:
+        request = ValidateAndWriteRequest(
+            request_id="r", values=values, keep_invalid_file_as=keep_invalid_file_as
+        )
+        response = handle_validate_and_write(
+            request.model_dump_json().encode(), self.config_path, ConfigEditorConfig
+        )
+        return ValidateAndWriteResult.model_validate_json(response)
+
+    def submit_restart_request(self, owner_id: str, timeout: float = 10.0) -> RestartResponse:
+        return RestartResponse(request_id="r")
+
+
+@pytest.fixture
+def config_path(tmp_path: Path) -> Path:
+    path = tmp_path / "editor.yaml"
+    path.write_text(_BROKEN)
+    return path
+
+
+@pytest.fixture
+def server(config_path: Path) -> Iterator[ConfigEditorServer]:
+    registry = ConfigOwnerRegistry()
+    for owner_id in ("editor", "reporter"):
+        registry.update(
+            build_descriptor(owner_id, "Editor", ConfigEditorConfig, CONFIG_EDITOR_CONFIG_FORM_SPEC)
+        )
+    instance = ConfigEditorServer(registry, _DirectClient(config_path))
+    yield instance
+    instance._httpd.server_close()
+
+
+def _open(server: ConfigEditorServer) -> str:
+    return server.handle_request("GET", "/owners/editor", b"")[2].decode()
+
+
+def _save(server: ConfigEditorServer, form: dict[str, str]) -> str:
+    body = urllib.parse.urlencode(form).encode()
+    return server.handle_request("POST", "/owners/editor", body)[2].decode()
+
+
+def _choice(page: str) -> dict[str, str]:
+    """Return the form field that the user sends by ticking the choice."""
+    tag = re.search(r"<input[^>]*data-replace-invalid-file[^>]*>", page)
+    assert tag is not None, "The page has no choice to replace the file."
+    assert "required" in tag[0]
+    assert 'form="owner-form"' in tag[0]
+    name, value = (re.search(rf'{key}="([^"]*)"', tag[0]) for key in ("name", "value"))
+    assert name is not None and value is not None
+    return {name[1]: value[1]}
+
+
+def test_the_page_shows_the_error_and_what_a_new_file_loses(server: ConfigEditorServer) -> None:
+    page = _open(server)
+    text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", page)).split())
+
+    assert "line 4, column 6" in text
+    assert "Comments" in text
+    assert "settings that you do not enter again" in text
+    assert _KEPT in text
+    assert "hunter2" not in page
+    assert _choice(page)
+
+
+def test_a_valid_file_gives_no_warning(server: ConfigEditorServer, config_path: Path) -> None:
+    config_path.write_text("mqtt:\n  host: broker\n")
+    assert "data-replace-invalid-file" not in _open(server)
+
+
+def test_saving_without_the_choice_keeps_the_file_and_the_entered_values(
+    server: ConfigEditorServer, config_path: Path
+) -> None:
+    page = _save(server, _FORM)
+
+    assert "Nothing was saved" in page
+    assert 'value="new-broker"' in page
+    assert _choice(page)
+    assert config_path.read_text() == _BROKEN
+
+
+def test_saving_with_the_choice_writes_a_new_file_and_names_the_old_one(
+    server: ConfigEditorServer, config_path: Path
+) -> None:
+    page = _save(server, _FORM | _choice(_open(server)))
+
+    assert "Saved." in page
+    assert _KEPT in page
+    assert "data-replace-invalid-file" not in page
+    assert yaml.safe_load(config_path.read_text())["mqtt"]["host"] == "new-broker"
+    assert (config_path.parent / _KEPT).read_text() == _BROKEN
+
+
+def test_invalid_values_ask_for_the_choice_again(server: ConfigEditorServer, config_path: Path) -> None:
+    page = _save(server, {"mqtt.host": "new-broker", "mqtt.port": "many"} | _choice(_open(server)))
+
+    assert "mqtt.port" in page
+    assert 'value="new-broker"' in page
+    assert _choice(page)
+    assert config_path.read_text() == _BROKEN
+
+
+def test_a_file_repaired_by_hand_is_shown_instead_of_replaced(
+    server: ConfigEditorServer, config_path: Path
+) -> None:
+    """The next save must not put the defaults of the old page over the repaired settings."""
+    choice = _choice(_open(server))
+    repaired = "mqtt:\n  host: repaired\n"
+    config_path.write_text(repaired)
+
+    page = _save(server, _FORM | choice)
+
+    assert "Nothing was saved" in page
+    assert 'value="repaired"' in page
+    assert 'value="new-broker"' not in page
+    assert config_path.read_text() == repaired
+
+
+def test_other_pages_work_while_a_file_is_invalid(server: ConfigEditorServer) -> None:
+    assert server.handle_request("GET", "/reports", b"")[0] == 404
+    status, _headers, body = server.handle_request("POST", "/owners/editor/restart", b"")
+    assert status == 200
+    assert "Restart requested" in body.decode()
+
+
+def test_a_refused_save_does_not_switch_on_what_was_off(server: ConfigEditorServer) -> None:
+    """A browser submits "false" for a box that is not ticked. The page must not tick it."""
+    page = _save(server, {"mqtt.tls": "false"})
+    assert "checked" not in _box(page, "mqtt.tls")
+
+    page = _save(server, {"mqtt.tls": "on"})
+    assert "checked" in _box(page, "mqtt.tls")
+
+
+def _box(page: str, name: str) -> str:
+    tag = re.search(rf'<input[^>]*id="field-{re.escape(name)}"[^>]*>', page)
+    assert tag is not None
+    return tag[0]

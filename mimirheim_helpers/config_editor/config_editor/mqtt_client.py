@@ -46,6 +46,7 @@ from pydantic import ValidationError
 from config_editor.config import CONFIG_OWNER_DISPLAY_NAME, CONFIG_OWNER_ID, ConfigEditorConfig
 from config_editor.formspec import CONFIG_EDITOR_CONFIG_FORM_SPEC
 from config_editor.registry import ConfigOwnerRegistry
+from config_editor.server import InvalidConfigFileError
 
 logger = logging.getLogger(__name__)
 
@@ -327,7 +328,11 @@ class ConfigEditorMqttClient(MqttDaemon):
             pending.ready.set()
 
     def submit_validate_and_write(
-        self, owner_id: str, values: dict[str, Any], timeout: float = 10.0
+        self,
+        owner_id: str,
+        values: dict[str, Any],
+        timeout: float = 10.0,
+        keep_invalid_file_as: str | None = None,
     ) -> ValidateAndWriteResult:
         """Publishes a validate_and_write request and blocks until the Config Owner replies.
 
@@ -343,6 +348,8 @@ class ConfigEditorMqttClient(MqttDaemon):
             owner_id: The Config Owner's stable identifier.
             values: Candidate Values to validate and, on success, write.
             timeout: Seconds to wait for a response before giving up.
+            keep_invalid_file_as: The name for the old file, if the user chose
+                to replace a file that is not valid YAML.
 
         Returns:
             The Config Owner's `ValidateAndWriteResult`.
@@ -356,7 +363,9 @@ class ConfigEditorMqttClient(MqttDaemon):
             self._pending[request_id] = pending
 
         try:
-            request = ValidateAndWriteRequest(request_id=request_id, values=values)
+            request = ValidateAndWriteRequest(
+                request_id=request_id, values=values, keep_invalid_file_as=keep_invalid_file_as
+            )
             self._client.publish(
                 validate_and_write_request_topic(owner_id),
                 request.model_dump_json().encode("utf-8"),
@@ -386,6 +395,7 @@ class ConfigEditorMqttClient(MqttDaemon):
             The Config Owner's current configuration values.
 
         Raises:
+            InvalidConfigFileError: If the Config Owner's file is not valid YAML.
             TimeoutError: If no response arrives within `timeout` seconds.
         """
         request_id = str(uuid.uuid4())
@@ -405,6 +415,8 @@ class ConfigEditorMqttClient(MqttDaemon):
                     f"Timed out waiting for a get_current_values response from {owner_id!r}."
                 )
             assert pending.result is not None  # ready implies _handle_get_current_values_response set it
+            if pending.result.invalid_file is not None:
+                raise InvalidConfigFileError(pending.result.invalid_file)
             return pending.result.values
         finally:
             with self._pending_lock:

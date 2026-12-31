@@ -19,6 +19,7 @@ from mimirheim_shared.config_service import (
     Descriptor,
     GetCurrentValuesRequest,
     GetCurrentValuesResult,
+    InvalidConfigFile,
     OperationalState,
     RestartRequest,
     RestartResponse,
@@ -501,6 +502,123 @@ class TestHandleGetCurrentValues:
 
         with pytest.raises(ValidationError):
             handle_get_current_values(b"not json", config_path)
+
+
+class TestInvalidConfigFile:
+    """A file that is not valid YAML is reported, and replaced only on request (ADR-0016)."""
+
+    _BROKEN = "mqtt:\n  host: broker  # my note\n  password: hunter2\n  b: }\n"
+    _KEPT = "config.yaml.invalid-1"
+    _VALUES = {"mqtt": {"host": "new"}, "battery": {"capacity_kwh": "5"}}
+
+    @pytest.fixture
+    def config_path(self, tmp_path: Path) -> Path:
+        path = tmp_path / "config.yaml"
+        path.write_text(self._BROKEN)
+        return path
+
+    def _save(self, config_path: Path, keep_as: str | None, values: dict | None = None) -> ValidateAndWriteResult:
+        request = ValidateAndWriteRequest(
+            request_id="req-1",
+            values=self._VALUES if values is None else values,
+            keep_invalid_file_as=keep_as,
+        )
+        response = handle_validate_and_write(request.model_dump_json().encode(), config_path, _ToyConfig)
+        return ValidateAndWriteResult.model_validate_json(response)
+
+    def test_the_error_and_the_name_for_the_old_file_are_reported(self, config_path: Path) -> None:
+        response = handle_get_current_values(b'{"request_id": "req-1"}', config_path)
+
+        result = GetCurrentValuesResult.model_validate_json(response)
+        assert result.values == {}
+        assert result.invalid_file is not None
+        assert "line 4, column 6" in result.invalid_file.error
+        assert result.invalid_file.keep_as == self._KEPT
+        assert b"hunter2" not in response
+
+    def test_an_older_program_or_editor_sees_the_same_messages_while_the_file_is_valid(
+        self, config_path: Path
+    ) -> None:
+        """Both sides refuse unknown fields, so a new field is sent only when it is needed."""
+        config_path.write_text("a: null\n")
+        response = handle_get_current_values(b'{"request_id": "req-1"}', config_path)
+        assert response == b'{"request_id":"req-1","values":{"a":null}}'
+        request = ValidateAndWriteRequest(request_id="req-1", values={"a": None})
+        assert request.model_dump_json() == '{"request_id":"req-1","values":{"a":null}}'
+
+    def test_a_save_without_the_choice_is_refused_with_the_error(self, config_path: Path) -> None:
+        """This is what an older editor sends: it cannot show the warning."""
+        result = self._save(config_path, None)
+
+        assert not result.success
+        assert "line 4, column 6" in result.errors[0]
+        assert "Nothing was saved" in result.errors[0]
+        assert config_path.read_text() == self._BROKEN
+        assert len(list(config_path.parent.iterdir())) == 1
+
+    def test_a_save_with_the_choice_writes_only_the_new_values_and_keeps_the_file(
+        self, config_path: Path
+    ) -> None:
+        assert self._save(config_path, self._KEPT).success
+
+        assert YAML(typ="safe").load(config_path) == {
+            "mqtt": {"host": "new"},
+            "battery": {"capacity_kwh": 5.0},
+        }
+        assert (config_path.parent / self._KEPT).read_text() == self._BROKEN
+
+    def test_invalid_values_change_nothing(self, config_path: Path) -> None:
+        result = self._save(config_path, self._KEPT, {"mqtt": {"host": "new"}})
+
+        assert not result.success
+        assert config_path.read_text() == self._BROKEN
+        assert len(list(config_path.parent.iterdir())) == 1
+
+    @pytest.mark.parametrize("name", ["config.yaml.invalid-2", "config.yaml", "../elsewhere", ""])
+    def test_only_the_reported_name_is_accepted(self, config_path: Path, name: str) -> None:
+        result = self._save(config_path, name)
+
+        assert not result.success
+        assert "Reload" in result.errors[0]
+        assert config_path.read_text() == self._BROKEN
+        assert len(list(config_path.parent.iterdir())) == 1
+
+    def test_a_file_that_was_repaired_meanwhile_is_not_replaced(self, config_path: Path) -> None:
+        config_path.write_text("mqtt:\n  host: repaired\n")
+
+        result = self._save(config_path, self._KEPT)
+
+        assert not result.success
+        assert "Reload" in result.errors[0]
+        assert config_path.read_text() == "mqtt:\n  host: repaired\n"
+
+    def test_a_failure_to_write_is_answered(self, config_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        def fail(*_args: object) -> None:
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr("os.replace", fail)
+        result = self._save(config_path, self._KEPT)
+
+        assert not result.success
+        assert "No space left on device" in result.errors[0]
+        assert config_path.read_text() == self._BROKEN
+
+    def test_a_repeated_setting_is_answered_without_a_quote(self, config_path: Path) -> None:
+        """PyYAML reads the last of the two, but ruamel.yaml refuses to change such a file."""
+        text = "mqtt:\n  host: hunter1\n  host: hunter2\n"
+        config_path.write_text(text)
+        result = self._save(config_path, None)
+
+        assert not result.success
+        assert "line 3" in result.errors[0]
+        assert "hunter" not in result.errors[0]
+        assert config_path.read_text() == text
+
+    def test_the_reported_error_round_trips(self) -> None:
+        result = GetCurrentValuesResult(
+            request_id="r", values={}, invalid_file=InvalidConfigFile(error="e", keep_as="k")
+        )
+        assert GetCurrentValuesResult.model_validate_json(get_current_values_result_payload(result)) == result
 
 
 def test_state_topic_is_well_known_and_owner_scoped() -> None:

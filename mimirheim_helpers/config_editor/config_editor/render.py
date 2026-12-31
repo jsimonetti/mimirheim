@@ -356,6 +356,7 @@ def _build_groups(
 ) -> list[RenderedGroup]:
     groups: dict[str, RenderedGroup] = {}
     order: list[str] = []
+    values = _read_checkboxes(values, properties, defs)
 
     for name, spec in form_spec.fields.items():
         if spec.hidden:
@@ -382,6 +383,24 @@ def _build_groups(
         target.append(rendered)
 
     return [groups[label] for label in order]
+
+
+def _read_checkboxes(
+    values: dict[str, Any], properties: dict[str, Any], defs: dict[str, Any]
+) -> dict[str, Any]:
+    """Turn the submitted text of checkboxes back into booleans.
+
+    A page that is shown again after a refused save gets its values from the
+    form, where a box is "on" or "false". The text "false" counts as true in
+    Python, so without this every box that was off would come back ticked, and
+    the next save would switch the setting on.
+    """
+    return {
+        name: value == "on"
+        if value in ("on", "false") and _resolve_schema(properties.get(name, {}), defs).get("type") == "boolean"
+        else value
+        for name, value in values.items()
+    }
 
 
 def _build_entry_template(

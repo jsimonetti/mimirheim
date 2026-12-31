@@ -461,7 +461,9 @@ def test_unchecking_a_boolean_field_submits_false_rather_than_omitting_it(
     status, _body = _post(server, "/owners/ha-helper", {"enabled": "false"})
 
     assert status == 200
-    config_service_client.submit_validate_and_write.assert_called_once_with("ha-helper", {"enabled": "false"})
+    config_service_client.submit_validate_and_write.assert_called_once_with(
+        "ha-helper", {"enabled": "false"}, keep_invalid_file_as=None
+    )
 
 
 def test_checking_a_boolean_field_submits_on_even_with_the_hidden_fallback_present(
@@ -476,7 +478,9 @@ def test_checking_a_boolean_field_submits_on_even_with_the_hidden_fallback_prese
     status, _headers, _response_body = server.handle_request("POST", "/owners/ha-helper", body=body)
 
     assert status == 200
-    config_service_client.submit_validate_and_write.assert_called_once_with("ha-helper", {"enabled": "on"})
+    config_service_client.submit_validate_and_write.assert_called_once_with(
+        "ha-helper", {"enabled": "on"}, keep_invalid_file_as=None
+    )
 
 
 def _register_numeric_owner(registry: ConfigOwnerRegistry, *, field_schema: dict) -> None:
@@ -877,7 +881,7 @@ def test_scalar_list_submission_rebuilds_the_list_from_indexed_bare_inputs(
 
     assert status == 200
     config_service_client.submit_validate_and_write.assert_called_once_with(
-        "scalar-list-owner", {"production_stages": ["0.0", "1.5", "3.0"]}
+        "scalar-list-owner", {"production_stages": ["0.0", "1.5", "3.0"]}, keep_invalid_file_as=None
     )
 
 
@@ -1231,7 +1235,9 @@ def test_post_success_shows_confirmation_and_forwards_values(
     assert status == 200
     assert "Saved" in body
     assert "restart is required" in body
-    config_service_client.submit_validate_and_write.assert_called_once_with("nordpool", {"area": "SE3"})
+    config_service_client.submit_validate_and_write.assert_called_once_with(
+        "nordpool", {"area": "SE3"}, keep_invalid_file_as=None
+    )
     config_service_client.submit_restart_request.assert_not_called()
 
 
@@ -1346,7 +1352,7 @@ def test_e2e_editing_a_nested_named_collection_field_round_trips(
         yaml.safe_load(config_path.read_text()) or {}
     )
 
-    def _submit(owner_id: str, values: dict, timeout: float = 10.0) -> ValidateAndWriteResult:
+    def _submit(owner_id: str, values: dict, **_options: object) -> ValidateAndWriteResult:
         request = ValidateAndWriteRequest(request_id="req-1", values=values)
         response = handle_validate_and_write(
             request.model_dump_json().encode("utf-8"), config_path, MimirheimConfig
@@ -1409,7 +1415,7 @@ def test_e2e_named_collection_with_a_different_key_set_round_trips(
         yaml.safe_load(config_path.read_text()) or {}
     )
 
-    def _submit(owner_id: str, values: dict, timeout: float = 10.0) -> ValidateAndWriteResult:
+    def _submit(owner_id: str, values: dict, **_options: object) -> ValidateAndWriteResult:
         request = ValidateAndWriteRequest(request_id="req-1", values=values)
         response = handle_validate_and_write(
             request.model_dump_json().encode("utf-8"), config_path, MimirheimConfig
@@ -1473,7 +1479,7 @@ def test_e2e_ordered_collection_with_a_different_entry_count_round_trips(
         yaml.safe_load(config_path.read_text()) or {}
     )
 
-    def _submit(owner_id: str, values: dict, timeout: float = 10.0) -> ValidateAndWriteResult:
+    def _submit(owner_id: str, values: dict, **_options: object) -> ValidateAndWriteResult:
         request = ValidateAndWriteRequest(request_id="req-1", values=values)
         response = handle_validate_and_write(
             request.model_dump_json().encode("utf-8"), config_path, MimirheimConfig
@@ -1526,7 +1532,7 @@ def test_e2e_reordered_ordered_collection_round_trips(registry: ConfigOwnerRegis
         yaml.safe_load(config_path.read_text()) or {}
     )
 
-    def _submit(owner_id: str, values: dict, timeout: float = 10.0) -> ValidateAndWriteResult:
+    def _submit(owner_id: str, values: dict, **_options: object) -> ValidateAndWriteResult:
         request = ValidateAndWriteRequest(request_id="req-1", values=values)
         response = handle_validate_and_write(
             request.model_dump_json().encode("utf-8"), config_path, MimirheimConfig

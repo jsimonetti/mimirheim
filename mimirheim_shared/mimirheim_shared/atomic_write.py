@@ -15,7 +15,7 @@ from __future__ import annotations
 import os
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from pydantic import BaseModel
 from ruamel.yaml import YAML
@@ -25,6 +25,16 @@ from mimirheim_shared.field_shape import FieldShape, derive_field_shape, nested_
 _yaml = YAML()
 _yaml.preserve_quotes = True
 _yaml.width = 4096
+
+
+def dump_yaml(document: Any, stream: TextIO) -> None:
+    """Write ``document`` as YAML in the layout of every configuration file.
+
+    Args:
+        document: Plain values, or a document that ruamel.yaml read.
+        stream: The open text file to write to.
+    """
+    _yaml.dump(document, stream)
 
 
 def write_yaml_preserving_comments(
@@ -65,7 +75,7 @@ def write_yaml_preserving_comments(
     tmp_path = Path(tmp_name)
     try:
         with os.fdopen(fd, "w") as fh:
-            _yaml.dump(document, fh)
+            dump_yaml(document, fh)
         os.replace(tmp_path, file_path)
     except OSError:
         tmp_path.unlink(missing_ok=True)

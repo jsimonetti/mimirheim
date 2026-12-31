@@ -50,7 +50,12 @@ from typing import Any, Protocol
 
 import jinja2
 
-from mimirheim_shared.config_service import Descriptor, RestartResponse, ValidateAndWriteResult
+from mimirheim_shared.config_service import (
+    Descriptor,
+    InvalidConfigFile,
+    RestartResponse,
+    ValidateAndWriteResult,
+)
 from mimirheim_shared.formspec import option_label
 
 from config_editor.registry import ConfigOwnerRegistry
@@ -101,6 +106,12 @@ _REPORTER_OWNER_ID = "reporter"
 # _REPORTER_OWNER_ID above: used only to split the index page's owner list
 # into a "Mimirheim" section and a "Helpers" section.
 _MIMIRHEIM_CORE_OWNER_ID = "mimirheim-core"
+
+# The checkbox with which a user agrees to replace a file that is not valid YAML.
+# Its value is the name for the old file. No setting can have this name, because
+# parse_submission reads only names that the FormSpec has.
+_KEEP_INVALID_FILE_AS_INPUT = "__keep_invalid_file_as"
+_TEMPLATES.globals["KEEP_INVALID_FILE_AS_INPUT"] = _KEEP_INVALID_FILE_AS_INPUT
 
 # How long a fetched reporting section is reused before asking the reporter
 # again. A single /reports page load serves several files (index, css, js,
@@ -161,6 +172,19 @@ def _safe_join(base: Path, filename: str) -> Path | None:
     return Path(fullpath)
 
 
+class InvalidConfigFileError(Exception):
+    """A Config Owner answered that its configuration file is not valid YAML.
+
+    Attributes:
+        invalid_file: What is wrong, and the name for the old file if the user
+            replaces it.
+    """
+
+    def __init__(self, invalid_file: InvalidConfigFile) -> None:
+        super().__init__(invalid_file.error)
+        self.invalid_file = invalid_file
+
+
 class ConfigServiceClient(Protocol):
     """The one piece of MQTT behaviour `ConfigEditorServer` depends on.
 
@@ -171,7 +195,11 @@ class ConfigServiceClient(Protocol):
     """
 
     def submit_validate_and_write(
-        self, owner_id: str, values: dict[str, Any], timeout: float = 10.0
+        self,
+        owner_id: str,
+        values: dict[str, Any],
+        timeout: float = 10.0,
+        keep_invalid_file_as: str | None = None,
     ) -> ValidateAndWriteResult:
         """Submits Candidate Values to a Config Owner and awaits its result.
 
@@ -179,6 +207,8 @@ class ConfigServiceClient(Protocol):
             owner_id: The Config Owner's stable identifier.
             values: Candidate Values to validate and, on success, write.
             timeout: Seconds to wait for a response before giving up.
+            keep_invalid_file_as: The name for the old file, if the user chose
+                to replace a file that is not valid YAML.
 
         Returns:
             The Config Owner's `ValidateAndWriteResult`.
@@ -199,6 +229,7 @@ class ConfigServiceClient(Protocol):
             The Config Owner's current configuration values.
 
         Raises:
+            InvalidConfigFileError: If the Config Owner's file is not valid YAML.
             TimeoutError: If no response arrives within `timeout` seconds.
         """
         ...
@@ -401,12 +432,29 @@ class ConfigEditorServer:
         if descriptor is None:
             return self._html_response(404, "<h1>Unknown Config Owner</h1>")
 
+        current_values, invalid_file = self._read_current_values(owner_id)
+        return self._render_owner_page(
+            descriptor, values=current_values, invalid_file=invalid_file, theme=theme
+        )
+
+    def _read_current_values(self, owner_id: str) -> tuple[dict[str, Any] | None, InvalidConfigFile | None]:
+        """Fetches what a Config Owner has on disk, for display.
+
+        Args:
+            owner_id: The Config Owner's stable identifier.
+
+        Returns:
+            The current values, or None if there are none to show, and what is
+            wrong with the file if it is not valid YAML. The page then shows
+            the defaults of the schema.
+        """
         try:
-            current_values = self._config_service_client.get_current_values(owner_id)
+            return self._config_service_client.get_current_values(owner_id), None
+        except InvalidConfigFileError as exc:
+            return None, exc.invalid_file
         except TimeoutError:
             logger.warning("Timed out fetching current values from %r; showing schema defaults.", owner_id)
-            current_values = None
-        return self._render_owner_page(descriptor, values=current_values, theme=theme)
+            return None, None
 
     def _submit_owner(
         self, owner_id: str, body: bytes, *, theme: str | None
@@ -417,17 +465,33 @@ class ConfigEditorServer:
 
         raw = _parse_form_body(body)
         values = parse_submission(descriptor.form_spec, raw)
+        keep_as = raw.get(_KEEP_INVALID_FILE_AS_INPUT)
 
         try:
-            result = self._config_service_client.submit_validate_and_write(owner_id, values)
+            result = self._config_service_client.submit_validate_and_write(
+                owner_id, values, keep_invalid_file_as=keep_as
+            )
         except TimeoutError:
             logger.warning("Timed out awaiting validate_and_write response from %r.", owner_id)
             errors = ["Timed out waiting for a response from this Config Owner."]
             return self._render_owner_page(descriptor, values=values, errors=errors, theme=theme)
 
         if result.success:
-            return self._render_owner_page(descriptor, values=values, success=True, theme=theme)
-        return self._render_owner_page(descriptor, values=values, errors=result.errors, theme=theme)
+            return self._render_owner_page(
+                descriptor, values=values, success=True, kept_as=keep_as, theme=theme
+            )
+
+        # The file can be the reason, so ask for its state. The page then shows
+        # the warning again, or for the first time if the file broke after the
+        # page was opened.
+        current_values, invalid_file = self._read_current_values(owner_id)
+        if keep_as is not None and current_values is not None:
+            # The file was repaired by hand since the page was opened. The page
+            # held defaults, so another save of it would undo the repair.
+            values = current_values
+        return self._render_owner_page(
+            descriptor, values=values, errors=result.errors, invalid_file=invalid_file, theme=theme
+        )
 
     def _request_restart(self, owner_id: str, *, theme: str | None) -> tuple[int, dict[str, str], bytes]:
         """Requests that a Config Owner restart, reached only via the owner page's own confirmation modal.
@@ -461,12 +525,13 @@ class ConfigEditorServer:
         # longer be reachable; fall back to schema defaults rather than
         # surfacing a second, unrelated timeout error alongside the restart
         # confirmation.
-        try:
-            current_values = self._config_service_client.get_current_values(owner_id)
-        except TimeoutError:
-            current_values = None
+        current_values, invalid_file = self._read_current_values(owner_id)
         return self._render_owner_page(
-            descriptor, values=current_values, restart_requested=True, theme=theme
+            descriptor,
+            values=current_values,
+            restart_requested=True,
+            invalid_file=invalid_file,
+            theme=theme,
         )
 
     def _render_owner_page(
@@ -477,6 +542,8 @@ class ConfigEditorServer:
         errors: list[str] | None = None,
         success: bool = False,
         restart_requested: bool = False,
+        invalid_file: InvalidConfigFile | None = None,
+        kept_as: str | None = None,
         theme: str | None = None,
     ) -> tuple[int, dict[str, str], bytes]:
         template = _TEMPLATES.get_template("owner.html")
@@ -486,6 +553,8 @@ class ConfigEditorServer:
             errors=errors or [],
             success=success,
             restart_requested=restart_requested,
+            invalid_file=invalid_file,
+            kept_as=kept_as,
             theme=theme,
             current_path=f"/owners/{urllib.parse.quote(descriptor.owner_id)}",
         )
@@ -573,11 +642,11 @@ class ConfigEditorServer:
 
         try:
             values = self._config_service_client.get_current_values(_REPORTER_OWNER_ID)
-        except TimeoutError:
-            logger.warning("Timed out fetching the reporter's configuration; reports proxy unavailable.")
+        except (TimeoutError, InvalidConfigFileError) as exc:
+            logger.warning("Could not fetch the reporter's configuration; reports proxy unavailable: %s", exc)
             # Keep serving the last known-good section rather than blanking
             # out /reports for the rest of the TTL over one transient
-            # timeout; cache_time is left stale so the next call retries.
+            # failure; cache_time is left stale so the next call retries.
             return self._reporter_reporting_cache or {}
 
         section = values.get("reporting") or {}

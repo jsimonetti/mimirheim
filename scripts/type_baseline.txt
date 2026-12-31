@@ -79,4 +79,3 @@ mimirheim/devices/battery.py :: Battery.discharge_ac_kw :: arg-type :: Argument 
 mimirheim/devices/ev.py :: EvDevice._needs_derate_floor_relaxation :: operator :: Unsupported operand types for > ("float" and "None") :: and self.config.min_charge_kw > self.config.reduce_charge_min_kw
 mimirheim/devices/ev.py :: EvDevice.add_constraints :: operator :: Unsupported operand types for - ("None" and "float") :: (self.config.min_charge_kw - rhs_c) / slope_c
 mimirheim/devices/space_heating.py :: SpaceHeatingDevice.add_variables :: arg-type :: Argument 2 to "add_sos2" of "SolverBackend" has incompatible type "list[int]"; expected "list[float]" :: ctx.solver.add_sos2(weights, sos2_weights)
-mimirheim_shared/mimirheim_shared/config_service.py :: handle_validate_and_write :: arg-type :: Argument 1 to "_format_validation_error" has incompatible type "ErrorDetails"; expected "dict[str, Any]" :: errors=[_format_validation_error(error) for error in exc.errors()],
