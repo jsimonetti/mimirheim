@@ -1002,6 +1002,11 @@ CONSTRAINTS_CONFIG_FORM_SPEC = FormSpec(
 
 SOLVER_CONFIG_FORM_SPEC = FormSpec(
     fields={
+        "backend": FieldSpec(
+            label="Solver",
+            description="Solver that makes the schedule. Temporary, to compare the two in production.",
+            tier=Tier.EXPERT,
+        ),
         "max_horizon_steps": FieldSpec(
             label="Max horizon steps",
             description="Hard cap on the solve horizon in 15-minute steps. 96 = 24 h, 192 = 48 h, 288 = 72 h.",
@@ -1009,7 +1014,7 @@ SOLVER_CONFIG_FORM_SPEC = FormSpec(
         ),
         "threads": FieldSpec(
             label="Solver threads",
-            description="CBC solver threads. -1 = use all available CPU cores.",
+            description="Solver threads. -1 = use all available CPU cores.",
             tier=Tier.EXPERT,
         ),
         "time_limit_seconds": FieldSpec(
@@ -1300,7 +1305,7 @@ MIMIRHEIM_CONFIG_FORM_SPEC = FormSpec(
         ),
         "solver": FieldSpec(
             label="Solver",
-            description="Solver tuning parameters for the CBC MILP backend (horizon cap, thread count, time limit).",
+            description="Solver choice and tuning (solver, horizon cap, thread count, time limit).",
             tab="Mimirheim Internals",
             tier=Tier.EXPERT,
             nested_form_spec=SOLVER_CONFIG_FORM_SPEC,

@@ -45,6 +45,7 @@ from typing import Any
 from unittest.mock import patch
 
 from mimirheim.core import model_builder
+from mimirheim.core.highs_backend import HighsSolverBackend
 from mimirheim.core.solver_backend import CBCSolverBackend
 from tests.benchmarks.cases import CASES
 from tests.solver_internals import solve_with_internals
@@ -53,15 +54,18 @@ from tests.validator import Case, validate
 type Report = dict[str, Any]
 
 
-def _recording_backend(solves: list[Report], export: Path | None) -> type[CBCSolverBackend]:
+def _recording_backend(solver: str, solves: list[Report], export: Path | None) -> Any:
     """Return a backend that adds a row to ``solves`` for each call of ``solve``.
 
     Args:
+        solver: ``cbc`` or ``highs``.
         solves: Receives the rows.
         export: Start of the path of the MPS files, or None to write none.
     """
 
-    class Recording(CBCSolverBackend):
+    base: Any = HighsSolverBackend if solver == "highs" else CBCSolverBackend
+
+    class Recording(base):
         def solve(self, time_limit_seconds: float = 59.0, *, exact: bool = False) -> str:
             if export is not None:
                 # python-mip only accepts a name that ends in .mps, and CBC adds .mps.gz.
@@ -78,7 +82,7 @@ def _recording_backend(solves: list[Report], export: Path | None) -> type[CBCSol
                     "status": status,
                     "objective": self._plan.objective if self._plan else None,
                     "bound": self._plan.bound if self._plan else None,
-                    "constant": self._m.objective_const,
+                    "constant": self._m.objective_const if solver == "cbc" else None,
                     "columns": columns,
                     "rows": rows,
                     "integers": integers,
@@ -90,7 +94,14 @@ def _recording_backend(solves: list[Report], export: Path | None) -> type[CBCSol
     return Recording
 
 
-def measure(name: str, *, repeat: int, threads: int, export_dir: Path | None = None) -> Report:
+def measure(
+    name: str,
+    *,
+    repeat: int,
+    threads: int,
+    export_dir: Path | None = None,
+    solver: str = "cbc",
+) -> Report:
     """Solve one case ``repeat`` times.
 
     Args:
@@ -98,7 +109,8 @@ def measure(name: str, *, repeat: int, threads: int, export_dir: Path | None = N
         repeat: Number of runs.
         threads: Value for ``solver.threads``.
         export_dir: Where to write the models, or None. They are written in a run of
-            their own, which is not measured.
+            their own, which is not measured. Only for CBC.
+        solver: ``cbc`` or ``highs``.
 
     Returns:
         ``case``, ``seconds`` with the time of each run, ``status``, ``objective``,
@@ -106,13 +118,14 @@ def measure(name: str, *, repeat: int, threads: int, export_dir: Path | None = N
         run.
     """
     bundle, config = CASES[name]()
-    solver = config.solver.model_copy(update={"threads": threads})
-    config = config.model_copy(update={"solver": solver})
+    settings = config.solver.model_copy(update={"threads": threads, "backend": solver})
+    config = config.model_copy(update={"solver": settings})
 
     def run(export: Path | None = None) -> tuple[float, Case, list[Report]]:
         solves: list[Report] = []
-        backend = _recording_backend(solves, export)
-        with patch.object(model_builder, "CBCSolverBackend", backend):
+        backend = _recording_backend(solver, solves, export)
+        name_in_use = "HighsSolverBackend" if solver == "highs" else "CBCSolverBackend"
+        with patch.object(model_builder, name_in_use, backend):
             started = time.perf_counter()
             result, internals = solve_with_internals(bundle, config)
             seconds = time.perf_counter() - started
@@ -216,6 +229,8 @@ def _environment(arguments: argparse.Namespace) -> Report:
         "cores": os.cpu_count(),
         "mip": version("mip"),
         "cbcbox": version("cbcbox"),
+        "highspy": version("highspy"),
+        "solver": arguments.solver,
         "threads": arguments.threads,
         "jobs": arguments.jobs,
     }
@@ -227,6 +242,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--case", default="*", help="Pattern for the names of the cases.")
     parser.add_argument("--repeat", type=int, default=3, help="Runs of each case. Default 3.")
     parser.add_argument("--threads", type=int, default=1, help="Threads of the solver. Default 1.")
+    parser.add_argument("--solver", choices=("cbc", "highs"), default="cbc")
     parser.add_argument("--jobs", type=int, default=1, help="Cases at the same time. Default 1.")
     parser.add_argument("--output", type=Path, help="Write the report to this JSON file.")
     parser.add_argument("--export", type=Path, help="Write the models to this directory.")
@@ -243,8 +259,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(f"no case matches {arguments.case!r}")
     if min(arguments.repeat, arguments.jobs) < 1:
         parser.error("--repeat and --jobs must be at least 1")
+    if arguments.export and arguments.solver != "cbc":
+        parser.error("--export needs --solver cbc")
     task = partial(
-        measure, repeat=arguments.repeat, threads=arguments.threads, export_dir=arguments.export
+        measure,
+        repeat=arguments.repeat,
+        threads=arguments.threads,
+        export_dir=arguments.export,
+        solver=arguments.solver,
     )
     rows = []
     with ProcessPoolExecutor(arguments.jobs) as pool:

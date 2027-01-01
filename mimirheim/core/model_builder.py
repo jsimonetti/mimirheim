@@ -25,12 +25,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from mimirheim.config.schema import MimirheimConfig
+from mimirheim.config.schema import MimirheimConfig, SolverConfig
 from mimirheim.core.bundle import BatteryCareStatus, ScheduleStep, SolveBundle, SolveResult
 from mimirheim.core.context import ModelContext
 from mimirheim.core.objective import ObjectiveBuilder
 from mimirheim.core.recovery import settle_shortfalls
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.highs_backend import HighsSolverBackend
+from mimirheim.core.solver_backend import CBCSolverBackend, SolverBackend
 from mimirheim.core.steps import STEP, STEP_HOURS
 from mimirheim.devices.contract import (
     ChargesFully,
@@ -252,6 +253,12 @@ def _eval_net_power(ctx: ModelContext, expr: Any) -> float:
     return ctx.solver.var_value(expr)
 
 
+def create_backend(config: SolverConfig) -> SolverBackend:
+    """Return an empty model for the solver that the configuration chooses."""
+    backend = HighsSolverBackend if config.backend == "highs" else CBCSolverBackend
+    return backend(threads=config.threads)
+
+
 def create_devices(config: MimirheimConfig) -> list[Device]:
     """Create a device for each entry in the device sections of the configuration.
 
@@ -299,7 +306,7 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
     Steps of an attempt:
         1. Derive ``horizon`` from the length of ``bundle.horizon_prices``. A
            step is always 15 minutes.
-        2. Create a fresh ``CBCSolverBackend`` and ``ModelContext``.
+        2. Create a fresh solver backend and ``ModelContext``.
         3. Create a device for each entry in the device sections of ``config``,
            and check that ``bundle`` has their inputs.
         4. Give every group of two or more devices of one type that share a
@@ -374,7 +381,7 @@ def _fixed_powers(bundle: SolveBundle, config: MimirheimConfig) -> list[dict[str
     # after it has taken its inputs. limits_may_give: the first attempt has logged
     # what the devices have to say about them.
     ctx = ModelContext(
-        solver=CBCSolverBackend(threads=1),
+        solver=create_backend(config.solver),
         horizon=len(bundle.horizon_prices),
         dt=STEP_HOURS,
         limits_may_give=True,
@@ -418,7 +425,7 @@ def _attempt(
     horizon = len(bundle.horizon_prices)
     dt = STEP_HOURS
 
-    solver = CBCSolverBackend(threads=config.solver.threads)
+    solver = create_backend(config.solver)
     ctx = ModelContext(solver=solver, horizon=horizon, dt=dt, limits_may_give=limits_may_give)
 
     # --- Instantiate all devices ---

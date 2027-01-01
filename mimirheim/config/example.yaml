@@ -557,7 +557,11 @@ solver:
   # Minimum: 96 (24 h — at least one full scheduling day must be visible).
   max_horizon_steps: 288    # 72 h at 15-minute resolution
 
-  # Number of parallel threads CBC may use during branch-and-bound.
+  # Solver that makes the schedule: cbc or highs. Temporary, to compare the two in
+  # production. Only the better one will stay.
+  backend: cbc
+
+  # Number of parallel threads the solver may use during branch-and-bound.
   # -1 means use all available CPU cores.
   # On a dedicated home server that is otherwise idle between solve cycles,
   # -1 is the recommended setting. Set to 1 to force single-threaded solving

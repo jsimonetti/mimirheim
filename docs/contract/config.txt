@@ -188,6 +188,7 @@ reporting.enabled: boolean; default false
 reporting.max_dumps: integer (>= 0); default 200
 reporting.notify_topic: string or null; default null
 reporting: object; optional
+solver.backend: "cbc" or "highs"; default "cbc"
 solver.max_horizon_steps: integer (>= 96); default 288
 solver.threads: integer (>= -1); default -1
 solver.time_limit_seconds: number (> 0.0); default 59.0

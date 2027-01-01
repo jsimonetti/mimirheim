@@ -36,7 +36,7 @@ _DELETE_MODEL = cbclib.Cbc_deleteModel
 # the unit of the variable or the row. CBC itself works to 1e-6, and rounding an
 # integer variable can multiply that by a coefficient such as a power limit.
 # 1e-4 kW is 0.1 W, which no device can follow. See ADR 0001, "The tolerance of CBC".
-_VIOLATION_TOLERANCE = 1e-4
+VIOLATION_TOLERANCE = 1e-4
 
 # Share of the time budget for the attempt without preprocessing. The rest is
 # used only when that attempt ends without a usable solution.
@@ -46,7 +46,7 @@ _FIRST_ATTEMPT_SHARE = 0.8
 _MAX_SECONDS = 1e12
 
 # How far a plan may be from the best one, as a share of the objective.
-_GAP = 5e-3
+GAP = 5e-3
 
 # The same as an amount, for objectives near zero, where a share means nothing.
 # In the unit of the objective: at 15-minute steps 1e-3 EUR/h is 0.025 cents.
@@ -54,7 +54,7 @@ _NEGLIGIBLE_GAP = 1e-3
 
 
 @dataclass(frozen=True)
-class _Plan:
+class Plan:
     """A usable solution.
 
     Attributes:
@@ -270,6 +270,42 @@ class SolverBackend(Protocol):
         ...
 
 
+def add_sos2_binaries(backend: SolverBackend, variables: Sequence[Any]) -> None:
+    """Allow only two neighbours in ``variables`` above zero, with binary variables.
+
+    Both solvers use it. See ADR 0001, "SOS2", for the constraints.
+
+    Args:
+        backend: Receives the binary variables and the constraints.
+        variables: The weights of the curve, in order. At least two.
+
+    Raises:
+        ValueError: If there are fewer than two variables.
+    """
+    n = len(variables)
+    if n < 2:
+        raise ValueError(
+            f"add_sos2 requires at least 2 variables, got {n}."
+        )
+    # One binary variable per segment (n-1 segments for n breakpoints).
+    # b[i] = 1 means the operating point lies on segment [i, i+1].
+    n_seg = n - 1
+    binaries = [backend.add_var(lb=0.0, ub=1.0, integer=True) for _ in range(n_seg)]
+
+    # Exactly one segment must be active per time step.
+    total_b: Any = binaries[0]
+    for b in binaries[1:]:
+        total_b = total_b + b
+    backend.add_constraint(total_b == 1)
+
+    # Upper-bound each weight variable by the sum of binaries for its
+    # adjacent segments.
+    backend.add_constraint(variables[0] <= binaries[0])
+    for i in range(1, n - 1):
+        backend.add_constraint(variables[i] <= binaries[i - 1] + binaries[i])
+    backend.add_constraint(variables[-1] <= binaries[-1])
+
+
 class CBCSolverBackend:
     """CBC-backed implementation of ``SolverBackend`` via ``python-mip``.
 
@@ -301,11 +337,11 @@ class CBCSolverBackend:
         # incumbent — both of which solve() reports as "infeasible".
         self.last_status_proved_infeasible = False
         # The solution of the last solve(), if it found one.
-        self._plan: _Plan | None = None
+        self._plan: Plan | None = None
         # Tuning parameters below (gap tolerance, feasibility emphasis,
         # threads, rounding heuristic): see ADR 0001, "Decision" and "Details
         # of the settings", for the benchmark data behind each value.
-        self._gap = _GAP
+        self._gap = GAP
         self._m.max_mip_gap = self._gap
         self._m.emphasis = mip.SearchEmphasis.FEASIBILITY
         # For CBC, 1 means a worker thread and a main thread that waits for it,
@@ -398,7 +434,7 @@ class CBCSolverBackend:
         mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md.
 
         CBC can also stop too early, at a plan that is further from the best
-        than ``_GAP``. It then goes on in the time that is left. See ADR 0001,
+        than ``GAP``. It then goes on in the time that is left. See ADR 0001,
         "Going on when CBC stops too early".
 
         The values of all attempts are compared with the model. Values that
@@ -407,13 +443,13 @@ class CBCSolverBackend:
         Args:
             time_limit_seconds: Wall-clock time budget for all attempts together.
             exact: Whether to look for the best solution itself, instead of one
-                within ``_GAP`` of it.
+                within ``GAP`` of it.
 
         Returns:
             ``"optimal"``, ``"feasible"``, or ``"infeasible"``.
         """
         started = time.monotonic()
-        self._gap = 0.0 if exact else _GAP
+        self._gap = 0.0 if exact else GAP
         self._m.max_mip_gap = self._gap
         status = self._attempt(time_limit_seconds * _FIRST_ATTEMPT_SHARE, preprocess=False)
         if status == "optimal":
@@ -474,7 +510,7 @@ class CBCSolverBackend:
         )
         return "feasible"
 
-    def _better(self, a: _Plan, b: _Plan) -> _Plan:
+    def _better(self, a: Plan, b: Plan) -> Plan:
         """Return the better of two plans, with the better proof of the two."""
         # Both proofs are about the same model, so the one that leaves less room counts.
         if self._m.sense == mip.MAXIMIZE:
@@ -505,7 +541,7 @@ class CBCSolverBackend:
             # to extract a schedule from.
             return "infeasible"
         size, place = self._largest_violation()
-        if size > _VIOLATION_TOLERANCE:
+        if size > VIOLATION_TOLERANCE:
             # After a reset there are no values left that could be read.
             self._m.reset()
             logger.error(
@@ -514,7 +550,7 @@ class CBCSolverBackend:
                 place,
             )
             return "infeasible"
-        self._plan = _Plan(
+        self._plan = Plan(
             values=ffi.unpack(cbclib.Cbc_getColSolution(self._m.solver._model), self._m.num_cols),
             objective=float(self._m.objective_value),
             bound=float(self._m.objective_bound),
@@ -590,28 +626,7 @@ class CBCSolverBackend:
                 this implementation (ordering is implied by index), but must
                 be provided for Protocol conformance and documentation.
         """
-        n = len(variables)
-        if n < 2:
-            raise ValueError(
-                f"add_sos2 requires at least 2 variables, got {n}."
-            )
-        # One binary variable per segment (n-1 segments for n breakpoints).
-        # b[i] = 1 means the operating point lies on segment [i, i+1].
-        n_seg = n - 1
-        binaries = [self.add_var(lb=0.0, ub=1.0, integer=True) for _ in range(n_seg)]
-
-        # Exactly one segment must be active per time step.
-        total_b: Any = binaries[0]
-        for b in binaries[1:]:
-            total_b = total_b + b
-        self.add_constraint(total_b == 1)
-
-        # Upper-bound each weight variable by the sum of binaries for its
-        # adjacent segments.
-        self.add_constraint(variables[0] <= binaries[0])
-        for i in range(1, n - 1):
-            self.add_constraint(variables[i] <= binaries[i - 1] + binaries[i])
-        self.add_constraint(variables[-1] <= binaries[-1])
+        add_sos2_binaries(self, variables)
 
     def objective_value(self) -> float:
         """Return the objective function value from the most recent solve.
@@ -621,11 +636,11 @@ class CBCSolverBackend:
         """
         return self._plan.objective if self._plan is not None else 0.0
 
-    def keep_solution(self) -> _Plan | None:
+    def keep_solution(self) -> Plan | None:
         """Return the plan of the last solve, or None if it found none."""
         return self._plan
 
-    def restore_solution(self, solution: _Plan) -> None:
+    def restore_solution(self, solution: Plan) -> None:
         """Use a kept plan again, valued by the objective that is set now.
 
         Args:
