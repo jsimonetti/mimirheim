@@ -190,12 +190,12 @@ class SolverBackend(Protocol):
     def add_sos2(self, variables: list[Any], weights: list[float]) -> None:
         """Add a SOS type-2 constraint over the given variables.
 
-        A SOS2 constraint specifies that at most two adjacent variables (in the
-        order defined by their weights) may be nonzero simultaneously, used to
-        enforce piecewise-linear interpolation along one segment of a curve at
-        a time. See ADR 0001, "SOS2", for the binary-auxiliary-variable
-        emulation this Protocol method requires (since not every backend
-        exposes SOS2 natively) and the concrete constraint shapes.
+        At most two adjacent variables (in the order of the list) may be above
+        zero, so that a point lies on one segment of a piecewise-linear curve.
+
+        The caller must also add the constraint that the variables add up to 1,
+        and give each a lower bound of 0. An implementation may rely on both, and
+        without them it can allow too much or too little. See ADR 0001, "SOS2".
 
         Args:
             variables: Solver variable objects to include in the SOS2 constraint.
@@ -550,7 +550,9 @@ class HighsSolverBackend:
     def add_sos2(self, variables: list[Any], weights: list[float]) -> None:
         """Allow only two neighbours in ``variables`` above zero, with binary variables.
 
-        HiGHS has no SOS2 constraints. See ADR 0001, "SOS2", for the rules below.
+        HiGHS has no SOS2 constraints. The rules below are right only if the caller
+        also adds ``sum(variables) == 1`` and no variable can be negative. See ADR 0001,
+        "SOS2".
 
         Args:
             variables: The weights of the curve, in order. At least two.
@@ -564,23 +566,28 @@ class HighsSolverBackend:
             raise ValueError(
                 f"add_sos2 requires at least 2 variables, got {n}."
             )
-        # One binary variable per segment (n-1 segments for n breakpoints).
-        # b[i] = 1 means the operating point lies on segment [i, i+1].
-        n_seg = n - 1
-        binaries = [self.add_var(lb=0.0, ub=1.0, integer=True) for _ in range(n_seg)]
-
-        # Exactly one segment must be active per time step.
-        total_b: Any = binaries[0]
-        for b in binaries[1:]:
-            total_b = total_b + b
-        self.add_constraint(total_b == 1)
-
-        # Upper-bound each weight variable by the sum of binaries for its
-        # adjacent segments.
-        self.add_constraint(variables[0] <= binaries[0])
-        for i in range(1, n - 1):
-            self.add_constraint(variables[i] <= binaries[i - 1] + binaries[i])
-        self.add_constraint(variables[-1] <= binaries[-1])
+        # Segment i is the line between points i and i+1. Each gets a number in base two.
+        # These numbers are a Gray code: from one segment to the next, one digit changes
+        # (00, 01, 11, 10). Ordinary counting changes two digits from 01 to 10.
+        n_segments = n - 1
+        codes = [i ^ (i >> 1) for i in range(n_segments)]
+        for position in range((n_segments - 1).bit_length()):
+            # digit: 0 or 1, no unit. The solver chooses it. All digits together are the
+            # number of the segment that the operating point lies on.
+            digit = self.add_var(lb=0.0, ub=1.0, integer=True)
+            only_with_1, only_with_0 = [], []
+            for i, variable in enumerate(variables):
+                # The segments that touch point i: two, or one at an end of the curve.
+                touching = {codes[s] >> position & 1 for s in (i - 1, i) if 0 <= s < n_segments}
+                if touching == {1}:
+                    only_with_1.append(variable)
+                elif touching == {0}:
+                    only_with_0.append(variable)
+            # Weights (shares from 0 to 1) are zero if their point touches only segments
+            # with the other digit. A point between a 0 and a 1 gets no rule here. Over
+            # all digits, only the two ends of the chosen segment are left.
+            self.add_constraint(sum(only_with_1) <= digit)
+            self.add_constraint(sum(only_with_0) <= 1 - digit)
 
     def objective_value(self) -> float:
         """Return the objective of the last solution, or 0.0 without one."""

@@ -395,6 +395,7 @@ class Battery:
                 # SOS2 model: convex combination constraint enforces sum of weights = 1.
                 # This ensures the solver interpolates on exactly one segment rather
                 # than placing fractional weight on multiple non-adjacent breakpoints.
+                # add_sos2 is right only with this constraint.
                 charge_curve = self.config.charge_efficiency_curve
                 discharge_curve = self.config.discharge_efficiency_curve
                 ctx.solver.add_constraint(
