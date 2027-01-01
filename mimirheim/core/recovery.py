@@ -242,7 +242,9 @@ def settle_shortfalls(
 
     Grid power above a limit comes first, then appliances that may run after their
     window, each in a solve of its own: everything else in the house gives way
-    before a limit of the grid does, and every other limit before a window.
+    before a limit of the grid does, and every other limit before a window. The first
+    solve fixes only the total above a limit. In which steps it falls is fixed after the
+    last solve here, so a tank can have the division that suits it, and costs have no say.
 
     Solves the model once for the smallest total shortfall, without any costs.
     The real objective then cannot trade recovery for money. Call this when the
@@ -271,16 +273,21 @@ def settle_shortfalls(
     before = "optimal"
     if ctx.excesses:
         started = time.monotonic()
-        before = _settle_excesses(
-            ctx, time_limit_seconds / 2, solve_time_utc=solve_time_utc, must_give=must_give
-        )
+        before = _settle_excesses(ctx, time_limit_seconds / 2)
         time_limit_seconds -= min(time.monotonic() - started, time_limit_seconds / 2)
+    grid_claim = _what_is_proven(smallest=before == "optimal", must_give=must_give)
+    late: list[tuple[int, int]] = []
+    windows = "optimal"
     if ctx.overruns and before != "infeasible":
         started = time.monotonic()
-        windows = _settle_overruns(ctx, time_limit_seconds / 2, must_give=must_give)
+        windows, late = _settle_overruns(ctx, time_limit_seconds / 2)
         time_limit_seconds -= min(time.monotonic() - started, time_limit_seconds / 2)
         before = before if windows == "optimal" else windows
-    if not ctx.shortfalls or before == "infeasible":
+    if before == "infeasible":
+        return before
+    if not ctx.shortfalls:
+        _fix_excesses_per_step(ctx, grid_claim, solve_time_utc=solve_time_utc)
+        _warn_of_overruns(ctx, late, windows, must_give=must_give)
         return before
     total: Any = 0.0
     for shortfall in ctx.shortfalls:
@@ -314,6 +321,9 @@ def settle_shortfalls(
             ctx.solver.add_constraint(amount <= value + _SETTLED_SLACK)
     if status == "feasible":
         settled = _recover_at_best(ctx, settled, total, recheck_seconds)
+    # After the check, which can still choose another division of the same total.
+    _fix_excesses_per_step(ctx, grid_claim, solve_time_utc=solve_time_utc)
+    _warn_of_overruns(ctx, late, windows, must_give=must_give)
     for shortfall, values in zip(ctx.shortfalls, settled, strict=True):
         if shortfall.limit is not None:
             if max(values) > _WORTH_A_WARNING:
@@ -397,19 +407,18 @@ def _recover_at_best(
     ]
 
 
-def _settle_excesses(
-    ctx: ModelContext, time_limit_seconds: float, *, solve_time_utc: datetime, must_give: bool
-) -> str:
-    """Make the grid power above the limits as small as possible, and fix it there.
+def _settle_excesses(ctx: ModelContext, time_limit_seconds: float) -> str:
+    """Make the total grid power above the limits as small as possible, and fix that total.
 
     The limits of the connection come before the caps of ``constraints``. The first
     can trip a fuse, and the second are a wish.
 
+    Several divisions over the steps can have the same total, and one may leave a tank
+    less room than another. So ``_fix_excesses_per_step`` comes later.
+
     Args:
         ctx: The current solve context, with ``ctx.limits_may_give``.
         time_limit_seconds: Time budget for these solves.
-        solve_time_utc: Start of the first step, for the log.
-        must_give: See ``settle_shortfalls``.
 
     Returns:
         The status of the solves: ``"optimal"`` only if each of them was. After
@@ -419,52 +428,75 @@ def _settle_excesses(
     groups = [group for group in groups if group]
     outcome = "optimal"
     for group in groups:
+        above = [kw for excess in group for kw in excess.above_kw.values()]
         total: Any = 0.0
-        for excess in group:
-            for above in excess.above_kw.values():
-                total = total + above
+        for kw in above:
+            total = total + kw
         ctx.solver.set_objective_minimize(total)
         status = ctx.solver.solve(time_limit_seconds=time_limit_seconds / len(groups), exact=True)
         if status == "infeasible":
             return status
         outcome = outcome if status == "optimal" else status
-        # Read everything before the first new constraint, which discards the solution.
-        settled = [
-            {t: max(0.0, ctx.solver.var_value(above)) for t, above in excess.above_kw.items()}
-            for excess in group
-        ]
-        for excess, values in zip(group, settled, strict=True):
-            # Per step, so that a later solve cannot move the excess for money.
-            for t, above in excess.above_kw.items():
-                ctx.solver.add_constraint(above <= values[t] + _SETTLED_SLACK)
-            worst = max(values, key=lambda t: values[t])
-            if values[worst] <= _WORTH_A_WARNING:
-                continue
-            claim, proof = _what_is_proven(smallest=outcome == "optimal", must_give=must_give)
-            when = solve_time_utc + timedelta(hours=worst * ctx.dt)
-            logger.warning(
-                "%s %s for devices whose power cannot be changed: %s at %s. The schedule "
-                "exceeds it by up to %.2f kW%s.",
-                excess.name[0].upper() + excess.name[1:],
-                claim,
-                excess.devices[worst],
-                when.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC"),
-                values[worst],
-                proof,
-            )
+        # The sum over the steps, in kW, may not become larger than it is in this plan.
+        least = sum(max(0.0, ctx.solver.var_value(kw)) for kw in above)
+        if least > _SETTLED_SLACK:
+            ctx.solver.add_constraint(total <= least + _SETTLED_SLACK)
+            continue
+        # Nothing to divide. A limit per step says the same, and the solver is faster with it.
+        for kw in above:
+            ctx.solver.add_constraint(kw <= _SETTLED_SLACK)
     return outcome
 
 
-def _settle_overruns(ctx: ModelContext, time_limit_seconds: float, *, must_give: bool) -> str:
+def _fix_excesses_per_step(
+    ctx: ModelContext, grid_claim: tuple[str, str], *, solve_time_utc: datetime
+) -> None:
+    """Keep the power above the limits as it is in the last plan, in each step.
+
+    A later solve can then not move the excess for money.
+
+    Args:
+        ctx: The current solve context, with a plan in the solver.
+        grid_claim: What to say of the limits, from ``_what_is_proven``.
+        solve_time_utc: Start of the first step, for the log.
+    """
+    claim, proof = grid_claim
+    # Read everything before the first new constraint, which discards the solution.
+    settled = [
+        {t: max(0.0, ctx.solver.var_value(above)) for t, above in excess.above_kw.items()}
+        for excess in ctx.excesses
+    ]
+    for excess, values in zip(ctx.excesses, settled, strict=True):
+        for t, above in excess.above_kw.items():
+            ctx.solver.add_constraint(above <= values[t] + _SETTLED_SLACK)
+        worst = max(values, key=lambda t: values[t])
+        if values[worst] <= _WORTH_A_WARNING:
+            continue
+        when = solve_time_utc + timedelta(hours=worst * ctx.dt)
+        logger.warning(
+            "%s %s for devices whose power cannot be changed: %s at %s. The schedule "
+            "exceeds it by up to %.2f kW%s.",
+            excess.name[0].upper() + excess.name[1:],
+            claim,
+            excess.devices[worst],
+            when.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC"),
+            values[worst],
+            proof,
+        )
+
+
+def _settle_overruns(
+    ctx: ModelContext, time_limit_seconds: float
+) -> tuple[str, list[tuple[int, int]]]:
     """Leave out as few appliances as possible, start the rest as soon as possible, and fix that.
 
     Args:
         ctx: The current solve context, with ``ctx.limits_may_give``.
         time_limit_seconds: Time budget for this solve.
-        must_give: See ``settle_shortfalls``.
 
     Returns:
-        The status of that solve. After ``"infeasible"`` nothing is fixed.
+        The status of that solve, and for each of ``ctx.overruns`` whether it is left out
+        (1 or 0) and by how many steps it is late. After ``"infeasible"`` nothing is fixed.
     """
     # Leaving out one appliance counts for more than all steps together that the
     # others can be late, so it never happens to have them start sooner. All
@@ -478,7 +510,7 @@ def _settle_overruns(ctx: ModelContext, time_limit_seconds: float, *, must_give:
     ctx.solver.set_objective_minimize(total)
     status = ctx.solver.solve(time_limit_seconds=time_limit_seconds, exact=True)
     if status == "infeasible":
-        return status
+        return status, []
     # Read everything before the first new constraint, which discards the solution.
     settled = [
         (
@@ -490,6 +522,26 @@ def _settle_overruns(ctx: ModelContext, time_limit_seconds: float, *, must_give:
         )
         for overrun in ctx.overruns
     ]
+    for overrun, (left_out, late) in zip(ctx.overruns, settled, strict=True):
+        ctx.solver.add_constraint(overrun.left_out <= left_out)
+        if overrun.late_starts:
+            # The run starts at most as many steps too late as was just found.
+            lateness = sum(steps * start for steps, start in overrun.late_starts.items())
+            ctx.solver.add_constraint(lateness <= late)
+    return status, settled
+
+
+def _warn_of_overruns(
+    ctx: ModelContext, settled: Sequence[tuple[int, int]], status: str, *, must_give: bool
+) -> None:
+    """Log which appliances run after their window, or not at all.
+
+    Args:
+        ctx: The current solve context.
+        settled: What ``_settle_overruns`` found. Empty when there are no such appliances.
+        status: The status of its solve.
+        must_give: See ``settle_shortfalls``.
+    """
     claim, _ = _what_is_proven(smallest=status == "optimal", must_give=must_give)
     # What a delay and a missing run mean, and what is not proven about them.
     if claim == "cannot be kept":
@@ -501,11 +553,6 @@ def _settle_overruns(ctx: ModelContext, time_limit_seconds: float, *, must_give:
         doubt = " The time limit left no proof that it cannot be kept."
     proof = "" if status == "optimal" else doubt
     for overrun, (left_out, late) in zip(ctx.overruns, settled, strict=True):
-        ctx.solver.add_constraint(overrun.left_out <= left_out)
-        if overrun.late_starts:
-            # The run starts at most as many steps too late as was just found.
-            lateness = sum(steps * start for steps, start in overrun.late_starts.items())
-            ctx.solver.add_constraint(lateness <= late)
         ends = overrun.latest.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
         if left_out:
             logger.warning(
@@ -527,4 +574,3 @@ def _settle_overruns(ctx: ModelContext, time_limit_seconds: float, *, must_give:
                 soonest,
                 proof,
             )
-    return status

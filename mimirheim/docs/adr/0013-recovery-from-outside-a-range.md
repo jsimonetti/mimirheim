@@ -3,7 +3,7 @@
 Status: accepted
 Date: 2026-12-30 (recorded; taken over from IMPLEMENTATION_DETAILS)
 Extended: 2026-12-31, with limits that cannot be kept, what happens when the time runs out, a start for the solver, appliances that do not fit, and power that cannot change above a limit
-Extended: 2027-01-01, with a check after a recovery that is not finished
+Extended: 2027-01-01, with a check after a recovery that is not finished, and excesses that are fixed per step only after the shortfalls
 
 ## Context
 
@@ -138,7 +138,7 @@ An appliance (`deferrable_loads`) can need more power than the connection has le
 Loads, panels that cannot be limited and appliances with a published start can need more than the connection carries, or more than a cap of `constraints`. Without a schedule, the house would keep an old one, also in the steps in which nothing is wrong. So the second attempt lets these devices exceed the limit.
 
 - **Only where they need it.** `above_kw[t]` is the power above the limit in step `t`. It exists only in a step in which those devices together need more than the limit, and it is at most what they need above it. In every other step the limit is as hard as before. No other device can therefore add to an excess, whatever it would earn. A heat pump can still run in such a step when that makes the excess smaller: panels with only a switch may be on because it takes what may not be exported.
-- **As small as possible, before anything else.** A solve of its own finds the smallest sum over the steps, before the one for the windows of appliances. The later solves keep it per step, so they cannot move an excess for money. A battery that can cover a load does so. A comfort band, a departure target and a window give way first, as they did when the limit was hard.
+- **As small as possible, before anything else.** A solve of its own finds the smallest sum over the steps, before the one for the windows of appliances. The later solves keep that sum. Several divisions over the steps can have the same sum, so the solves for the windows and the shortfalls choose the one that suits them. After those, each step is fixed, so the solves for the costs cannot move an excess for money. A battery that can cover a load does so. A comfort band, a departure target and a window give way first, as they did when the limit was hard.
 - **The connection goes before a cap.** When a house has both, the power above the limits of the connection is settled first, in a solve of its own. That limit can be a fuse, and a cap is a wish.
 - **A house with a schedule from the first attempt is not touched.** Its model has no extra variable. The same holds for the second attempt of a house whose loads and panels stay below every limit.
 - **An excess is never idled.** The gain threshold (ADR 0003) keeps the solved schedule when the idle one is above a limit.
@@ -154,7 +154,7 @@ Loads, panels that cannot be limited and appliances with a published start can n
 ## Known limitations
 
 - After an unfinished recovery, a device that the rest of the house holds up for one step may fall short by all that the unfinished plan did. The check knows only "its best" and "as in the plan".
-- The smallest total of power above a limit decides, not the highest peak. Two steps of 2 kW above it count the same as one of 4 kW.
+- The smallest total of power above a limit decides, not the highest peak. Two steps of 2 kW above it count the same as one of 4 kW. An earlier appliance or a warmer tank can therefore come with a higher peak.
 - Everything else gives way to a limit on grid power. A tank can therefore cool below its minimum to have room for sun later, or an appliance can run after its window, when that lowers the export above a limit.
 - A late start is not remembered. Once the window has no room left for a run, the next solve no longer plans the appliance, unless the automation has published the start on `topic_committed_start_time`. mimirheim cannot tell a late run from a window that was never cleared.
 - mimirheim knows that an appliance runs only from `topic_committed_start_time`. Without that, the recommended start is cleared during the run, once the window has no room left.
