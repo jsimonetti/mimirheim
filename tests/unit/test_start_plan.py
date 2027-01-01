@@ -239,19 +239,21 @@ def _record_starts(monkeypatch: pytest.MonkeyPatch, suggest: _Suggest) -> list[i
     return sizes
 
 
-@pytest.mark.parametrize("pv", [0.0, 4.5], ids=["no sun", "more sun than load"])
+@pytest.mark.parametrize(
+    "pv", [0.0, 3.0, 4.5], ids=["no sun", "sun for half a heat pump", "more sun than load"]
+)
 @pytest.mark.parametrize("house", HOUSES)
 def test_the_start_itself_keeps_every_limit(
     house: str, pv: float, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The test makes the start mandatory, which the real code never does.
 
-    The backend takes a variable that a start leaves out as zero, so the test does that too. The
-    exception is the choice of a stage, which the start leaves to the solver.
+    The backend takes a variable that a start leaves out as zero, so the test does that too.
     """
     # By the backend itself: Python can give the id of an old one to a new one.
     whole_numbers: dict[HighsSolverBackend, list[Any]] = {}
     real_add_var = HighsSolverBackend.add_var
+    real_suggest = HighsSolverBackend.suggest_start
 
     def add_var(backend: HighsSolverBackend, *args: Any, **options: Any) -> Any:
         var = real_add_var(backend, *args, **options)
@@ -260,11 +262,9 @@ def test_the_start_itself_keeps_every_limit(
         return var
 
     def fix(backend: HighsSolverBackend, values: Sequence[tuple[Any, float]]) -> None:
-        suggested = {_index(var): value for var, value in values}
+        real_suggest(backend, values)
         for var in whole_numbers[backend]:
-            if _index(var) not in suggested and house == "room with stages":
-                continue
-            backend.add_constraint(var == suggested.get(_index(var), 0.0))
+            backend.add_constraint(var == backend._start.get(_index(var), 0.0))
 
     monkeypatch.setattr(HighsSolverBackend, "add_var", add_var)
 
@@ -306,14 +306,20 @@ def test_a_start_that_does_not_fit_does_no_harm(
     assert results[1] == pytest.approx(results[0], rel=0.01)
 
 
-@pytest.mark.parametrize("why", ["a schedule", "a proof"])
-def test_no_start_when_the_first_attempt_gives(why: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_no_start_when_the_first_attempt_gives_a_schedule(monkeypatch: pytest.MonkeyPatch) -> None:
     """Those houses keep the plan that they had."""
     starts = _record_starts(monkeypatch, lambda backend, values: None)
-    if why == "a proof":
-        _let_the_first_attempt_fail(monkeypatch, proved=True)
     assert _solve(HOUSES["room"]).result.schedule
     assert starts == []
+
+
+@pytest.mark.parametrize("proved", [True, False])
+def test_every_second_attempt_gets_a_start(proved: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A proof that a limit must give way does not make it easier to find a plan."""
+    starts = _record_starts(monkeypatch, lambda backend, values: None)
+    _let_the_first_attempt_fail(monkeypatch, proved=proved)
+    assert _solve(HOUSES["room"]).result.schedule
+    assert len(starts) == 1
 
 
 # --- The solver ---------------------------------------------------------------

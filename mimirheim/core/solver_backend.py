@@ -243,7 +243,7 @@ class SolverBackend(Protocol):
         ...
 
     def suggest_start(self, values: Sequence[tuple[Any, float]]) -> None:
-        """Suggest values for some integer variables to the next ``solve()``.
+        """Suggest values for some variables to the next ``solve()``.
 
         It is only a suggestion. The solver looks for a solution with these
         values and then goes on from there, so it can end with other values. If
@@ -251,7 +251,8 @@ class SolverBackend(Protocol):
         integer variable that is left out counts as zero.
 
         Args:
-            values: Integer variables with their suggested value.
+            values: Integer variables with their suggested value, and for a curve of
+                ``add_sos2`` the variable of the point to work in, with 1.
         """
         ...
 
@@ -367,6 +368,9 @@ class HighsSolverBackend:
         self._plan: _Plan | None = None
         # Values of integer variables to begin the next solve with, by index.
         self._start: dict[int, float] = {}
+        # For each point of a curve, by the index of its variable: the binary variables
+        # that choose a segment which this point lies on, with their values.
+        self._at_point: dict[int, list[tuple[int, float]]] = {}
         self.last_status_proved_infeasible = False
 
     def add_var(self, lb: float = 0.0, ub: float = 1e30, integer: bool = False) -> Any:
@@ -588,6 +592,12 @@ class HighsSolverBackend:
             # all digits, only the two ends of the chosen segment are left.
             self.add_constraint(sum(only_with_1) <= digit)
             self.add_constraint(sum(only_with_0) <= 1 - digit)
+            for i, variable in enumerate(variables):
+                # Point i is the end of segment i - 1, and the first point begins segment 0.
+                value = codes[max(i - 1, 0)] >> position & 1
+                for index in variable.terms:
+                    at_point = self._at_point.setdefault(index, [])
+                    at_point += [(i_digit, float(value)) for i_digit in digit.terms]
 
     def objective_value(self) -> float:
         """Return the objective of the last solution, or 0.0 without one."""
@@ -605,8 +615,14 @@ class HighsSolverBackend:
         self._plan = replace(solution, objective=self.var_value(self._objective), bound=unproven)
 
     def suggest_start(self, values: Sequence[tuple[Any, float]]) -> None:
-        """Suggest values for integer variables. HiGHS drops a start that cannot work."""
-        self._start = {index: value for var, value in values for index in var.terms}
+        """Suggest a start. HiGHS drops one that cannot work."""
+        self._start = {}
+        for var, value in values:
+            for index in var.terms:
+                if index not in self._at_point:
+                    self._start[index] = value
+                elif value:
+                    self._start.update(self._at_point[index])
 
     def model_stats(self) -> tuple[int, int, int, int]:
         """Return the number of variables, rows, integer variables and factors."""

@@ -220,8 +220,8 @@ class SuggestsStart(Protocol):
     ) -> StartPlan:
         """Return a plan without regard to prices, as a start for the solver.
 
-        ``build_and_solve`` asks for it only after the first attempt ran out of
-        time. The constraints of this device have been added by then.
+        ``build_and_solve`` asks for it only after the first attempt gave no
+        schedule. The constraints of this device have been added by then.
 
         Args:
             ctx: The current solve context.

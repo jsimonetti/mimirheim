@@ -381,6 +381,20 @@ def test_a_wrong_start_does_not_change_the_result() -> None:
     assert (backend.var_value(x), backend.var_value(y)) == (0.0, 1.0)
 
 
+@pytest.mark.parametrize("points", range(2, 8))
+def test_a_start_can_name_a_point_of_a_curve(points: int) -> None:
+    """The binary variables that the backend made for the curve then allow that point."""
+    for point in range(points):
+        backend, weights = _curve(points)
+        digits = [i for i, integer in enumerate(backend._integer) if integer]
+        backend.suggest_start([(weights[point], 1.0)])
+        for i in digits:
+            backend._lower[i] = backend._upper[i] = backend._start.get(i, 0.0)
+        backend.set_objective_maximize(weights[point])
+        assert backend.solve() == "optimal"
+        assert backend.var_value(weights[point]) == pytest.approx(1.0)
+
+
 def test_the_settings_that_prevent_wrong_answers_are_used(monkeypatch: pytest.MonkeyPatch) -> None:
     """With its defaults, HiGHS 1.16.1 called plans optimal that were 13 percent too expensive."""
     options: dict[str, Any] = {}

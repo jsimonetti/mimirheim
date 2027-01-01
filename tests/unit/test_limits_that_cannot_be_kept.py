@@ -382,7 +382,9 @@ class _TimedSolver:
     the first backend.
     """
 
-    def __init__(self, monkeypatch: pytest.MonkeyPatch, answer: Any) -> None:
+    def __init__(
+        self, monkeypatch: pytest.MonkeyPatch, answer: Any, *, proves_nothing: bool = True
+    ) -> None:
         self.now = 0.0
         self.limits: list[tuple[int, float]] = []  # attempt and time limit of each solve
         backends: list[HighsSolverBackend] = []
@@ -398,7 +400,7 @@ class _TimedSolver:
             )
             self.now += seconds
             if status == "infeasible":
-                backend.last_status_proved_infeasible = False
+                backend.last_status_proved_infeasible = attempt == 1 and not proves_nothing
             return status
 
         monkeypatch.setattr(HighsSolverBackend, "solve", solve)
@@ -433,6 +435,105 @@ def test_a_first_attempt_that_runs_out_of_time_leaves_some_for_the_second(
     warning = next(w for w in _warnings(caplog) if "19 C" in w)
     assert "hp" in warning
     assert "no proof that it cannot be kept" in warning
+
+
+def _crowded_house(strategy: str, limit: float, *, fits: bool) -> Case:
+    """Solve a house that needs every solve there is.
+
+    The battery is due for a full charge, and the load keeps the cold tank from being
+    heated in step 1. Without ``fits`` the load is above the connection and above the cap
+    too, the washer has no room in its window, and frost makes the room too cold.
+    """
+    steps = 12
+    sections: dict[str, Any] = {
+        "solver": {"threads": 1, "time_limit_seconds": limit},
+        "thermal_boilers": {
+            "tank": {
+                "volume_liters": 3600 / 4.186,
+                "elec_power_kw": 4.0,
+                "setpoint_c": 60.0,
+                "min_temp_c": 50.0,
+                "cooling_rate_k_per_hour": 2.0,
+            }
+        },
+        "batteries": {
+            "battery": {
+                "capacity_kwh": 10.0,
+                "charge_segments": [{"power_max_kw": 4.0, "efficiency": 1.0}],
+                "discharge_segments": [{"power_max_kw": 4.0, "efficiency": 1.0}],
+                "soc_ratchet": {"enabled": True, "target_pct": 97.0, "hold_hours": 0.0},
+            }
+        },
+    }
+    inputs: dict[str, Any] = {
+        "thermal_boiler_inputs": {"tank": {"current_temp_c": 48.2}},
+        "battery_inputs": {"battery": {"soc_kwh": 8.5, "last_full_utc": T0 - timedelta(days=30)}},
+    }
+    load = [0.5, 16.0] + [0.5] * (steps - 2)
+    if not fits:
+        load[3] = 20.0
+        load[5] = 15.0
+        sections["constraints"] = {"max_import_kw": 13.0}
+        sections["deferrable_loads"] = {"washer": {"power_profile": [4.0]}}
+        inputs["deferrable_windows"] = {
+            "washer": DeferrableWindow(
+                earliest=T0 + timedelta(minutes=45), latest=T0 + timedelta(minutes=60)
+            )
+        }
+    return _house(
+        [0.30] * steps,
+        heat_pump=_HEAT_PUMP,
+        outdoor=[10.0 if fits else -20.0] * steps,
+        import_kw=14.0,
+        strategy=strategy,
+        sections=sections,
+        load=load,
+        **inputs,
+    )
+
+
+@pytest.mark.parametrize("finds_nothing", [0, 1], ids=["finds", "finds nothing at first"])
+@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption", "balanced"])
+@pytest.mark.parametrize("route", ["first attempt", "no proof", "late proof", "early proof"])
+def test_the_longest_cycle(
+    route: str, strategy: str, finds_nothing: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every solve that a cycle can need runs, and each uses all its time.
+
+    The second attempt may find nothing in its first solve, without a proof. It then looks
+    again, and that takes no longer than a cycle that finds a plan at once.
+    """
+    later_solves: list[float] = []
+
+    def answer(attempt: int, status: str, seconds: float, options: Any) -> tuple[str, float]:
+        if attempt == 1 and route != "first attempt":
+            return "infeasible", 0.0 if route == "early proof" else seconds
+        later_solves.append(seconds)
+        if attempt == 2 and len(later_solves) <= finds_nothing:
+            return "infeasible", seconds
+        return "feasible", seconds
+
+    solver = _TimedSolver(monkeypatch, answer, proves_nothing=route == "no proof")
+    case = _crowded_house(strategy, 59.0, fits=route == "first attempt")
+    assert len(case.result.schedule) == 12
+    # ADR 0003 accepts a cycle of minimize_consumption that is up to 8.4 percent longer.
+    longest = 1.084 if strategy == "minimize_consumption" else 1.0 + 1e-9
+    assert solver.now <= 59.0 * longest
+
+
+def test_a_proof_ends_the_second_attempt_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing can be found then, so a second look would only take time."""
+    calls: list[int] = []
+
+    def solve(backend: HighsSolverBackend, *args: Any, **options: Any) -> str:
+        calls.append(1)
+        backend.last_status_proved_infeasible = True
+        return "infeasible"
+
+    monkeypatch.setattr(HighsSolverBackend, "solve", solve)
+    assert not _house([0.30] * 4, heat_pump=_HEAT_PUMP, outdoor=[-20.0] * 4).result.schedule
+    # One solve in each attempt.
+    assert len(calls) == 2
 
 
 @pytest.mark.rule("SH-15")

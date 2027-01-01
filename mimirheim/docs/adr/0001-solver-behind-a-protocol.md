@@ -75,7 +75,7 @@ In household 2419 the plan was called optimal and was 13 % too expensive. Househ
 
 **Threads.** The default of -1 uses all cores, which suits a home server that is idle between solves. HiGHS keeps one pool of threads per process, so the backend resets it when the number changes.
 
-**A start.** `suggest_start` passes values for integer variables to HiGHS. An integer variable without a value counts as zero. HiGHS drops a start that cannot work, and a start never fixes a variable. Without one, each solve begins with the plan of the solve before it.
+**A start.** `suggest_start` passes values for integer variables to HiGHS. An integer variable without a value counts as zero. For a curve of `add_sos2`, a device names the point that it wants to work in, and the backend finds its own binary variables for that. Left at zero, they keep a device between the lowest two points. A start that counted on the full power of a heat pump with stages then did not add up when panels delivered a part of it, and HiGHS dropped it. HiGHS drops a start that cannot work, and a start never fixes a variable. Without one, each solve begins with the plan of the solve before it.
 
 **SOS2.** A curve with N points has N-1 segments, the lines between neighbouring points. Each point has a weight from 0 to 1, and the weights add up to 1. Only two neighbours may be above zero, so the operating point lies on one segment.
 
