@@ -401,15 +401,12 @@ class DeferrableLoad:
         return DeviceSetpoint(kw=power_kw, type=self.setpoint_type)
 
     def chosen_start_step(self, ctx: ModelContext) -> int | None:
-        """Return the first step of the planned run in which the load draws power.
+        """Return the step in which the planned run starts.
 
         None if no run is planned, also when it did not fit and was left out.
         """
-        if not self.start:
-            return None
-        for t in ctx.T:
-            power = self.net_power(t)
-            kw = power if isinstance(power, (int, float)) else ctx.solver.var_value(power)
-            if abs(kw) > 1e-9:
+        for t, start in self.start.items():
+            # A whole number of the solver can be off by 1e-7, so 4e-8 is no start.
+            if round(ctx.solver.var_value(start)) == 1:
                 return t
         return None

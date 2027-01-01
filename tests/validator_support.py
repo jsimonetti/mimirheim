@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from mimirheim.config.schema import MimirheimConfig
@@ -25,6 +25,7 @@ from mimirheim.core.control_arbitration import assign_control_authority
 from mimirheim.core.post_process import apply_gain_threshold
 from tests.solver_internals import solve_with_internals
 from tests.validator import Case, Violation, rule_ids, validate
+from tests.validator.engine import STEP_HOURS
 
 T0 = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 
@@ -71,7 +72,8 @@ def schedule(
         devices: Per device its type, its power per step in kW (positive is
             production) and, for storage, its state of charge in kWh at the
             end of each step.
-        fields: Other fields of ``SolveResult``.
+        fields: Other fields of ``SolveResult``. By default, the recommended start of
+            an appliance is its first step with power.
     """
     devices = devices or {}
     steps = [
@@ -92,6 +94,11 @@ def schedule(
         "objective_value": 0.0,
         "solve_status": "optimal",
         "schedule": steps,
+        "deferrable_recommended_starts": {
+            name: T0 + timedelta(hours=STEP_HOURS * next(t for t, kw in enumerate(power) if kw))
+            for name, (kind, power, _) in devices.items()
+            if kind == "deferrable_load" and any(power)
+        },
     }
     return SolveResult(**(base | fields))
 

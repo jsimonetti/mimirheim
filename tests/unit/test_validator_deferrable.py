@@ -203,6 +203,29 @@ def test_dl_01_and_dl_02_a_run_that_fits_in_its_window_may_not_leave_it() -> Non
     assert_breaks(_full_house(_run_from(4), load), "DL-02", step=4, device="dishwasher")
 
 
+# --- DL-09 ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("recommended", [None, 0, 2])
+def test_dl_09_the_recommended_start_is_the_start_of_the_run(recommended: int | None) -> None:
+    case = _case([0.0, *_PROFILE, 0.0], window=(0, 5))
+    assert check(case) == []
+    starts = {} if recommended is None else {"dishwasher": _at(recommended)}
+    result = case.result.model_copy(update={"deferrable_recommended_starts": starts})
+    wrong = Case(config=case.config, bundle=case.bundle, result=result)
+    assert_breaks(wrong, "DL-09", step=None, device="dishwasher")
+
+
+def test_dl_09_an_appliance_that_is_left_out_has_no_recommended_start() -> None:
+    case = _full_house(_run_from(None), [3.0] * 7)
+    assert check(case) == []
+    result = case.result.model_copy(
+        update={"deferrable_recommended_starts": {"dishwasher": _at(1)}}
+    )
+    wrong = Case(config=case.config, bundle=case.bundle, result=result)
+    assert_breaks(wrong, "DL-09", step=None, device="dishwasher")
+
+
 def test_dl_01_counts_on_panels_that_are_switched_off() -> None:
     """The run fits beside the load only with the 2 kW of the panels."""
     case = _full_house(_run_from(None), [1.5] * 7)

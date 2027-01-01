@@ -199,6 +199,11 @@ def generate(seed: int, *, outside: bool = False) -> Household:
             )
             for t, kw in enumerate(power)
         ],
+        deferrable_recommended_starts={
+            name: _T0 + next(t for t, s in enumerate(draft.setpoints[name]) if s.kw) * _STEP
+            for name in bundle.deferrable_windows
+            if any(s.kw for s in draft.setpoints[name])
+        },
     )
     return Household(seed, config, bundle, Case(config, bundle, plan, draft.internals))
 

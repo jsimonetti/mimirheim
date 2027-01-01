@@ -95,6 +95,8 @@ DEMANDING_SEEDS += [26, 302, 310, 570]
 # possible. The solver may miss the limit of a room by 1e-5 degrees more than it has to,
 # and this room holds 12.7 kWh per degree.
 ROUNDING_SEEDS = [400449]
+# The solver gave 4e-8 for a start of an appliance that it left out (DL-09).
+NO_START_SEEDS = [76327]
 DEMANDING_SEEDS += ROUNDING_SEEDS
 # The full charge of these households was not planned, or left them without a schedule,
 # because of a difference in the last digits (ADR 0011, "The margin for rounding").
@@ -111,7 +113,7 @@ CROWDED_SEEDS += ROUNDING_SEEDS + FULL_CHARGE_SEEDS + [620986]
 PANEL_SEEDS = [1341, 700153]
 DEMANDING_SEEDS += PANEL_SEEDS
 # Households whose loads or panels are above a limit.
-OVERLOADED_SEEDS = list(range(16)) + NO_PLAN_SEEDS
+OVERLOADED_SEEDS = list(range(16)) + NO_PLAN_SEEDS + NO_START_SEEDS
 # HiGHS claimed a proof that this household, which may not import, has no schedule. A row
 # for its cold tank left no room for rounding (ADR 0001, "Rows without room").
 OVERLOADED_SEEDS += [20541]

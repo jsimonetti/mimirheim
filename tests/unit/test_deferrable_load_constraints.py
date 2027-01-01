@@ -5,6 +5,7 @@ dt=0.25 (2-hour horizon) unless noted otherwise.
 """
 
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 
@@ -594,3 +595,23 @@ def test_deferrable_load_declares_no_variable_for_ineligible_steps() -> None:
     load.add_constraints(ctx, window=window, solve_time_utc=solve_time)
 
     assert sorted(load.start) == [2, 3, 4]
+
+
+@pytest.mark.rule("DL-09")
+@pytest.mark.parametrize("left_out", [False, True])
+def test_a_rounding_error_of_the_solver_is_no_start(
+    left_out: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HiGHS may be off by 1e-7 in a whole number, so a step without a start can be just above 0."""
+    solve_time = _now()
+    ctx = _make_ctx()
+    load = DeferrableLoad(name="wash", config=_config(duration_steps=2))
+    load.add_constraints(ctx, window=_full_window(solve_time), solve_time_utc=solve_time)
+    values = {t: 1e-7 if t != 4 or left_out else 1.0 - 1e-7 for t in load.start}
+    index = {next(iter(var.terms)): values[t] for t, var in load.start.items()}
+
+    def var_value(var: Any) -> float:
+        return float(var.constant + sum(f * index[i] for i, f in var.terms.items()))
+
+    monkeypatch.setattr(ctx.solver, "var_value", var_value)
+    assert load.chosen_start_step(ctx) == (None if left_out else 4)

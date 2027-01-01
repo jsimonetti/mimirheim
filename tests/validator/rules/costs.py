@@ -74,7 +74,7 @@ from mimirheim.config.schema import (
     MimirheimConfig,
 )
 from mimirheim.core.bundle import EvInputs, ScheduleStep, SolveBundle, SolveResult
-from tests.validator.engine import STEP_HOURS, Case, Finding, rule
+from tests.validator.engine import STEP_HOURS, TOLERANCE, Case, Finding, rule
 from tests.validator.storage import cell_power_range_kw, derated_limit_kw, max_power_kw
 
 # Allowed deviation in EUR. Both sides are computed from the same unrounded
@@ -380,7 +380,7 @@ def _naive_run_kw(
     window = bundle.deferrable_windows.get(name)
     start = bundle.deferrable_start_times.get(name)
     fixed = start is not None and start + _STEP * len(profile) > bundle.solve_time_utc
-    if window is None or fixed or not any(planned):
+    if window is None or fixed or max(planned, default=0.0) <= TOLERANCE:
         return planned
     first = _first_step_from(bundle, window.earliest)
     return ([0.0] * first + profile + [0.0] * len(planned))[: len(planned)]

@@ -1,10 +1,11 @@
-"""Rules for deferrable loads: DL-01 to DL-04.
+"""Rules for deferrable loads: DL-01 to DL-04, and DL-09.
 
 A run is one pass through ``power_profile``. It is placed by the step in which
 it starts, which is negative for a run that began before the solve. DL-01 asks
 whether the power looks like one run at all, DL-02 whether that run is where it
 may be. A run that does not fit on the grid connection may be late or left out.
 DL-03 asks whether it could have started sooner, DL-04 whether it had to be left out.
+DL-09 compares the recommended start with the run.
 
 What fits is judged with simple plans, see ``_Room``. The house can carry those
 out, so a schedule may do better but never worse. An appliance can also fit when
@@ -17,7 +18,7 @@ Restated from the spec of deferrable loads, README, "Deferrable load" and
 
 from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from tests.validator.connection import cannot_be_limited
 from tests.validator.engine import STEP_HOURS, TOLERANCE, Case, Finding, rule
@@ -300,3 +301,25 @@ def only_a_run_that_fits_nowhere_is_left_out(case: Case) -> Iterator[Finding]:
                     device=load.name,
                 )
                 break
+
+
+@rule("DL-09")
+def the_recommended_start_is_the_start_of_the_run(case: Case) -> Iterator[Finding]:
+    """The recommended start is the first step in which the appliance draws power.
+
+    Without a run there is none. An appliance with a published start follows that.
+    """
+    result = case.result
+    for load in _loads(case):
+        if load.committed is not None:
+            continue
+        runs = [t for t, kw in enumerate(load.drawn) if abs(kw) > TOLERANCE]
+        planned = (
+            result.solve_time_utc + timedelta(hours=runs[0] * STEP_HOURS) if runs else None
+        )
+        recommended = result.deferrable_recommended_starts.get(load.name)
+        if recommended != planned:
+            yield Finding(
+                f"the recommended start is {recommended}, but the run starts at {planned}",
+                device=load.name,
+            )
