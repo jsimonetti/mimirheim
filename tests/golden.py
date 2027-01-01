@@ -14,8 +14,7 @@ objective. Within the solver gap, the grid cost of
 **Tolerance.** The solver stops within 0.5 % of the best objective, so two right solves
 can differ by that much. The objective is in EUR/h, so 0.5 % of it times 0.25 h
 is the gap in EUR. The net cost can move a little further than the gap, because
-the objective also counts wear, and because the ``balanced`` strategy counts
-costs for half. When this was measured, on seven scenarios, the largest
+the objective also counts wear. When this was measured, on seven scenarios, the largest
 deviation was 1.14 times the gap.
 
 **Flags**, and the mode of a combined heat pump, follow the schedule per step, so they are compared as the set of values
@@ -61,8 +60,7 @@ from tests.validator.rules.costs import recomputed_costs
 SOLVER_GAP = 5e-3
 
 # The gap in EUR times this is the tolerance on costs. Costs can move a little
-# further than the objective, which also counts wear, and in which the balanced
-# strategy counts costs for half.
+# further than the objective, which also counts wear.
 COST_MARGIN = 2.0
 
 # Smallest tolerance, for an objective close to zero.

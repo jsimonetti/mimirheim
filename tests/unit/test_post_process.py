@@ -191,96 +191,14 @@ def test_no_suppression_for_minimize_consumption_strategy() -> None:
     assert not out.dispatch_suppressed
 
 
-@pytest.mark.parametrize(
-    ("less_kw", "suppressed"),
-    [(-0.5, True), (0.0, True), (0.00005, True), (0.0005, False), (0.5, False)],
-)
-def test_balanced_carries_out_a_plan_that_imports_less_than_idling(
-    less_kw: float, suppressed: bool
-) -> None:
-    """The idle schedule imports 1 kW in every step, and the plan gains no money.
-
-    A difference of 0.00005 kW is within the precision of the solver.
-    """
-    result = _result(naive_cost=0.0, optimised_cost=0.20, strategy="balanced")
-    steps = [
-        step.model_copy(update={"grid_import_kw": 1.0 - less_kw}) for step in result.schedule
-    ]
-    result = result.model_copy(update={"schedule": steps})
-
-    out = apply_gain_threshold(result, _bundle("balanced"), _make_config(threshold=0.10))
-
-    assert out.dispatch_suppressed is suppressed
-
-
-@pytest.mark.parametrize(
-    ("less_kwh", "charged_kwh", "suppressed"),
-    [
-        pytest.param(0.45, -0.5, True, id="only empties the battery"),
-        pytest.param(0.5, -0.5, True, id="only empties a battery without losses"),
-        pytest.param(0.0, 0.45, False, id="stores sun"),
-        pytest.param(-0.5, 0.45, True, id="fills the battery from the grid"),
-        pytest.param(-0.5, 0.5, True, id="fills a battery without losses from the grid"),
-        pytest.param(0.9, -0.5, False, id="uses sun and empties the battery"),
-        pytest.param(-0.2, 0.45, False, id="stores more sun than it buys"),
-    ],
-)
-def test_balanced_counts_the_change_in_charge_as_import(
-    less_kwh: float, charged_kwh: float, suppressed: bool
-) -> None:
-    out = apply_gain_threshold(
-        _importing_less(less_kwh, charged_kwh), _bundle("balanced"), _make_config(threshold=0.10)
-    )
-    assert out.dispatch_suppressed is suppressed
-
-
-def _importing_less(less_kwh: float, charged_kwh: float) -> SolveResult:
-    """The plan gains no money, so only its import decides. The idle schedule imports 1 kWh."""
-    result = _result(naive_cost=0.0, optimised_cost=0.20, strategy="balanced")
-    battery = DeviceSetpoint(kw=-2.0, type="battery", soc_kwh=5.0 + charged_kwh)
-    steps = [
-        step.model_copy(
-            update={"grid_import_kw": 1.0 - less_kwh, "devices": step.devices | {"bat": battery}}
-        )
-        for step in result.schedule
-    ]
-    return result.model_copy(update={"schedule": steps})
-
-
-@pytest.mark.parametrize(
-    ("less_kwh", "charged_kwh", "decision", "amounts"),
-    [
-        pytest.param(
-            0.45,
-            -0.5,
-            "publishing idle schedule",
-            "-0.450 kWh of import and -0.500 kWh of stored energy",
-            id="suppressed",
-        ),
-        pytest.param(
-            -0.2,
-            0.45,
-            "with stored energy counted the solved schedule imports less",
-            "+0.200 kWh of import and +0.450 kWh of stored energy",
-            id="carried out",
-        ),
-    ],
-)
-def test_the_log_shows_the_import_and_the_stored_energy_that_decided(
-    less_kwh: float,
-    charged_kwh: float,
-    decision: str,
-    amounts: str,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    result = _importing_less(less_kwh, charged_kwh)
+def test_the_log_says_why_the_idle_schedule_is_published(caplog: pytest.LogCaptureFixture) -> None:
+    result = _result(naive_cost=0.20, optimised_cost=0.20)
     with caplog.at_level(logging.INFO, logger="mimirheim.post_process"):
-        apply_gain_threshold(result, _bundle("balanced"), _make_config(threshold=0.10))
+        out = apply_gain_threshold(result, _bundle(), _make_config(threshold=0.10))
 
+    assert out.dispatch_suppressed
     (message,) = [record.getMessage() for record in caplog.records]
-    assert message.startswith("Gain 0.0000 EUR is below threshold 0.1000 EUR")
-    assert decision in message
-    assert amounts in message
+    assert message.endswith("is below threshold 0.1000 EUR; publishing idle schedule.")
 
 
 # ---------------------------------------------------------------------------
@@ -363,13 +281,12 @@ _HEAT_PUMP = {"space_heating_hps": {"hp": {"elec_power_kw": 4.0, "cop": 3.0, "mi
 _HEAT_DEMAND = {"space_heating_inputs": {"hp": {"heat_needed_kwh": 3.0}}}
 
 
-@pytest.mark.parametrize("strategy", ["minimize_cost", "balanced"])
-def test_the_timing_of_heat_is_no_gain_over_idling(strategy: str) -> None:
+def test_the_timing_of_heat_is_no_gain_over_idling() -> None:
     """The heat runs at 0.10 instead of 0.60 EUR/kWh, but also in the idle schedule.
 
     That is 0.50 EUR below the naive baseline. The battery starts empty, and at
     0.2 kW it only moves 0.05 kWh over a difference of 0.50 EUR/kWh, so idling
-    loses 0.025 EUR. It has no losses, so both schedules import the same.
+    loses 0.025 EUR.
     """
     case = _solved(
         [0.60, 0.10, 0.10, 0.60],
@@ -377,47 +294,11 @@ def test_the_timing_of_heat_is_no_gain_over_idling(strategy: str) -> None:
         discharge_kw=0.2,
         min_soc_kwh=5.0,
         devices=_HEAT_PUMP,
-        strategy=strategy,
         **_HEAT_DEMAND,
     )
     assert case.result.naive_cost_eur - case.result.optimised_cost_eur >= 0.50
 
     assert apply_gain_threshold(case.result, case.bundle, case.config).dispatch_suppressed
-
-
-def test_balanced_may_pay_for_self_sufficiency() -> None:
-    """Storing the sun costs money, but the house then imports less.
-
-    There is 2 kW of sun for half an hour, and then a house of 2 kW for half an
-    hour. Of the 1 kWh of sun, 0.9 x 0.9 = 0.81 kWh comes back. That saves 0.81 x
-    0.25 EUR of import and gives up 1 x 0.24 EUR of export: 0.0375 EUR more.
-    """
-    segment = [{"power_max_kw": 2.0, "efficiency": 0.9}]
-    config = household(
-        static_loads={"house": {}},
-        pv_arrays={"roof": {"max_power_kw": 2.0}},
-        batteries={
-            "bat": {"capacity_kwh": 10.0, "charge_segments": segment, "discharge_segments": segment}
-        },
-        objectives={"min_dispatch_gain_eur": 0.10},
-    )
-    inputs = bundle(
-        4,
-        strategy="balanced",
-        prices=0.25,
-        export_prices=0.24,
-        load=[0.0, 0.0, 2.0, 2.0],
-        pv=[2.0, 2.0, 0.0, 0.0],
-        battery_inputs={"bat": {"soc_kwh": 0.0}},
-    )
-    case = solve(config, inputs)
-    idle = idle_version(case).result
-    gain = grid_cost_eur(inputs, idle.schedule) - (
-        case.result.optimised_cost_eur - case.result.soc_credit_eur
-    )
-    assert gain == pytest.approx(-0.0375, abs=1e-3)
-
-    assert not apply_gain_threshold(case.result, inputs, config).dispatch_suppressed
 
 
 def test_a_plan_that_costs_more_than_idling_is_idled() -> None:
@@ -941,7 +822,7 @@ def test_there_is_no_cost_of_idling_when_idling_breaks_a_grid_limit() -> None:
 
 
 def test_rounded_setpoints_do_not_block_suppression() -> None:
-    """Setpoints are rounded to 0.0001 kW, so a balanced step can seem to export that much."""
+    """Setpoints are rounded to 0.0001 kW, so a step in balance can seem to export that much."""
     result, config = _limited(-0.00009, "grid", {"export_limit_kw": 0.0})
 
     assert apply_gain_threshold(result, _bundle(), config).dispatch_suppressed

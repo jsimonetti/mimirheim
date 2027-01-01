@@ -10,9 +10,7 @@ Current transformations, applied in order by the solve loop in ``__main__``:
 1. ``apply_gain_threshold`` — if the optimised schedule, stored energy included,
    gains less than ``config.objectives.min_dispatch_gain_eur`` over an idle one
    (all storage idle, grid covers what is left), publish the idle schedule,
-   unless that would break a grid limit. Under ``balanced``, a schedule that
-   imports less than the idle one is kept as well. Energy that it takes out of
-   storage counts as import.
+   unless that would break a grid limit.
 
 Closed-loop enforcer assignment (setting ``DeviceSetpoint.zero_exchange_active``)
 is performed by ``mimirheim.core.control_arbitration.assign_control_authority``,
@@ -37,26 +35,14 @@ from mimirheim.core.steps import STEP_HOURS
 
 logger = logging.getLogger("mimirheim.post_process")
 
-# Strategies for which the gain threshold is meaningful. The threshold compares
-# EUR costs, so it is only applicable when the objective involves EUR. The
-# minimize_consumption strategy minimises kWh from the grid, not EUR, so a
-# cost-based threshold would have no semantic relationship to its objective.
-_THRESHOLD_STRATEGIES: frozenset[str] = frozenset({"minimize_cost", "balanced"})
-
 # How far, in kW, idle grid power may pass a limit before it counts as a breach.
 # The setpoints it is summed from are rounded to 0.0001 kW, so without this a
-# balanced step could seem to export at a limit of zero.
+# step in balance could seem to export at a limit of zero.
 _LIMIT_TOLERANCE_KW: float = 1e-4
 
 # Setpoints that differ by less, in kW, are the same. This only absorbs the
 # rounding of floating-point numbers.
 _SAME_POWER_KW: float = 1e-9
-
-# A plan imports less than its idle schedule only if the difference, with the change
-# in stored energy, is larger than this, in kW on average over the horizon. That is 0.0024 kWh in a day. The solver
-# may miss the power balance of a step by this much (``solver_backend``), so a
-# smaller difference can be an error in the numbers.
-_SAME_IMPORT_KW: float = 1e-4
 
 
 @runtime_checkable
@@ -104,7 +90,8 @@ def apply_gain_threshold(
 
     - ``config.objectives.min_dispatch_gain_eur`` is 0.0 (the default).
     - The solve was infeasible (nothing to suppress).
-    - The active strategy is not ``minimize_cost`` or ``balanced``.
+    - The active strategy is ``minimize_consumption``. It minimises kWh from the
+      grid, so a threshold in EUR says nothing about its plan.
     - Any EV with an active charge deadline is connected. Deadline charging is
       mandatory; idling the EV charger would strand the vehicle.
     - Any deferrable load has a window in which the plan runs it. A window that
@@ -122,13 +109,8 @@ def apply_gain_threshold(
       configured cap (``config.constraints``) in any step. Dispatch is then
       what keeps the household within its limits. The first breach is logged.
 
-    A plan that gains less than the threshold is still carried out when:
-
-    - The idle schedule has the same power for every device as the plan. Then
-      there is nothing to suppress.
-    - Under ``balanced``, the plan imports less than the idle schedule. It may
-      cost money on purpose, for self-sufficiency. Energy that it takes out of
-      storage counts as import, and energy that it adds as import saved.
+    A plan that gains less than the threshold is still carried out when the idle
+    schedule has the same power for every device. Then there is nothing to suppress.
 
     Args:
         result: The output of ``build_and_solve``. Not mutated.
@@ -148,7 +130,7 @@ def apply_gain_threshold(
     if result.solve_status == "infeasible":
         return result
 
-    if bundle.strategy not in _THRESHOLD_STRATEGIES:
+    if bundle.strategy == "minimize_consumption":
         return result
 
     devices = create_devices(config)
@@ -167,20 +149,13 @@ def apply_gain_threshold(
 
     idle_cost_eur = grid_cost_eur(bundle, idle.schedule, STEP_HOURS)
     gain = idle_cost_eur - result.optimised_cost_eur + result.soc_credit_eur
-    more_import_kwh, more_stored_kwh = _compare_energy(result.schedule, idle.schedule)
-    # Without storage that moves, plan and idle schedule are the same.
-    has_choice = gain < threshold and not _same_power(result.schedule, idle.schedule)
-    imports_less = (
-        bundle.strategy == "balanced"
-        and more_stored_kwh - more_import_kwh
-        > _SAME_IMPORT_KW * STEP_HOURS * len(result.schedule)
-    )
-    # A gain equal to the threshold is worthwhile.
-    carry_out = not has_choice or imports_less
+    # A gain equal to the threshold is worthwhile. Without storage that moves, plan
+    # and idle schedule are the same.
+    suppress = gain < threshold and not _same_power(result.schedule, idle.schedule)
 
     breach = _first_limit_breach(idle.schedule, config)
     if breach is not None:
-        if not carry_out:
+        if suppress:
             logger.info(
                 "Gain %.4f EUR is below threshold %.4f EUR, but idling would break a grid limit: "
                 "%s. Publishing the solved schedule.",
@@ -190,20 +165,11 @@ def apply_gain_threshold(
             )
         return result
 
-    if has_choice:
-        logger.info(
-            "Gain %.4f EUR is below threshold %.4f EUR%s. Compared with the idle schedule, "
-            "the solved one has %+.3f kWh of import and %+.3f kWh of stored energy.",
-            gain,
-            threshold,
-            ", but with stored energy counted the solved schedule imports less; publishing it"
-            if carry_out
-            else "; publishing idle schedule",
-            more_import_kwh,
-            more_stored_kwh,
-        )
-    if carry_out:
+    if not suppress:
         return result.model_copy(update={"idle_cost_eur": idle_cost_eur})
+    logger.info(
+        "Gain %.4f EUR is below threshold %.4f EUR; publishing idle schedule.", gain, threshold
+    )
     return idle.model_copy(update={"idle_cost_eur": idle_cost_eur})
 
 
@@ -214,31 +180,6 @@ def _same_power(plan: list[ScheduleStep], idle: list[ScheduleStep]) -> bool:
         for step, other in zip(plan, idle, strict=True)
         for name, setpoint in step.devices.items()
     )
-
-
-def _compare_energy(plan: list[ScheduleStep], idle: list[ScheduleStep]) -> tuple[float, float]:
-    """Return how much more the plan imports and leaves in storage than the idle schedule.
-
-    A kWh that the plan takes out of the cells counts as a kWh of import, and a
-    kWh that it adds counts as a kWh less. So storing sun counts as importing
-    less. Emptying storage or filling it from the grid never does, because the
-    losses only make the grid side worse. See ADR 0003, "The gain threshold".
-
-    Returns:
-        The import over the horizon and the charge at the end, in kWh, each as
-        the value of the plan minus that of the idle schedule.
-    """
-    more_import_kwh = STEP_HOURS * sum(
-        step.grid_import_kw - other.grid_import_kw for step, other in zip(plan, idle, strict=True)
-    )
-    at_rest = idle[-1].devices
-    more_stored_kwh = sum(
-        setpoint.soc_kwh - rest_kwh
-        for name, setpoint in plan[-1].devices.items()
-        # Heat has no charge, and neither has a car that is not plugged in.
-        if setpoint.soc_kwh is not None and (rest_kwh := at_rest[name].soc_kwh) is not None
-    )
-    return more_import_kwh, more_stored_kwh
 
 
 def _first_limit_breach(schedule: list[ScheduleStep], config: MimirheimConfig) -> str | None:

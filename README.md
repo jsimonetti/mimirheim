@@ -245,20 +245,6 @@ The active optimisation strategy is read from the MQTT topic `{prefix}/input/str
 |---|---|
 | `minimize_cost` | Maximise revenue and minimise import cost. Default. |
 | `minimize_consumption` | Minimise grid import first, maximise revenue within that envelope (two solves). |
-| `balanced` | Equal weighting of cost and grid import minimisation; user-configurable weights. |
-
-### Balanced weights
-
-When strategy is `balanced`, relative weights can be tuned in config:
-
-```yaml
-objectives:
-  balanced_weights:
-    cost_weight: 1.0
-    self_sufficiency_weight: 1.0
-```
-
-Both default to 1.0. Only the ratio matters.
 
 ### Exchange-shaping secondary term
 
@@ -424,7 +410,7 @@ JSON object (published by the Home Assistant MQTT select entity via autodiscover
 {"strategy": "minimize_cost"}
 ```
 
-Valid values: `minimize_cost`, `minimize_consumption`, `balanced`. Defaults to `minimize_cost` when absent.
+Valid values: `minimize_cost`, `minimize_consumption`. Any other value is logged and ignored. Defaults to `minimize_cost` when absent.
 
 ### Deferrable window topics — from `deferrable_loads.*.topic_window_*`
 
@@ -700,7 +686,6 @@ If the plan gains less than `objectives.min_dispatch_gain_eur`, mimirheim publis
 The strategy decides whether the threshold applies:
 
 - `minimize_cost` idles every plan that gains less than the threshold.
-- `balanced` idles such a plan only if it does not import less than the idle schedule. A plan that imports less can cost money on purpose. Stored energy counts here: a kWh that the plan takes out of storage counts as a kWh of import, and a kWh that it adds as a kWh less. So a plan that stores sun for later imports less, but a plan that only empties a battery or fills it from the grid does not.
 - `minimize_consumption` is never idled.
 
 `idle_cost_eur` is a number, also when the plan is carried out, if mimirheim could have published an idle schedule. It is `null` when nothing was compared:
@@ -880,8 +865,7 @@ The target is a hard constraint, like the EV departure target, because a
 partially completed balance charge is not a balance charge. That also makes it
 the only shape that works under every strategy: `minimize_consumption` fixes
 the total import volume in a first phase that sees only constraints, so a
-priced preference would be invisible to it at any magnitude, and under
-`balanced` a price competes with the configured weights. It needs no tuning
+priced preference would be invisible to it at any magnitude. It needs no tuning
 knob whose correct value would depend on your price curve.
 
 Which step the target is pinned to is decided by the solver rather than
@@ -1184,7 +1168,6 @@ uv run python -m tests.benchmarks.run  # solve time of about 50 realistic househ
 | `battery_periodic_full_charge` | The periodic full charge fills the battery before its deadline and holds it full, although that costs money |
 | `uncertain_price_counts_in_full` | A price with a confidence below 1.0 counts in full, in the decision and in the reported costs |
 | `strategy_minimize_consumption` | The minimize_consumption strategy first imports as little as possible, and only then as cheaply as possible |
-| `strategy_balanced` | The balanced strategy weighs import against cost, and lands between the other two strategies |
 
 **Generated households** (`tests/generated/`): random small households, solved and checked against the rules in `tests/validator/`. A failure names the seed. Run other households than the fixed set with `uv run pytest tests/generated --seeds 1000:2000`.
 

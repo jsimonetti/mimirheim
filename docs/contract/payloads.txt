@@ -152,10 +152,9 @@ model ValidateAndWriteRequest  values: object; required
 {prefix}/input/space_heating/{name}/heat_needed_kwh  accepts 0 -> float
 {prefix}/input/space_heating/{name}/heat_needed_kwh  accepts 1 -> float
 {prefix}/input/space_heating/{name}/heat_needed_kwh  accepts 1.5 -> float
-{prefix}/input/strategy  accepts balanced -> str
 {prefix}/input/strategy  accepts minimize_consumption -> str
 {prefix}/input/strategy  accepts minimize_cost -> str
-{prefix}/input/strategy  accepts {"strategy": "balanced"} -> str
+{prefix}/input/strategy  accepts {"strategy": "minimize_cost"} -> str
 {prefix}/input/thermal_boiler/{name}/temp_c  accepts -1.5 -> float
 {prefix}/input/thermal_boiler/{name}/temp_c  accepts 0 -> float
 {prefix}/input/thermal_boiler/{name}/temp_c  accepts 1 -> float

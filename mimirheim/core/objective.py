@@ -4,7 +4,7 @@ This module translates the ``strategy`` field of ``SolveBundle`` into a concrete
 minimisation objective on the solver, and adds any hard-cap constraints from
 ``ConstraintsConfig`` before setting the objective.
 
-Three strategies are supported:
+Two strategies are supported:
 
 - ``minimize_cost``: minimise net energy cost against time-varying import and
   export prices.
@@ -16,8 +16,6 @@ Three strategies are supported:
   establish the bound, phase 2 runs with a weaker one or none and
   ``strategy_degraded`` says so; see ``_minimize_consumption``. When phase 2
   finds nothing, the caller can use the plan of phase 1, ``fallback``.
-- ``balanced``: weighted sum of cost and self-sufficiency objectives, blended
-  according to ``config.objectives.balanced_weights``.
 
 Prices count as they were published. Their confidence only chooses between price
 sources, in ``core.forecast.merge_price_sources``. See ADR 0003, "Uncertain prices".
@@ -30,7 +28,7 @@ any I/O.
 import logging
 from typing import Any
 
-from mimirheim.config.schema import BalancedWeightsConfig, MimirheimConfig
+from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.bundle import SolveBundle
 from mimirheim.core.context import ModelContext
 from mimirheim.devices.contract import Device
@@ -110,17 +108,17 @@ class ObjectiveBuilder:
                 primary economic variables in the objective.
             bundle: Runtime inputs including the strategy name and the
                 time-varying prices.
-            config: Static configuration including strategy weights, optional
+            config: Static configuration including optional
                 hard-cap constraints, and the solver time budget.
 
         Returns:
             Seconds of solver wall-clock budget remaining for the caller's
             solve. Equal to ``config.solver.time_limit_seconds`` for
-            single-phase strategies, and the unspent remainder for
+            ``minimize_cost``, and the unspent remainder for
             ``minimize_consumption``.
 
         Raises:
-            ValueError: If ``bundle.strategy`` is not one of the three
+            ValueError: If ``bundle.strategy`` is not one of the two
                 supported strings.
         """
         self.add_hard_cap_constraints(ctx, grid, config)
@@ -131,9 +129,6 @@ class ObjectiveBuilder:
             return budget
         if bundle.strategy == "minimize_consumption":
             return self._minimize_consumption(ctx, devices, grid, bundle, config)
-        if bundle.strategy == "balanced":
-            self._balanced(ctx, devices, grid, bundle, config)
-            return budget
         raise ValueError(f"Unknown strategy: {bundle.strategy!r}")
 
     # ------------------------------------------------------------------
@@ -466,67 +461,6 @@ class ObjectiveBuilder:
         )
 
         return config.solver.time_limit_seconds - phase_budget
-
-    def _balanced(
-        self,
-        ctx: ModelContext,
-        devices: list[Device],
-        grid: Grid,
-        bundle: SolveBundle,
-        config: MimirheimConfig,
-    ) -> None:
-        """Set a weighted-sum objective balancing cost and self-sufficiency.
-
-        The objective is:
-
-            cost_weight_norm × cost_obj
-            + self_sufficiency_weight_norm × self_suf_obj
-            + Σ_t Σ_d device.objective_terms(t) / dt
-
-        where the normalised weights sum to 1, and:
-
-            cost_obj      = Σ_t (price[t] × import[t] − export_price[t] × export[t])
-            self_suf_obj  = Σ_t import[t]   (minimising import = more self-sufficient)
-
-        Normalising weights allows intuitive per-dimension tuning: doubling
-        ``cost_weight`` shifts the blend toward cost minimisation without
-        changing the scale of the objective.
-
-        If ``config.objectives.balanced_weights`` is None, both weights default
-        to 1.0, giving an equal blend.
-
-        Args:
-            ctx: Model context.
-            devices: Non-grid devices contributing wear-cost terms.
-            grid: Grid device providing import and export variables.
-            bundle: Runtime inputs with prices.
-            config: Static configuration with optional balanced_weights.
-        """
-        weights = config.objectives.balanced_weights or BalancedWeightsConfig()
-        total_weight = weights.cost_weight + weights.self_sufficiency_weight
-        cw = weights.cost_weight / total_weight
-        sw = weights.self_sufficiency_weight / total_weight
-
-        # Cost component: net energy cost.
-        cost_terms: list[Any] = []
-        for t in ctx.T:
-            cost_terms.append(cw * self._grid_cost(grid, bundle, t))
-
-        # Self-sufficiency component: minimise total grid import.
-        for t in ctx.T:
-            cost_terms.append(sw * grid.import_[t])
-
-        # Device wear cost terms. The weights do not apply to them.
-        for t in ctx.T:
-            for d in devices:
-                cost_terms.extend(self._device_cost_terms(ctx, d, t))
-
-        # Terminal SoC value: preserves stored energy across the horizon
-        # boundary. Same semantics as in _minimize_cost.
-        cost_terms.extend(self._terminal_soc_terms(ctx, devices, bundle))
-        cost_terms.extend(self._exchange_shaping_terms(ctx, grid, config))
-
-        self._set_objective(ctx, cost_terms)
 
     def _exchange_shaping_terms(
         self,

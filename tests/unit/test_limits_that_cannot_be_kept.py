@@ -200,7 +200,7 @@ def test_a_car_that_the_connection_cannot_charge_leaves_as_full_as_possible(
     assert "car" in warning and "18.00 kWh" in warning and "2.00 kWh" in warning
 
 
-@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption", "balanced"])
+@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption"])
 def test_every_strategy_comes_equally_close(
     strategy: str, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -297,7 +297,7 @@ def test_no_schedule_keeps_the_room_closer_to_its_band(
 # --- A limit that can be kept is kept, whatever it costs ----------------------
 
 
-@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption", "balanced"])
+@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption"])
 @pytest.mark.parametrize("price", [_EXTREME, -_EXTREME])
 def test_no_price_buys_off_a_limit_that_can_be_kept(
     price: float, strategy: str, caplog: pytest.LogCaptureFixture
@@ -416,7 +416,7 @@ def _first_runs_out(attempt: int, status: str, limit: float, options: Any) -> tu
 
 
 @pytest.mark.rule("BTM-12")
-@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption", "balanced"])
+@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption"])
 @pytest.mark.parametrize("limit", [0.1, 59.0, 1e15])
 def test_a_first_attempt_that_runs_out_of_time_leaves_some_for_the_second(
     limit: float, strategy: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
@@ -493,7 +493,7 @@ def _crowded_house(strategy: str, limit: float, *, fits: bool) -> Case:
 
 
 @pytest.mark.parametrize("finds_nothing", [0, 1], ids=["finds", "finds nothing at first"])
-@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption", "balanced"])
+@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption"])
 @pytest.mark.parametrize("route", ["first attempt", "no proof", "late proof", "early proof"])
 def test_the_longest_cycle(
     route: str, strategy: str, finds_nothing: int, monkeypatch: pytest.MonkeyPatch

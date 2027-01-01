@@ -29,7 +29,7 @@ A rising minimum alone therefore never guarantees a full charge.
 
 ## Rejected options
 
-- **A price on not being full.** It was built and removed. `minimize_consumption` cannot see it in its first solve, and `balanced` can outbid it. The right amount depends on the prices of the household, so it cannot be checked.
+- **A price on not being full.** It was built and removed. `minimize_consumption` cannot see it in its first solve. The right amount depends on the prices of the household, so it cannot be checked.
 - **Calculating the reachable step without the solver.** About 200 lines reproduced the charge limits. Five review rounds each found a case where the result was wrong, in both directions.
 - **Maximising total stored energy in the extra solve.** With two batteries it fills the efficient one beyond its target before charging the other.
 - **Searching for the best period to hold.** That needs a yes/no variable per step.

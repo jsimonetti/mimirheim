@@ -479,7 +479,7 @@ def test_a_battery_recovers_with_every_other_setting(fields: dict[str, Any], sta
     assert_valid(arbitrated(case))
 
 
-@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption", "balanced"])
+@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption"])
 @pytest.mark.parametrize("start", [0.5, 11.5])
 def test_a_battery_recovers_with_every_strategy(start: float, strategy: str) -> None:
     case = _solve("battery", _BATTERY, {"soc_kwh": start}, strategy=strategy)
@@ -610,7 +610,7 @@ class _PoorRecovery:
         monkeypatch.setattr(time, "monotonic", lambda: self.now)
 
 
-@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption", "balanced"])
+@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption"])
 @pytest.mark.parametrize(
     ("kind", "config", "state"),
     [
@@ -694,7 +694,7 @@ def test_a_recovery_with_a_proof_needs_no_further_solve(monkeypatch: pytest.Monk
     assert calls == ["optimal", "optimal"]
 
 
-@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption", "balanced"])
+@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption"])
 def test_an_unfinished_recovery_in_the_second_attempt_stays_in_the_time_limit(
     strategy: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:

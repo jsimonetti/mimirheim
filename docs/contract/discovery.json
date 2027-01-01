@@ -33,8 +33,7 @@
       "optimistic": false,
       "options": [
         "minimize_cost",
-        "minimize_consumption",
-        "balanced"
+        "minimize_consumption"
       ],
       "platform": "select",
       "retain": true,

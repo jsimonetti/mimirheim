@@ -506,8 +506,7 @@ def _render_summary_html(inp: dict, out: dict, schedule: list[dict]) -> str:
             tooltip=(
                 "Cost of idling minus effective cost: what the use of storage earns. "
                 "mimirheim compares this with the configured minimum gain, and suppresses the "
-                "plan if it is lower. The balanced strategy still carries out a plan that "
-                "imports less than idling, and a plan that uses no storage is never suppressed."
+                "plan if it is lower. A plan that uses no storage is never suppressed."
             ),
         )
 

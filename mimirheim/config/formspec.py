@@ -940,27 +940,8 @@ GRID_CONFIG_FORM_SPEC = FormSpec(
     }
 )
 
-BALANCED_WEIGHTS_FORM_SPEC = FormSpec(
-    fields={
-        "cost_weight": FieldSpec(
-            label="Cost weight", description="Weight on cost/revenue terms.", tier=Tier.EXPERT
-        ),
-        "self_sufficiency_weight": FieldSpec(
-            label="Self-sufficiency weight",
-            description="Weight on grid import penalty terms.",
-            tier=Tier.EXPERT,
-        ),
-    }
-)
-
 OBJECTIVES_CONFIG_FORM_SPEC = FormSpec(
     fields={
-        "balanced_weights": FieldSpec(
-            label="Balanced strategy weights",
-            description="Objective weights for the balanced strategy. Null = equal weighting.",
-            tier=Tier.EXPERT,
-            nested_form_spec=BALANCED_WEIGHTS_FORM_SPEC,
-        ),
         "min_dispatch_gain_eur": FieldSpec(
             label="Minimum dispatch gain (€)",
             description="Minimum benefit in EUR required to dispatch storage.",
@@ -1275,7 +1256,7 @@ MIMIRHEIM_CONFIG_FORM_SPEC = FormSpec(
         ),
         "objectives": FieldSpec(
             label="Objectives",
-            description="Objective function parameters, such as the weights used by the balanced strategy.",
+            description="Objective function parameters, such as the minimum gain for using storage.",
             tab="Mimirheim Internals",
             tier=Tier.EXPERT,
             nested_form_spec=OBJECTIVES_CONFIG_FORM_SPEC,

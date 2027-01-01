@@ -596,7 +596,7 @@ def test_the_gap_counts_the_constant_of_the_objective(constant: float) -> None:
 # ---------------------------------------------------------------------------
 # An older solver called the model of a house with empty storage infeasible.
 
-_STRATEGIES = ("minimize_cost", "minimize_consumption", "balanced")
+_STRATEGIES = ("minimize_cost", "minimize_consumption")
 _STORAGE: dict[str, Any] = {
     "capacity_kwh": 3.3,
     "charge_segments": [{"power_max_kw": 5.4, "efficiency": 0.86}],

@@ -282,12 +282,12 @@ _OFFERED = [
     "", "1.5", "-1.5", '"1.5"', "null", "text",
     "true", "false", "TRUE", "on", "off", "0", "1", "yes", "no",
     "2026-01-01", "2026-01-01T00:00:00", "2026-01-01T00:00:00Z", _STAMP, f'"{_STAMP}"',
-    "minimize_cost", "minimize_consumption", "balanced", '"balanced"',
+    "minimize_cost", "minimize_consumption", '"minimize_cost"',
     *(
         json.dumps(value)
         for value in (
             {},
-            {"strategy": "balanced"},
+            {"strategy": "minimize_cost"},
             {"temp_c": 1.5},
             {"value": 1.5},
             {"soc": 1.5},

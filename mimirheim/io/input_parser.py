@@ -37,7 +37,7 @@ from typing import Any
 from mimirheim.core.bundle import PowerForecastStep, PriceStep
 from mimirheim.core.device_inputs import InputKind
 
-_VALID_STRATEGIES = {"minimize_cost", "minimize_consumption", "balanced"}
+_VALID_STRATEGIES = {"minimize_cost", "minimize_consumption"}
 
 
 def _decode(payload: bytes | str) -> str:
@@ -409,8 +409,7 @@ def parse_strategy(payload: bytes | str) -> str:
 
         {"strategy": "minimize_cost"}
 
-    Valid strategy values are ``"minimize_cost"``, ``"minimize_consumption"``,
-    and ``"balanced"``.
+    Valid strategy values are ``"minimize_cost"`` and ``"minimize_consumption"``.
 
     Args:
         payload: Raw MQTT payload from the strategy topic.

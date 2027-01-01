@@ -447,9 +447,6 @@ def _cases() -> dict[str, Callable[[], Household]]:
 
     for home in ("battery", "car", "staged_heat_pump", "combi"):
         add(f"{home}_least_import", home, "winter", 48, strategy="minimize_consumption")
-    for home in ("battery", "combi"):
-        add(f"{home}_balanced", home, "winter", 48, strategy="balanced")
-
     for home in ("battery", "car", "staged_heat_pump", "combi"):
         add(f"{home}_flat_price", home, "winter", 48, flat=True)
 

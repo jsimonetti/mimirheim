@@ -422,7 +422,7 @@ def test_strategy_select_is_published() -> None:
     assert strategy["platform"] == "select"
     assert strategy["state_topic"] == "mimir/input/strategy"
     assert strategy["command_topic"] == "mimir/input/strategy"
-    assert set(strategy["options"]) == {"minimize_cost", "minimize_consumption", "balanced"}
+    assert set(strategy["options"]) == {"minimize_cost", "minimize_consumption"}
     assert strategy.get("retain") is True, "retain must be True to survive broker restarts"
     assert "command_template" in strategy
     assert "value_template" in strategy

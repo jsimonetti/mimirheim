@@ -98,43 +98,19 @@ class GridConfig(BaseModel):
 # Strategy, objective, and solver configuration
 # ---------------------------------------------------------------------------
 
-class BalancedWeightsConfig(BaseModel):
-    """Objective weights used when strategy is 'balanced'.
-
-    Controls the relative importance of cost minimisation versus grid
-    independence. Only the ratio matters — weights are normalised before use.
-
-    Attributes:
-        cost_weight: Weight applied to the revenue / import-cost objective term.
-        self_sufficiency_weight: Weight applied to the grid import penalty term.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    cost_weight: float = Field(ge=0, default=1.0, description="Weight on cost/revenue terms.")
-    self_sufficiency_weight: float = Field(
-        ge=0, default=1.0, description="Weight on grid import penalty terms."
-    )
-
 class ObjectivesConfig(BaseModel):
     """Objective function parameters.
 
     The active strategy is read from the MQTT topic mimir/input/strategy at
     runtime, not from this config section. This section contains only the
-    parameters that tune objective behaviour — specifically the weights used
-    when the balanced strategy is active.
+    parameters that tune objective behaviour.
 
     Attributes:
-        balanced_weights: Weights for the 'balanced' strategy. If None, both
-            cost and self-sufficiency weights default to 1.0.
         min_dispatch_gain_eur: Minimum cost benefit in EUR required to dispatch
             storage devices. When the plan, with the credit for stored energy
             (``soc_credit_eur``), saves less than this, mimirheim publishes an
             idle schedule instead. The saving is counted against that idle
-            schedule. ``balanced`` still carries out a plan that imports less
-            than the idle schedule, with energy that it takes out of storage
-            counted as import. Set to 0.0
-            (the default) to disable the check. Does not apply to
+            schedule. Set to 0.0 (the default) to disable the check. Does not apply to
             ``minimize_consumption``. Has no effect when an EV with an active
             charge deadline is connected, or when a deferrable load has an
             active scheduling window or is running or committed, or when the
@@ -150,24 +126,17 @@ class ObjectivesConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    balanced_weights: BalancedWeightsConfig | None = Field(
-        default=None,
-        description="Objective weights for the balanced strategy. Null = equal weighting.",
-    )
     min_dispatch_gain_eur: float = Field(
         default=0.0,
         ge=0.0,
         description=(
             "Minimum benefit in EUR required for mimirheim to dispatch storage. Below this threshold an idle schedule is published instead: "
             "batteries, EV chargers and deferrable loads at 0 kW, and a hybrid inverter at what "
-            "its panels deliver, with its battery at rest. 0.0 (default) disables the check. Applies to minimize_cost and balanced only. "
+            "its panels deliver, with its battery at rest. 0.0 (default) disables the check. Applies to minimize_cost only. "
             "The benefit is what the idle schedule would cost on the grid, "
             "minus optimised_cost_eur, plus soc_credit_eur, so energy that the plan leaves in "
             "storage counts. Heat runs at the same time in both, so its timing is no benefit. A "
             "plan that costs more than idling is not carried out. "
-            "With balanced, a plan that imports less than the idle schedule is carried out "
-            "whatever its benefit is. Energy that it takes out of storage counts as import, and "
-            "energy that it adds as import saved. "
             "Not applied while an EV "
             "charge deadline is active or a deferrable load has a window, is running, or has "
             "a committed start. Not applied either when the idle schedule would exceed "
@@ -926,9 +895,8 @@ class SocRatchetConfig(BaseModel):
     balance charge. It is also the only shape that works under every strategy.
     ``minimize_consumption`` fixes the total import volume in a first phase that
     sees only constraints, so a penalty term would be invisible to it at any
-    magnitude; under ``balanced`` a penalty competes with the configured
-    weights. A constraint is respected by both, and it needs no tuning knob
-    whose right value depends on the price curve.
+    magnitude. A constraint is respected by both strategies, and it needs no
+    tuning knob whose right value depends on the price curve.
 
     Which step the target is pinned to is decided by the solver, not by this
     configuration - see ``model_builder._probe_care_targets``.
