@@ -234,6 +234,7 @@ def settle_shortfalls(
     time_limit_seconds: float,
     *,
     solve_time_utc: datetime,
+    recheck_seconds: float,
     must_give: bool = True,
 ) -> str:
     """Make all shortfalls as small as the household allows, and fix them there.
@@ -247,10 +248,15 @@ def settle_shortfalls(
     model is complete except for the objective. Without shortfalls it does
     nothing.
 
+    When that solve runs out of time, its plan can be far from the smallest. One
+    more solve then checks which devices can recover as fast as on their own.
+
     Args:
         ctx: The current solve context.
         time_limit_seconds: Time budget for this solve.
         solve_time_utc: Start of the first step, for the log.
+        recheck_seconds: Time budget for the check after an unfinished solve, on top
+            of ``time_limit_seconds``.
         must_give: Whether it is proven that not every limit can be kept. Without
             that proof, a warning about a limit says so, unless this solve finds
             the smallest shortfall, which is a proof as well.
@@ -305,6 +311,9 @@ def settle_shortfalls(
     for shortfall, values in zip(ctx.shortfalls, settled, strict=True):
         for amount, value in zip(shortfall.amounts, values, strict=True):
             ctx.solver.add_constraint(amount <= value + _SETTLED_SLACK)
+    if status == "feasible":
+        settled = _recover_at_best(ctx, settled, total, recheck_seconds)
+    for shortfall, values in zip(ctx.shortfalls, settled, strict=True):
         if shortfall.limit is not None:
             if max(values) > _WORTH_A_WARNING:
                 claim, proof = _what_is_proven(
@@ -327,6 +336,62 @@ def settle_shortfalls(
                 shortfall.device,
             )
     return before if status == "optimal" else status
+
+
+def _recover_at_best(
+    ctx: ModelContext, settled: list[list[float]], total: Any, time_limit_seconds: float
+) -> list[list[float]]:
+    """Require the best that a device can do on its own, if the house has a schedule for that.
+
+    Call this after a solve that ran out of time. Its plan can let a device fall
+    short for no reason, such as a tank that is warm again and then cools for hours.
+    The plan stays the worst that is allowed, so this never costs a schedule. See
+    ADR 0013, "A recovery that is not finished".
+
+    Args:
+        ctx: The current solve context. Its shortfalls are already limited to
+            ``settled``.
+        settled: The shortfalls of that plan, as in ``ctx.shortfalls``.
+        total: The objective of that solve.
+        time_limit_seconds: Time budget for the solve in this function.
+
+    Returns:
+        ``settled``, with zeros for each device that has to do its best.
+    """
+    # Only a shortfall without a limit of its own counts from the best of the device.
+    behind = [
+        i
+        for i, shortfall in enumerate(ctx.shortfalls)
+        if shortfall.limit is None and max(settled[i]) > _SETTLED_SLACK
+    ]
+    if not behind:
+        return settled
+    plan = ctx.solver.keep_solution()
+    # lags[i]: 1 if device i may fall short as in the plan above, 0 if it must do its
+    # best. It has no unit, and it scales the limit on each shortfall of the device.
+    lags = {i: ctx.solver.add_var(lb=0.0, ub=1.0, integer=True) for i in behind}
+    lost: Any = 0.0
+    for i, lag in lags.items():
+        shortfall = ctx.shortfalls[i]
+        for amount, value in zip(shortfall.amounts, settled[i], strict=True):
+            ctx.solver.add_constraint(amount <= value * lag + _SETTLED_SLACK)
+        # What the device may fall short by, in kWh. So when two devices cannot
+        # both do their best, the one that lost the most does.
+        lost = lost + shortfall.kwh_per_unit * sum(settled[i]) * lag
+    ctx.solver.set_objective_minimize(lost)
+    if ctx.solver.solve(time_limit_seconds=time_limit_seconds) == "infeasible":
+        # No answer in time, so the limits stay as they were. The next solve goes on
+        # from the plan that led to them.
+        ctx.solver.set_objective_minimize(total)
+        ctx.solver.restore_solution(plan)
+        return settled
+    # Read everything before the first new constraint, which discards the solution.
+    still = {i: round(ctx.solver.var_value(lag)) for i, lag in lags.items()}
+    for i, lag in lags.items():
+        ctx.solver.add_constraint(lag <= still[i])
+    return [
+        [0.0] * len(values) if still.get(i) == 0 else values for i, values in enumerate(settled)
+    ]
 
 
 def _settle_excesses(
