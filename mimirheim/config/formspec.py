@@ -72,11 +72,6 @@ SOC_TOPIC_CONFIG_FORM_SPEC = FormSpec(
 
 BATTERY_CAPABILITIES_FORM_SPEC = FormSpec(
     fields={
-        "staged_power": FieldSpec(
-            label="Staged power control",
-            description="Hardware accepts only discrete power stages. Currently has no effect.",
-            tier=Tier.EXPERT,
-        ),
         "zero_exchange": FieldSpec(
             label="Zero-exchange mode",
             description="Battery inverter supports a closed-loop zero-exchange firmware mode.",
@@ -296,11 +291,6 @@ BATTERY_CONFIG_FORM_SPEC = FormSpec(
 
 EV_CAPABILITIES_FORM_SPEC = FormSpec(
     fields={
-        "staged_power": FieldSpec(
-            label="Staged power control",
-            description="Hardware accepts only discrete power stages. Currently has no effect.",
-            tier=Tier.EXPERT,
-        ),
         "zero_exchange": FieldSpec(
             label="Zero-exchange mode",
             description="EVSE supports a closed-loop zero-exchange firmware mode. Requires v2h=True.",

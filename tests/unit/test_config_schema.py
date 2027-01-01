@@ -40,13 +40,7 @@ from mimirheim.config.schema import (
 
 def test_battery_capabilities_defaults() -> None:
     caps = BatteryCapabilitiesConfig()
-    assert caps.staged_power is False
     assert caps.zero_exchange is False
-
-
-def test_battery_capabilities_staged_power_true() -> None:
-    caps = BatteryCapabilitiesConfig(staged_power=True)
-    assert caps.staged_power is True
 
 
 def test_battery_capabilities_extra_field_rejected() -> None:
@@ -59,9 +53,9 @@ def test_battery_config_with_capabilities() -> None:
         capacity_kwh=10.0,
         charge_segments=[_charge_seg()],
         discharge_segments=[_discharge_seg()],
-        capabilities=BatteryCapabilitiesConfig(staged_power=True),
+        capabilities=BatteryCapabilitiesConfig(zero_exchange=True),
     )
-    assert cfg.capabilities.staged_power is True
+    assert cfg.capabilities.zero_exchange is True
 
 
 # ---------------------------------------------------------------------------
@@ -172,7 +166,6 @@ def test_battery_config_valid() -> None:
     assert cfg.capacity_kwh == 10.0
     assert len(cfg.charge_segments) == 2
     assert cfg.wear_cost_eur_per_kwh == 0.0
-    assert cfg.capabilities.staged_power is False
     assert cfg.capabilities.zero_exchange is False
 
 
@@ -214,7 +207,6 @@ def test_ev_capabilities_defaults() -> None:
     assert caps.zero_exchange is False
     assert caps.v2h is False
     assert caps.loadbalance is False
-    assert caps.staged_power is False
 
 
 def test_ev_capabilities_zero_exchange_can_be_enabled() -> None:

@@ -196,7 +196,7 @@ _FULL: dict[str, Any] = _BASE | {
     "batteries": {
         "full_battery": _STORAGE
         | _RATCHET
-        | {"capabilities": {"staged_power": True, "zero_exchange": True}},
+        | {"capabilities": {"zero_exchange": True}},
         "recent_battery": _STORAGE | _RATCHET,
     },
     "pv_arrays": {
@@ -211,7 +211,6 @@ _FULL: dict[str, Any] = _BASE | {
         "full_ev": _STORAGE
         | {
             "capabilities": {
-                "staged_power": True,
                 "v2h": True,
                 "zero_exchange": True,
                 "loadbalance": True,

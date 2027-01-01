@@ -816,10 +816,6 @@ class BatteryCapabilitiesConfig(BaseModel):
     the solver model.
 
     Attributes:
-        staged_power: True if the hardware only accepts discrete power
-            setpoints (e.g. 0%, 25%, 50%, 100%) rather than any continuous
-            value. Currently has no effect: setpoints are published without
-            rounding. Default False.
         zero_exchange: True if the battery inverter supports a closed-loop
             zero-exchange firmware mode triggered by a boolean register. When
             True, the inverter uses its own current transformers to continuously
@@ -830,13 +826,6 @@ class BatteryCapabilitiesConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    staged_power: bool = Field(
-        default=False,
-        description=(
-            "Hardware accepts only discrete power stages, not continuous values. Currently "
-            "has no effect. Setpoints are published as planned, without rounding."
-        ),
-    )
     zero_exchange: bool = Field(
         default=False,
         description=(
@@ -1502,9 +1491,6 @@ class EvCapabilitiesConfig(BaseModel):
     """Hardware capability flags for an EV charger.
 
     Attributes:
-        staged_power: True if the hardware only accepts discrete power
-            setpoints rather than continuous values. Currently has no effect:
-            setpoints are published without rounding. Default False.
         zero_exchange: True if the EVSE supports a closed-loop zero-exchange
             firmware mode. When True, the charger firmware uses local current
             transformers to continuously hold grid exchange near zero until the
@@ -1523,13 +1509,6 @@ class EvCapabilitiesConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    staged_power: bool = Field(
-        default=False,
-        description=(
-            "Hardware accepts only discrete power stages, not continuous values. Currently "
-            "has no effect. Setpoints are published as planned, without rounding."
-        ),
-    )
     zero_exchange: bool = Field(
         default=False,
         description=(

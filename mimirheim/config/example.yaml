@@ -88,9 +88,6 @@ batteries:
 
     # Hardware capability flags.
     capabilities:
-      # True if the hardware only accepts discrete power stages (e.g. 0 / 25 / 50 / 100 %).
-      # Currently has no effect: setpoints are published without rounding.
-      staged_power: false
       # True if the battery inverter supports a closed-loop zero-exchange firmware mode.
       # When true, the inverter autonomously holds grid exchange near zero using local
       # CT measurements. mimirheim publishes true/false to outputs.exchange_mode each cycle.
@@ -143,8 +140,6 @@ batteries:
       - { power_kw: 6.0, efficiency: 0.88 }
 
     capabilities:
-      # True if the hardware only accepts discrete power stages (e.g. 0 / 25 / 50 / 100 %).
-      staged_power: false
       # True if the battery inverter supports a closed-loop zero-exchange firmware mode.
       zero_exchange: false
 
@@ -226,7 +221,6 @@ ev_chargers:
     # reduce_charge_min_kw: 2.0           # charge power limit at capacity_kwh
 
     capabilities:
-      staged_power: false      # this charger accepts continuous power control
       zero_exchange: false     # set to true if the charger supports closed-loop zero-exchange mode
       v2h: false               # set to true if the hardware supports vehicle-to-home discharge
       loadbalance: false       # set to true if the EVSE supports autonomous PV-surplus following
