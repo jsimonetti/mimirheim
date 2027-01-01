@@ -116,6 +116,9 @@ OVERLOADED_SEEDS += [20541]
 # A warmer tank would cost these households something that goes first: power above a limit,
 # the window of an appliance or, in 10711, the heat of a room. Rule TB-02 once refused that.
 OVERLOADED_SEEDS += [7201, 10615, 10711, 40133]
+# The same for a room, which rule BTM-01 once refused. In 64946 the room is as warm as it
+# can be, at the edge of the tolerance.
+OVERLOADED_SEEDS += [64946, 73979, 76771, 840184]
 # Households whose devices start outside their range. Together they have every kind
 # of state outside its range, and every one of them is solved quickly.
 OUTSIDE_SEEDS = [1, 4, 5, 6, 9, 11, 19, 20, 29, 30, 61, 62, 64, 66, 72]
