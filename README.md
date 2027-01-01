@@ -163,7 +163,7 @@ Prices count as published. The confidence of a price has no influence on the pla
 
 ### Solver
 
-**HiGHS** (free, MIT license, embedded via `highspy`). The solver interface is abstracted behind a `SolverBackend` protocol; any compliant backend can be substituted. A wall-clock time limit prevents blocking, configurable via `solver.time_limit_seconds` (default 59 seconds). The `minimize_consumption` strategy solves twice and splits that budget across both phases, so the total never exceeds it. If the solver ever ignores the limit, mimirheim reports an error on `outputs.last_solve` after twice the limit plus 5 minutes and exits with code 70, so it needs something that restarts it, see [container/README.md](container/README.md#restart-after-a-failure).
+**HiGHS** (free, MIT license, embedded via `highspy`). The solver interface is abstracted behind a `SolverBackend` protocol; any compliant backend can be substituted. A wall-clock time limit prevents blocking, configurable via `solver.time_limit_seconds` (default 59 seconds). The `minimize_consumption` strategy solves twice and splits that budget across both phases. Only when it needs a second attempt, because the first one found no schedule, can the total be about 8 percent more than the limit. If the solver ever ignores the limit, mimirheim reports an error on `outputs.last_solve` after twice the limit plus 5 minutes and exits with code 70, so it needs something that restarts it, see [container/README.md](container/README.md#restart-after-a-failure).
 
 ---
 

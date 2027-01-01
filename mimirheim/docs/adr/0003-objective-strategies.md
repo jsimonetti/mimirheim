@@ -103,6 +103,8 @@ Not measured: planning again during the day, `balanced` and `minimize_consumptio
 
 When this gives no schedule, the same solves follow once more, in the time that is left (at least a third of the limit), with limits that may be missed (ADR 0013, "A limit that cannot be kept"). The first of them then finds the smallest shortfall.
 
+**`minimize_consumption` can pass the time limit in the second attempt.** The third solve always gets half of the time of an attempt. In the second attempt, the solves before it can use more than the other half, so the total can be up to 8 percent longer than `solver.time_limit_seconds`: 63.9 seconds at a limit of 59. This is accepted. A third solve that leaves room for the last one was tried and rejected, because the plans became worse. Two large benchmark households were forced into the second attempt with a due full charge. `everything_winter_48h` then imported 105 kWh instead of 87, and `worst_case_72h` 34 to 56 kWh instead of 5.
+
 **When the lowest import is not proven.** If the third solve finds no plan, there is no volume to keep, and the last solve looks at cost alone. If it stops at the time limit, the volume that it found is kept, although a lower one may exist. In both cases the schedule is published under the requested strategy, with `strategy_degraded` set.
 
 **When only the last solve finds no plan.** The plan of the third solve is then the schedule. It keeps to every limit and has the lowest import, but it ignores prices. That is better than no schedule, because the house would then keep the old one. `solve_status` is `feasible` and `strategy_degraded` is set.
