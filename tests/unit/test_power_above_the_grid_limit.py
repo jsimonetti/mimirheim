@@ -313,6 +313,53 @@ def test_a_full_battery_may_give_first_to_take_more_later() -> None:
     _check(case)
 
 
+@pytest.mark.parametrize("limit", _LIMITS)
+@pytest.mark.parametrize("steps_without_sun", [0, 1, 2])
+@pytest.mark.parametrize("dear_step", [1, 2, 3])
+def test_of_equal_excesses_the_one_that_keeps_a_tank_warm_is_chosen(
+    limit: str, steps_without_sun: int, dear_step: int
+) -> None:
+    """One step of heat fits in the tank, and it can take 2 kW of the sun in step 1, 2 or 3.
+
+    The excess is then 4 kW whichever it is. Without heat the tank cools by 1 K per step,
+    so it is below 50 C from step 0. Only heat in step 1 has it warm again that soon.
+    The steps after the sun change nothing, but a solver that is free to choose a step
+    can choose another one for each length.
+    """
+    boiler = {
+        "volume_liters": 100.0,
+        "elec_power_kw": 2.0,
+        "setpoint_c": 54.0,
+        "min_temp_c": 50.0,
+        "cooling_rate_k_per_hour": 4.0,
+    }
+    case = _house(
+        [0.0, -3.0, -3.0, -3.0] + [0.0] * steps_without_sun,
+        limit=limit,
+        # Selling the sun of this step would earn a fortune.
+        export_prices=[_EXTREME if t == dear_step else 0.0 for t in range(4 + steps_without_sun)],
+        sections={"thermal_boilers": {"boiler": boiler}},
+        thermal_boiler_inputs={"boiler": {"current_temp_c": 50.5}},
+    )
+    assert _excess(case) == pytest.approx(4.0, abs=1e-3)
+    heated = [-setpoint.kw for _, setpoint in case.setpoints("boiler")]
+    assert heated[:4] == pytest.approx([0.0, 2.0, 0.0, 0.0], abs=1e-4)
+    _check(case)
+
+
+@pytest.mark.parametrize("limit", _LIMITS)
+def test_prices_do_not_move_an_excess(limit: str) -> None:
+    """The battery can take 2 kW in one of two steps, or a part of it in each."""
+
+    def excess_per_step(prices: list[float]) -> list[float]:
+        case = _house([-3.0, -3.0], limit=limit, soc=0.5, export_prices=prices)
+        return [max(0.0, -net - 1.0) for net in _net(case)]
+
+    first_dear = excess_per_step([_EXTREME, 0.0])
+    assert sum(first_dear) == pytest.approx(2.0, abs=1e-3)
+    assert excess_per_step([0.0, _EXTREME]) == pytest.approx(first_dear, abs=1e-3)
+
+
 def test_without_a_proof_the_warning_says_so(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

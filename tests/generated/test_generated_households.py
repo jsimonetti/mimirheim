@@ -123,6 +123,9 @@ OVERLOADED_SEEDS += [7201, 10615, 10711, 40133]
 # Households whose devices start outside their range. Together they have every kind
 # of state outside its range, and every one of them is solved quickly.
 OUTSIDE_SEEDS = [1, 4, 5, 6, 9, 11, 19, 20, 29, 30, 61, 62, 64, 66, 72]
+# Several divisions of the power above a limit have the same total, and not each of them
+# keeps the tank warm (ADR 0013, "Power that cannot change above a limit").
+OVERLOADED_SEEDS += [7450, 21438, 63129, 73057, 100954]
 OUTSIDE_SEEDS += WRONG_RECOVERY_SEEDS
 
 # The solver stops within 0.5 percent of the best objective (``mip_rel_gap``).
