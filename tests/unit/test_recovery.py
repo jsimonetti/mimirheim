@@ -380,6 +380,59 @@ def test_a_demand_out_of_reach_leaves_room_for_the_rest_of_the_house() -> None:
     assert _power(case) == [-2.0, 0.0] * 8
 
 
+_IN_THE_WAY = {
+    # Hot water takes every step, and still the tank does not stay at 50 C.
+    "hot-water": ("combi", _COMBI | {"cooling_rate_k_per_hour": 6.0}, {"current_temp_c": 52.0}, {}),
+    # The load leaves room for the heat pump in only half of the steps.
+    "connection": (
+        "space",
+        {"elec_power_kw": 2.0, "cop": 4.0, "min_run_steps": 0},
+        {},
+        {
+            "load": [1.0, 2.0] * 4,
+            "sections": {"grid": {"import_limit_kw": 3.0, "export_limit_kw": 3.0}},
+        },
+    ),
+}
+
+
+@pytest.mark.parametrize(("kind", "config", "state", "house"), _IN_THE_WAY.values(), ids=_IN_THE_WAY)
+def test_the_log_does_not_pick_a_cause_for_heat_that_is_missing(
+    kind: str,
+    config: dict[str, Any],
+    state: dict[str, Any],
+    house: dict[str, Any],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The solver only says how much is missing, so the message names what can be the cause."""
+    with caplog.at_level(logging.INFO, logger="mimirheim.solver"):
+        _solve(kind, config, state | {"heat_needed_kwh": 40.0}, [0.3] * 8, **house)
+    [message] = [r.getMessage() for r in caplog.records if "more slowly" in r.getMessage()]
+    assert message.startswith("dev ")
+    assert "because" not in message
+    assert "can be the rest of the house" in message and "hot water" in message
+
+
+def test_the_heat_within_reach_is_for_a_schedule_that_keeps_every_limit(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A plan that cannot keep the tank warm can give the house more heat than the warning says.
+
+    A step of heat adds 5 C to the tank, which has a range of only 2 C. So the plan
+    waits until the water is at 47 C or below, and the house gets those steps.
+    """
+    config = _COMBI | {"cop_dhw": 5.0, "setpoint_c": 52.0, "cooling_rate_k_per_hour": 6.0}
+    with caplog.at_level(logging.WARNING, logger="mimirheim.solver"):
+        case = _solve("combi", config, {"current_temp_c": 51.0, "heat_needed_kwh": 40.0}, [0.3] * 8)
+    assert_valid(case)
+    # Six steps of 3 kWh, where the warning counts on five.
+    assert sum(case.internal("dev", "space_heating_kw")) == pytest.approx(4.0 * 6)
+    [demand] = [r.getMessage() for r in caplog.records if "heat demand" in r.getMessage()]
+    assert "40.0" in demand and "at most 15.0 kWh" in demand
+    assert "with every limit kept" in demand
+    assert "is planned" not in demand
+
+
 # --- Storage ------------------------------------------------------------------
 
 
