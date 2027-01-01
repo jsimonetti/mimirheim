@@ -47,7 +47,7 @@ from pydantic import ValidationError
 
 from mimirheim.config.schema import MimirheimConfig, MqttConfig
 from mimirheim.core.bundle import SolveBundle, SolveResult
-from mimirheim.core.model_builder import debug_dump, build_and_solve
+from mimirheim.core.model_builder import build_and_solve, create_backend, debug_dump
 from mimirheim.core.post_process import apply_gain_threshold
 from mimirheim.core.control_arbitration import (
     assign_control_authority,
@@ -613,6 +613,11 @@ def main() -> None:
         on_restart_requested=_request_restart,
     )
 
+    logger.info(
+        "Solver: %s. Time limit %g s.",
+        create_backend(config.solver).describe(),
+        config.solver.time_limit_seconds,
+    )
     mqtt_client.start()
     logger.info(
         "mimirheim started. Connecting to broker %s:%d.",

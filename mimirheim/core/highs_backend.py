@@ -339,3 +339,21 @@ class HighsSolverBackend:
         """Return the number of variables, rows, integer variables and factors."""
         factors = sum(len(row.terms) for row in self._rows)
         return len(self._lower), len(self._rows), sum(self._integer), factors
+
+    def describe(self) -> str:
+        """Return the solver, its version and its settings, for the log at startup.
+
+        The settings are read back from HiGHS, so the log shows what it really uses.
+        """
+        highs = highspy.Highs()
+        self._set_options(highs, GAP)
+        names = (
+            "threads",
+            "parallel",
+            "presolve",
+            "mip_rel_gap",
+            "mip_abs_gap",
+            "mip_feasibility_tolerance",
+        )
+        settings = ", ".join(f"{name}={highs.getOptionValue(name)[1]}" for name in names)
+        return f"HiGHS {highs.version()}, {settings}"

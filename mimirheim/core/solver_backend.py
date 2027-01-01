@@ -19,6 +19,7 @@ import math
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from importlib.metadata import version
 from typing import Any, Protocol, runtime_checkable
 
 import mip
@@ -267,6 +268,10 @@ class SolverBackend(Protocol):
             - ``num_int``: number of integer/binary decision variables.
             - ``num_nz``: number of non-zero entries in the constraint matrix.
         """
+        ...
+
+    def describe(self) -> str:
+        """Return the solver, its version and its settings, for the log at startup."""
         ...
 
 
@@ -677,4 +682,13 @@ class CBCSolverBackend:
             self._m.num_rows,
             self._m.num_int,
             self._m.num_nz,
+        )
+
+    def describe(self) -> str:
+        """Return the solver, its version and its settings, for the log at startup."""
+        # 0 is how CBC is told to use one thread, see __init__.
+        threads = {0: "1", -1: "all"}.get(self._m.threads, str(self._m.threads))
+        return (
+            f"CBC (cbcbox {version('cbcbox')}), threads={threads}, "
+            f"gap={self._gap:g}, preprocess=off (on for a second attempt)"
         )

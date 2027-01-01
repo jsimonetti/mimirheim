@@ -13,16 +13,21 @@ covered in tests/unit/test_awaiting_configuration.py.
 from __future__ import annotations
 
 import logging
+import signal
+import sys
 from pathlib import Path
-from unittest.mock import patch
+from typing import Any
+from unittest.mock import Mock, patch
 
 import pytest
+import yaml
 
 from mimirheim.__main__ import (
     _load_broker_settings,
     _read_raw_config,
     _run_awaiting_configuration,
     _try_load_full_config,
+    main,
 )
 from mimirheim.config.schema import MimirheimConfig, MqttConfig
 from mimirheim.io.config_service import apply_mqtt_env_overrides
@@ -207,3 +212,38 @@ class TestRunAwaitingConfiguration:
                 _run_awaiting_configuration(broker_settings, config_path, "grid: Field required")
 
         assert "grid: Field required" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("backend", "expected"),
+    [
+        ("cbc", ["CBC", "threads=3", "preprocess=off"]),
+        ("highs", ["HiGHS", "threads=3", "presolve=off"]),
+    ],
+)
+def test_the_start_logs_the_solver_and_its_settings(
+    backend: str,
+    expected: list[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    config = yaml.safe_load(FIXTURE_PATH.read_text())
+    config["solver"] = {"backend": backend, "threads": 3, "time_limit_seconds": 42}
+    path = tmp_path / "mimirheim.yaml"
+    path.write_text(yaml.safe_dump(config))
+    monkeypatch.setattr(sys, "argv", ["mimirheim", "--config", str(path)])
+    # Handling signals belongs to the process that runs the tests.
+    monkeypatch.setattr(signal, "signal", lambda *_: None)
+
+    def client(**arguments: Any) -> Mock:
+        # Asks for a restart as soon as it starts, so that main() returns.
+        return Mock(start=arguments["on_restart_requested"])
+
+    with patch("mimirheim.__main__.MqttClient", client), caplog.at_level(logging.INFO):
+        main()
+
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Solver: ")]
+    assert len(lines) == 1
+    for part in [*expected, "42 s"]:
+        assert part in lines[0]
