@@ -1,4 +1,7 @@
-"""Rules for combined heat pumps: CHP-01 to CHP-04.
+"""Rules for combined heat pumps: CHP-01 to CHP-05.
+
+The rules and their IDs are those of ``mimirheim/docs/specs/combi-heat-pump.md``. The
+check of CHP-02 also covers the heat of CHP-05. The message of CHP-05 has only tests.
 
 The schedule publishes the total power and the mode. The part of it that heats water
 and the part that heats the house are the unpublished values ``hot_water_kw``

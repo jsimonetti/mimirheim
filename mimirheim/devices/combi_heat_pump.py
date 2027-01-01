@@ -286,11 +286,13 @@ class CombiHeatPumpDevice:
         """Return the steps that can heat the house when water is heated as late as allowed.
 
         Hot water comes first. A step is needed for it when the tank would
-        otherwise end that step below ``min_temp_c``. No schedule that keeps the
-        tank warm leaves the house more heat by the end of any step.
+        otherwise end that step, or a later one, below ``min_temp_c``. No schedule
+        that keeps the tank warm leaves the house more heat by the end of any step.
 
-        With ``ctx.limits_may_give`` the tank may be too cold because a step of
-        heat does not fit below ``setpoint_c``. Such a step is free too.
+        When nothing can keep the tank warm, or with ``ctx.limits_may_give``, the
+        tank may be too cold, so only the step itself counts. With
+        ``ctx.limits_may_give`` a step is also free when its heat does not fit in the
+        tank below ``setpoint_c``.
 
         Args:
             ctx: The current solve context.
@@ -299,20 +301,47 @@ class CombiHeatPumpDevice:
         Returns:
             For each step, whether it is free.
         """
+        if not ctx.limits_may_give:
+            free, stays_in_range = self._wait_with_water(ctx, inputs, looks_ahead=True)
+            if stays_in_range:
+                return free
+        free, _ = self._wait_with_water(ctx, inputs, looks_ahead=False)
+        return free
+
+    def _wait_with_water(
+        self, ctx: ModelContext, inputs: CombiHeatPumpInputs, *, looks_ahead: bool
+    ) -> tuple[list[bool], bool]:
+        """Heat the tank as late as allowed, and return the steps that are left.
+
+        Args:
+            ctx: The current solve context.
+            inputs: Live state for this device, with the tank temperature.
+            looks_ahead: Whether to heat in time for the steps that follow. That
+                makes a difference only for a tank that cools faster than it is heated.
+
+        Returns:
+            For each step whether it is free, and whether the tank stays in its range.
+        """
         cfg = self.config
         rise = tank_rise_k(cfg, cfg.cop_dhw, ctx.dt)
         cool = cfg.cooling_rate_k_per_hour * ctx.dt
+        # What the tank loses in a step, in K, even when it is heated. It must be that
+        # much warmer for each step that follows.
+        lost = max(0.0, cool - rise) if looks_ahead else 0.0
         temp = inputs.current_temp_c
         free = []
-        for _ in ctx.T:
+        stays_in_range = True
+        for t in ctx.T:
             temp -= cool
             # The small margin absorbs rounding, as in 49.999999 C.
-            warm = temp >= cfg.min_temp_c - TEMP_SLACK_K
+            lowest = cfg.min_temp_c + lost * (len(ctx.T) - 1 - t) - TEMP_SLACK_K
+            warm = temp >= lowest
             fits = temp + rise <= cfg.setpoint_c + TEMP_SLACK_K
             free.append(warm or (ctx.limits_may_give and not fits))
             if not free[-1]:
                 temp += rise
-        return free
+                stays_in_range = stays_in_range and fits and temp >= lowest
+        return free, stays_in_range
 
     def _add_btm_sh_constraints(
         self, ctx: ModelContext, inputs: CombiHeatPumpInputs, btm: BuildingThermalConfig

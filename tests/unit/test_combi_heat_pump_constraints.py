@@ -138,6 +138,7 @@ def test_combi_dhw_tank_tracks_temperature() -> None:
     )
 
 
+@pytest.mark.rule("CHP-02")
 def test_combi_sh_produces_required_heat() -> None:
     """Solver satisfies SH demand when DHW tank needs no heating.
 
@@ -429,6 +430,7 @@ def test_combi_cop_difference_affects_mode_preference() -> None:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.rule("CHP-04")
 @pytest.mark.parametrize(
     ("dhw", "sh", "mode"),
     [

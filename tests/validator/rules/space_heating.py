@@ -16,6 +16,7 @@ from tests.validator.engine import STEP_HOURS, TOLERANCE, Case, Finding, rule
 from tests.validator.thermal import (
     KWH_PER_LITRE_K,
     heat_as_soon_as_it_fits,
+    lowest_safe_temperatures,
     off_or_rated,
     possible_power,
     room_findings,
@@ -70,16 +71,17 @@ def _possible_space_heat_kw(
     """Return the most heat that a combined heat pump could give the house in each step.
 
     Hot water comes first: in a step in which the tank would get too cold
-    without heat, the house gets none.
+    without heat, in that step or a later one, the house gets none.
     """
     water = case.internal(name, "hot_water_kw")
     space = case.internal(name, "space_heating_kw")
     total = [w + s for w, s in zip(water, space, strict=True)]
     possible = []
     temperature = inputs.current_temp_c
+    lowest = lowest_safe_temperatures(config, temperature, len(total))
     for t, kw in enumerate(possible_power(case, total, config.elec_power_kw)):
         temperature -= config.cooling_rate_k_per_hour * STEP_HOURS
-        water_is_needed = temperature < config.min_temp_c
+        water_is_needed = temperature < lowest[t]
         possible.append(0.0 if water_is_needed else kw * config.cop_sh)
         kwh_per_k = config.volume_liters * KWH_PER_LITRE_K
         temperature += water[t] * config.cop_dhw * STEP_HOURS / kwh_per_k

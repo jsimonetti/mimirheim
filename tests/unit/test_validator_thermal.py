@@ -498,6 +498,27 @@ def test_chp_02_a_demand_out_of_reach_takes_all_steps_that_water_does_not_need()
     assert_breaks(lazy, "CHP-02", step=None, device="dev")
 
 
+def test_chp_02_a_tank_that_cools_fast_needs_its_heat_before_it_is_too_cold() -> None:
+    # The tank loses 2 C in a step and gains 1 C. From 53 C, only heat in every step
+    # keeps it at 50 C. From 54 C, the house gets one step of three.
+    fast = {"needed": 9.0, "cooling_rate_k_per_hour": 8.0}
+    assert check(_combi([4.0] * 3, [0.0] * 3, start=53.0, **fast)) == []
+    assert check(_combi([0.0, 4.0, 4.0], [4.0, 0.0, 0.0], start=54.0, **fast)) == []
+    for water in ([4.0] * 3, [0.0, 4.0, 4.0]):
+        lazy = _combi(water, [0.0] * 3, start=54.0, **fast)
+        assert_breaks(lazy, "CHP-02", step=None, device="dev")
+    # A second step for the house leaves the tank at 49 C in the end.
+    greedy = _combi([0.0, 0.0, 4.0], [4.0, 4.0, 0.0], start=54.0, **fast)
+    assert_breaks(greedy, "CHP-02", step=2, device="dev")
+
+
+def test_btm_02_the_house_waits_for_water_that_is_needed_later() -> None:
+    cold = {"indoor": 15.0, "cooling_rate_k_per_hour": 8.0}
+    assert check(_combi([4.0] * 3, [0.0] * 3, start=53.0, **cold)) == []
+    lazy = _combi([4.0] * 3, [0.0] * 3, start=54.0, **cold)
+    assert_breaks(lazy, "BTM-02", step=0, device="dev")
+
+
 def test_chp_02_a_demand_that_does_not_fit_gets_what_fits() -> None:
     idle = _combi([0.0, 0.0], [0.0, 0.0], needed=3.0)
     assert_breaks(idle, "CHP-02", step=None, device="dev")
@@ -632,6 +653,7 @@ def _solved(kind: str, config: dict[str, Any], state: dict[str, Any], prices: li
     )
 
 
+@pytest.mark.rule("CHP-02")
 @pytest.mark.parametrize(("kind", "config", "state"), _SOLVED.values(), ids=_SOLVED)
 def test_solved_thermal_schedules_are_valid(
     kind: str, config: dict[str, Any], state: dict[str, Any]
@@ -675,6 +697,7 @@ def test_a_solved_run_may_be_cut_short_by_the_end_of_the_horizon(
     assert_valid(case)
 
 
+@pytest.mark.rule("CHP-03")
 @pytest.mark.parametrize(("kind", "config", "state"), _ONE_STEP.values(), ids=_ONE_STEP)
 def test_a_solved_run_from_step_0_honours_its_minimum(
     kind: str, config: dict[str, Any], state: dict[str, Any]
@@ -698,6 +721,7 @@ _SMALL_TANK = {
 }
 
 
+@pytest.mark.rule("CHP-03")
 @pytest.mark.parametrize("needed", [0.0, 1.0, 10.0])
 def test_a_combi_has_a_schedule_when_a_minimum_run_does_not_fit_in_the_tank(needed: float) -> None:
     config = _SMALL_TANK | {"cop_dhw": 2.5, "cop_sh": 4.0}
@@ -796,6 +820,7 @@ def test_an_on_off_heat_pump_stays_off_without_heat_demand() -> None:
     assert_valid(case)
 
 
+@pytest.mark.rule("CHP-02")
 def test_a_combi_does_not_heat_the_house_without_heat_demand() -> None:
     config = _REAL_TANK | {"cop_dhw": 2.5, "cop_sh": 4.0, "min_run_steps": 0}
     state = {"current_temp_c": 52.0, "heat_needed_kwh": 0.0}
