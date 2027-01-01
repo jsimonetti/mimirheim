@@ -71,6 +71,8 @@ In household 2419 the plan was called optimal and was 13 % too expensive. Househ
 
 **Factors near zero.** A factor in the model must not be the rounding difference of two numbers that are equal. `add_min_run` had such a factor: the lowest temperature of a tank and the one at which it counts as full, 7e-15 apart. With CBC that gave 1.70011 kW from a battery of 1.7 kW. mimirheim leaves such a factor out.
 
+**Rows without room.** A row that is added to speed up the search must not meet a bound exactly. Random household 20541, with too much load or sun, may not import, so its tank gets no heat. A row and a bound then left exactly one value for how cold the water is. All devices off met every row to within 1e-14, but HiGHS claimed a proof that there is no schedule. It did so only with presolve off and an integer tolerance of 1e-7, not with 5e-8 or 2e-7. The row now has the slack of 1e-6 C that the other limits of a tank have.
+
 **Threads.** The default of -1 uses all cores, which suits a home server that is idle between solves. HiGHS keeps one pool of threads per process, so the backend resets it when the number changes.
 
 **A start.** `suggest_start` passes values for integer variables to HiGHS. An integer variable without a value counts as zero. HiGHS drops a start that cannot work, and a start never fixes a variable. Without one, each solve begins with the plan of the solve before it.
