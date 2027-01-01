@@ -16,11 +16,13 @@ The numbers are round on purpose:
 from __future__ import annotations
 
 import logging
+import time
 from datetime import timedelta
 from typing import Any
 
 import pytest
 
+from mimirheim.core.solver_backend import HighsSolverBackend
 from tests.validator import Case, assert_valid
 from tests.validator_support import T0, arbitrated, bundle, household, idle_version, solve
 
@@ -450,6 +452,183 @@ def test_two_batteries_that_must_move_in_opposite_directions_take_turns() -> Non
     last = case.result.schedule[4].devices
     assert (last["low"].soc_kwh or 0.0) >= 3.0 - 1e-4
     assert (last["high"].soc_kwh or 99.0) <= 10.0 + 1e-4
+
+
+# --- When the solver does not finish the fastest recovery ---------------------
+
+
+class _PoorRecovery:
+    """Makes the solve for the fastest recovery end early, with the slowest plan there is.
+
+    It asks the solver for the largest shortfall instead of the smallest, so the plan is
+    the same in every run. Every solve counts as if it took its whole time limit.
+    """
+
+    def __init__(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        *,
+        check_finds_nothing: bool = False,
+        first_attempt_fails: bool = False,
+    ) -> None:
+        self.now = 0.0
+        # The solves of each attempt: every attempt makes its own backend.
+        self.solves: dict[int, int] = {}
+        backends: list[HighsSolverBackend] = []
+        real = HighsSolverBackend.solve
+
+        def solve(
+            backend: HighsSolverBackend, time_limit_seconds: float = 59.0, **options: Any
+        ) -> str:
+            if backend not in backends:
+                backends.append(backend)
+            attempt = len(backends)
+            self.solves[attempt] = count = self.solves.get(attempt, 0) + 1
+            self.now += time_limit_seconds
+            if first_attempt_fails and attempt == 1:
+                return "infeasible"
+            if count == 1:
+                backend._maximize = True
+                assert real(backend, **options) == "optimal"
+                backend._maximize = False
+                return "feasible"
+            status = real(backend, **options)
+            if check_finds_nothing and count == 2:
+                backend._plan = None
+                backend.last_status_proved_infeasible = False
+                return "infeasible"
+            return status
+
+        monkeypatch.setattr(HighsSolverBackend, "solve", solve)
+        monkeypatch.setattr(time, "monotonic", lambda: self.now)
+
+
+@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption", "balanced"])
+@pytest.mark.parametrize(
+    ("kind", "config", "state"),
+    [
+        ("boiler", _TANK, {"current_temp_c": 48.2}),
+        ("combi", _COMBI, {"current_temp_c": 48.2, "heat_needed_kwh": 6.0}),
+        ("space", _SPACE, {"heat_needed_kwh": 0.0, "current_indoor_temp_c": 15.0}),
+        ("battery", _BATTERY, {"soc_kwh": 0.5}),
+    ],
+)
+def test_an_unfinished_recovery_does_not_slow_a_device_down(
+    kind: str,
+    config: dict[str, Any],
+    state: dict[str, Any],
+    strategy: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    solver = _PoorRecovery(monkeypatch)
+    case = _solve(kind, config, state, strategy=strategy)
+    assert_valid(arbitrated(case))
+    assert list(solver.solves) == [1]
+    assert solver.now <= 59.0
+
+
+def test_a_tank_that_has_recovered_stays_warm_after_an_unfinished_recovery() -> None:
+    """The fault of the benchmark ``cold_combi_tank_winter_48h``, in a small house."""
+    # 49.2 C is above 50 C after two steps. Each step costs 0.5 C, so the tank needs
+    # heat again in the expensive steps.
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        _PoorRecovery(monkeypatch)
+        case = _solve("boiler", _TANK, {"current_temp_c": 49.2}, prices=[0.05] * 2 + [0.9] * 14)
+    temperature, temperatures = 49.2, []
+    for kw in _power(case):
+        temperature += -0.5 + (1.0 if kw else 0.0)
+        temperatures.append(round(temperature, 3))
+    assert min(temperatures[1:]) >= 50.0
+
+
+@pytest.mark.parametrize("check_finds_nothing", [False, True], ids=["proof", "no-time"])
+def test_an_unfinished_recovery_gives_a_schedule_when_the_house_is_in_the_way(
+    check_finds_nothing: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The load leaves no room for the boiler in step 1, so it cannot do its best."""
+    solver = _PoorRecovery(monkeypatch, check_finds_nothing=check_finds_nothing)
+    case = _solve("boiler", _TANK, {"current_temp_c": 48.2}, load=[0.5, 7.0] + [0.5] * 14)
+    assert len(case.result.schedule) == 16
+    assert _power(case)[1] == 0.0
+    # The first attempt gives it, so every other limit is still hard.
+    assert list(solver.solves) == [1]
+
+
+def test_a_device_in_the_way_does_not_slow_the_others_down(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The boiler cannot run in step 0, also with help. The battery can still charge at once."""
+    _PoorRecovery(monkeypatch)
+    case = _solve(
+        "battery",
+        _BATTERY | {"charge_segments": [{"power_max_kw": 3.0, "efficiency": 1.0}]},
+        {"soc_kwh": 1.5},
+        load=[7.0] + [0.5] * 15,
+        sections={
+            "grid": {"import_limit_kw": 10.9, "export_limit_kw": 10.0},
+            "thermal_boilers": {"tank": _TANK | {"elec_power_kw": 8.0, "cop": 0.5}},
+        },
+        thermal_boiler_inputs={"tank": {"current_temp_c": 48.2}},
+    )
+    assert _soc(case)[:2] == [2.25, 3.0]
+    assert case.result.schedule[0].devices["tank"].kw == 0.0
+
+
+def test_a_recovery_with_a_proof_needs_no_further_solve(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    real = HighsSolverBackend.solve
+
+    def solve(backend: HighsSolverBackend, *limit: float, **options: Any) -> str:
+        calls.append(real(backend, *limit, **options))
+        return calls[-1]
+
+    monkeypatch.setattr(HighsSolverBackend, "solve", solve)
+    _solve("boiler", _TANK, {"current_temp_c": 48.2})
+    assert calls == ["optimal", "optimal"]
+
+
+@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption", "balanced"])
+def test_an_unfinished_recovery_in_the_second_attempt_stays_in_the_time_limit(
+    strategy: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The car cannot be charged in time, so its target gives way. The tank does not."""
+    solver = _PoorRecovery(monkeypatch, first_attempt_fails=True)
+    case = _solve(
+        "boiler",
+        _TANK,
+        {"current_temp_c": 48.2},
+        strategy=strategy,
+        sections={"ev_chargers": {"car": _CAR}},
+        ev_inputs={
+            "car": {
+                "soc_kwh": 10.0,
+                "available": True,
+                "window_latest": T0 + timedelta(hours=2),
+                "target_soc_kwh": 30.0,
+            }
+        },
+    )
+    assert list(solver.solves) == [1, 2]
+    assert _power(case)[:4] == [-4.0] * 4
+    assert solver.now <= 59.0 * (1 + 1e-9)
+
+
+def test_an_unfinished_recovery_leaves_the_second_attempt_its_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A full charge that is due needs one more solve, and minimize_consumption two."""
+    solver = _PoorRecovery(monkeypatch)
+    ratchet = {"enabled": True, "target_pct": 97.0, "hold_hours": 0.0}
+    case = _solve(
+        "battery",
+        _BATTERY | {"soc_ratchet": ratchet},
+        {"soc_kwh": 0.5, "last_full_utc": T0 - timedelta(days=30)},
+        strategy="minimize_consumption",
+    )
+    assert_valid(arbitrated(case))
+    # The recovery, the check, the full charge, and two for the strategy.
+    assert solver.solves == {1: 5}
+    assert solver.now <= 59.0 * 2 / 3 + 1e-6
 
 
 # --- Limits stay hard ---------------------------------------------------------

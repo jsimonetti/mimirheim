@@ -3,6 +3,7 @@
 Status: accepted
 Date: 2026-12-30 (recorded; taken over from IMPLEMENTATION_DETAILS)
 Extended: 2026-12-31, with limits that cannot be kept, what happens when the time runs out, a start for the solver, appliances that do not fit, and power that cannot change above a limit
+Extended: 2027-01-01, with a check after a recovery that is not finished
 
 ## Context
 
@@ -12,7 +13,7 @@ A measured state can lie outside its configured range: a tank above its setpoint
 
 - **The device returns as fast as it can, whatever the prices are.** It is slower only where the rest of the house is in the way. This holds for tanks, rooms, batteries, hybrid inverters and connected cars. README, "Measured states outside their range", describes what the user sees.
 - **A start inside the range changes nothing.** The model has no extra variables then, so the limits are hard and the solve takes as long as before.
-- **A solve of its own settles the recovery, before any costs.** It finds the smallest total delay, in kWh, and the later solves keep it. Costs can therefore not trade recovery for money, and nobody had to choose the weight of a penalty. The delay is usually zero, and then the gap of the solver plays no part. It gets a tenth of the time budget.
+- **A solve of its own settles the recovery, before any costs.** It finds the smallest total delay, in kWh, and the later solves keep it. Costs can therefore not trade recovery for money, and nobody had to choose the weight of a penalty. The delay is usually zero, and then the gap of the solver plays no part. It gets a tenth of the time budget. See "A recovery that is not finished" for when that is too short.
 - **A heat demand that is out of reach is lowered to what the heat pump can deliver**, with a warning. For a combined heat pump that is every step that hot water does not need, when the tank is heated as late as its minimum allows. No schedule leaves more steps for the house.
 - **The minimum gain never replaces the schedule by an idle one** while a battery, hybrid inverter or car has to recover.
 
@@ -69,6 +70,17 @@ The share was chosen from these measurements, with one thread and six solves at 
 | Largest deviation of the room, limit of 20 s | - | 7.7 to 11.9 C | 7.7 to 25.9 C | 1.8 to 25.9 C |
 
 These numbers were measured with the earlier solver, CBC. A third is the smallest share tried that gives a schedule on a slow computer too, and it costs ordinary households hardly more than a quarter. The excess of up to 1 second is the time to build the second model, and CBC stopping a little late; both also occurred before. The households that finish in the time of the first attempt get the same model. With a share of a third, 21 of the 22 that take 5 to 44 seconds got the same plan, each in a process of its own. The other one needed 35 seconds before, which is more than the search without preprocessing now gets (31.5 seconds). CBC can choose another plan when the computer is busy, or after other solves in the same process, also without this change.
+
+## A recovery that is not finished
+
+The solve for the smallest delay can run out of time with a plan that is far from the smallest. Its delay then became the limit for the later solves, for no reason. In the benchmark `cold_combi_tank_winter_48h` a tank was back above 42 C, and then cooled to 38.2 C because that was cheaper. HiGHS had stopped with a delay of up to 52 kWh, where zero is possible. So after an unfinished solve, one more solve checks which devices can do their best.
+
+- **Each device falls short either not at all, or by no more than in that plan.** The check looks for the devices that can do without, those with the largest delay first. The plan that was found stays allowed, so the check never leaves a house without a schedule.
+- **Without an answer in time, the limits are those of the unfinished plan,** as before. The next solve goes on from it.
+- **It only concerns a delay against the best that the device can do on its own.** For a limit that cannot be kept, such as a comfort band, the best is not known, so its shortfall stays as it was found. The check never makes it larger.
+- **It gets another tenth of the time of the attempt,** from the time for the costs. When the second attempt has a start, it is a twentieth, because `minimize_consumption` needs the rest. A full charge that is due gives up the same time, so a cycle does not become longer. With a proof from the first solve there is no check.
+
+The check takes 1.5 to 2.5 seconds in that benchmark, of the 3.9 that it may use, with one thread. As a harder test, 304 random households of each generated kind got the slowest recovery there is in place of the fastest. Without the check 192 schedules broke a rule, and with it one did, see "Known limitations". Every household kept its schedule.
 
 ## A start for the solver
 
@@ -137,6 +149,7 @@ Loads, panels that cannot be limited and appliances with a published start can n
 
 ## Known limitations
 
+- After an unfinished recovery, a device that the rest of the house holds up for one step may fall short by all that the unfinished plan did. The check knows only "its best" and "as in the plan".
 - The smallest total of power above a limit decides, not the highest peak. Two steps of 2 kW above it count the same as one of 4 kW.
 - Everything else gives way to a limit on grid power. A tank can therefore cool below its minimum to have room for sun later, or an appliance can run after its window, when that lowers the export above a limit.
 - A late start is not remembered. Once the window has no room left for a run, the next solve no longer plans the appliance, unless the automation has published the start on `topic_committed_start_time`. mimirheim cannot tell a late run from a window that was never cleared.

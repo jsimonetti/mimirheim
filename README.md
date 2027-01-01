@@ -131,7 +131,7 @@ The solver optimises the HP schedule to minimise energy cost while keeping indoo
 
 ### Measured states outside their range
 
-A tank can be hotter than its setpoint, a room colder than its comfort band, and a battery emptier than `min_soc_kwh`. The schedule then brings that state back to its range as fast as the device can, whatever the prices are and with any strategy. It is slower only where the rest of the house is in the way, for example when the grid connection cannot carry more. Once the state is back, the limits are hard again.
+A tank can be hotter than its setpoint, a room colder than its comfort band, and a battery emptier than `min_soc_kwh`. The schedule then brings that state back to its range as fast as the device can, whatever the prices are and with any strategy. It is slower only where the rest of the house is in the way, for example when the grid connection cannot carry more. Once the state is back, the limits are hard again. Only when the solver runs out of time for this part can a device recover more slowly than needed, or leave its range again.
 
 - A tank above `setpoint_c` or a room above `comfort_max_c` only cools down. The device stays off until heat fits again, and in warm weather a room can stay too warm.
 - A battery, hybrid inverter or connected EV below `min_soc_kwh` charges at full power, also from the grid. Above `capacity_kwh` it discharges. An EV that cannot discharge stays where it is.
