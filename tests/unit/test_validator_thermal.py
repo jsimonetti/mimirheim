@@ -493,6 +493,88 @@ def test_btm_08_a_room_is_not_overheated_before_frost() -> None:
     assert_breaks(_room([4.0, 0.0, 4.0, 4.0], 20.0, **frost), "BTM-08", step=0, device="dev")
 
 
+def _room_in_the_sun(
+    kw: list[float], sun_kw: list[float], *, export_kw: float = 2.0, highest: float = 21.0, **config: Any
+) -> Case:
+    """Heat a room of 20 C in a house that exports ``export_kw`` at most."""
+    heat_pump = _ON_OFF | {"elec_power_kw": 4.0} | config
+    return Case(
+        config=household(
+            grid={"import_limit_kw": 10.0, "export_limit_kw": export_kw},
+            space_heating_hps={
+                "dev": heat_pump | {"building_thermal": _HOUSE | {"comfort_max_c": highest}}
+            },
+            pv_arrays={"roof": {"max_power_kw": 10.0}},
+        ),
+        bundle=bundle(
+            len(kw),
+            space_heating_inputs={
+                "dev": {
+                    "heat_needed_kwh": 0.0,
+                    "current_indoor_temp_c": 20.0,
+                    "outdoor_temp_forecast_c": [10.0] * len(kw),
+                }
+            },
+            pv_forecast=sun_kw,
+            pv_forecasts={"roof": sun_kw},
+        ),
+        result=schedule(
+            [p - s for p, s in zip(kw, sun_kw, strict=True)],
+            {"dev": ("space_heating_hp", [-p for p in kw], None), "roof": ("pv", sun_kw, None)},
+        ),
+    )
+
+
+def test_btm_01_a_room_may_be_too_cold_to_keep_the_power_within_the_limit() -> None:
+    """Below 20.5 C heat fits only in step 1 or in step 2, and step 1 keeps the room warm.
+
+    Without heat in step 2, that step has 4 kW too much sun.
+    """
+    late, sun = [0.0, 0.0, 4.0], [0.0, 0.0, 6.0]
+    assert check(_room_in_the_sun(late, sun, highest=20.5)) == []
+    for case in (
+        _room_in_the_sun(late, [0.0] * 3, highest=20.5),
+        _room_in_the_sun(late, sun, highest=20.5, export_kw=6.0),
+    ):
+        assert_breaks(case, "BTM-01", step=1, device="dev")
+
+
+def test_btm_01_another_plan_can_keep_the_band_when_the_simple_one_costs_power() -> None:
+    """Heat as soon as it fits is in steps 0 and 2, and leaves 4 kW too much sun in step 1.
+
+    Heat in step 1 alone gives 19, 20.1 and 19.09 C.
+    """
+    sun = [0.0, 6.0, 0.0]
+    assert check(_room_in_the_sun([0.0, 4.0, 0.0], sun)) == []
+    assert_breaks(_room_in_the_sun([0.0, 4.0, 4.0], sun), "BTM-01", step=2, device="dev")
+
+
+def test_btm_01_heat_that_would_run_too_short_is_not_asked_for() -> None:
+    """Only heat in step 1 alone keeps the band without too much sun, see the test above."""
+    sun = [0.0, 6.0, 0.0]
+    case = _room_in_the_sun([0.0, 4.0, 4.0], sun, min_run_steps=2)
+    assert "BTM-01" not in {v.rule for v in check(case)}
+
+
+def test_btm_01_a_staged_heat_pump_can_keep_the_band_at_another_power() -> None:
+    """It takes the sun of step 1 at 4 kW, which gives 19.68 C. Step 2 then needs heat too."""
+    sun = [0.0, 6.0, 0.0]
+    good = _room_in_the_sun([0.0, 4.0, 2.0], sun, stages=_STAGES, elec_power_kw=None, cop=None)
+    assert check(good) == []
+    bad = _room_in_the_sun([0.0, 4.0, 0.0], sun, stages=_STAGES, elec_power_kw=None, cop=None)
+    assert_breaks(bad, "BTM-01", step=2, device="dev")
+
+
+def test_btm_01_a_room_as_warm_as_the_simple_plan_passes_at_the_edge_of_the_tolerance() -> None:
+    """At full power the room ends 0.999 mK too cold, and with 0.1 W less 1.025 mK."""
+    config = _STAGED | {"building_thermal": _HOUSE}
+    frost = {"outdoor_temp_forecast_c": [10.0, -16.63499]}
+    state = {"heat_needed_kwh": 0.0, "current_indoor_temp_c": 20.0} | frost
+    assert check(_case("space_heating_hp", [4.9999, 5.0], config, state)) == []
+    case = _case("space_heating_hp", [4.9, 5.0], config, state)
+    assert_breaks(case, "BTM-01", step=1, device="dev")
+
+
 def test_btm_02_a_room_outside_its_band_must_recover() -> None:
     assert check(_room([4.0, 4.0], 15.0)) == []
     assert check(_room([0.0, 0.0], 25.0)) == []

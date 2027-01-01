@@ -7,15 +7,21 @@ The BTM rules cover combined heat pumps too, because the building does not
 depend on what heats it.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
+from functools import partial
+from itertools import pairwise
 
 from mimirheim.config.schema import BuildingThermalConfig, CombiHeatPumpConfig, SpaceHeatingConfig
 from mimirheim.core.bundle import CombiHeatPumpInputs, SpaceHeatingInputs
+from tests.validator.connection import excess_with
 from tests.validator.engine import STEP_HOURS, TOLERANCE, Case, Finding, rule
 from tests.validator.thermal import (
     KWH_PER_LITRE_K,
+    Excess,
+    HeatChoice,
     heat_as_soon_as_it_fits,
+    least_room_shortfall,
     lowest_safe_temperatures,
     off_or_rated,
     possible_power,
@@ -32,6 +38,9 @@ from tests.validator.thermal import (
 # Allowed deviation of the shortfall of a room, in K for each step. The solver
 # minimises the total, which it proves to about a thousandth.
 _SHORTFALL_TOLERANCE_K = 1e-3
+# Shortfalls that differ by less are the same. The solver keeps the power of each step to
+# about 1e-4 kW, which moves a room by less than this.
+_SAME_SHORTFALL_K = 1e-4
 
 
 def _heat_pumps(
@@ -198,7 +207,13 @@ class _Room:
             that is needed in that step.
         plans: Other ways to divide the steps of the heat pump: the most heat for
             the room in each step, and whether the step is used for water.
-        lowest_kw: The least heat of a heat pump with stages. None if it is on or off.
+        stages: Power and heat of each stage, from off to the top. A heat pump that is
+            on or off has two.
+        any_power: Whether it can also run between its stages.
+        water_kw: The power when it heats water.
+        drawn_kw: The power that it draws in the schedule, for water too.
+        above: The power above each limit when the heat pump draws more in a step, or
+            less. See ``excess_with``.
         minimum_steps: The minimum run.
     """
 
@@ -209,7 +224,11 @@ class _Room:
     heat_kw: list[float]
     possible_kw: list[float]
     plans: list[tuple[list[float], list[bool]]]
-    lowest_kw: float | None
+    stages: list[tuple[float, float]]
+    any_power: bool
+    water_kw: float
+    drawn_kw: list[float]
+    above: Callable[[int, float], Excess | None]
     minimum_steps: int
 
     def starts_outside(self) -> bool:
@@ -228,28 +247,100 @@ class _Room:
         plan out, so a schedule may do better but never worse. When the simple
         plan stays in the band, the band can be kept. It can also be possible
         when the simple plan fails, which tests find by trying every schedule.
+
+        Power above a limit goes before the room (ADR 0013 of mimirheim). So when the
+        simple plan needs more of it than the schedule, another plan is searched that
+        does not.
         """
         if self.start_c is None or self.outdoor_c is None or self.starts_outside():
             return 0.0, 0.0
         missed = room_shortfall(self.building, self.start_c, self.outdoor_c, self.heat_kw)
         possible = missed
+        lowest_kw = self.stages[1][1] if self.any_power else None
         for most_kw, water in self.plans:
             simple = heat_as_soon_as_it_fits(
-                self.building, self.start_c, self.outdoor_c, most_kw, self.lowest_kw
+                self.building, self.start_c, self.outdoor_c, most_kw, lowest_kw
             )
             if not any(water):
                 simple = without_short_runs(simple, self.minimum_steps)
             both = [max(kw, float(w)) for kw, w in zip(simple, water, strict=True)]
             if without_short_runs(both, self.minimum_steps) == both:
                 shortfall = room_shortfall(self.building, self.start_c, self.outdoor_c, simple)
+                if shortfall < possible and not self._is_affordable(simple, water):
+                    shortfall = least_room_shortfall(
+                        self.building,
+                        self.start_c,
+                        self.outdoor_c,
+                        self._choices(water),
+                        self._above_now(),
+                        self.minimum_steps,
+                    )
                 possible = min(possible, shortfall)
         return missed, possible
+
+    def _above_with(self, t: int, power_kw: float) -> Excess | None:
+        """Return the power above the limits when the heat pump draws ``power_kw`` in a step."""
+        more_kw = power_kw - self.drawn_kw[t]
+        return self.above(t, more_kw if abs(more_kw) > TOLERANCE else 0.0)
+
+    def _above_now(self) -> Excess:
+        """Return the power above each limit in the schedule, added up over all steps."""
+        return _sum_of([self.above(t, 0.0) or (0.0, 0.0) for t in range(len(self.drawn_kw))])
+
+    def _is_affordable(self, heat_kw: list[float], water: list[bool]) -> bool:
+        """Return whether a plan needs no more power above the limits than the schedule."""
+        above = []
+        for t, (kw, for_water) in enumerate(zip(heat_kw, water, strict=True)):
+            needed = self._above_with(t, self.water_kw if for_water else self._power_kw(kw))
+            if needed is None:
+                return False
+            above.append(needed)
+        return all(
+            new <= now + TOLERANCE
+            for new, now in zip(_sum_of(above), self._above_now(), strict=True)
+        )
+
+    def _power_kw(self, heat_kw: float) -> float:
+        """Return the least power that gives this heat. Between two stages it is in proportion."""
+        for (low_kw, low_heat), (high_kw, high_heat) in pairwise(self.stages):
+            if heat_kw <= high_heat + TOLERANCE:
+                share = (heat_kw - low_heat) / (high_heat - low_heat) if high_heat > low_heat else 1.0
+                return low_kw + min(1.0, max(0.0, share)) * (high_kw - low_kw)
+        return self.stages[-1][0]
+
+    def _choices(self, water: list[bool]) -> list[list[HeatChoice]]:
+        """Return what the heat pump can do in each step: each stage, and what it does now."""
+        choices = []
+        for t, for_water in enumerate(water):
+            if for_water:
+                options = [(self.water_kw, 0.0)]
+            else:
+                options = [*self.stages]
+                if self.any_power and self.heat_kw[t] > TOLERANCE:
+                    options.append((self.drawn_kw[t], self.heat_kw[t]))
+            choices.append(
+                [
+                    HeatChoice(heat, power > TOLERANCE, above)
+                    for power, heat in options
+                    if (above := self._above_with(t, power)) is not None
+                ]
+            )
+        return choices
+
+
+def _sum_of(above: Sequence[Excess]) -> Excess:
+    """Add up the power above each limit over all steps."""
+    return sum(a for a, _ in above), sum(b for _, b in above)
 
 
 def _rooms(case: Case) -> Iterator[_Room]:
     for name, config, inputs, power in _heat_pumps(case):
         if config.building_thermal is not None:
-            stages = config.stages
+            if config.stages is not None:
+                stages = [(stage.elec_kw, stage.elec_kw * stage.cop) for stage in config.stages]
+            else:
+                assert config.elec_power_kw is not None and config.cop is not None
+                stages = [(0.0, 0.0), (config.elec_power_kw, config.elec_power_kw * config.cop)]
             possible = _possible_heat_kw(case, config, power)
             yield _Room(
                 name,
@@ -259,7 +350,11 @@ def _rooms(case: Case) -> Iterator[_Room]:
                 _heat_kw(config, power),
                 possible,
                 [(possible, [False] * len(power))],
-                stages[1].elec_kw * stages[1].cop if stages is not None else None,
+                stages,
+                config.stages is not None,
+                0.0,
+                power,
+                partial(excess_with, case),
                 config.min_run_steps,
             )
     for name, combi in case.config.combi_heat_pumps.items():
@@ -286,7 +381,11 @@ def _rooms(case: Case) -> Iterator[_Room]:
                     ([kw * combi.cop_sh * (not w) for kw, w in zip(most, used, strict=True)], used)
                     for used in divisions
                 ],
-                None,
+                [(0.0, 0.0), (combi.elec_power_kw, combi.elec_power_kw * combi.cop_sh)],
+                False,
+                combi.elec_power_kw,
+                total,
+                partial(excess_with, case),
                 combi.min_run_steps,
             )
 
@@ -295,11 +394,14 @@ def _rooms(case: Case) -> Iterator[_Room]:
 def room_stays_comfortable(case: Case) -> Iterator[Finding]:
     """A room that starts between ``comfort_min_c`` and ``comfort_max_c`` stays there.
 
-    When that is impossible, BTM-08 applies.
+    When that is impossible, BTM-08 applies. A room at the edge of the tolerance passes
+    if it is as good as the plan that it is compared with.
     """
     for room in _rooms(case):
-        _, possible = room.shortfalls()
-        if not room.starts_outside() and possible <= _SHORTFALL_TOLERANCE_K:
+        missed, possible = room.shortfalls()
+        if room.starts_outside() or possible > _SHORTFALL_TOLERANCE_K:
+            continue  # BTM-02, or BTM-08
+        if room.start_c is None or not 0.0 < missed - possible <= _SAME_SHORTFALL_K:
             yield from room.findings()
 
 

@@ -7,6 +7,7 @@ classes. Holds no rules.
 
 import math
 from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 
 from mimirheim.config.schema import (
     BuildingThermalConfig,
@@ -27,6 +28,9 @@ _TEMPERATURE_TOLERANCE = 1e-3
 
 # Keeps float error from making a tank that is exactly warm enough too cold.
 _ROUNDING_K = 1e-6
+
+# Room temperatures that differ by less are followed as one in ``least_room_shortfall``.
+_SAME_ROOM_K = 1e-4
 
 # Power in kW above the limit of the connection, and above the cap of ``constraints``.
 type Excess = tuple[float, float]
@@ -438,6 +442,78 @@ def heat_as_soon_as_it_fits(
         plan.append(kw)
         indoor = _room_after(building, indoor, outside, kw)
     return plan
+
+
+@dataclass(frozen=True)
+class HeatChoice:
+    """What a heat pump can do in one step.
+
+    Attributes:
+        heat_kw: Heat for the room.
+        runs: Whether the compressor runs, for the room or for hot water.
+        above: Power above each limit, see ``Excess``.
+    """
+
+    heat_kw: float
+    runs: bool
+    above: Excess
+
+
+def least_room_shortfall(
+    building: BuildingThermalConfig,
+    start_c: float,
+    outdoor_c: Sequence[float],
+    choices: Sequence[Sequence[HeatChoice]],
+    most: Excess,
+    minimum_steps: int,
+) -> float:
+    """Return ``room_shortfall`` of the best plan found, or infinity when there is none.
+
+    The house can carry out every plan that counts: no run is too short, no heat makes
+    the room too warm, and the power above the limits is not more than ``most``. Of plans
+    that lead to almost the same temperature, only some are followed further. So a better
+    plan can exist, but a room is never blamed for a plan that the house cannot carry out.
+
+    Args:
+        building: The thermal model of the building.
+        start_c: Measured indoor temperature at the start of the horizon.
+        outdoor_c: Forecast of the outdoor temperature per step.
+        choices: What the heat pump can do in each step.
+        most: The highest sum over the steps, for each limit.
+        minimum_steps: The minimum run.
+    """
+    # By the length of the run that goes on and the rounded temperature: the real
+    # temperature, and each sum of the power above the limits with the shortfall.
+    plans: dict[tuple[int, int], tuple[float, set[tuple[float, float, float]]]]
+    plans = {(0, 0): (start_c, {(0.0, 0.0, 0.0)})}
+    for outside, options in zip(outdoor_c, choices, strict=False):
+        longer: dict[tuple[int, int], tuple[float, set[tuple[float, float, float]]]] = {}
+        for (run, _), (before, sums) in plans.items():
+            for option in options:
+                after = _room_after(building, before, outside, option.heat_kw)
+                too_warm = option.heat_kw > 0.0 and after > building.comfort_max_c + _ROUNDING_K
+                if too_warm or (not option.runs and 0 < run < minimum_steps):
+                    continue
+                missed = max(0.0, building.comfort_min_c - after, after - building.comfort_max_c)
+                key = (
+                    min(run + 1, max(1, minimum_steps)) if option.runs else 0,
+                    round(after / _SAME_ROOM_K),
+                )
+                added = {
+                    (connection + option.above[0], cap + option.above[1], total + missed)
+                    for connection, cap, total in sums
+                    if connection + option.above[0] <= most[0] + TOLERANCE
+                    and cap + option.above[1] <= most[1] + TOLERANCE
+                }
+                if not added:
+                    continue
+                # The first temperature stands for the others. To mix their sums would
+                # describe plans that nobody can carry out.
+                kept_c, kept = longer.setdefault(key, (after, set()))
+                if abs(kept_c - after) <= _ROUNDING_K:
+                    kept.update(added)
+        plans = {key: (c, _without_worse(sums)) for key, (c, sums) in longer.items()}
+    return min((total for _, sums in plans.values() for _, _, total in sums), default=math.inf)
 
 
 def tank_is_full(
