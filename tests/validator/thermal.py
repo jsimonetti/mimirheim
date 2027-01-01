@@ -5,6 +5,7 @@ the docstrings of the configuration models, without reference to the device
 classes. Holds no rules.
 """
 
+import math
 from collections.abc import Iterator, Sequence
 
 from mimirheim.config.schema import (
@@ -26,6 +27,9 @@ _TEMPERATURE_TOLERANCE = 1e-3
 
 # Keeps float error from making a tank that is exactly warm enough too cold.
 _ROUNDING_K = 1e-6
+
+# Power in kW above the limit of the connection, and above the cap of ``constraints``.
+type Excess = tuple[float, float]
 
 
 def possible_power(case: Case, power_kw: Sequence[float], most_kw: float) -> list[float]:
@@ -118,18 +122,17 @@ def tank_findings(
     start_c: float,
     heat_kw: Sequence[float],
     possible_heat_kw: Sequence[float],
-    simple_plan_kw: Sequence[float],
+    least_cold_k: float,
 ) -> Iterator[Finding]:
     """Yield a finding for each step in which the tank leaves its range.
 
     A tank that starts outside its range must return to it with all the heat
     that is possible, or without any heat.
 
-    When even a simple plan leaves a tank too cold that did not start so, the
-    tank may be too cold, but added up over all steps no colder than in that plan.
-    The house can carry the plan out, so a schedule may do better but never worse.
-    The tank can also stay warm when the simple plan fails, which tests find by
-    trying every schedule.
+    When another plan that the house can carry out leaves a tank too cold as well
+    that did not start so, the tank may be too cold, but added up over all steps no
+    colder than in that plan. A schedule may do better but never worse. A plan that
+    nobody looked at can still be better, which tests find by trying every schedule.
 
     Args:
         config: The device that heats the tank.
@@ -137,11 +140,10 @@ def tank_findings(
         start_c: Measured temperature at the start of the horizon.
         heat_kw: Heat that goes into the tank in each step.
         possible_heat_kw: The most heat that could go into it in each step.
-        simple_plan_kw: The heat of a plan that ``water_as_soon_as_it_fits`` made.
+        least_cold_k: How much too cold the tank is in that other plan, see ``too_cold_k``.
     """
-    allowed = _too_cold(config, start_c, simple_plan_kw)
-    if start_c >= config.min_temp_c and max(allowed, default=0.0) > _TEMPERATURE_TOLERANCE:
-        yield from _lost_tank_findings(config, device, start_c, heat_kw, sum(allowed))
+    if start_c >= config.min_temp_c and least_cold_k > _TEMPERATURE_TOLERANCE:
+        yield from _lost_tank_findings(config, device, start_c, heat_kw, least_cold_k)
         return
     before = start_c
     for t, kw in enumerate(heat_kw):
@@ -180,6 +182,66 @@ def _too_cold(
 ) -> list[float]:
     """Return for each step how many degrees the tank is below ``min_temp_c``."""
     return [max(0.0, config.min_temp_c - c) for c in _tank_temperatures(config, start_c, heat_kw)]
+
+
+def too_cold_k(
+    config: ThermalBoilerConfig | CombiHeatPumpConfig, start_c: float, heat_kw: Sequence[float]
+) -> float:
+    """Return the degrees below ``min_temp_c``, added up over all steps."""
+    return sum(_too_cold(config, start_c, heat_kw))
+
+
+def least_too_cold_k(
+    config: ThermalBoilerConfig,
+    start_c: float,
+    excess: Sequence[tuple[Excess | None, Excess | None]],
+    most: Excess,
+) -> float:
+    """Return ``too_cold_k`` of the plan that keeps the tank the warmest.
+
+    Every plan counts that the boiler can carry out without more power above the
+    limits than ``most``. The temperature follows from the number of steps with heat so
+    far, so plans with the same number are compared, and not every plan apart.
+
+    Args:
+        config: The boiler.
+        start_c: Measured temperature at the start of the horizon, not below
+            ``min_temp_c``.
+        excess: For each step the power above each limit without heat and with heat.
+            None if the house may not do that.
+        most: The highest sum over the steps, for each limit.
+    """
+    rise = config.elec_power_kw * config.cop * STEP_HOURS / (config.volume_liters * KWH_PER_LITRE_K)
+    # By the steps with heat so far and the length of the run that goes on, each sum of
+    # the power above the limits with the degrees below the minimum.
+    plans: dict[tuple[int, int], set[tuple[float, float, float]]] = {(0, 0): {(0.0, 0.0, 0.0)}}
+    for t, choices in enumerate(excess):
+        longer: dict[tuple[int, int], set[tuple[float, float, float]]] = {}
+        for (heated, run), sums in plans.items():
+            at_rest = start_c - config.cooling_rate_k_per_hour * STEP_HOURS * (t + 1) + rise * heated
+            full = at_rest + rise > config.setpoint_c + _ROUNDING_K
+            for on, above in enumerate(choices):
+                stops_too_soon = not on and 0 < run < config.min_run_steps and not full
+                if above is None or (on and full) or stops_too_soon:
+                    continue
+                cold = max(0.0, config.min_temp_c - at_rest - rise * on)
+                longer.setdefault((heated + on, (run + 1) * on), set()).update(
+                    (connection + above[0], cap + above[1], degrees + cold)
+                    for connection, cap, degrees in sums
+                    if connection + above[0] <= most[0] + TOLERANCE
+                    and cap + above[1] <= most[1] + TOLERANCE
+                )
+        plans = {key: _without_worse(sums) for key, sums in longer.items()}
+    return min((degrees for sums in plans.values() for _, _, degrees in sums), default=math.inf)
+
+
+def _without_worse(sums: set[tuple[float, float, float]]) -> set[tuple[float, float, float]]:
+    """Leave out each plan when another one is at least as good in all three numbers."""
+    kept: list[tuple[float, float, float]] = []
+    for plan in sorted(sums):
+        if not any(all(a <= b + _ROUNDING_K for a, b in zip(k, plan, strict=True)) for k in kept):
+            kept.append(plan)
+    return set(kept)
 
 
 def _lost_tank_findings(

@@ -154,6 +154,122 @@ def test_tb_02_a_tank_is_not_heated_above_its_setpoint_to_stay_warm() -> None:
     assert_breaks(_boiler([4.0, 0.0, 0.0, 0.0], 50.2, **small), "TB-02", step=0, device="dev")
 
 
+def _in_the_sun(kw: list[float], sun_kw: list[float], export_kw: float = 2.0, **panels: Any) -> Case:
+    """Heat a tank that cools by 0.1 C in a step, in a house that exports ``export_kw`` at most.
+
+    The water starts at 50.15 C, so after two steps it is 0.05 C too cold. Heat adds 1 C
+    and the tank is full at 50.9 C, so heat fits only once, and not before step 2.
+    """
+    tank = _TANK | {"cooling_rate_k_per_hour": 0.4, "setpoint_c": 50.9}
+    return Case(
+        config=household(
+            grid={"import_limit_kw": 10.0, "export_limit_kw": export_kw},
+            thermal_boilers={"dev": tank},
+            pv_arrays={"roof": {"max_power_kw": 10.0} | panels},
+        ),
+        bundle=bundle(
+            len(kw),
+            thermal_boiler_inputs={"dev": {"current_temp_c": 50.15}},
+            pv_forecast=sun_kw,
+            pv_forecasts={"roof": sun_kw},
+        ),
+        result=schedule(
+            [p - s for p, s in zip(kw, sun_kw, strict=True)],
+            {"dev": ("thermal_boiler", [-p for p in kw], None), "roof": ("pv", sun_kw, None)},
+        ),
+    )
+
+
+def test_tb_02_a_tank_may_be_too_cold_to_keep_the_power_within_the_limit() -> None:
+    """Heat in step 2 would be better for the tank, but leaves 4 kW too much sun in step 3."""
+    late = [0.0, 0.0, 0.0, 4.0]
+    assert check(_in_the_sun(late, [0.0, 0.0, 0.0, 6.0])) == []
+    assert_breaks(_in_the_sun(late, [0.0] * 4), "TB-02", step=None, device="dev")
+    assert_breaks(_in_the_sun(late, [0.0, 0.0, 0.0, 6.0], 6.0), "TB-02", step=None, device="dev")
+
+
+def test_tb_02_a_tank_may_not_be_colder_for_the_same_power_above_the_limit() -> None:
+    """Heat takes away 4 kW of the sun in step 2 or in step 3, and step 2 is better."""
+    sun = [0.0, 0.0, 6.0, 6.0]
+    assert check(_in_the_sun([0.0, 0.0, 4.0, 0.0], sun)) == []
+    assert_breaks(_in_the_sun([0.0, 0.0, 0.0, 4.0], sun), "TB-02", step=None, device="dev")
+
+
+@pytest.mark.parametrize(
+    "panels",
+    [
+        {"capabilities": {"power_limit": True}},
+        {"capabilities": {"on_off": True}},
+        {"production_stages": [0.0, 2.0, 6.0]},
+    ],
+)
+def test_tb_02_panels_that_can_give_less_are_no_reason_for_a_cold_tank(panels: dict[str, Any]) -> None:
+    late = _in_the_sun([0.0, 0.0, 0.0, 4.0], [0.0, 0.0, 0.0, 6.0], **panels)
+    assert "TB-02" in {v.rule for v in check(late)}
+
+
+def test_tb_02_a_battery_that_can_give_less_is_no_reason_for_a_cold_tank() -> None:
+    """The house may not export, and the battery gives the heat of step 3. Step 2 is better."""
+    kw = [0.0, 0.0, 0.0, 4.0]
+    case = Case(
+        config=household(
+            grid={"import_limit_kw": 10.0, "export_limit_kw": 0.0},
+            thermal_boilers={"dev": _TANK | {"cooling_rate_k_per_hour": 0.4, "setpoint_c": 50.9}},
+            batteries={
+                "battery": {
+                    "capacity_kwh": 10.0,
+                    "charge_segments": [{"power_max_kw": 5.0, "efficiency": 1.0}],
+                    "discharge_segments": [{"power_max_kw": 5.0, "efficiency": 1.0}],
+                }
+            },
+        ),
+        bundle=bundle(
+            4,
+            thermal_boiler_inputs={"dev": {"current_temp_c": 50.15}},
+            battery_inputs={"battery": {"soc_kwh": 5.0}},
+        ),
+        result=schedule(
+            [0.0] * 4,
+            {
+                "dev": ("thermal_boiler", [-p for p in kw], None),
+                "battery": ("battery", kw, [5.0, 5.0, 5.0, 4.0]),
+            },
+        ),
+    )
+    assert "TB-02" in {v.rule for v in check(case)}
+
+
+def test_tb_02_heat_that_would_run_too_short_is_not_asked_for() -> None:
+    """A load leaves room only in step 1 and from step 3, and a run takes two steps."""
+    kw, load = [0.0, 0.0, 0.0, 4.0, 4.0], [5.0, 0.0, 5.0, 0.0, 0.0]
+
+    def case(min_run_steps: int) -> Case:
+        tank = _TANK | {"min_run_steps": min_run_steps}
+        return Case(
+            config=household(
+                grid={"import_limit_kw": 5.0, "export_limit_kw": 5.0},
+                thermal_boilers={"dev": tank},
+                static_loads={"load": {}},
+            ),
+            bundle=bundle(
+                5,
+                thermal_boiler_inputs={"dev": {"current_temp_c": 50.9}},
+                base_load_forecast=load,
+                static_load_forecasts={"load": load},
+            ),
+            result=schedule(
+                [a + b for a, b in zip(kw, load, strict=True)],
+                {
+                    "dev": ("thermal_boiler", [-p for p in kw], None),
+                    "load": ("static_load", [-p for p in load], None),
+                },
+            ),
+        )
+
+    assert check(case(min_run_steps=2)) == []
+    assert_breaks(case(min_run_steps=0), "TB-02", step=1, device="dev")
+
+
 def test_tb_02_a_tank_that_cannot_recover_is_not_blamed() -> None:
     assert check(_boiler([0.0, 0.0], 61.0, cooling_rate_k_per_hour=0.0)) == []
     assert check(_boiler([4.0, 4.0], 45.0, cooling_rate_k_per_hour=8.0)) == []

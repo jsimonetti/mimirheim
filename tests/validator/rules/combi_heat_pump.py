@@ -27,6 +27,7 @@ from tests.validator.thermal import (
     tank_findings,
     tank_is_full,
     tank_is_warm,
+    too_cold_k,
     water_as_late_as_allowed,
     water_as_soon_as_it_fits,
     without_short_runs,
@@ -153,7 +154,7 @@ def tank_and_heat_demand_are_met(case: Case) -> Iterator[Finding]:
             inputs.current_temp_c,
             [kw * config.cop_dhw for kw in water],
             [kw * config.cop_dhw for kw in possible],
-            simple,
+            too_cold_k(config, inputs.current_temp_c, simple),
         )
         space = case.internal(name, "space_heating_kw")
         yield from _house_before_water(config, name, inputs.current_temp_c, water, space)

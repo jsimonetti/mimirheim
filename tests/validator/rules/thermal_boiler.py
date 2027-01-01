@@ -3,14 +3,16 @@
 from collections.abc import Iterator
 
 from mimirheim.config.schema import ThermalBoilerConfig
+from tests.validator.connection import excess_with
 from tests.validator.engine import TOLERANCE, Case, Finding, rule
 from tests.validator.thermal import (
+    least_too_cold_k,
     off_or_rated,
     possible_power,
     short_runs,
     tank_findings,
     tank_is_full,
-    water_as_soon_as_it_fits,
+    too_cold_k,
 )
 
 
@@ -32,8 +34,13 @@ def boiler_is_off_or_at_rated_power(case: Case) -> Iterator[Finding]:
 def boiler_tank_stays_in_range(case: Case) -> Iterator[Finding]:
     """The water stays between ``min_temp_c`` and ``setpoint_c``, or returns there.
 
-    When nothing can keep it warm, it is too cold by as little as possible, and
-    heat never takes it above ``setpoint_c`` (ADR 0013 of mimirheim).
+    It may be too cold when something that goes first needs that, but by as little as
+    possible. Heat never takes it above ``setpoint_c`` (ADR 0013 of mimirheim).
+
+    A tank is too cold for no reason when another heating plan makes it less cold,
+    while the other devices keep their plan and the power above the limits does not
+    grow. A room or a window that lost something to the tank is therefore not blamed,
+    and neither is a tank that saves room for the sun.
     """
     for name, config, power in _boilers(case):
         start = case.bundle.thermal_boiler_inputs[name].current_temp_c
@@ -44,14 +51,24 @@ def boiler_tank_stays_in_range(case: Case) -> Iterator[Finding]:
             start,
             [kw * config.cop for kw in power],
             [kw * config.cop for kw in possible],
-            water_as_soon_as_it_fits(
-                config,
-                start,
-                [kw >= config.elec_power_kw - TOLERANCE for kw in possible],
-                config.elec_power_kw * config.cop,
-                config.min_run_steps,
-            ),
+            _least_cold_k(case, config, start, power),
         )
+
+
+def _least_cold_k(
+    case: Case, config: ThermalBoilerConfig, start_c: float, power_kw: list[float]
+) -> float:
+    """Return the degrees below the minimum, over all steps, that the house cannot prevent."""
+    now = too_cold_k(config, start_c, [kw * config.cop for kw in power_kw])
+    if start_c < config.min_temp_c or now <= TOLERANCE:
+        return now
+    excess = [
+        (excess_with(case, t, -kw), excess_with(case, t, config.elec_power_kw - kw))
+        for t, kw in enumerate(power_kw)
+    ]
+    actual = [excess_with(case, t, 0.0) or (0.0, 0.0) for t in range(len(power_kw))]
+    most = (sum(above[0] for above in actual), sum(above[1] for above in actual))
+    return min(now, least_too_cold_k(config, start_c, excess, most))
 
 
 @rule("TB-03")

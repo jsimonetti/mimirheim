@@ -55,6 +55,80 @@ def unavoidable_kw(case: Case, t: int, direction: str) -> float:
     return delivered if direction == "export" else -delivered
 
 
+def excess_with(case: Case, t: int, more_kw: float) -> tuple[float, float] | None:
+    """Return the power above the limits when a device draws more in step ``t``, or less.
+
+    All other devices keep their plan. Only panels that can be limited, and stores that
+    discharge, give less when the device draws less.
+
+    Args:
+        case: The schedule.
+        t: The step.
+        more_kw: The change of the power that the device draws. Negative is less.
+
+    Returns:
+        The power in kW above the limit of the connection, and above the cap of
+        ``constraints``. None if the house may not do this: only devices without a
+        choice may pass a limit, and by no more than they need.
+    """
+    step = case.result.schedule[t]
+    export_kw = step.grid_export_kw - step.grid_import_kw - more_kw
+    if not more_kw:
+        return _above_limits(case, export_kw)
+    found = []
+    for less_kw in _less_kw(case, t) if more_kw < 0.0 else [(0.0, 0.0)]:
+        kw = _as_far_as_allowed(case, export_kw - less_kw[0], less_kw[1])
+        above = _above_limits(case, kw)
+        needed_kw = unavoidable_kw(case, t, "export" if kw > 0.0 else "import")
+        if max(above) <= TOLERANCE or abs(kw) <= needed_kw + TOLERANCE:
+            found.append(above)
+    return min(found, default=None)
+
+
+def _less_kw(case: Case, t: int) -> list[tuple[float, float]]:
+    """Return by how much panels and stores could give less in step ``t``.
+
+    Each pair is a whole step of the panels that have only steps, and the most that the
+    other devices could give less, by any amount.
+    """
+    devices, config = case.result.schedule[t].devices, case.config
+    steps, any_amount = [0.0], 0.0
+    for name, panels in config.pv_arrays.items():
+        now_kw = devices[name].kw if name in devices else 0.0
+        if panels.production_stages:
+            lower = [kw for kw in panels.production_stages if kw < now_kw]
+        elif panels.capabilities.power_limit:
+            lower = []
+            any_amount += now_kw
+        else:
+            lower = [0.0] if panels.capabilities.on_off else []
+        steps = [less + more for less in steps for more in (0.0, *(now_kw - kw for kw in lower))]
+    for name in (*config.batteries, *config.hybrid_inverters, *config.ev_chargers):
+        if name in devices:
+            any_amount += max(0.0, devices[name].kw)
+    return [(less, any_amount) for less in steps]
+
+
+def _as_far_as_allowed(case: Case, export_kw: float, less_kw: float) -> float:
+    """Return the export after ``less_kw`` at most took away what is above a limit."""
+    cap = case.config.constraints.max_export_kw
+    limit = case.config.grid.export_limit_kw
+    allowed_kw = limit if cap is None else min(limit, cap)
+    return export_kw - min(less_kw, max(0.0, export_kw - allowed_kw))
+
+
+def _above_limits(case: Case, export_kw: float) -> tuple[float, float]:
+    """Return the power above the limit of the connection, and above the cap."""
+    grid, caps = case.config.grid, case.config.constraints
+    limit, cap = (
+        (grid.export_limit_kw, caps.max_export_kw)
+        if export_kw > 0.0
+        else (grid.import_limit_kw, caps.max_import_kw)
+    )
+    kw = abs(export_kw)
+    return max(0.0, kw - limit), 0.0 if cap is None else max(0.0, kw - cap)
+
+
 def what_could_help(case: Case, t: int, direction: str, excess_kw: float) -> str | None:
     """Return a change that lowers the excess in step ``t`` and touches no other step.
 
