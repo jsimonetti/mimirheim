@@ -1151,6 +1151,7 @@ uv run python scripts/check.py  # lint, import boundaries and all tests except b
 uv run pytest          # unit + scenario tests only (fast, no broker required)
 uv run pytest -m integration   # integration tests (in-process broker, slower)
 uv run pytest tests/scenarios/ --update-golden  # update golden files after an intended change in behaviour
+uv run python -m tests.benchmarks.run  # solve time of about 50 realistic households (not part of CI, takes a while)
 ```
 
 ### Test layers
