@@ -206,15 +206,17 @@ RUN apt-get update && \
     apt-get autoremove -y && \
     rm -rf /var/lib/apt/lists/* /tmp/s6-overlay-*.tar.xz
 
-# Create a non-root user for all services.
+# Create the user `app`. The services do not run as this user by default: they
+# run as root, or as the user that the operator chooses with `--user`. The
+# entry gives uid 1000 a name. See docs/adr/0006-one-user-for-the-whole-container.md.
 RUN groupadd -g 1000 app && \
     useradd -u 1000 -g app -d /app -s /sbin/nologin app
 
 # Copy the deps-only venv first. It is by far the largest layer, so it is
 # placed above everything that changes more often than the dependency set:
 # a bashio or uv bump must not force this layer to be materialised again.
-# No --chown, because nothing runs as `app` and the services only read the
-# venv; chowning it would rewrite ownership across the whole tree for nothing.
+# No --chown, because the services only read the venv, whatever user they run
+# as; chowning it would rewrite ownership across the whole tree for nothing.
 COPY --from=deps-builder /app/.venv /app/.venv
 
 COPY --from=bashio /usr/lib/bashio /usr/lib/bashio
