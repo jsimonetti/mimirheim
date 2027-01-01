@@ -154,6 +154,32 @@ and zonneplan cannot persist a refreshed token.
 The single-service examples below keep `:ro`, because none of the services shown
 there writes to `/config`.
 
+### Running as another user than root
+
+All services in the container run as the same user. By default that is root. There are two ways to change this:
+
+- **A rootless container runtime**, such as rootless podman. No option is needed: root in the container is then your own user on the host.
+- **The `--user` option**, with a numeric user and group:
+
+```sh
+# Once: give the user access to the configuration directory.
+sudo chown -R 1000:1000 /path/to/your/configs
+
+docker run -d \
+  --name mimirheim \
+  --user 1000:1000 \
+  -v /path/to/your/configs:/config \
+  -e TZ=Europe/Amsterdam \
+  -e MQTT_HOST=192.0.2.10 \
+  mimirheim
+```
+
+The user needs write access to the `/config` directory itself, and to every other mounted directory that a service writes to, such as the ones for dumps, reports and trained models. Files that an earlier container wrote as root can be readable by root only, so change their owner too.
+
+Do not combine `--user` with `--security-opt no-new-privileges`. s6-overlay then cannot prepare `/run`, and the container stops at the start.
+
+The services cannot each have their own user in one container. [ADR-0006](../docs/adr/0006-one-user-for-the-whole-container.md) has the reasons. For that separation, use separate containers.
+
 ### Running services in separate containers
 
 If you prefer to run each service in its own container — for instance to apply
