@@ -68,9 +68,9 @@ _SECOND_ATTEMPT_SHARE = 1.0 / 3.0
 # it, and minimize_consumption needs half for its last solve.
 _SHORTFALL_SHARE = 0.25
 
-# The same when the first attempt gave no proof. That solve then begins with a simple
-# plan and is usually done in a second, but on a slow computer a quarter is too short
-# for that second. See ADR 0013, "A start for the solver".
+# The same when the first attempt gave no proof. That solve begins with a simple plan
+# and is usually done in a second, but on a slow computer a quarter is too short for
+# that second. See ADR 0013, "A start for the solver".
 _SHORTFALL_SHARE_WITH_START = 0.4
 
 
@@ -316,7 +316,8 @@ def build_and_solve(bundle: SolveBundle, config: MimirheimConfig) -> SolveResult
         7. If a device starts outside its range, or has a heat demand that is
            out of reach, solve once for the fastest recovery and require it.
            When that runs out of time, solve once more, to see which devices can
-           still do their best.
+           still do their best. When the second attempt finds nothing and proves
+           nothing, try this step once more with more time.
         8. Call ``ObjectiveBuilder().build(...)`` to set the objective. For
            the ``minimize_consumption`` strategy this also runs a phase-1
            solve internally; ``build`` returns the solver budget that remains.
@@ -497,9 +498,10 @@ def _attempt(
     recheck_share = min(_RECHECK_SHARE, (0.5 - share) / 2.0)
     recheck_budget = config.solver.time_limit_seconds * recheck_share
     started = time.monotonic()
-    if limits_may_give and not must_give:
-        # The first attempt found nothing and proved nothing, so the search itself may
-        # be the problem. Each later solve goes on from the solution before it.
+    if limits_may_give:
+        # A proof that not every limit can be kept says nothing about how hard it is to
+        # find a plan that misses them. With a start the solver has one at once, and each
+        # later solve goes on from the solution before it.
         solver.suggest_start(_simple_start(ctx, grid, all_devices, bundle, config))
     settled = settle_shortfalls(
         ctx,
@@ -508,14 +510,27 @@ def _attempt(
         must_give=must_give,
         recheck_seconds=recheck_budget,
     )
+    most_seconds = recovery_budget + recheck_budget
+    care_budget = config.solver.time_limit_seconds / 3.0
+    if limits_may_give and settled == "infeasible" and not solver.last_status_proved_infeasible:
+        # Nothing was found in this small share of the time, which is no proof that there is
+        # nothing. So look once more, also in the time that a full charge could have had: no
+        # schedule at all is worse than a full charge that is not enforced.
+        most_seconds = recovery_budget + care_budget
+        settled = settle_shortfalls(
+            ctx,
+            max(0.0, most_seconds - (time.monotonic() - started)),
+            solve_time_utc=bundle.solve_time_utc,
+            must_give=must_give,
+            recheck_seconds=0.0,
+        )
     # A solver can take longer than it may. That must not use up the time for the
     # schedule itself.
     may_miss = bool(ctx.shortfalls or ctx.overruns or ctx.excesses)
-    most_seconds = recovery_budget + recheck_budget
     probe_seconds = min(time.monotonic() - started, most_seconds) if may_miss else 0.0
-    # What the check used. The full-charge target gives up that time, so a cycle that
-    # needs every solve does not become longer.
-    recheck_seconds = max(0.0, probe_seconds - recovery_budget)
+    # What was used above recovery_budget. The full-charge target gives up that time, so a
+    # cycle that needs every solve does not become longer.
+    care_budget -= max(0.0, probe_seconds - recovery_budget)
 
     fully_charging = [device for device in all_devices if isinstance(device, ChargesFully)]
     # Whether to give up. The second attempt has no use without a limit that can
@@ -523,8 +538,7 @@ def _attempt(
     # goes on: a solver can claim a proof that is wrong, see ADR 0001.
     hopeless = limits_may_give and (not may_miss or settled == "infeasible")
     if not hopeless:
-        care_budget = config.solver.time_limit_seconds / 3.0 - recheck_seconds
-        probe_seconds += _probe_care_targets(ctx, fully_charging, care_budget)
+        probe_seconds += _probe_care_targets(ctx, fully_charging, max(0.0, care_budget))
 
     # Carried on the result so the publisher can put the floor and the
     # last-full timestamp on a retained topic. That topic is also where the

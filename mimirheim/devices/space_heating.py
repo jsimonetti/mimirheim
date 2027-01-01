@@ -369,8 +369,7 @@ class SpaceHeatingDevice:
     ) -> StartPlan:
         """Return a plan that heats as soon as a whole run fits.
 
-        With power stages it uses the stage with the most heat. Only on or off is
-        suggested, so the solver still chooses the stage.
+        With power stages it uses the stage with the most heat.
         """
         cfg = self.config
         inputs = bundle.space_heating_inputs[self.name]
@@ -400,8 +399,16 @@ class SpaceHeatingDevice:
             min_run_steps=cfg.min_run_steps,
             may_stop_when_full=False,
         )
+        values = [(self._hp_on[t], float(plan[t] is not None)) for t in ctx.T]
+        if cfg.stages is not None:
+            # The stage in each step: without it, the solver begins between the lowest two,
+            # and the heat pump draws less than the rest of this start counts on.
+            running = cfg.stages.index(best)
+            values += [
+                (self._w[t][0 if heated is None else running], 1.0) for t, heated in enumerate(plan)
+            ]
         return StartPlan(
-            values=[(self._hp_on[t], float(plan[t] is not None)) for t in ctx.T],
+            values=values,
             power_kw=[0.0 if heated is None else power_kw for heated in plan],
         )
 
