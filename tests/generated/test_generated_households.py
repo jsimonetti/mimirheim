@@ -100,6 +100,10 @@ DEMANDING_SEEDS += ROUNDING_SEEDS
 # because of a difference in the last digits (ADR 0011, "The margin for rounding").
 FULL_CHARGE_SEEDS = [700273]
 DEMANDING_SEEDS += FULL_CHARGE_SEEDS
+# The tank of these combined heat pumps cools faster than it is heated. It needs every step,
+# and the log once promised the house 2.6 kWh.
+FAST_COOLING_SEEDS = [3845, 5405]
+DEMANDING_SEEDS += FAST_COOLING_SEEDS
 # Households with appliances that ask for much of the connection.
 CROWDED_SEEDS = [0, 1, 2, 6, 11, 15, 16, 17, 21, 22, 24, 25, 26, 27, 29, 34]
 CROWDED_SEEDS += ROUNDING_SEEDS + FULL_CHARGE_SEEDS + [620986]

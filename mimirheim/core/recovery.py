@@ -196,7 +196,7 @@ def reachable_demand(
     if not ctx.limits_may_give:
         logger.warning(
             "%s: the heat demand of %.1f kWh is out of reach. The heat pump can deliver at most "
-            "%.1f kWh within the horizon, so that is what is planned.",
+            "%.1f kWh within the horizon, so no more than that is planned.",
             device,
             needed_kwh,
             most_kwh,

@@ -32,6 +32,8 @@ For a start above the range both are added. The physics, the value at the end of
 
 A tank that starts above its setpoint follows its unheated temperature until heat fits again. It counts as full, so it may end a run that is too short.
 
+**Hot water that is needed later counts for a combined heat pump.** A tank that cools faster than it is heated can never catch up, so it gets its heat in time for the steps that follow. The house may then get nothing, although the tank is still warm.
+
 ## A limit that cannot be kept
 
 A device can also start inside its range and still be unable to keep a limit: a weak heat pump in severe frost, or a heat demand or departure target that the grid connection cannot carry. Four limits may then be missed: the comfort band of a room, the lowest temperature of a tank, the heat demand, and the departure target of a car.

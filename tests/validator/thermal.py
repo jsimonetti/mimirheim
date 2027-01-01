@@ -70,17 +70,45 @@ def water_as_late_as_allowed(config: CombiHeatPumpConfig, start_c: float, steps:
     """Return in which steps a combined heat pump heats its tank when it waits as long as it may.
 
     That needs the fewest steps: only when the tank would otherwise end a step
-    below ``min_temp_c``, and the heat fits below ``setpoint_c``.
+    below ``lowest_safe_temperatures``, and the heat fits below ``setpoint_c``.
     """
-    rise = config.elec_power_kw * config.cop_dhw * STEP_HOURS / (config.volume_liters * KWH_PER_LITRE_K)
+    return _water_to_stay_above(config, start_c, lowest_safe_temperatures(config, start_c, steps))
+
+
+def lowest_safe_temperatures(
+    config: CombiHeatPumpConfig, start_c: float, steps: int
+) -> list[float]:
+    """Return for the end of each step the lowest temperature from which the tank can stay warm.
+
+    That is ``min_temp_c``, unless the tank cools faster than it is heated. Then it
+    also has to hold what it loses in the steps that follow, with heat in all of them.
+    When nothing keeps the tank warm, no temperature is safe, and the result is
+    ``min_temp_c`` too.
+    """
+    lost_when_heated = max(0.0, config.cooling_rate_k_per_hour * STEP_HOURS - _rise_k(config))
+    lowest = [config.min_temp_c + lost_when_heated * later for later in reversed(range(steps))]
+    heat_kw = config.elec_power_kw * config.cop_dhw
+    plan = [heat_kw * step for step in _water_to_stay_above(config, start_c, lowest)]
+    return lowest if tank_can_stay_warm(config, start_c, plan) else [config.min_temp_c] * steps
+
+
+def _rise_k(config: CombiHeatPumpConfig) -> float:
+    """Return by how many degrees a step of heat warms the tank."""
+    return config.elec_power_kw * config.cop_dhw * STEP_HOURS / (config.volume_liters * KWH_PER_LITRE_K)
+
+
+def _water_to_stay_above(
+    config: CombiHeatPumpConfig, start_c: float, lowest_c: Sequence[float]
+) -> list[bool]:
+    """Return in which steps the tank is heated to end no step below its value in ``lowest_c``."""
     needed, temperature = [], start_c
-    for _ in range(steps):
+    for lowest in lowest_c:
         temperature -= config.cooling_rate_k_per_hour * STEP_HOURS
         # A step of heat that would pass the setpoint does not help the tank.
-        fits = temperature + rise <= config.setpoint_c + _ROUNDING_K
-        needed.append(temperature < config.min_temp_c - _ROUNDING_K and fits)
+        fits = temperature + _rise_k(config) <= config.setpoint_c + _ROUNDING_K
+        needed.append(temperature < lowest - _ROUNDING_K and fits)
         if needed[-1]:
-            temperature += rise
+            temperature += _rise_k(config)
     return needed
 
 

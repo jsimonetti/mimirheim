@@ -15,6 +15,7 @@ The numbers are round on purpose:
 
 from __future__ import annotations
 
+import itertools
 import logging
 import time
 from datetime import timedelta
@@ -288,6 +289,8 @@ def test_a_demand_that_is_just_in_reach_is_met_without_a_warning(
     assert not caplog.records
 
 
+@pytest.mark.rule("CHP-01")
+@pytest.mark.rule("CHP-05")
 def test_a_combi_gives_the_heat_that_hot_water_leaves_room_for(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -302,6 +305,7 @@ def test_a_combi_gives_the_heat_that_hot_water_leaves_room_for(
     assert "dev" in warning and "40.0" in warning and "30.0" in warning
 
 
+@pytest.mark.rule("CHP-05")
 def test_a_combi_meets_a_demand_that_just_fits_beside_hot_water(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -310,6 +314,56 @@ def test_a_combi_meets_a_demand_that_just_fits_beside_hot_water(
     assert sum(case.internal("dev", "space_heating_kw")) == pytest.approx(40.0)
     assert_valid(case)
     assert not caplog.records
+
+
+def _most_steps_for_the_house(start: float, cooling: float, steps: int) -> int:
+    """Return the most steps without water of any plan that keeps the tank from 50 to 60 C."""
+
+    def stays_in_range(water: tuple[int, ...]) -> bool:
+        ends = itertools.accumulate(water, lambda temp, on: temp - cooling + on, initial=start)
+        return all(50.0 - 1e-6 <= temp <= 60.0 + 1e-6 for temp in list(ends)[1:])
+
+    plans = itertools.product((0, 1), repeat=steps)
+    return max(steps - sum(water) for water in plans if stays_in_range(water))
+
+
+@pytest.mark.rule("CHP-05")
+@pytest.mark.parametrize(
+    ("start", "cooling", "house_steps"),
+    [
+        (54.0, 1.5, 0),  # heat in every step ends at 50 C, as in households 3845 and 5405
+        (54.9, 1.5, 0),  # ends at 50.9 C: a step less is 0.1 C too cold
+        (57.0, 1.5, 3),
+        (59.6, 2.0, 1),
+        (52.0, 1.0, 2),  # heat keeps the tank just where it is
+        (52.0, 0.5, 6),
+    ],
+)
+def test_a_combi_counts_on_the_steps_that_a_fast_cooling_tank_needs_later(
+    start: float, cooling: float, house_steps: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A tank that cools faster than it is heated needs its heat before it is too cold."""
+    assert _most_steps_for_the_house(start, cooling, 8) == house_steps
+    config = _COMBI | {"cooling_rate_k_per_hour": 4 * cooling}
+    with caplog.at_level(logging.INFO, logger="mimirheim.solver"):
+        case = _solve("combi", config, {"current_temp_c": start, "heat_needed_kwh": 40.0}, [0.3] * 8)
+    assert sum(case.internal("dev", "space_heating_kw")) == pytest.approx(4.0 * house_steps)
+    assert_valid(case)
+    # One step gives the house 3 kWh. Nothing else in the house is in the way, so
+    # there is no second message that says so.
+    [message] = [r.getMessage() for r in caplog.records if r.getMessage().startswith("dev")]
+    assert f"at most {3.0 * house_steps:.1f} kWh" in message
+
+
+@pytest.mark.rule("BTM-09")
+def test_a_cold_room_waits_for_the_steps_that_a_fast_cooling_tank_needs_later() -> None:
+    """The room starts below its band. The tank can spare three of eight steps."""
+    config = _COMBI | {"cooling_rate_k_per_hour": 6.0, "building_thermal": _HOUSE}
+    state = {"current_temp_c": 57.0, "heat_needed_kwh": 0.0, "current_indoor_temp_c": 15.0}
+    case = _solve("combi", config, state, [0.3] * 8)
+    assert sum(case.internal("dev", "hot_water_kw")) == pytest.approx(4.0 * 5)
+    assert sum(case.internal("dev", "space_heating_kw")) == pytest.approx(4.0 * 3)
+    assert_valid(case)
 
 
 @pytest.mark.rule("SH-05")
