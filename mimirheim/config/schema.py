@@ -243,8 +243,9 @@ class SolverConfig(BaseModel):
             single-threaded, so this is also the longest a solve can block the
             handling of the next trigger. Default 59 seconds, chosen to fit
             inside a 60-second solve cycle. The ``minimize_consumption``
-            strategy solves twice and splits this budget across both phases,
-            so the total never exceeds it.
+            strategy solves twice and splits this budget across both phases.
+            In a rare cycle it can take about 8 percent longer, see ADR 0003,
+            "The solves of one cycle".
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -277,7 +278,9 @@ class SolverConfig(BaseModel):
             "solve loop is single-threaded. The minimize_consumption strategy "
             "splits this budget across its two phases. A third is kept for "
             "a second attempt, which may miss limits that the first could not "
-            "keep in time. Default 59 s, which fits inside a 60-second cycle."
+            "keep in time. When minimize_consumption needs that attempt, the "
+            "cycle can take about 8 percent longer than this budget. "
+            "Default 59 s, which fits inside a 60-second cycle."
         ),
     )
 

@@ -578,7 +578,8 @@ solver:
   #
   # The minimize_consumption strategy solves twice (it minimises import volume
   # first, then cost within that volume) and splits this budget across both
-  # phases, so the total stays inside the value set here.
+  # phases. Only when it needs a second attempt, because the first one found no
+  # schedule, can the total be about 8 percent more than the value set here.
   time_limit_seconds: 59.0
 
 # ---------------------------------------------------------------------------
