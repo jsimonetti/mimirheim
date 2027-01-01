@@ -89,12 +89,6 @@ COPY mimirheim_shared/ ./mimirheim_shared/
 # production image. Extras are unaffected, so --all-extras still installs every
 # helper's runtime dependencies.
 #
-# cbcbox ships several prebuilt CBC distributions side by side. Up to 2.938 it
-# also shipped debug builds (~350 MB), which are reachable only via
-# CBCBOX_BUILD=debug. The rm keeps them out if a version brings them back.
-# cbcbox raises a clear RuntimeError if a debug build is requested and absent.
-# cbc_dist must stay: it is the fallback when the CPU has no AVX2 support.
-#
 # The interpreter is named explicitly and must match the python tag in the FROM
 # lines. UV_PYTHON_DOWNLOADS=never is what gives that teeth: uv's default is to
 # silently download a managed interpreter when the requested one is missing, so
@@ -110,41 +104,11 @@ ENV UV_PYTHON_DOWNLOADS=never
 RUN --mount=from=uvbin,source=/uv,target=/usr/local/bin/uv \
     --mount=type=cache,target=/root/.cache/uv \
     uv venv /app/.venv --python python3.14 && \
-    UV_PROJECT_ENVIRONMENT=/app/.venv uv sync --all-extras --no-dev --frozen --no-install-project --no-editable && \
-    rm -rf /app/.venv/lib/python*/site-packages/cbcbox/cbc_dist_debug*
-
-# The cbcbox wheel stores libX.so and libX.so.0 as two separate regular files
-# with identical content (the symlinks were flattened when the wheel was
-# built), about half of the size of the package. Replace the
-# duplicates with relative symlinks to the longest-named copy. All names stay
-# resolvable, which matters: python-mip opens libCbc.so by path and the
-# libraries find each other through their .so.0 SONAMEs via RPATH=$ORIGIN.
-RUN <<'EOF'
-/app/.venv/bin/python - <<'PY'
-import glob, hashlib, os
-site = glob.glob("/app/.venv/lib/python*/site-packages/cbcbox")[0]
-for lib in glob.glob(os.path.join(site, "cbc_dist*", "lib")):
-    groups = {}
-    for name in os.listdir(lib):
-        path = os.path.join(lib, name)
-        if os.path.islink(path) or not os.path.isfile(path):
-            continue
-        with open(path, "rb") as f:
-            digest = hashlib.sha256(f.read()).hexdigest()
-        groups.setdefault(digest, []).append(name)
-    for names in groups.values():
-        keep = max(names, key=len)
-        for name in names:
-            if name != keep:
-                os.remove(os.path.join(lib, name))
-                os.symlink(keep, os.path.join(lib, name))
-PY
-EOF
+    UV_PROJECT_ENVIRONMENT=/app/.venv uv sync --all-extras --no-dev --frozen --no-install-project --no-editable
 
 # Remove files that are never used at runtime from third-party packages: the
 # test suites that pandas, scipy, numpy and scikit-learn ship inside their
-# wheels (~45 MB), and C/C++/Cython headers and sources (~4 MB), which includes
-# the cbcbox headers (python-mip loads only the shared libraries). Directories
+# wheels (~45 MB), and C/C++/Cython headers and sources (~4 MB). Directories
 # named `testing` are kept on purpose: scipy and scikit-learn import
 # numpy.testing and pandas._testing.
 RUN find /app/.venv/lib/python*/site-packages \

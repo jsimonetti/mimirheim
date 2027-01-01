@@ -1,7 +1,7 @@
 """Unit tests for mimirheim/devices/hybrid_inverter.py — HybridInverterDevice constraints.
 
 All tests must fail before the implementation exists (TDD). Tests use a real
-CBCSolverBackend and ModelContext with T=4, dt=0.25 unless noted otherwise.
+HighsSolverBackend and ModelContext with T=4, dt=0.25 unless noted otherwise.
 """
 
 from typing import Any
@@ -11,7 +11,7 @@ import pytest
 from mimirheim.config.schema import HybridInverterConfig
 from mimirheim.core.bundle import HybridInverterInputs
 from mimirheim.core.context import ModelContext
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from mimirheim.devices.hybrid_inverter import HybridInverterDevice
 from tests.validator_support import bundle, household, solve
 
@@ -57,7 +57,7 @@ def _inputs(
 
 
 def _make_ctx(horizon: int = 4) -> ModelContext:
-    return ModelContext(solver=CBCSolverBackend(), horizon=horizon, dt=0.25)
+    return ModelContext(solver=HighsSolverBackend(), horizon=horizon, dt=0.25)
 
 
 # ---------------------------------------------------------------------------

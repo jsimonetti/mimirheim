@@ -689,7 +689,7 @@ def test_solved_car_without_v2h_is_charged_from_another() -> None:
 
 
 def test_solved_car_that_is_almost_full_is_valid() -> None:
-    """With CBC's preprocessing, a car without V2H was reported to discharge in this house."""
+    """An older solver reported that a car without V2H discharges in this house."""
     config = household(
         ev_chargers={"car": _car(charge_segments=[{"power_max_kw": 3.7, "efficiency": 0.9}])},
         pv_arrays={"roof": {"max_power_kw": 4.0, "capabilities": {"on_off": True}}},

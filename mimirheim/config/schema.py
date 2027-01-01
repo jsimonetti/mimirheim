@@ -218,7 +218,7 @@ class ConstraintsConfig(BaseModel):
     )
 
 class SolverConfig(BaseModel):
-    """Solver tuning parameters for the CBC MILP backend.
+    """Solver tuning parameters.
 
     Controls resource limits and performance characteristics of the solver.
     These settings do not affect solution correctness — only how quickly the
@@ -232,7 +232,7 @@ class SolverConfig(BaseModel):
             horizon improves schedule quality but increases MILP complexity
             exponentially for binary-variable devices such as thermal heat pumps.
             Minimum 96 (24 h). Default 288 (72 h).
-        threads: Number of parallel threads CBC may use during branch-and-bound.
+        threads: Number of parallel threads the solver may use during branch-and-bound.
             -1 means use all available CPU cores. On a dedicated home server that
             is otherwise idle between solve cycles, -1 is the recommended setting.
             Default -1.
@@ -263,7 +263,7 @@ class SolverConfig(BaseModel):
         default=-1,
         ge=-1,
         description=(
-            "CBC solver threads. -1 = use all available CPU cores. "
+            "Solver threads. -1 = use all available CPU cores. "
             "1 = single-threaded."
         ),
     )

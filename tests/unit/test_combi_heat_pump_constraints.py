@@ -1,7 +1,7 @@
 """Unit tests for mimirheim/devices/combi_heat_pump.py — CombiHeatPumpDevice constraints.
 
 All tests must fail before the implementation exists (TDD). Tests use a real
-CBCSolverBackend and ModelContext with T=8, dt=0.25 unless noted otherwise.
+HighsSolverBackend and ModelContext with T=8, dt=0.25 unless noted otherwise.
 
 Default fixture: CombiHeatPumpConfig with elec_power_kw=6.0, cop_dhw=2.8,
 cop_sh=3.8, volume_liters=200, setpoint_c=55.0, min_temp_c=40.0,
@@ -16,7 +16,7 @@ import pytest
 from mimirheim.config.schema import CombiHeatPumpConfig
 from mimirheim.core.bundle import CombiHeatPumpInputs
 from mimirheim.core.context import ModelContext
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from mimirheim.devices.combi_heat_pump import CombiHeatPumpDevice
 
 
@@ -56,7 +56,7 @@ def _inputs(current_temp_c: float = 45.0, heat_needed_kwh: float = 5.0) -> Combi
 
 
 def _make_ctx(horizon: int = 8) -> ModelContext:
-    return ModelContext(solver=CBCSolverBackend(), horizon=horizon, dt=0.25)
+    return ModelContext(solver=HighsSolverBackend(), horizon=horizon, dt=0.25)
 
 
 # ---------------------------------------------------------------------------

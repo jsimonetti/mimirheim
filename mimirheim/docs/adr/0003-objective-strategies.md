@@ -109,9 +109,9 @@ When this gives no schedule, the same solves follow once more, in the time that 
 
 ## The margin
 
-The volume is the sum of the import power of all steps, in kW, and the margin is in the same unit. When the plan has little freedom left, CBC can use that margin at a place where it should not: it gives panels more power than their forecast, by exactly the margin. Until 2026-12-31 the margin was 0.0001 kW, which is also the largest violation that the backend accepts. Rounding then decided whether the plan was used, and now and then a house got no schedule.
+The volume is the sum of the import power of all steps, in kW, and the margin is in the same unit. When the plan has little freedom left, a solver can use that margin at a place where it should not: it gives panels more power than their forecast, by exactly the margin. Until 2026-12-31 the margin was 0.0001 kW, which is also the largest violation that the backend accepts. Rounding then decided whether the plan was used, and now and then a house got no schedule.
 
-Measured on 5858 solves of 900 random households and their variants, about 10,900 runs of CBC per margin, without the limit of the backend:
+Measured on 5858 solves of 900 random households and their variants, about 10,900 runs of the earlier solver CBC per margin, without the limit of the backend:
 
 | Margin in kW | Runs that end at the limit of 0.0001 | Largest violation | Households without a schedule |
 |---|---|---|---|

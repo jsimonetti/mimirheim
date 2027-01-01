@@ -53,7 +53,7 @@ def test_measure_reports_time_and_result_of_each_solve(tmp_path: Path) -> None:
     assert row["solves"][-1]["integers"] > 0
     assert row["solves"][-1]["seconds"] <= max(row["seconds"])
     assert row["solves"][-1]["bound"] <= row["objective"] + 1e-6
-    assert [file.name for file in tmp_path.iterdir()] == ["minimal_home_24h-0.mps.gz"]
+    assert [file.name for file in tmp_path.iterdir()] == ["minimal_home_24h-0.mps"]
 
 
 def test_percentile_takes_the_value_that_was_measured() -> None:
@@ -89,7 +89,7 @@ def test_main_writes_a_report_that_can_be_compared(
     assert main(["--case", "minimal_home_24h", "--repeat", "1", "--output", str(output)]) == 0
     report = json.loads(output.read_text())
     assert [row["case"] for row in report["rows"]] == ["minimal_home_24h"]
-    assert report["environment"]["cbcbox"]
+    assert report["environment"]["highspy"]
 
     assert main(["--compare", str(output), str(output)]) == 0
     assert "1.00x" in capsys.readouterr().out

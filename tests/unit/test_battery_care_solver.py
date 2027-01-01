@@ -19,7 +19,7 @@ import pytest
 from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.bundle import SolveBundle, SolveResult
 from mimirheim.core.model_builder import build_and_solve
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 
 _T0 = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
 _CAPACITY = 10.0
@@ -652,13 +652,13 @@ def test_the_probe_is_skipped_when_nothing_is_due() -> None:
     )
 
     solves: list[float] = []
-    original = CBCSolverBackend.solve
+    original = HighsSolverBackend.solve
 
     def _record(self, time_limit_seconds):
         solves.append(time_limit_seconds)
         return original(self, time_limit_seconds=time_limit_seconds)
 
-    with patch.object(CBCSolverBackend, "solve", _record):
+    with patch.object(HighsSolverBackend, "solve", _record):
         result = build_and_solve(bundle, _config(enabled=True))
 
     assert len(solves) == 1, "a probe solve ran with no full-charge target due"
@@ -676,13 +676,13 @@ def test_the_probe_leaves_the_budget_to_the_real_solve() -> None:
     config.solver.time_limit_seconds = 6.0
 
     budgets: list[float] = []
-    original = CBCSolverBackend.solve
+    original = HighsSolverBackend.solve
 
     def _record(self, time_limit_seconds):
         budgets.append(time_limit_seconds)
         return original(self, time_limit_seconds=time_limit_seconds)
 
-    with patch.object(CBCSolverBackend, "solve", _record):
+    with patch.object(HighsSolverBackend, "solve", _record):
         build_and_solve(bundle, config)
 
     # A third of the cycle is kept for a second attempt, which leaves 4 s.
@@ -756,7 +756,7 @@ def test_a_probe_that_cannot_settle_the_limit_enforces_nothing() -> None:
         prices=[0.20] * 4,
     )
 
-    original = CBCSolverBackend.solve
+    original = HighsSolverBackend.solve
     calls: list[int] = []
 
     def _first_solve_is_unproven(self, time_limit_seconds):
@@ -765,7 +765,7 @@ def test_a_probe_that_cannot_settle_the_limit_enforces_nothing() -> None:
         # Only the probe (the first solve) is degraded to "feasible".
         return "feasible" if len(calls) == 1 else status
 
-    with patch.object(CBCSolverBackend, "solve", _first_solve_is_unproven):
+    with patch.object(HighsSolverBackend, "solve", _first_solve_is_unproven):
         result = build_and_solve(bundle, _config(enabled=True))
 
     status = result.battery_care["home"]
@@ -794,7 +794,7 @@ def _solve_without_import(
     bundle = _bundle(
         soc_kwh=soc_kwh, last_full_utc=_T0 - timedelta(days=8), prices=[0.20] * 4
     )
-    original = CBCSolverBackend.solve
+    original = HighsSolverBackend.solve
     calls: list[int] = []
 
     def _solve(self, time_limit_seconds):
@@ -802,7 +802,7 @@ def _solve_without_import(
         status = original(self, time_limit_seconds=time_limit_seconds)
         return probe_status if probe_status and len(calls) == 1 else status
 
-    with patch.object(CBCSolverBackend, "solve", _solve):
+    with patch.object(HighsSolverBackend, "solve", _solve):
         return build_and_solve(bundle, config)
 
 
@@ -1165,7 +1165,7 @@ def test_a_target_from_a_rounded_plan_never_blocks_the_schedule(
         last_full_utc=_T0 - timedelta(days=7) + timedelta(hours=steps * 0.25),
         prices=[0.20] * steps,
     )
-    original = CBCSolverBackend.var_value
+    original = HighsSolverBackend.var_value
     solves: list[str] = []
 
     def _solve(self, *args, **kwargs):
@@ -1176,10 +1176,10 @@ def test_a_target_from_a_rounded_plan_never_blocks_the_schedule(
         value = original(self, var)
         return value + steps * 3e-7 if len(solves) == 1 else value
 
-    _real_solve = CBCSolverBackend.solve
+    _real_solve = HighsSolverBackend.solve
     with (
-        patch.object(CBCSolverBackend, "solve", _solve),
-        patch.object(CBCSolverBackend, "var_value", _rounded_up),
+        patch.object(HighsSolverBackend, "solve", _solve),
+        patch.object(HighsSolverBackend, "var_value", _rounded_up),
     ):
         result = build_and_solve(bundle, config)
 

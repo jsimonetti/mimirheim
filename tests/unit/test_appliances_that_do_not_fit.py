@@ -23,7 +23,7 @@ from typing import Any
 
 import pytest
 
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from tests.validator import Case, assert_valid
 from tests.validator_support import T0, arbitrated, bundle, household, idle_version, solve
 
@@ -301,16 +301,16 @@ def test_the_warning_about_a_late_run_says_what_is_not_proven(
     proved: bool, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Without a proof from either attempt, the window might still be possible."""
-    real = CBCSolverBackend.solve
+    real = HighsSolverBackend.solve
 
-    def out_of_time(self: CBCSolverBackend, limit: float = 59.0, *, exact: bool = False) -> str:
+    def out_of_time(self: HighsSolverBackend, limit: float = 59.0, *, exact: bool = False) -> str:
         status = real(self, limit, exact=exact)
         if status == "infeasible":
             self.last_status_proved_infeasible = proved
         return "feasible" if exact else status
 
     monkeypatch.setattr(
-        CBCSolverBackend,
+        HighsSolverBackend,
         "solve",
         lambda self, time_limit_seconds=59.0, **options: out_of_time(
             self, time_limit_seconds, **options

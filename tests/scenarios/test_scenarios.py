@@ -29,10 +29,10 @@ not a reason to update.
 
 from pathlib import Path
 
-import mip
+import highspy
 import pytest
 
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from tests.golden import Outcome, differences, run_scenario, solved_scenario, update_golden
 
 
@@ -56,7 +56,7 @@ def test_golden_scenario(scenario_dir: Path, request: pytest.FixtureRequest) -> 
 def test_other_solver_settings_give_the_same_outcome(
     scenario_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A golden must not depend on which of several equal schedules CBC returns.
+    """A golden must not depend on which of several equal schedules the solver returns.
 
     When this fails and ``test_golden_scenario`` passes, the scenario is on an
     edge: rounding in the solver decides the outcome. If a comparison in the
@@ -64,18 +64,16 @@ def test_other_solver_settings_give_the_same_outcome(
     inputs or its config, not the golden.
     """
 
-    class OtherSettings(CBCSolverBackend):
+    class OtherSettings(HighsSolverBackend):
         def __init__(self, threads: int) -> None:
             super().__init__(threads=1)
-            self._m.emphasis = mip.SearchEmphasis.DEFAULT
 
-        def _attempt(self, time_limit_seconds: float, *, preprocess: bool) -> str:
-            # The product first solves without preprocessing. Of the settings tried,
-            # only this one gives another schedule, for
-            # ``pv_staged_negative_export_near_full_zex``.
-            return super()._attempt(time_limit_seconds, preprocess=True)
+        def _set_options(self, highs: highspy.Highs, gap: float) -> None:
+            super()._set_options(highs, gap)
+            # Gives another schedule for 6 of the 23 scenarios.
+            highs.setOptionValue("random_seed", 7)
 
-    monkeypatch.setattr("mimirheim.core.model_builder.CBCSolverBackend", OtherSettings)
+    monkeypatch.setattr("mimirheim.core.model_builder.HighsSolverBackend", OtherSettings)
 
     _assert_matches(scenario_dir / "golden.json", Outcome.of(run_scenario(scenario_dir)))
 

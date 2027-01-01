@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from mimirheim.core.bundle import DeferrableWindow
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from mimirheim.core.start_plan import HeatStore, demand_store, simple_plan
 from tests.validator import Case, assert_valid
 from tests.validator_support import T0, bundle, household, solve
@@ -201,17 +201,22 @@ def _solve(entries: Sequence[_Entry], pv: float = 0.0) -> Case:
     return solve(household(**config), bundle(_STEPS, prices=prices, **inputs))
 
 
-type _Suggest = Callable[[CBCSolverBackend, Sequence[tuple[Any, float]]], None]
+type _Suggest = Callable[[HighsSolverBackend, Sequence[tuple[Any, float]]], None]
+
+
+def _index(var: Any) -> int:
+    """Return the index of a variable in the model."""
+    return next(iter(var.terms))
 
 
 def _let_the_first_attempt_fail(
     monkeypatch: pytest.MonkeyPatch, *, proved: bool = False
 ) -> None:
     """Make the first solver find nothing, with or without a proof."""
-    real = CBCSolverBackend.solve
-    backends: list[CBCSolverBackend] = []
+    real = HighsSolverBackend.solve
+    backends: list[HighsSolverBackend] = []
 
-    def run(backend: CBCSolverBackend, *args: Any, **options: Any) -> str:
+    def run(backend: HighsSolverBackend, *args: Any, **options: Any) -> str:
         if backend not in backends:
             backends.append(backend)
         if backend is backends[0]:
@@ -219,18 +224,18 @@ def _let_the_first_attempt_fail(
             return "infeasible"
         return real(backend, *args, **options)
 
-    monkeypatch.setattr(CBCSolverBackend, "solve", run)
+    monkeypatch.setattr(HighsSolverBackend, "solve", run)
 
 
 def _record_starts(monkeypatch: pytest.MonkeyPatch, suggest: _Suggest) -> list[int]:
     """Replace ``suggest_start`` and return a list that gets the size of each start."""
     sizes: list[int] = []
 
-    def record(backend: CBCSolverBackend, values: Sequence[tuple[Any, float]]) -> None:
+    def record(backend: HighsSolverBackend, values: Sequence[tuple[Any, float]]) -> None:
         sizes.append(len(values))
         suggest(backend, values)
 
-    monkeypatch.setattr(CBCSolverBackend, "suggest_start", record)
+    monkeypatch.setattr(HighsSolverBackend, "suggest_start", record)
     return sizes
 
 
@@ -241,27 +246,27 @@ def test_the_start_itself_keeps_every_limit(
 ) -> None:
     """The test makes the start mandatory, which the real code never does.
 
-    CBC takes a variable that a start leaves out as zero, so the test does that too. The
+    The backend takes a variable that a start leaves out as zero, so the test does that too. The
     exception is the choice of a stage, which the start leaves to the solver.
     """
     # By the backend itself: Python can give the id of an old one to a new one.
-    whole_numbers: dict[CBCSolverBackend, list[Any]] = {}
-    real_add_var = CBCSolverBackend.add_var
+    whole_numbers: dict[HighsSolverBackend, list[Any]] = {}
+    real_add_var = HighsSolverBackend.add_var
 
-    def add_var(backend: CBCSolverBackend, *args: Any, **options: Any) -> Any:
+    def add_var(backend: HighsSolverBackend, *args: Any, **options: Any) -> Any:
         var = real_add_var(backend, *args, **options)
         if options.get("integer"):
             whole_numbers.setdefault(backend, []).append(var)
         return var
 
-    def fix(backend: CBCSolverBackend, values: Sequence[tuple[Any, float]]) -> None:
-        suggested = {var.idx: value for var, value in values}
+    def fix(backend: HighsSolverBackend, values: Sequence[tuple[Any, float]]) -> None:
+        suggested = {_index(var): value for var, value in values}
         for var in whole_numbers[backend]:
-            if var.idx not in suggested and house == "room with stages":
+            if _index(var) not in suggested and house == "room with stages":
                 continue
-            backend.add_constraint(var == suggested.get(var.idx, 0.0))
+            backend.add_constraint(var == suggested.get(_index(var), 0.0))
 
-    monkeypatch.setattr(CBCSolverBackend, "add_var", add_var)
+    monkeypatch.setattr(HighsSolverBackend, "add_var", add_var)
 
     _let_the_first_attempt_fail(monkeypatch)
     starts = _record_starts(monkeypatch, fix)
@@ -279,12 +284,12 @@ def test_a_start_that_does_not_fit_does_no_harm(
     house: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every value is the opposite of a plan that is possible."""
-    real = CBCSolverBackend.suggest_start
+    real = HighsSolverBackend.suggest_start
 
-    def nothing(backend: CBCSolverBackend, values: Sequence[tuple[Any, float]]) -> None:
+    def nothing(backend: HighsSolverBackend, values: Sequence[tuple[Any, float]]) -> None:
         """Let the solver search without a start."""
 
-    def opposite(backend: CBCSolverBackend, values: Sequence[tuple[Any, float]]) -> None:
+    def opposite(backend: HighsSolverBackend, values: Sequence[tuple[Any, float]]) -> None:
         real(backend, [(var, 1.0 - value) for var, value in values])
 
     results = []
@@ -317,7 +322,7 @@ def test_no_start_when_the_first_attempt_gives(why: str, monkeypatch: pytest.Mon
 @pytest.mark.parametrize("start", [[0, 0, 0], [1, 1, 0], [1, 1, 1], [0, 0], [7, -3, 0]])
 def test_the_solver_is_free_to_leave_a_start(start: list[float]) -> None:
     """The best choice is the last two: 2 + 4 of a weight of at most 2."""
-    backend = CBCSolverBackend(threads=1)
+    backend = HighsSolverBackend(threads=1)
     choice = [backend.add_var(ub=1.0, integer=True) for _ in range(3)]
     backend.add_constraint(sum(choice) <= 2)
     backend.set_objective_maximize(choice[0] + 2 * choice[1] + 4 * choice[2])

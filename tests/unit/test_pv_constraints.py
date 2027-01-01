@@ -1,20 +1,20 @@
 """Unit tests for mimirheim/devices/pv.py — PV device (forecast parameter, no variables).
 
 All tests must fail before the implementation exists (TDD). Tests use a real
-CBCSolverBackend and ModelContext with T=4, dt=0.25.
+HighsSolverBackend and ModelContext with T=4, dt=0.25.
 """
 
 import pytest
 
 from mimirheim.config.schema import GridConfig, PvCapabilitiesConfig, PvConfig, PvOutputsConfig
 from mimirheim.core.context import ModelContext
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from mimirheim.devices.grid import Grid
 from mimirheim.devices.pv import PvDevice, PvInputs
 
 
 def _make_ctx(horizon: int = 4) -> ModelContext:
-    return ModelContext(solver=CBCSolverBackend(), horizon=horizon, dt=0.25)
+    return ModelContext(solver=HighsSolverBackend(), horizon=horizon, dt=0.25)
 
 
 def _config() -> PvConfig:
@@ -56,9 +56,9 @@ def test_pv_adds_no_variables() -> None:
     """PV has no decision variables — solver variable count must not change."""
     ctx = _make_ctx()
     pv = PvDevice(name="pv", config=_config())
-    before = ctx.solver._m.num_cols
+    before = ctx.solver.model_stats()[0]
     pv.add_variables(ctx)
-    after = ctx.solver._m.num_cols
+    after = ctx.solver.model_stats()[0]
     assert before == after
 
 

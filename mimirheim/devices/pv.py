@@ -32,7 +32,7 @@ exactly one to be active, and uses the precomputed
 ``add_constraints`` method. It is not a runtime MQTT model with staleness checks
 — the forecast list arrives as a single decoded payload each solve cycle.
 
-This module does not import from ``mimirheim.io``. It does not import ``python-mip``.
+This module does not import from ``mimirheim.io``. It does not import ``highspy``.
 """
 
 from collections.abc import Collection
@@ -234,7 +234,7 @@ class PvDevice:
                 ctx.solver.add_constraint(sum(v for v, _ in stage_vars) == 1)
 
                 # net_power is a linear combination of binary vars with scalar
-                # coefficients — a valid linear expression for CBC.
+                # coefficients — a valid linear expression.
                 self._net_power[t] = sum(eff * v for v, eff in stage_vars)
 
             elif caps.on_off:
@@ -272,7 +272,7 @@ class PvDevice:
 
         Returns:
             PV generation in kW at step ``t``: a ``float`` in fixed mode, or a
-            CBC variable / linear expression in variable modes.
+            Solver variable / linear expression in variable modes.
         """
         return self._net_power[t]
 

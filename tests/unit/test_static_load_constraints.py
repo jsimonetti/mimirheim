@@ -5,12 +5,12 @@ All tests must fail before the implementation exists (TDD). Tests use T=4, dt=0.
 
 from mimirheim.config.schema import StaticLoadConfig
 from mimirheim.core.context import ModelContext
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from mimirheim.devices.static_load import StaticLoad, StaticLoadInputs
 
 
 def _make_ctx(horizon: int = 4) -> ModelContext:
-    return ModelContext(solver=CBCSolverBackend(), horizon=horizon, dt=0.25)
+    return ModelContext(solver=HighsSolverBackend(), horizon=horizon, dt=0.25)
 
 
 def _config() -> StaticLoadConfig:
@@ -33,10 +33,10 @@ def test_static_load_adds_no_variables() -> None:
     """Static load has no decision variables — solver variable count must not change."""
     ctx = _make_ctx()
     load = StaticLoad(name="base", config=_config())
-    before = ctx.solver._m.num_cols
+    before = ctx.solver.model_stats()[0]
     load.add_variables(ctx)
     load.add_constraints(ctx, inputs=StaticLoadInputs(forecast_kw=[1.0, 1.0, 1.0, 1.0]))
-    after = ctx.solver._m.num_cols
+    after = ctx.solver.model_stats()[0]
     assert before == after
 
 

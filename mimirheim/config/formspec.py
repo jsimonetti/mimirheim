@@ -1009,7 +1009,7 @@ SOLVER_CONFIG_FORM_SPEC = FormSpec(
         ),
         "threads": FieldSpec(
             label="Solver threads",
-            description="CBC solver threads. -1 = use all available CPU cores.",
+            description="Solver threads. -1 = use all available CPU cores.",
             tier=Tier.EXPERT,
         ),
         "time_limit_seconds": FieldSpec(
@@ -1300,7 +1300,7 @@ MIMIRHEIM_CONFIG_FORM_SPEC = FormSpec(
         ),
         "solver": FieldSpec(
             label="Solver",
-            description="Solver tuning parameters for the CBC MILP backend (horizon cap, thread count, time limit).",
+            description="Solver tuning parameters (horizon cap, thread count, time limit).",
             tab="Mimirheim Internals",
             tier=Tier.EXPERT,
             nested_form_spec=SOLVER_CONFIG_FORM_SPEC,

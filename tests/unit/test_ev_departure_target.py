@@ -513,7 +513,7 @@ def test_derated_clamp_lowers_target_to_what_the_solver_reaches() -> None:
     result = build_and_solve(bundle, config)
     assert result.solve_status in ("optimal", "feasible")
     delivered = -sum(s.devices["car"].kw for s in result.schedule[:4]) * 0.25
-    # CBC meets each row within 1e-6. Nine rows add up here: four of the state of
+    # The solver meets each row within 1e-6. Nine rows add up here: four of the state of
     # charge, four of the ceiling and one of the target.
     assert 50.0 + delivered >= target - 1e-5
 

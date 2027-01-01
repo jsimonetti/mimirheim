@@ -29,7 +29,7 @@ from typing import Any
 import pytest
 
 from mimirheim.core.bundle import DeferrableWindow
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from tests.validator import Case, assert_valid
 from tests.validator_support import T0, arbitrated, bundle, household, solve
 
@@ -377,7 +377,7 @@ def test_the_smallest_total_shortfall_decides_which_device_falls_short(
 class _TimedSolver:
     """Replaces the clock and the time that the solver takes, so that no test depends on it.
 
-    CBC does the real work. A solve then counts as if it took ``seconds`` of its limit,
+    The solver does the real work. A solve then counts as if it took ``seconds`` of its limit,
     and its status is changed by ``answer``. The solves of the first attempt are those of
     the first backend.
     """
@@ -385,10 +385,10 @@ class _TimedSolver:
     def __init__(self, monkeypatch: pytest.MonkeyPatch, answer: Any) -> None:
         self.now = 0.0
         self.limits: list[tuple[int, float]] = []  # attempt and time limit of each solve
-        backends: list[CBCSolverBackend] = []
-        real = CBCSolverBackend.solve
+        backends: list[HighsSolverBackend] = []
+        real = HighsSolverBackend.solve
 
-        def solve(backend: CBCSolverBackend, time_limit_seconds: float = 59.0, **options: Any) -> str:
+        def solve(backend: HighsSolverBackend, time_limit_seconds: float = 59.0, **options: Any) -> str:
             if backend not in backends:
                 backends.append(backend)
             attempt = len(backends)
@@ -401,7 +401,7 @@ class _TimedSolver:
                 backend.last_status_proved_infeasible = False
             return status
 
-        monkeypatch.setattr(CBCSolverBackend, "solve", solve)
+        monkeypatch.setattr(HighsSolverBackend, "solve", solve)
         monkeypatch.setattr(time, "monotonic", lambda: self.now)
 
     def attempts(self) -> list[int]:
@@ -487,14 +487,14 @@ def test_a_shortfall_without_a_proof_that_it_is_the_smallest_says_so(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The first attempt proves that a limit must give way, and the second runs out of time."""
-    real = CBCSolverBackend.solve
+    real = HighsSolverBackend.solve
 
-    def out_of_time(self: CBCSolverBackend, limit: float = 59.0, **options: Any) -> str:
+    def out_of_time(self: HighsSolverBackend, limit: float = 59.0, **options: Any) -> str:
         status = real(self, limit, **options)
         return "feasible" if options.get("exact") else status
 
     monkeypatch.setattr(
-        CBCSolverBackend,
+        HighsSolverBackend,
         "solve",
         lambda self, time_limit_seconds=59.0, **options: out_of_time(
             self, time_limit_seconds, **options

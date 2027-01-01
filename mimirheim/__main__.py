@@ -47,7 +47,8 @@ from pydantic import ValidationError
 
 from mimirheim.config.schema import MimirheimConfig, MqttConfig
 from mimirheim.core.bundle import SolveBundle, SolveResult
-from mimirheim.core.model_builder import debug_dump, build_and_solve
+from mimirheim.core.model_builder import build_and_solve, debug_dump
+from mimirheim.core.solver_backend import HighsSolverBackend
 from mimirheim.core.post_process import apply_gain_threshold
 from mimirheim.core.control_arbitration import (
     assign_control_authority,
@@ -149,8 +150,8 @@ def _longest_solve_seconds(time_limit_seconds: float) -> float:
     """Return after how many seconds a solve cycle counts as hanging.
 
     A healthy cycle can take longer than its limit: the time to build the model
-    does not count towards it, and each run of CBC can wait 10 seconds for
-    nothing. This is far above that, because a restart during a healthy solve
+    does not count towards it, and each run of the solver can end somewhat late.
+    This is far above that, because a restart during a healthy solve
     is worse than one that comes some minutes late. See ADR 0015, "A solve that
     hangs".
 
@@ -164,10 +165,10 @@ def _longest_solve_seconds(time_limit_seconds: float) -> float:
 def _solve_watchdog(seconds: float, report: Callable[[], None]) -> Iterator[None]:
     """End the process if the enclosed solve takes longer than ``seconds``.
 
-    CBC can ignore its time limit, and nothing in the process can stop it. A
+    A solver can ignore its time limit, and nothing in the process can stop it. A
     normal exit would wait for it, so this ends the process at once. That is
-    left to a thread, which runs during a solve because python-mip releases the
-    interpreter lock while CBC works.
+    left to a thread, which runs during a solve because highspy releases the
+    interpreter lock while HiGHS works.
 
     Args:
         seconds: How long the enclosed code may take.
@@ -613,6 +614,11 @@ def main() -> None:
         on_restart_requested=_request_restart,
     )
 
+    logger.info(
+        "Solver: %s. Time limit %g s.",
+        HighsSolverBackend(threads=config.solver.threads).describe(),
+        config.solver.time_limit_seconds,
+    )
     mqtt_client.start()
     logger.info(
         "mimirheim started. Connecting to broker %s:%d.",

@@ -2,7 +2,7 @@
 CombiHeatPumpDevice with ``building_thermal`` configuration.
 
 All tests must fail before the BTM implementation exists (TDD). Tests use a real
-CBCSolverBackend with minimal horizons (T=4 or T=8) and simplified cost objectives
+HighsSolverBackend with minimal horizons (T=4 or T=8) and simplified cost objectives
 to keep run times short.
 
 Shared BTM fixture parameters:
@@ -33,7 +33,7 @@ from mimirheim.config.schema import (
 )
 from mimirheim.core.bundle import CombiHeatPumpInputs, SpaceHeatingInputs
 from mimirheim.core.context import ModelContext
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from mimirheim.devices.combi_heat_pump import CombiHeatPumpDevice
 from mimirheim.devices.space_heating import SpaceHeatingDevice
 
@@ -139,7 +139,7 @@ def _chp_inputs(
 
 
 def _make_ctx(horizon: int = 8) -> ModelContext:
-    return ModelContext(solver=CBCSolverBackend(), horizon=horizon, dt=0.25)
+    return ModelContext(solver=HighsSolverBackend(), horizon=horizon, dt=0.25)
 
 
 def _minimize_elec_cost(

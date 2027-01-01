@@ -163,7 +163,7 @@ Prices count as published. The confidence of a price has no influence on the pla
 
 ### Solver
 
-**CBC** (COIN-OR Branch and Cut, free, EPL 2.0, embedded via `python-mip`). The solver interface is abstracted behind a `SolverBackend` protocol; any compliant backend can be substituted. A wall-clock time limit prevents blocking, configurable via `solver.time_limit_seconds` (default 59 seconds). The `minimize_consumption` strategy solves twice and splits that budget across both phases, so the total never exceeds it. In rare cases CBC ignores the limit. mimirheim then reports an error on `outputs.last_solve` after twice the limit plus 5 minutes and exits with code 70, so it needs something that restarts it, see [container/README.md](container/README.md#restart-after-a-failure). CBC is approximately 100× faster than HiGHS on this problem class due to aggressive Gomory cut generation on temperature-coupled binary variables.
+**HiGHS** (free, MIT license, embedded via `highspy`). The solver interface is abstracted behind a `SolverBackend` protocol; any compliant backend can be substituted. A wall-clock time limit prevents blocking, configurable via `solver.time_limit_seconds` (default 59 seconds). The `minimize_consumption` strategy solves twice and splits that budget across both phases, so the total never exceeds it. If the solver ever ignores the limit, mimirheim reports an error on `outputs.last_solve` after twice the limit plus 5 minutes and exits with code 70, so it needs something that restarts it, see [container/README.md](container/README.md#restart-after-a-failure).
 
 ---
 

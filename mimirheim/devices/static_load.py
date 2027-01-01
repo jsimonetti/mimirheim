@@ -14,7 +14,7 @@ check (unlike ``BatteryInputs``) because the static load forecast is typically
 derived from a rolling average or external forecast service and is not expected
 to have a real-time hardware reading with a tight validity window.
 
-This module does not import from ``mimirheim.io`` or ``python-mip``.
+This module does not import from ``mimirheim.io`` or ``highspy``.
 """
 
 from collections.abc import Collection

@@ -33,7 +33,7 @@ from mimirheim.config.schema import MimirheimConfig
 pytestmark = pytest.mark.integration
 from mimirheim.core.model_builder import build_and_solve
 from mimirheim.core.readiness import ReadinessState
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from mimirheim.io.mqtt_client import MqttClient
 from mimirheim.io.mqtt_publisher import MqttPublisher
 
@@ -306,7 +306,7 @@ async def test_infeasible_solve_publishes_error_status(
     """
     port = int(mqtt_broker.split(":")[-1])
     config = _make_load_config(port)
-    monkeypatch.setattr(CBCSolverBackend, "solve", lambda self, *args, **options: "infeasible")
+    monkeypatch.setattr(HighsSolverBackend, "solve", lambda self, *args, **options: "infeasible")
 
     stop_event = threading.Event()
     mqtt_client = None

@@ -16,8 +16,7 @@ share the memory and the clock speed of the processor, and may land on slower co
 Use the same value, on an idle machine, for two reports that you compare.
 
 ``--export`` writes each model that the solver gets to an MPS file, which other solvers
-can read. Such a file leaves out the constant part of the objective. The report has it
-as ``constant``.
+can read.
 
 What this module does not do:
 - It does not judge the times. They depend on the machine, so CI does not run it.
@@ -44,8 +43,10 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import highspy
+
 from mimirheim.core import model_builder
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from tests.benchmarks.cases import CASES
 from tests.solver_internals import solve_with_internals
 from tests.validator import Case, validate
@@ -53,7 +54,7 @@ from tests.validator import Case, validate
 type Report = dict[str, Any]
 
 
-def _recording_backend(solves: list[Report], export: Path | None) -> type[CBCSolverBackend]:
+def _recording_backend(solves: list[Report], export: Path | None) -> type[HighsSolverBackend]:
     """Return a backend that adds a row to ``solves`` for each call of ``solve``.
 
     Args:
@@ -61,13 +62,8 @@ def _recording_backend(solves: list[Report], export: Path | None) -> type[CBCSol
         export: Start of the path of the MPS files, or None to write none.
     """
 
-    class Recording(CBCSolverBackend):
+    class Recording(HighsSolverBackend):
         def solve(self, time_limit_seconds: float = 59.0, *, exact: bool = False) -> str:
-            if export is not None:
-                # python-mip only accepts a name that ends in .mps, and CBC adds .mps.gz.
-                written = Path(f"{export}-{len(solves)}.mps")
-                self._m.write(str(written))
-                Path(f"{written}.mps.gz").rename(f"{written}.gz")
             started = time.perf_counter()
             status = super().solve(time_limit_seconds, exact=exact)
             seconds = time.perf_counter() - started
@@ -78,7 +74,6 @@ def _recording_backend(solves: list[Report], export: Path | None) -> type[CBCSol
                     "status": status,
                     "objective": self._plan.objective if self._plan else None,
                     "bound": self._plan.bound if self._plan else None,
-                    "constant": self._m.objective_const,
                     "columns": columns,
                     "rows": rows,
                     "integers": integers,
@@ -87,10 +82,22 @@ def _recording_backend(solves: list[Report], export: Path | None) -> type[CBCSol
             )
             return status
 
+        def _set_start(self, highs: highspy.Highs, *arguments: Any) -> None:
+            # The backend calls this when HiGHS has the whole model.
+            if export is not None:
+                highs.writeModel(f"{export}-{len(solves)}.mps")
+            super()._set_start(highs, *arguments)
+
     return Recording
 
 
-def measure(name: str, *, repeat: int, threads: int, export_dir: Path | None = None) -> Report:
+def measure(
+    name: str,
+    *,
+    repeat: int,
+    threads: int,
+    export_dir: Path | None = None,
+) -> Report:
     """Solve one case ``repeat`` times.
 
     Args:
@@ -106,13 +113,13 @@ def measure(name: str, *, repeat: int, threads: int, export_dir: Path | None = N
         run.
     """
     bundle, config = CASES[name]()
-    solver = config.solver.model_copy(update={"threads": threads})
-    config = config.model_copy(update={"solver": solver})
+    settings = config.solver.model_copy(update={"threads": threads})
+    config = config.model_copy(update={"solver": settings})
 
     def run(export: Path | None = None) -> tuple[float, Case, list[Report]]:
         solves: list[Report] = []
         backend = _recording_backend(solves, export)
-        with patch.object(model_builder, "CBCSolverBackend", backend):
+        with patch.object(model_builder, "HighsSolverBackend", backend):
             started = time.perf_counter()
             result, internals = solve_with_internals(bundle, config)
             seconds = time.perf_counter() - started
@@ -214,8 +221,7 @@ def _environment(arguments: argparse.Namespace) -> Report:
         "python": platform.python_version(),
         "machine": platform.machine(),
         "cores": os.cpu_count(),
-        "mip": version("mip"),
-        "cbcbox": version("cbcbox"),
+        "highspy": version("highspy"),
         "threads": arguments.threads,
         "jobs": arguments.jobs,
     }
@@ -244,7 +250,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if min(arguments.repeat, arguments.jobs) < 1:
         parser.error("--repeat and --jobs must be at least 1")
     task = partial(
-        measure, repeat=arguments.repeat, threads=arguments.threads, export_dir=arguments.export
+        measure,
+        repeat=arguments.repeat,
+        threads=arguments.threads,
+        export_dir=arguments.export,
     )
     rows = []
     with ProcessPoolExecutor(arguments.jobs) as pool:

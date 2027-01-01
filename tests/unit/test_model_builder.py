@@ -26,13 +26,13 @@ from mimirheim.core.model_builder import (
     build_and_solve,
 )
 from mimirheim.core.context import ModelContext
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from mimirheim.devices.contract import Device
 from mimirheim.devices.registry import DEVICE_CLASSES
 from tests.validator_support import T0, bundle, household
 
 
-class _PlannedCharge(CBCSolverBackend):
+class _PlannedCharge(HighsSolverBackend):
     """Answers every question about the solution with one planned charge in kWh."""
 
     def __init__(self, charge_kwh: float) -> None:
@@ -1274,13 +1274,13 @@ def test_the_plan_does_not_depend_on_the_confidence(strategy: str) -> None:
 def test_a_cap_is_added_to_the_model_once(monkeypatch: pytest.MonkeyPatch) -> None:
     """Two caps over four steps are eight rows. A second copy only makes the model larger."""
     rows: list[int] = []
-    solve = CBCSolverBackend.solve
+    solve = HighsSolverBackend.solve
 
-    def recording(self: CBCSolverBackend, time_limit_seconds: float = 59.0) -> str:
+    def recording(self: HighsSolverBackend, time_limit_seconds: float = 59.0) -> str:
         rows.append(self.model_stats()[1])
         return solve(self, time_limit_seconds)
 
-    monkeypatch.setattr(CBCSolverBackend, "solve", recording)
+    monkeypatch.setattr(HighsSolverBackend, "solve", recording)
     inputs = bundle(4, load=1.0, static_load_forecasts={"base": [1.0] * 4})
     caps = {"max_import_kw": 5.0, "max_export_kw": 5.0}
     build_and_solve(inputs, household(static_loads={"base": {}}))

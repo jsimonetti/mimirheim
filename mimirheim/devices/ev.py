@@ -20,7 +20,7 @@ window datetimes can be translated to step indices. It must be supplied by the
 model builder; it is not fetched from the IO layer.
 
 This module does not import from ``mimirheim.io``. All solver interactions go through
-``ModelContext.solver`` (a ``SolverBackend``); ``python-mip`` is never imported here.
+``ModelContext.solver`` (a ``SolverBackend``); ``highspy`` is never imported here.
 """
 
 import math
