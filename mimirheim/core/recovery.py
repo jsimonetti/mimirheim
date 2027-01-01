@@ -182,7 +182,7 @@ def reachable_demand(
 
     Returns:
         ``needed_kwh`` when that is within reach. Otherwise a solver expression
-        that is ``most_kwh``, or less when the rest of the house needs that. With
+        that is ``most_kwh``, or less when something else comes first. With
         ``ctx.limits_may_give`` it can also be less than ``needed_kwh``.
     """
     if needed_kwh <= most_kwh + _SETTLED_SLACK:
@@ -195,8 +195,9 @@ def reachable_demand(
     # The first attempt of the same solve has logged this already.
     if not ctx.limits_may_give:
         logger.warning(
-            "%s: the heat demand of %.1f kWh is out of reach. The heat pump can deliver at most "
-            "%.1f kWh within the horizon, so no more than that is planned.",
+            # A schedule that misses the lowest temperature of a tank can give the house more.
+            "%s: the heat demand of %.1f kWh is out of reach with every limit kept. The heat pump "
+            "can then deliver at most %.1f kWh within the horizon.",
             device,
             needed_kwh,
             most_kwh,
@@ -331,8 +332,10 @@ def settle_shortfalls(
                 )
         elif max(values) > _SETTLED_SLACK:
             logger.info(
-                "%s recovers more slowly, or delivers less, than it could on its own, because "
-                "of the rest of the house.",
+                # The solver does not say what is in the way, so this names no single cause.
+                "%s recovers more slowly, or delivers less, than the most that it could do. The "
+                "cause can be the rest of the house, or the device itself, such as hot water or "
+                "a minimum run.",
                 shortfall.device,
             )
     return before if status == "optimal" else status
