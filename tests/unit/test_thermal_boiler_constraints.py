@@ -1,7 +1,7 @@
 """Unit tests for mimirheim/devices/thermal_boiler.py — ThermalBoilerDevice constraints.
 
 All tests must fail before the implementation exists (TDD). Tests use a real
-CBCSolverBackend and ModelContext with T=4, dt=0.25 unless noted otherwise.
+HighsSolverBackend and ModelContext with T=4, dt=0.25 unless noted otherwise.
 
 The default configuration is: volume_liters=200, elec_power_kw=3.0,
 cooling_rate_k_per_hour=2.0, setpoint_c=55.0, min_temp_c=40.0.
@@ -12,7 +12,7 @@ The default initial temperature is 45.0°C.
 from mimirheim.config.schema import ThermalBoilerConfig
 from mimirheim.core.bundle import ThermalBoilerInputs
 from mimirheim.core.context import ModelContext
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from mimirheim.devices.thermal_boiler import WATER_KWH_PER_LITRE_K, ThermalBoilerDevice
 
 
@@ -48,7 +48,7 @@ def _inputs(current_temp_c: float = 45.0) -> ThermalBoilerInputs:
 
 
 def _make_ctx(horizon: int = 4) -> ModelContext:
-    return ModelContext(solver=CBCSolverBackend(), horizon=horizon, dt=0.25)
+    return ModelContext(solver=HighsSolverBackend(), horizon=horizon, dt=0.25)
 
 
 def _thermal_cap(volume_liters: float) -> float:

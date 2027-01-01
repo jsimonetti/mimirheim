@@ -19,7 +19,7 @@ from typing import Any
 
 import pytest
 
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from tests.validator import Case, assert_valid
 from tests.validator_support import T0, arbitrated, bundle, household, idle_version, solve
 
@@ -316,14 +316,14 @@ def test_a_full_battery_may_give_first_to_take_more_later() -> None:
 def test_without_a_proof_the_warning_says_so(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    real_solve = CBCSolverBackend.solve
+    real_solve = HighsSolverBackend.solve
 
-    def never_sure(self: CBCSolverBackend, *args: Any, **kwargs: Any) -> str:
+    def never_sure(self: HighsSolverBackend, *args: Any, **kwargs: Any) -> str:
         status = real_solve(self, *args, **kwargs)
         self.last_status_proved_infeasible = False
         return "feasible" if status == "optimal" else status
 
-    monkeypatch.setattr(CBCSolverBackend, "solve", never_sure)
+    monkeypatch.setattr(HighsSolverBackend, "solve", never_sure)
     case = _house([3.0, 0.0])
     assert _net(case)[0] == pytest.approx(3.0, abs=1e-4)
     [message] = _warnings(caplog)

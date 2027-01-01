@@ -448,12 +448,12 @@ def test_solved_full_charge_is_valid(fields: dict[str, Any]) -> None:
     ids=["two-batteries", "two-segments", "two-of-both"],
 )
 def test_solved_full_charge_of_a_larger_model_is_valid(count: int, fields: dict[str, Any]) -> None:
-    """CBC's preprocessing gave batteries here that charge above their maximum power."""
+    """The preprocessing of an older solver gave batteries here that charge above their maximum power."""
     assert_valid(_solved(count, **fields, **_OVERDUE))
 
 
 def test_minimize_consumption_with_a_full_charge_due_has_a_schedule() -> None:
-    """CBC's preprocessing gave this house no schedule at all.
+    """The preprocessing of an older solver gave this house no schedule at all.
 
     It returned impossible values for phase 1, which locked an import volume
     that no schedule can reach, so phase 2 was infeasible.

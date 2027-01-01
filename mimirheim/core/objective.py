@@ -39,8 +39,8 @@ from mimirheim.devices.grid import Grid
 logger = logging.getLogger("mimirheim.solver")
 
 # By how much the import summed over all steps, in kW, may exceed the lowest
-# value. Without it, rounding can make the second solve impossible. CBC can
-# return values that break a bound by exactly this amount, so it must stay well
+# value. Without it, rounding can make the second solve impossible. A solver
+# can return values that break a bound by exactly this amount, so it must stay well
 # below the violation that the backend accepts. See ADR 0003, "The margin".
 _LOWEST_IMPORT_MARGIN = 1e-5
 
@@ -450,12 +450,8 @@ class ObjectiveBuilder:
         # is fractionally below the sum of individual var_value readings.
         i_star = sum(ctx.solver.var_value(v) for v in import_vars)
 
-        # Build the same sum a second time rather than reusing import_sum.
-        # mip.minimize() mutates the expression it is handed, stamping a sense
-        # of "MIN" onto it, so the object above is no longer a neutral linear
-        # expression. Feeding it into a constraint happens to work today, but
-        # relying on that couples this code to an implementation detail of the
-        # backend that SolverBackend exists to hide.
+        # Build the same sum a second time rather than reusing import_sum: the
+        # protocol does not promise that a backend leaves an objective unchanged.
         import_sum_for_constr: Any = import_vars[0]
         for v in import_vars[1:]:
             import_sum_for_constr = import_sum_for_constr + v

@@ -68,7 +68,7 @@ The share was chosen from these measurements, with one thread and six solves at 
 | Rooms with a schedule, limit of 20 s | - | 2 | 8 | 8 |
 | Largest deviation of the room, limit of 20 s | - | 7.7 to 11.9 C | 7.7 to 25.9 C | 1.8 to 25.9 C |
 
-A third is the smallest share tried that gives a schedule on a slow computer too, and it costs ordinary households hardly more than a quarter. The excess of up to 1 second is the time to build the second model, and CBC stopping a little late; both also occurred before. The households that finish in the time of the first attempt get the same model. With a share of a third, 21 of the 22 that take 5 to 44 seconds got the same plan, each in a process of its own. The other one needed 35 seconds before, which is more than the search without preprocessing now gets (31.5 seconds). CBC can choose another plan when the computer is busy, or after other solves in the same process, also without this change.
+These numbers were measured with the earlier solver, CBC. A third is the smallest share tried that gives a schedule on a slow computer too, and it costs ordinary households hardly more than a quarter. The excess of up to 1 second is the time to build the second model, and CBC stopping a little late; both also occurred before. The households that finish in the time of the first attempt get the same model. With a share of a third, 21 of the 22 that take 5 to 44 seconds got the same plan, each in a process of its own. The other one needed 35 seconds before, which is more than the search without preprocessing now gets (31.5 seconds). CBC can choose another plan when the computer is busy, or after other solves in the same process, also without this change.
 
 ## A start for the solver
 
@@ -76,7 +76,7 @@ The solver begins with fractions of a step and rounds them. When one run warms a
 
 - **The plan ignores prices.** A tank, a room or a heat demand is heated as soon as a whole run fits, and a combined heat pump takes the water before the house. An appliance starts as soon as it fits in its window. A car charges with what is left until it has its target.
 - **The devices plan one after the other**, each with what the ones before it leave of the connection. So the plan also fits a small connection with several heat pumps. The car comes last, because it can use any power.
-- **It is a suggestion.** The solver may change every part of it, and drops it when it leads to no schedule. The smallest shortfall is still the best that the solver finds, and the costs are still settled after it. ADR 0001, "A start", says what CBC does with it.
+- **It is a suggestion.** The solver may change every part of it, and drops it when it leads to no schedule. The smallest shortfall is still the best that the solver finds, and the costs are still settled after it. ADR 0001, "A start", says what the solver does with it.
 - **Only the second attempt gets it, and only without a proof.** Every other solve is the same as before, so a house with a schedule from the first attempt keeps that plan. The first attempt could use the start too, but would then have to give up time that other households need for their search.
 - **The solver gets 40 percent of the second attempt for the shortfall instead of a quarter.** With the start it usually needs a second, but at a limit of 20 seconds a quarter is hardly more than that. What it does not use goes to the solve for the costs.
 

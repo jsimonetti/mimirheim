@@ -26,7 +26,7 @@ from paho.mqtt.client import MQTTMessageInfo
 import mimirheim.__main__ as entry_point
 from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.bundle import SolveBundle, SolveResult
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 
 STATUS_TOPIC = "mimir/status/last_solve"
 AVAILABILITY_TOPIC = "mimir/status/availability"
@@ -247,7 +247,7 @@ def no_plan_above_5_kw(monkeypatch: pytest.MonkeyPatch) -> None:
         if max(bundle.base_load_forecast) <= 5.0:
             return solve(bundle, config)
         with monkeypatch.context() as patch:
-            patch.setattr(CBCSolverBackend, "solve", lambda self, *args, **options: "infeasible")
+            patch.setattr(HighsSolverBackend, "solve", lambda self, *args, **options: "infeasible")
             return solve(bundle, config)
 
     monkeypatch.setattr(entry_point, "build_and_solve", _solve)
@@ -467,7 +467,7 @@ def test_finished_solve_leaves_no_watchdog_behind(
 
 @pytest.mark.parametrize("limit", [0.5, 59.0, 600.0])
 def test_slow_solves_are_not_taken_for_a_hang(limit: float) -> None:
-    """One cycle has at most 8 runs of CBC, and each can take a harmless 10 s too long."""
+    """One cycle has at most 8 runs of the solver, and each can end somewhat late."""
     assert entry_point._longest_solve_seconds(limit) > 2 * (limit + 8 * 10)
 
 

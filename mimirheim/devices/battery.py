@@ -8,7 +8,7 @@ contributes a wear cost term to the objective.
 This module does not import from ``mimirheim.io``. It receives its runtime state
 (current SOC) as a ``BatteryInputs`` argument to ``add_constraints`` and reads
 its static parameters from ``BatteryConfig``. All solver interactions go through
-``ModelContext.solver`` (a ``SolverBackend``); ``python-mip`` is never imported here.
+``ModelContext.solver`` (a ``SolverBackend``); ``highspy`` is never imported here.
 """
 
 from collections.abc import Collection

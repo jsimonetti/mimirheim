@@ -5,7 +5,6 @@ shared in-process MQTT broker fixture used by integration tests.
 
 - ``--update-golden`` CLI flag: when set, each scenario test rewrites its
   ``golden.json`` if the outcome no longer matches it (see ``tests/golden.py``).
-- ``--solver`` option: solves the households with the other solver.
 - ``--seeds`` option: selects the households of ``tests/generated``.
 - ``scenario_dir`` fixture: parameterised over all directories found under
   ``tests/scenarios/``.
@@ -31,8 +30,6 @@ import socket
 import pytest
 from amqtt.broker import Broker
 
-from mimirheim.config.schema import MimirheimConfig, SolverConfig
-
 _SCENARIOS_DIR = Path(__file__).parent / "scenarios"
 
 
@@ -52,24 +49,11 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         help="Generated households to test, instead of the fixed set in tests/generated.",
     )
     parser.addoption(
-        "--solver",
-        choices=("cbc", "highs"),
-        default="cbc",
-        help="Solver for households that do not choose one. Temporary, like solver.backend.",
-    )
-    parser.addoption(
         "--update-golden",
         action="store_true",
         default=False,
         help="Rewrite the golden.json files that no longer match the outcome of their scenario.",
     )
-
-
-def pytest_configure(config: pytest.Config) -> None:
-    """Make the solver of ``--solver`` the default one."""
-    SolverConfig.model_fields["backend"].default = config.getoption("--solver")
-    SolverConfig.model_rebuild(force=True)
-    MimirheimConfig.model_rebuild(force=True)
 
 
 def _discover_scenarios() -> list[Path]:

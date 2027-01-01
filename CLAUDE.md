@@ -36,7 +36,7 @@ The docstring at the top of each module says what it does and what it leaves out
 |---|---|
 | `mimirheim/__main__.py` | Entry point and solve loop |
 | `mimirheim/config/` | `schema.py`: all configuration models. `formspec.py`: labels for the config editor. `example.yaml` |
-| `mimirheim/core/` | `model_builder.py`: `build_and_solve` and the power balance. `objective.py`: strategies. `bundle.py`: inputs and result of a solve. `readiness.py`, `forecast.py`, `device_inputs.py`: from messages to a bundle. `solver_backend.py`: CBC. `control_arbitration.py`, `post_process.py`: after the solve. `recovery.py`, `start_plan.py`, `battery_care.py`: special policies |
+| `mimirheim/core/` | `model_builder.py`: `build_and_solve` and the power balance. `objective.py`: strategies. `bundle.py`: inputs and result of a solve. `readiness.py`, `forecast.py`, `device_inputs.py`: from messages to a bundle. `solver_backend.py`: HiGHS. `control_arbitration.py`, `post_process.py`: after the solve. `recovery.py`, `start_plan.py`, `battery_care.py`: special policies |
 | `mimirheim/devices/` | One module per device type. Start at `contract.py` (what each device implements) and `registry.py` (all types). Shared physics: `storage.py`, `derating.py`, `efficiency.py`, `minimum_run.py`, `baseline.py` |
 | `mimirheim/io/` | MQTT client, parser, publisher, Home Assistant discovery, config service |
 | `mimirheim_shared/` | Config service protocol and helpers for all daemons |

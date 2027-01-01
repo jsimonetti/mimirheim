@@ -31,9 +31,9 @@ worst_case_72h:
     ``pv_forecast`` + 2 hybrid PV arrays (4 physical arrays), 2 EVs,
     DHW boiler, space heating heat pump (on/off binary per step), and 3
     deferrable loads.  288 steps (72 h).
-    This is the largest horizon at which CBC reliably finds an optimal
+    This is the largest horizon at which the solver reliably finds an optimal
     solution within the 59-second wall-clock budget.  The 7-day variant
-    (672 steps, ~24 000 binary variables) exceeds the CBC branch-and-bound
+    (672 steps, ~24 000 binary variables) exceeded the branch-and-bound
     budget and never produces a feasible solution within the time limit.
     Expected solve time: < 10 s (informational only).
 """
@@ -119,7 +119,7 @@ def test_bench_worst_case_72h(benchmark: pytest.FixtureRequest) -> None:
     2 hybrid inverters), 4 PV sources, 2 EVs, DHW boiler, space heating heat
     pump, and 3 deferrable loads across a 288-step (72-hour) horizon.
 
-    The 7-day (672-step) variant of this scenario exceeds what CBC can solve
+    The 7-day (672-step) variant of this scenario exceeded what an older solver could solve
     within the 59-second production time limit: the branch-and-bound tree for
     ~24 000 binary variables requires more search time than the budget allows.
     288 steps (~10 000 binary variables) is the largest horizon that terminates

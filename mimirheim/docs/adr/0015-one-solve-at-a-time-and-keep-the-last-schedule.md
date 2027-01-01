@@ -20,11 +20,11 @@ Messages arrive at any moment, and a solve can take a minute. A solve can also f
 
 ## A solve that hangs
 
-CBC can ignore its time limit. In one generated household, a solve with a limit of 23.6 seconds was still running after 20 minutes, in a search for cuts that never looks at the clock. Nothing inside the process can stop it.
+A solver can ignore its time limit. With the earlier solver, CBC, it happened in one generated household: a solve with a limit of 23.6 seconds was still running after 20 minutes, in a search for cuts that never looks at the clock. It has not been seen with HiGHS. Nothing inside the process can stop such a solve.
 
-- **A watchdog thread ends the process**, with exit code 70, and what supervises the process starts it again. `python-mip` releases the lock of the Python interpreter while CBC works, so another thread can do this.
+- **A watchdog thread ends the process**, with exit code 70, and what supervises the process starts it again. `highspy` releases the lock of the Python interpreter while HiGHS works, so another thread can do this. A test checks that.
 - **It uses `os._exit`.** A normal exit, a signal handler and an exception all need the main thread, which is stuck.
-- **It waits twice the time limit plus 5 minutes**, about 7 minutes by default. The time limit does not cover building the model, and each run of CBC can wait 10 seconds for nothing (ADR 0001). A cycle has at most 18 runs: two for each of the solves in ADR 0003, of which there are four in the first attempt and five in the second. That is 3 minutes of waiting at most. A restart during a healthy solve is worse than one that comes late, so the margin is wide. It is not a setting.
+- **It waits twice the time limit plus 5 minutes**, about 7 minutes by default. The time limit does not cover building the model, and a run can end somewhat late. A cycle has at most nine runs: the solves in ADR 0003, of which there are four in the first attempt and five in the second. A restart during a healthy solve is worse than one that comes late, so the margin is wide. It is not a setting.
 - **It reports first**: the log, an error on `last_solve`, the state of the full-charge policy, and `offline`. That gets at most 10 seconds.
 - **There is no limit on restarts.** A restart does not start a solve, only a trigger does. If the next solve hangs too, the process ends again after the same time, so there is at most one restart in 7 minutes. By then the inputs have changed, and with them the model.
 
@@ -32,4 +32,4 @@ CBC can ignore its time limit. In one generated household, a solve with a limit 
 
 - During a hang, mimirheim does not react to SIGTERM.
 - The error status stays until the next solve.
-- A crash inside CBC ends the process without a line in the log. The broker then publishes `offline`.
+- A crash inside the solver ends the process without a line in the log. The broker then publishes `offline`.

@@ -12,7 +12,7 @@ from mimirheim.config.schema import BatteryConfig, EfficiencyBreakpoint, Mimirhe
 from mimirheim.core.bundle import SolveBundle
 from mimirheim.core.context import ModelContext
 from mimirheim.core.model_builder import build_and_solve
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from mimirheim.devices.battery import Battery
 
 STEP_HOURS = 0.25
@@ -85,7 +85,7 @@ def test_an_efficiency_curve_is_weighted_by_power() -> None:
         capacity_kwh=10.0, charge_efficiency_curve=curve, discharge_efficiency_curve=curve
     )
     battery = Battery("battery", config)
-    ctx = ModelContext(CBCSolverBackend(), horizon=1, dt=STEP_HOURS)
+    ctx = ModelContext(HighsSolverBackend(), horizon=1, dt=STEP_HOURS)
     battery.add_variables(ctx)
     stored = battery.stored_energy(ctx)
     assert stored is not None

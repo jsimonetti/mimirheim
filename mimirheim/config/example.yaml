@@ -533,7 +533,7 @@ constraints:
 # ---------------------------------------------------------------------------
 # Solver
 # ---------------------------------------------------------------------------
-# Tuning parameters for the CBC MILP solver backend.
+# Tuning parameters for the solver.
 # These settings do not affect what solution is correct — only how quickly
 # the solver finds it.
 
@@ -556,10 +556,6 @@ solver:
   #
   # Minimum: 96 (24 h — at least one full scheduling day must be visible).
   max_horizon_steps: 288    # 72 h at 15-minute resolution
-
-  # Solver that makes the schedule: cbc or highs. Temporary, to compare the two in
-  # production. Only the better one will stay.
-  backend: cbc
 
   # Number of parallel threads the solver may use during branch-and-bound.
   # -1 means use all available CPU cores.

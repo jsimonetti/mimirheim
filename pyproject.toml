@@ -3,7 +3,6 @@ name = "mimirheim"
 version = "0.1.10"
 requires-python = ">=3.14"
 dependencies = [
-    "mip>=2.0.2",
     "pydantic>=2.14.4",
     "paho-mqtt>=2.2.0",
     "pyyaml>=6.0.5",
@@ -11,9 +10,6 @@ dependencies = [
     # mimirheim_shared/docs/adr/0004: a genuinely separate distribution, not
     # part of the mimirheim wheel, pulled in via [tool.uv.sources] below.
     "mimirheim-shared",
-    # The CBC that mip runs. Older versions report some houses as infeasible although
-    # they have a schedule: see mimirheim/docs/adr/0001, "The version of CBC".
-    "cbcbox>=2.939",
     "highspy>=1.16.1",
     "numpy>=2.0",
 ]
@@ -195,7 +191,7 @@ enable_error_code = ["ignore-without-code"]
 
 [[tool.mypy.overrides]]
 # The solver library has no type information, so every solver expression is Any.
-module = ["mip.*"]
+module = ["highspy.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

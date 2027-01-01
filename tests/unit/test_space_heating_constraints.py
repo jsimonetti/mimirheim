@@ -1,7 +1,7 @@
 """Unit tests for mimirheim/devices/space_heating.py — SpaceHeatingDevice constraints.
 
 All tests must fail before the implementation exists (TDD). Tests use a real
-CBCSolverBackend and ModelContext with T=8, dt=0.25 unless noted otherwise.
+HighsSolverBackend and ModelContext with T=8, dt=0.25 unless noted otherwise.
 
 Default fixture: SpaceHeatingConfig with elec_power_kw=5.0, cop=3.5, min_run_steps=4.
 Default inputs: SpaceHeatingInputs with heat_needed_kwh=7.0.
@@ -10,7 +10,7 @@ Default inputs: SpaceHeatingInputs with heat_needed_kwh=7.0.
 from mimirheim.config.schema import HeatingStage, SpaceHeatingConfig
 from mimirheim.core.bundle import SpaceHeatingInputs
 from mimirheim.core.context import ModelContext
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from mimirheim.devices.space_heating import SpaceHeatingDevice
 
 
@@ -54,7 +54,7 @@ def _inputs(heat_needed_kwh: float = 7.0) -> SpaceHeatingInputs:
 
 
 def _make_ctx(horizon: int = 8) -> ModelContext:
-    return ModelContext(solver=CBCSolverBackend(), horizon=horizon, dt=0.25)
+    return ModelContext(solver=HighsSolverBackend(), horizon=horizon, dt=0.25)
 
 
 # ---------------------------------------------------------------------------

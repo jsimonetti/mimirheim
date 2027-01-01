@@ -1,17 +1,17 @@
 """Unit tests for mimirheim/devices/grid.py — Grid device variables and constraints.
 
 All tests must fail before the implementation exists (TDD). Tests use a real
-CBCSolverBackend and ModelContext with a short horizon (T=2, dt=0.25).
+HighsSolverBackend and ModelContext with a short horizon (T=2, dt=0.25).
 """
 
 from mimirheim.config.schema import GridConfig
 from mimirheim.core.context import ModelContext
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from mimirheim.devices.grid import Grid
 
 
 def _make_ctx(horizon: int = 2) -> ModelContext:
-    return ModelContext(solver=CBCSolverBackend(), horizon=horizon, dt=0.25)
+    return ModelContext(solver=HighsSolverBackend(), horizon=horizon, dt=0.25)
 
 
 def _make_grid(import_limit_kw: float = 10.0, export_limit_kw: float = 10.0) -> Grid:
@@ -82,10 +82,10 @@ def test_grid_no_simultaneous_binaries_by_default() -> None:
     """add_variables must create exactly 3*T variables: 2 continuous + 1 binary per step."""
     ctx = _make_ctx(horizon=4)
     grid = Grid(config=GridConfig(import_limit_kw=10.0, export_limit_kw=10.0))
-    before = ctx.solver._m.num_cols
+    before = ctx.solver.model_stats()[0]
     grid.add_variables(ctx)
     grid.add_constraints(ctx, inputs=None)
-    after = ctx.solver._m.num_cols
+    after = ctx.solver.model_stats()[0]
     # import_[t], export_[t], _grid_dir[t] per step.
     assert after - before == 3 * 4
 

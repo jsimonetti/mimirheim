@@ -1,7 +1,7 @@
 """Unit tests for mimirheim/devices/ev.py — EV charger device variables and constraints.
 
 All tests must fail before the implementation exists (TDD). Tests use a real
-CBCSolverBackend and ModelContext with T=8, dt=0.25 (2-hour horizon).
+HighsSolverBackend and ModelContext with T=8, dt=0.25 (2-hour horizon).
 """
 
 from datetime import UTC, datetime, timedelta
@@ -12,7 +12,7 @@ from mimirheim.config.schema import EfficiencySegment, EvConfig
 from mimirheim.core.bundle import EvInputs
 from mimirheim.core.context import ModelContext
 from mimirheim.core.model_builder import build_and_solve
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from mimirheim.devices.ev import EvDevice
 from tests.validator_support import bundle, household
 
@@ -69,7 +69,7 @@ def _inputs(
 
 
 def _make_ctx(horizon: int = 8) -> ModelContext:
-    return ModelContext(solver=CBCSolverBackend(), horizon=horizon, dt=0.25)
+    return ModelContext(solver=HighsSolverBackend(), horizon=horizon, dt=0.25)
 
 
 # ---------------------------------------------------------------------------

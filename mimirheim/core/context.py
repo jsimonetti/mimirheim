@@ -126,7 +126,7 @@ class ModelContext:
 
         Args:
             solver: A ``SolverBackend`` instance (typically
-                ``CBCSolverBackend``) that has not yet been populated with
+                ``HighsSolverBackend``) that has not yet been populated with
                 any variables or constraints. The caller must ensure this is
                 a fresh instance for each solve cycle.
             horizon: Number of time steps in the optimisation horizon. Must

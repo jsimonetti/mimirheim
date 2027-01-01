@@ -1,7 +1,7 @@
 """Unit tests for mimirheim/devices/battery.py — Battery device variables and constraints.
 
 All tests must fail before the implementation exists (TDD). Tests use a real
-CBCSolverBackend and ModelContext with T=4, dt=0.25 unless noted otherwise.
+HighsSolverBackend and ModelContext with T=4, dt=0.25 unless noted otherwise.
 """
 
 
@@ -9,7 +9,7 @@ CBCSolverBackend and ModelContext with T=4, dt=0.25 unless noted otherwise.
 from mimirheim.config.schema import BatteryConfig, EfficiencySegment
 from mimirheim.core.bundle import BatteryInputs
 from mimirheim.core.context import ModelContext
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from mimirheim.devices.battery import Battery
 
 
@@ -43,7 +43,7 @@ def _inputs(soc_kwh: float = 5.0) -> BatteryInputs:
 
 
 def _make_ctx(horizon: int = 4) -> ModelContext:
-    return ModelContext(solver=CBCSolverBackend(), horizon=horizon, dt=0.25)
+    return ModelContext(solver=HighsSolverBackend(), horizon=horizon, dt=0.25)
 
 
 # ---------------------------------------------------------------------------
@@ -276,9 +276,9 @@ def test_soc_penalty_no_extra_variables_when_zero() -> None:
     """With default config (optimal_lower_soc_kwh=0), no extra variables are added."""
     ctx = _make_ctx(horizon=4)
     battery = Battery(name="bat", config=_config())
-    before = ctx.solver._m.num_cols
+    before = ctx.solver.model_stats()[0]
     battery.add_variables(ctx)
-    after = ctx.solver._m.num_cols
+    after = ctx.solver.model_stats()[0]
     # 4 variables per step (charge_seg, discharge_seg, mode, soc) × 4 steps = 16.
     assert after - before == 16
 
@@ -517,9 +517,9 @@ def test_derating_no_extra_constraints_when_not_configured() -> None:
     ctx = _make_ctx(horizon=4)
     battery = Battery(name="bat", config=_config())
     battery.add_variables(ctx)
-    before = ctx.solver._m.num_rows
+    before = ctx.solver.model_stats()[1]
     battery.add_constraints(ctx, inputs=_inputs(soc_kwh=5.0))
-    after = ctx.solver._m.num_rows
+    after = ctx.solver.model_stats()[1]
     # 3 constraints per step: SOC dynamics, charge guard (Big-M), discharge guard (Big-M)
     # plus 0 soc_low constraints (optimal_lower_soc_kwh defaults to 0).
     assert after - before == 3 * len(ctx.T)
@@ -735,8 +735,9 @@ def test_two_batteries_both_can_be_idle() -> None:
     bat1.add_constraints(ctx, inputs=_inputs(soc_kwh=5.0))
     bat2.add_constraints(ctx, inputs=_inputs(soc_kwh=5.0))
 
-    # Driving both charge variables to zero is the objective minimum.
+    # Every power counts, so that idle is the only best plan.
     obj = bat1.charge_seg[0, 0] + bat2.charge_seg[0, 0]
+    obj = obj + bat1.discharge_seg[0, 0] + bat2.discharge_seg[0, 0]
     ctx.solver.set_objective_minimize(obj)
     status = ctx.solver.solve()
 

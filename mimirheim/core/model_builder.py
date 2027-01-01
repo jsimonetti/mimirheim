@@ -25,13 +25,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from mimirheim.config.schema import MimirheimConfig, SolverConfig
+from mimirheim.config.schema import MimirheimConfig
 from mimirheim.core.bundle import BatteryCareStatus, ScheduleStep, SolveBundle, SolveResult
 from mimirheim.core.context import ModelContext
 from mimirheim.core.objective import ObjectiveBuilder
 from mimirheim.core.recovery import settle_shortfalls
-from mimirheim.core.highs_backend import HighsSolverBackend
-from mimirheim.core.solver_backend import CBCSolverBackend, SolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from mimirheim.core.steps import STEP, STEP_HOURS
 from mimirheim.devices.contract import (
     ChargesFully,
@@ -253,12 +252,6 @@ def _eval_net_power(ctx: ModelContext, expr: Any) -> float:
     return ctx.solver.var_value(expr)
 
 
-def create_backend(config: SolverConfig) -> SolverBackend:
-    """Return an empty model for the solver that the configuration chooses."""
-    backend = HighsSolverBackend if config.backend == "highs" else CBCSolverBackend
-    return backend(threads=config.threads)
-
-
 def create_devices(config: MimirheimConfig) -> list[Device]:
     """Create a device for each entry in the device sections of the configuration.
 
@@ -381,7 +374,7 @@ def _fixed_powers(bundle: SolveBundle, config: MimirheimConfig) -> list[dict[str
     # after it has taken its inputs. limits_may_give: the first attempt has logged
     # what the devices have to say about them.
     ctx = ModelContext(
-        solver=create_backend(config.solver),
+        solver=HighsSolverBackend(threads=config.solver.threads),
         horizon=len(bundle.horizon_prices),
         dt=STEP_HOURS,
         limits_may_give=True,
@@ -425,7 +418,7 @@ def _attempt(
     horizon = len(bundle.horizon_prices)
     dt = STEP_HOURS
 
-    solver = create_backend(config.solver)
+    solver = HighsSolverBackend(threads=config.solver.threads)
     ctx = ModelContext(solver=solver, horizon=horizon, dt=dt, limits_may_give=limits_may_give)
 
     # --- Instantiate all devices ---
@@ -501,15 +494,15 @@ def _attempt(
     settled = settle_shortfalls(
         ctx, recovery_budget, solve_time_utc=bundle.solve_time_utc, must_give=must_give
     )
-    # CBC now and then takes 10 seconds longer than it may. That must not use up
-    # the time for the schedule itself.
+    # A solver can take longer than it may. That must not use up the time for the
+    # schedule itself.
     may_miss = bool(ctx.shortfalls or ctx.overruns or ctx.excesses)
     probe_seconds = min(time.monotonic() - started, recovery_budget) if may_miss else 0.0
 
     fully_charging = [device for device in all_devices if isinstance(device, ChargesFully)]
     # Whether to give up. The second attempt has no use without a limit that can
     # give way, or without a plan that shows by how much. The first one always
-    # goes on: now and then CBC claims a proof that is wrong.
+    # goes on: a solver can claim a proof that is wrong, see ADR 0001.
     hopeless = limits_may_give and (not may_miss or settled == "infeasible")
     if not hopeless:
         probe_seconds += _probe_care_targets(ctx, fully_charging, config)
@@ -550,7 +543,7 @@ def _attempt(
     # --- Log model size ---
     # Logged at DEBUG so it appears when the operator runs with --log-level DEBUG
     # but does not clutter INFO-level production output.
-    # Binary variable count is the key complexity indicator: CBC's
+    # Binary variable count is the key complexity indicator: the
     # branch-and-bound tree has worst-case depth proportional to num_int,
     # while num_cols and num_rows reflect total LP size.
     num_cols, num_rows, num_int, num_nz = ctx.solver.model_stats()

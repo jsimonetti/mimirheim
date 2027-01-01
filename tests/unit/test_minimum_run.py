@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 from mimirheim.core.context import ModelContext
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from mimirheim.devices.minimum_run import add_min_run
 
 STEPS = 5
@@ -40,9 +40,8 @@ def _allowed(form: Any, minimum: int) -> set[Sequence[int]]:
     """Return the on/off patterns that the constraints leave possible."""
     allowed = set()
     for pattern in product((0, 1), repeat=STEPS):
-        # One thread, because this file does 512 solves. With worker threads, a solve now
-        # and then waits 10 seconds (ADR 0001, "Known limitation: a wait of 10 seconds").
-        ctx = ModelContext(CBCSolverBackend(threads=1), horizon=STEPS, dt=0.25)
+        # One thread, because this file does 512 small solves.
+        ctx = ModelContext(HighsSolverBackend(threads=1), horizon=STEPS, dt=0.25)
         on = {t: ctx.solver.add_var(lb=value, ub=value, integer=True) for t, value in enumerate(pattern)}
         form(ctx, on, minimum)
         ctx.solver.set_objective_minimize(sum(on.values()))
@@ -79,16 +78,16 @@ def test_a_difference_of_rounding_gives_no_constraint() -> None:
     """A tank that is full at its lowest temperature may end every run early.
 
     The two temperatures are then equal, but computed in different ways. A
-    difference of 7e-15 as a factor in the model made CBC return values that
+    difference of 7e-15 as a factor in the model made an older solver return values that
     were a hundred times further off than usual (ADR 0001, "Factors near zero").
     """
-    ctx = ModelContext(CBCSolverBackend(threads=1), horizon=STEPS, dt=0.25)
+    ctx = ModelContext(HighsSolverBackend(threads=1), horizon=STEPS, dt=0.25)
     on = {t: ctx.solver.add_var(ub=1.0, integer=True) for t in ctx.T}
     temperature = ctx.solver.add_var(ub=60.0)
     add_min_run(ctx, on, 1 + STEPS, [lambda t: (temperature, 55.55, 55.55 + 7.1e-15)])
     rows_with_rounding = ctx.solver.model_stats()[1]
 
-    other = ModelContext(CBCSolverBackend(threads=1), horizon=STEPS, dt=0.25)
+    other = ModelContext(HighsSolverBackend(threads=1), horizon=STEPS, dt=0.25)
     on = {t: other.solver.add_var(ub=1.0, integer=True) for t in other.T}
     temperature = other.solver.add_var(ub=60.0)
     add_min_run(other, on, 1 + STEPS, [lambda t: (temperature, 55.55, 55.55)])

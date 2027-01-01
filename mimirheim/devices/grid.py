@@ -13,7 +13,7 @@ ADR 0004, "One device or the grid", for the single-binary direction encoding
 used to enforce this and why one binary suffices instead of two.
 
 This module does not import from ``mimirheim.io`` or ``mimirheim.config`` beyond accepting a
-``GridConfig`` argument at construction. It does not import ``python-mip`` directly;
+``GridConfig`` argument at construction. It does not import ``highspy`` directly;
 all solver interaction goes through ``ModelContext.solver`` (a ``SolverBackend``).
 """
 

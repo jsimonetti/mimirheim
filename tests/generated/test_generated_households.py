@@ -65,14 +65,20 @@ from tests.validator_support import arbitrated, idle_version, solve
 _SLOW = {3, 4, 5, 7, 12, 13, 31, 38, 43, 44, 48, 52, 58}
 # Seed 216 has a hybrid inverter with a forecast below zero, which few households have.
 SEEDS = [seed for seed in range(60) if seed not in _SLOW] + [216]
-RELATION_SEEDS = SEEDS[:8]
-# CBC first stops at a plan that is 1 percent too expensive for this household,
-# with a battery and panels. Only going on gives both variants the same objective.
+# With the default settings of HiGHS, the plans of these households were too expensive,
+# not the fastest recovery, or missing (ADR 0001, "Wrong answers with the defaults").
+# They are for the relations, a state outside its range, and too much load or sun.
+WRONG_PLAN_SEEDS = [2419]
+WRONG_RECOVERY_SEEDS = [2461, 3779]
+NO_PLAN_SEEDS = [2366, 3268]
+RELATION_SEEDS = SEEDS[:8] + WRONG_PLAN_SEEDS
+# An older solver first stopped at a plan that is 1 percent too expensive for this
+# household, with a battery and panels.
 GAP_SEEDS = [1994]
 # With a battery and panels, this household had no schedule under minimize_consumption:
-# CBC broke a bound by the whole margin on the lowest import.
+# an older solver broke a bound by the whole margin on the lowest import.
 MARGIN_SEEDS = [90165]
-# An older CBC called a plan optimal that was 1.7 percent too expensive for this
+# An older solver called a plan optimal that was 1.7 percent too expensive for this
 # household with a hybrid inverter.
 WRONG_PROOF_SEEDS = [201846]
 # Plans that gain less than 0.10 EUR over their idle schedule, but not over the naive
@@ -101,12 +107,13 @@ CROWDED_SEEDS += ROUNDING_SEEDS + FULL_CHARGE_SEEDS + [620986]
 PANEL_SEEDS = [1341, 700153]
 DEMANDING_SEEDS += PANEL_SEEDS
 # Households whose loads or panels are above a limit.
-OVERLOADED_SEEDS = list(range(16))
+OVERLOADED_SEEDS = list(range(16)) + NO_PLAN_SEEDS
 # Households whose devices start outside their range. Together they have every kind
 # of state outside its range, and every one of them is solved quickly.
 OUTSIDE_SEEDS = [1, 4, 5, 6, 9, 11, 19, 20, 29, 30, 61, 62, 64, 66, 72]
+OUTSIDE_SEEDS += WRONG_RECOVERY_SEEDS
 
-# The solver stops within 0.5 percent of the best objective (``max_mip_gap``).
+# The solver stops within 0.5 percent of the best objective (``mip_rel_gap``).
 _GAP = 0.005
 # For objectives near zero, in EUR/h and kW. The solver keeps to its constraints
 # to about 1e-6 each.
@@ -392,7 +399,7 @@ def _with_storage_at_rest(solved: Case) -> Case:
 
 @pytest.mark.parametrize("strategy", STRATEGIES)
 def test_an_empty_battery_without_import_has_a_schedule(strategy: str) -> None:
-    """CBC once claimed to prove that this household has none (ticket 58)."""
+    """An older solver once claimed to prove that this household has none."""
     household = generate(4262)
     bundle = household.bundle.model_copy(update={"strategy": strategy})
     excused = excused_rules(household)

@@ -1,67 +1,70 @@
-"""Solver backend abstraction and CBC implementation.
+"""The interface to the solver, and its implementation with HiGHS.
 
-This module defines the ``SolverBackend`` Protocol — the only interface through
-which the rest of mimirheim interacts with an MILP solver — and the default
-``CBCSolverBackend`` that wraps CBC (COIN-OR Branch and Cut) via the
-``python-mip`` Python bindings.
+This module defines the ``SolverBackend`` Protocol, the only interface through which
+the rest of mimirheim uses a MIP solver, and ``HighsSolverBackend``. Devices, the
+objective and the model builder call the methods of the protocol and never import
+``highspy``, so another solver would only change this module.
 
-Device classes, the objective builder, and the model builder all call methods on
-``SolverBackend``. None of them import ``mip`` directly. This keeps the
-solver dependency contained here and makes it possible to substitute a
-different solver by implementing this Protocol without touching any model-building
-code.
+The model is kept in plain Python and given to HiGHS in one call per solve. One
+library call per variable and constraint made the first HiGHS backend slow, see
+ADR 0001, "Context".
 
-This module does not import from any other ``mimirheim`` module.
+What this module does not do:
+- Offer the settings of HiGHS as configuration. Some of them give wrong answers on
+  these models, see ``_set_options``.
+- Detect a plan that HiGHS wrongly calls optimal. The values are checked against the
+  model, and such a plan obeys it.
+- Import any other ``mimirheim`` module.
 """
+
+from __future__ import annotations
 
 import logging
 import math
+import os
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
-from importlib.metadata import version
 from typing import Any, Protocol, runtime_checkable
 
-import mip
-from mip import OptimizationStatus as MipStatus
-from mip.cbc import cbclib, ffi
+import highspy
+import numpy as np
 
 logger = logging.getLogger("mimirheim.solver")
 
-# ``cffi`` looks up a function of CBC when it is first used, and holds a lock while it
-# does. When Python then happens to clean up an old model, ``python-mip`` calls this
-# function, which would wait for that same lock forever if it had to be looked up too.
-_DELETE_MODEL = cbclib.Cbc_deleteModel
-
 # How far a returned value may lie outside a bound, a row or a whole number, in
-# the unit of the variable or the row. CBC itself works to 1e-6, and rounding an
-# integer variable can multiply that by a coefficient such as a power limit.
-# 1e-4 kW is 0.1 W, which no device can follow. See ADR 0001, "The tolerance of CBC".
-VIOLATION_TOLERANCE = 1e-4
-
-# Share of the time budget for the attempt without preprocessing. The rest is
-# used only when that attempt ends without a usable solution.
-_FIRST_ATTEMPT_SHARE = 0.8
-
-# The highest time limit that CBC accepts. Above it, CBC does not solve at all.
-_MAX_SECONDS = 1e12
+# the unit of the variable or the row. The solver itself works to about 1e-6, and
+# rounding an integer variable can multiply that by a coefficient such as a power
+# limit. 1e-4 kW is 0.1 W, which no device can follow. See ADR 0001, "Tolerances".
+_VIOLATION_TOLERANCE = 1e-4
 
 # How far a plan may be from the best one, as a share of the objective.
-GAP = 5e-3
+_GAP = 5e-3
 
 # The same as an amount, for objectives near zero, where a share means nothing.
 # In the unit of the objective: at 15-minute steps 1e-3 EUR/h is 0.025 cents.
 _NEGLIGIBLE_GAP = 1e-3
 
+# The protocol uses 1e30 for "no bound". HiGHS has its own value for that.
+_NO_BOUND = 1e30
+
+# The gap as an amount, in the unit of the objective. It must be this small, because
+# the solve that looks for the fastest recovery has an objective below 0.001.
+_ABSOLUTE_GAP = 1e-6
+
+# HiGHS lets an integer variable be this far from a whole number. With its default of
+# 1e-6 it once claimed that a household without any fault had no solution.
+_INTEGER_TOLERANCE = 1e-7
+
 
 @dataclass(frozen=True)
-class Plan:
+class _Plan:
     """A usable solution.
 
     Attributes:
         values: Value of each variable, by index.
         objective: Value of the objective, including its constant.
-        bound: CBC's proof that no solution has a better objective than this.
+        bound: The solver's proof that no solution has a better objective than this.
     """
 
     values: list[float]
@@ -78,10 +81,8 @@ class Plan:
 class SolverBackend(Protocol):
     """Interface for the MILP solver used by mimirheim.
 
-    All model-building code targets this Protocol. The concrete implementation
-    (``CBCSolverBackend``) wraps CBC (COIN-OR Branch and Cut). An alternative
-    backend can be injected via ``ModelContext`` without modifying any device or
-    objective code.
+    All model-building code targets this Protocol, so another solver needs no change
+    to a device or to the objective. ``HighsSolverBackend`` implements it.
 
     Variable and constraint objects returned by ``add_var`` and ``add_constraint``
     are opaque handles; callers pass them back into ``add_constraint``,
@@ -275,420 +276,350 @@ class SolverBackend(Protocol):
         ...
 
 
-def add_sos2_binaries(backend: SolverBackend, variables: Sequence[Any]) -> None:
-    """Allow only two neighbours in ``variables`` above zero, with binary variables.
+class _Row:
+    """A constraint: ``low <= sum(factor * variable) <= high``."""
 
-    Both solvers use it. See ADR 0001, "SOS2", for the constraints.
+    __slots__ = ("high", "low", "terms")
+
+    def __init__(self, terms: dict[int, float], low: float, high: float) -> None:
+        self.terms = terms
+        self.low = low
+        self.high = high
+
+    def __bool__(self) -> bool:
+        raise TypeError("A constraint is not true or false before the solve.")
+
+
+class _Expression:
+    """A linear expression: a constant plus a factor for each variable, by index."""
+
+    __slots__ = ("constant", "terms")
+
+    def __init__(self, terms: dict[int, float], constant: float = 0.0) -> None:
+        self.terms = terms
+        self.constant = constant
+
+    def _plus(self, other: Any, factor: float) -> _Expression:
+        """Return ``self + factor * other``."""
+        if not isinstance(other, _Expression):
+            return _Expression(self.terms, self.constant + factor * float(other))
+        terms = dict(self.terms)
+        for index, value in other.terms.items():
+            terms[index] = terms.get(index, 0.0) + factor * value
+        return _Expression(terms, self.constant + factor * other.constant)
+
+    def __add__(self, other: Any) -> _Expression:
+        return self._plus(other, 1.0)
+
+    __radd__ = __add__
+
+    def __sub__(self, other: Any) -> _Expression:
+        return self._plus(other, -1.0)
+
+    def __rsub__(self, other: Any) -> _Expression:
+        return (self * -1.0)._plus(other, 1.0)
+
+    def __mul__(self, factor: float) -> _Expression:
+        factor = float(factor)
+        return _Expression({i: factor * v for i, v in self.terms.items()}, factor * self.constant)
+
+    __rmul__ = __mul__
+
+    def __truediv__(self, divisor: float) -> _Expression:
+        return self * (1.0 / divisor)
+
+    def __neg__(self) -> _Expression:
+        return self * -1.0
+
+    def __le__(self, other: Any) -> _Row:
+        difference = self - other
+        return _Row(difference.terms, -math.inf, -difference.constant)
+
+    def __ge__(self, other: Any) -> _Row:
+        difference = self - other
+        return _Row(difference.terms, -difference.constant, math.inf)
+
+    def __eq__(self, other: Any) -> Any:
+        """Return a constraint, so an expression cannot be a dictionary key."""
+        difference = self - other
+        return _Row(difference.terms, -difference.constant, -difference.constant)
+
+
+class HighsSolverBackend:
+    """HiGHS-backed implementation of ``SolverBackend``.
 
     Args:
-        backend: Receives the binary variables and the constraints.
-        variables: The weights of the curve, in order. At least two.
-
-    Raises:
-        ValueError: If there are fewer than two variables.
+        threads: Number of threads, or -1 for all cores.
     """
-    n = len(variables)
-    if n < 2:
-        raise ValueError(
-            f"add_sos2 requires at least 2 variables, got {n}."
-        )
-    # One binary variable per segment (n-1 segments for n breakpoints).
-    # b[i] = 1 means the operating point lies on segment [i, i+1].
-    n_seg = n - 1
-    binaries = [backend.add_var(lb=0.0, ub=1.0, integer=True) for _ in range(n_seg)]
 
-    # Exactly one segment must be active per time step.
-    total_b: Any = binaries[0]
-    for b in binaries[1:]:
-        total_b = total_b + b
-    backend.add_constraint(total_b == 1)
-
-    # Upper-bound each weight variable by the sum of binaries for its
-    # adjacent segments.
-    backend.add_constraint(variables[0] <= binaries[0])
-    for i in range(1, n - 1):
-        backend.add_constraint(variables[i] <= binaries[i - 1] + binaries[i])
-    backend.add_constraint(variables[-1] <= binaries[-1])
-
-
-class CBCSolverBackend:
-    """CBC-backed implementation of ``SolverBackend`` via ``python-mip``.
-
-    Wraps ``mip.Model`` (CBC solver) and translates the ``SolverBackend``
-    interface into python-mip API calls. Variable handles returned by
-    ``add_var`` are ``mip.Var`` objects; constraint and objective expressions
-    are ``mip.LinExpr`` or ``mip.LinConstr`` objects produced via the overloaded
-    comparison and arithmetic operators on those variables.
-
-    CBC (COIN-OR Branch and Cut) is the default solver for mimirheim. It is
-    bundled inside the ``mip`` package (via ``cbcbox``) as a compiled shared
-    library; no external CBC installation is required.
-    See https://www.python-mip.com/.
-
-    CBC is chosen over HiGHS because it is approximately 100x faster on the
-    temperature-coupled binary chains that thermal device constraints produce.
-    The aggressive Gomory cuts in CBC's default cut strategy tighten the LP
-    relaxation at the root node, allowing it to prove optimality in very few
-    branch-and-bound nodes where HiGHS requires hundreds or thousands.
-    """
+    # HiGHS shares its threads between all models of a process, and their number is
+    # fixed until they are released.
+    _threads_in_use: int | None = None
 
     def __init__(self, threads: int = -1) -> None:
-        # Create a fresh CBC model. verbose=0 suppresses all CBC console
-        # output — mimirheim owns its own logging.
-        self._m = mip.Model(solver_name=mip.CBC)
-        self._m.verbose = 0
-        # Set by every solve(). True only when CBC proved the model
-        # unsatisfiable, as opposed to running out of time without an
-        # incumbent — both of which solve() reports as "infeasible".
+        self._threads = (os.cpu_count() or 1) if threads == -1 else max(1, threads)
+        self._lower: list[float] = []
+        self._upper: list[float] = []
+        self._integer: list[int] = []
+        self._rows: list[_Row] = []
+        self._objective = _Expression({})
+        self._maximize = False
+        self._plan: _Plan | None = None
+        # Values of integer variables to begin the next solve with, by index.
+        self._start: dict[int, float] = {}
         self.last_status_proved_infeasible = False
-        # The solution of the last solve(), if it found one.
-        self._plan: Plan | None = None
-        # Tuning parameters below (gap tolerance, feasibility emphasis,
-        # threads, rounding heuristic): see ADR 0001, "Decision" and "Details
-        # of the settings", for the benchmark data behind each value.
-        self._gap = GAP
-        self._m.max_mip_gap = self._gap
-        self._m.emphasis = mip.SearchEmphasis.FEASIBILITY
-        # For CBC, 1 means a worker thread and a main thread that waits for it,
-        # which now and then takes 10 seconds. 0 means no worker thread.
-        self._m.threads = 0 if threads == 1 else threads
-        # python-mip exposes no high-level property for the rounding
-        # heuristic, so it is set through the low-level cbclib C binding.
-        # INT_PARAM_ROUND_INT_VARS maps to CBC's roundingHeuristic flag; value
-        # 1 enables it. self._m.solver._model is the opaque C pointer to the
-        # CBC model.
-        cbclib.Cbc_setIntParam(
-            self._m.solver._model, cbclib.INT_PARAM_ROUND_INT_VARS, 1
-        )
 
     def add_var(self, lb: float = 0.0, ub: float = 1e30, integer: bool = False) -> Any:
-        """Declare a new continuous or integer variable.
-
-        Args:
-            lb: Lower bound on the variable's value.
-            ub: Upper bound. Defaults to 1e30 (effectively unbounded).
-            integer: If True, declare an integer variable using
-                ``mip.INTEGER``.
-
-        Returns:
-            A ``mip.Var`` handle.
-        """
-        var_type = mip.INTEGER if integer else mip.CONTINUOUS
-        return self._m.add_var(lb=lb, ub=ub, var_type=var_type)
+        """Declare a new variable and return its handle."""
+        self._lower.append(-math.inf if lb <= -_NO_BOUND else float(lb))
+        self._upper.append(math.inf if ub >= _NO_BOUND else float(ub))
+        self._integer.append(int(integer))
+        return _Expression({len(self._lower) - 1: 1.0})
 
     def add_constraint(self, expr: Any) -> None:
-        """Add a linear inequality or equality constraint.
+        """Add a constraint, made by comparing expressions.
 
-        Args:
-            expr: A ``mip.LinConstr`` constraint such as ``x + y <= 10`` or
-                ``x >= 1``, produced via ``mip.Var`` arithmetic operators.
+        Raises:
+            TypeError: If ``expr`` is something else, such as a comparison of numbers.
         """
-        self._m += expr
+        if not isinstance(expr, _Row):
+            raise TypeError(f"This is not a constraint: {expr!r}")
+        self._rows.append(expr)
 
     def set_objective_minimize(self, expr: Any) -> None:
-        """Set the objective to minimise the given expression.
-
-        When ``expr`` is a plain scalar constant, no objective is set and CBC
-        will find any feasible solution. python-mip does not accept bare
-        integers or floats as objectives; a constant objective is equivalent
-        to no objective.
-
-        Args:
-            expr: A ``mip.Var`` or ``mip.LinExpr``, or a plain numeric
-                constant (treated as a no-op).
-        """
-        if isinstance(expr, (int, float)):
-            return
-        self._m.objective = mip.minimize(expr)
+        """Set the objective. A plain number asks for any plan."""
+        self._set_objective(expr, maximize=False)
 
     def set_objective_maximize(self, expr: Any) -> None:
-        """Set the objective to maximise the given expression.
+        """Set the objective. A plain number asks for any plan."""
+        self._set_objective(expr, maximize=True)
 
-        When ``expr`` is a plain scalar constant, no objective is set and CBC
-        will find any feasible solution.
-
-        Args:
-            expr: A ``mip.Var`` or ``mip.LinExpr``, or a plain numeric
-                constant (treated as a no-op).
-        """
-        if isinstance(expr, (int, float)):
-            return
-        self._m.objective = mip.maximize(expr)
+    def _set_objective(self, expr: Any, *, maximize: bool) -> None:
+        if isinstance(expr, _Expression):
+            self._objective = expr
+            self._maximize = maximize
 
     def solve(self, time_limit_seconds: float = 59.0, *, exact: bool = False) -> str:
-        """Run CBC and return the solve status.
+        """Run HiGHS once and return the status.
 
-        Calls ``model.optimize(max_seconds=time_limit_seconds)``, then maps
-        the ``OptimizationStatus`` enum to the three strings the rest of mimirheim
-        uses: ``"optimal"``, ``"feasible"``, or ``"infeasible"``.
-
-        ``last_status_proved_infeasible`` records whether CBC actually proved
-        the model unsatisfiable, because the returned string does not: several
-        distinct outcomes collapse into ``"infeasible"`` and callers that only
-        need "can I extract a schedule" are right not to care. A caller
-        deciding what a failure *means* — as the full-charge probe does, where
-        "no model can do this" and "the solver ran out of time" call for
-        opposite responses — has to be able to tell them apart.
-
-        CBC runs without preprocessing, because with it CBC has reported
-        ``"optimal"`` for impossible values and for needlessly expensive plans.
-        If that ends without a usable solution and without a proof that there
-        is none, a second attempt uses preprocessing in the time that is left,
-        because it sometimes finds a schedule where the first cannot. That
-        answer is never reported as ``"optimal"``. See
-        mimirheim/docs/adr/0001-cbc-solver-behind-a-protocol.md.
-
-        CBC can also stop too early, at a plan that is further from the best
-        than ``GAP``. It then goes on in the time that is left. See ADR 0001,
-        "Going on when CBC stops too early".
-
-        The values of all attempts are compared with the model. Values that
-        break it are logged as an error and discarded.
+        A solve begins with the plan of the one before, or with the values of
+        ``suggest_start``.
 
         Args:
-            time_limit_seconds: Wall-clock time budget for all attempts together.
+            time_limit_seconds: Wall-clock time, including handing over the model.
             exact: Whether to look for the best solution itself, instead of one
-                within ``GAP`` of it.
+                within ``_GAP`` of it.
 
         Returns:
             ``"optimal"``, ``"feasible"``, or ``"infeasible"``.
         """
         started = time.monotonic()
-        self._gap = 0.0 if exact else GAP
-        self._m.max_mip_gap = self._gap
-        status = self._attempt(time_limit_seconds * _FIRST_ATTEMPT_SHARE, preprocess=False)
-        if status == "optimal":
-            return self._close_gap(time_limit_seconds - (time.monotonic() - started))
-        if status == "infeasible" and not self.last_status_proved_infeasible:
-            remaining = time_limit_seconds - (time.monotonic() - started)
-            if remaining > 0.0:
-                status = self._attempt(remaining, preprocess=True)
-                # Its proof that there is no solution is not trusted either.
-                self.last_status_proved_infeasible = False
-                if status == "optimal":
-                    status = "feasible"
-        return status
+        gap = 0.0 if exact else _GAP
+        before, self._plan = self._plan, None
+        self.last_status_proved_infeasible = False
 
-    def _close_gap(self, time_limit_seconds: float) -> str:
-        """Go on solving if the plan that CBC calls optimal is not as good as promised.
+        lower, upper = np.array(self._lower), np.array(self._upper)
+        integer = np.array(self._integer, dtype=np.int32)
+        low = np.array([row.low for row in self._rows])
+        high = np.array([row.high for row in self._rows])
+        sizes = [len(row.terms) for row in self._rows]
+        columns = np.array([i for row in self._rows for i in row.terms], dtype=np.int32)
+        factors = np.array([f for row in self._rows for f in row.terms.values()], dtype=float)
+        cost = np.zeros(len(lower))
+        for index, value in self._objective.terms.items():
+            cost[index] = value
 
-        CBC starts from the plan that it found. The better of the two plans is
-        kept, so going on never makes the result worse.
+        highs = highspy.Highs()
+        self._set_options(highs, gap)
+        sense = highspy.ObjSense.kMaximize if self._maximize else highspy.ObjSense.kMinimize
+        # The constant goes along, so that HiGHS takes the gap of the whole objective.
+        highs.passModel(
+            len(lower),
+            len(low),
+            len(columns),
+            int(highspy.MatrixFormat.kRowwise),
+            int(sense),
+            self._objective.constant,
+            cost,
+            lower,
+            upper,
+            low,
+            high,
+            np.concatenate(([0], np.cumsum(sizes, dtype=np.int32))).astype(np.int32),
+            columns,
+            factors,
+            integer,
+        )
+        self._set_start(highs, before, integer)
+        left = time_limit_seconds - (time.monotonic() - started)
+        highs.setOptionValue("time_limit", max(1e-3, left))
+        highs.run()
 
-        Args:
-            time_limit_seconds: Wall-clock time that is left.
+        status = highs.getModelStatus()
+        information = highs.getInfo()
+        if status == highspy.HighsModelStatus.kInfeasible:
+            self.last_status_proved_infeasible = True
+            return "infeasible"
+        found = highspy.SolutionStatus.kSolutionStatusFeasible
+        if information.primal_solution_status != found:
+            # Out of time, or an error of HiGHS. Neither says that there is no plan.
+            return "infeasible"
 
-        Returns:
-            ``"optimal"``, or ``"feasible"`` if that did not succeed in time.
-        """
-        first = self._plan
-        assert first is not None
-        if first.is_close_enough(self._gap):
-            return "optimal"
+        values = np.array(highs.getSolution().col_value)
+        rows = np.repeat(np.arange(len(low)), sizes)
+        activity = np.bincount(rows, weights=factors * values[columns], minlength=len(low))
+        # The worst of every rule: bounds, rows and whole numbers.
+        excess = np.concatenate(
+            [
+                lower - values,
+                values - upper,
+                low - activity,
+                activity - high,
+                np.abs(values - np.round(values))[integer == 1],
+            ]
+        )
+        worst = float(excess.max()) if np.isfinite(values).all() else math.inf
+        if worst > _VIOLATION_TOLERANCE:
+            logger.error(
+                "The solver returned values that break the model by %g; they are not used.", worst
+            )
+            return "infeasible"
 
-        best = first
-        if time_limit_seconds > 0.0:
-            # An amount instead of a share, because CBC takes the share of an
-            # objective without its constant. The objective ends up between these
-            # two, so the smaller one is safe, and zero if the sign can change.
-            ends = (abs(first.objective), abs(first.bound))
-            smallest = min(ends) if first.objective * first.bound > 0.0 else 0.0
-            usual_amount = self._m.max_mip_gap_abs
-            self._m.max_mip_gap = 0.0
-            self._m.max_mip_gap_abs = max(self._gap * smallest, _NEGLIGIBLE_GAP)
-            self._attempt(time_limit_seconds, preprocess=False)
-            self._m.max_mip_gap = self._gap
-            self._m.max_mip_gap_abs = usual_amount
-            # There is a plan, so a proof that there is none would be wrong.
-            self.last_status_proved_infeasible = False
-            if self._plan is not None:
-                best = self._better(first, self._plan)
-        self._plan = best
-        if best.is_close_enough(self._gap):
+        objective = float(information.objective_function_value)
+        # Without integer variables there is no search, and the optimum is its own proof.
+        is_search = bool(integer.any())
+        self._plan = _Plan(
+            values=values.tolist(),
+            objective=objective,
+            bound=float(information.mip_dual_bound) if is_search else objective,
+        )
+        proven = status == highspy.HighsModelStatus.kOptimal and self._plan.is_close_enough(gap)
+        if proven:
             return "optimal"
         logger.warning(
             "No proof within the time limit that the plan is within %g percent of the "
             "best: its objective is %.4f, and the best possible one may be %.4f.",
-            100 * self._gap,
-            best.objective,
-            best.bound,
+            100 * gap,
+            self._plan.objective,
+            self._plan.bound,
         )
         return "feasible"
 
-    def _better(self, a: Plan, b: Plan) -> Plan:
-        """Return the better of two plans, with the better proof of the two."""
-        # Both proofs are about the same model, so the one that leaves less room counts.
-        if self._m.sense == mip.MAXIMIZE:
-            best, bound = max(a, b, key=lambda plan: plan.objective), min(a.bound, b.bound)
+    def _set_options(self, highs: highspy.Highs, gap: float) -> None:
+        """Set everything but the time limit. See ADR 0001, "Wrong answers with the defaults"."""
+        if HighsSolverBackend._threads_in_use not in (None, self._threads):
+            highspy.Highs.resetGlobalScheduler(True)
+        HighsSolverBackend._threads_in_use = self._threads
+        options: dict[str, bool | float | str] = {
+            "output_flag": False,
+            # With presolve and its default integer tolerance, HiGHS 1.16.1 called plans
+            # optimal that were 13 percent too expensive. Either one of these two lines
+            # prevents that, and presolve saves no time. See ADR 0001.
+            "presolve": "off",
+            "mip_feasibility_tolerance": _INTEGER_TOLERANCE,
+            "mip_rel_gap": gap,
+            "mip_abs_gap": _ABSOLUTE_GAP,
+            "threads": self._threads,
+            "parallel": "on" if self._threads > 1 else "off",
+        }
+        for name, value in options.items():
+            if highs.setOptionValue(name, value) != highspy.HighsStatus.kOk:
+                raise ValueError(f"HiGHS does not accept {value!r} for {name}.")
+
+    def _set_start(self, highs: highspy.Highs, before: _Plan | None, integer: Any) -> None:
+        """Give HiGHS the suggested values, or else the plan of the last solve."""
+        if self._start:
+            # An integer variable that was left out counts as zero, as the protocol says.
+            indices = np.flatnonzero(integer).astype(np.int32)
+            values = [self._start.get(int(i), 0.0) for i in indices]
+        elif before is not None:
+            indices = np.arange(len(before.values), dtype=np.int32)
+            values = before.values
         else:
-            best, bound = min(a, b, key=lambda plan: plan.objective), max(a.bound, b.bound)
-        return replace(best, bound=bound)
-
-    def _attempt(self, time_limit_seconds: float, *, preprocess: bool) -> str:
-        """Run CBC once, and discard its values if they break the model.
-
-        Args:
-            time_limit_seconds: Wall-clock time budget for this attempt.
-            preprocess: Whether CBC may simplify the model first.
-
-        Returns:
-            ``"optimal"``, ``"feasible"``, or ``"infeasible"``.
-        """
-        self._plan = None
-        self._m.preprocess = 1 if preprocess else 0
-        status = self._m.optimize(max_seconds=min(time_limit_seconds, _MAX_SECONDS))
-        self.last_status_proved_infeasible = status in (
-            MipStatus.INFEASIBLE,
-            MipStatus.INT_INFEASIBLE,
-        )
-        if status not in (MipStatus.OPTIMAL, MipStatus.FEASIBLE):
-            # Includes NO_SOLUTION_FOUND, UNBOUNDED and ERROR: there is nothing
-            # to extract a schedule from.
-            return "infeasible"
-        size, place = self._largest_violation()
-        if size > VIOLATION_TOLERANCE:
-            # After a reset there are no values left that could be read.
-            self._m.reset()
-            logger.error(
-                "The solver returned values that break the model by %g (%s); they are not used.",
-                size,
-                place,
-            )
-            return "infeasible"
-        self._plan = Plan(
-            values=ffi.unpack(cbclib.Cbc_getColSolution(self._m.solver._model), self._m.num_cols),
-            objective=float(self._m.objective_value),
-            bound=float(self._m.objective_bound),
-        )
-        return "optimal" if status == MipStatus.OPTIMAL else "feasible"
-
-    def _largest_violation(self) -> tuple[float, str]:
-        """Compare the values of the last solve with the model that CBC holds.
-
-        Reads rows and bounds from CBC in bulk, because going through the
-        objects of python-mip takes many times longer.
-
-        Returns:
-            How far the worst value lies outside its rule, and which rule that
-            is. Infinity if CBC returned something that is not a number.
-        """
-        model = self._m.solver._model
-        num_cols = self._m.num_cols
-        x = ffi.unpack(cbclib.Cbc_getColSolution(model), num_cols)
-        lower = ffi.unpack(cbclib.Cbc_getColLower(model), num_cols)
-        upper = ffi.unpack(cbclib.Cbc_getColUpper(model), num_cols)
-        if not all(map(math.isfinite, x)):
-            return math.inf, "a value that is not finite"
-
-        worst, place = 0.0, "nothing"
-        for i, (value, low, high) in enumerate(zip(x, lower, upper, strict=True)):
-            outside = max(low - value, value - high)
-            if outside > worst:
-                worst, place = outside, f"bound of variable {i}"
-            if cbclib.Cbc_isInteger(model, i) and abs(value - round(value)) > worst:
-                worst, place = abs(value - round(value)), f"whole number of variable {i}"
-        for row in range(self._m.num_rows):
-            size = cbclib.Cbc_getRowNz(model, row)
-            columns = ffi.unpack(cbclib.Cbc_getRowIndices(model, row), size)
-            factors = ffi.unpack(cbclib.Cbc_getRowCoeffs(model, row), size)
-            excess = sum(f * x[i] for f, i in zip(factors, columns, strict=True))
-            excess -= cbclib.Cbc_getRowRHS(model, row)
-            sense = cbclib.Cbc_getRowSense(model, row)
-            outside = excess if sense == b"L" else -excess if sense == b"G" else abs(excess)
-            if outside > worst:
-                worst, place = outside, f"row {row}"
-        return worst, place
+            return
+        self._start = {}
+        highs.setSolution(len(indices), indices, np.array(values, dtype=float))
 
     def var_value(self, var: Any) -> float:
-        """Return the solver-assigned value of a variable.
-
-        Args:
-            var: A ``mip.Var`` handle returned by ``add_var``, or an expression
-                of such variables.
-
-        Returns:
-            The numeric value of the variable in the current solution.
-        """
+        """Return the value of a variable or an expression in the last solution."""
         if self._plan is None:
             raise TypeError("There is no solution to read a value from.")
         values = self._plan.values
-        if isinstance(var, mip.LinExpr):
-            return float(var.const + sum(f * values[v.idx] for v, f in var.expr.items()))
-        return values[var.idx]
+        return float(var.constant + sum(f * values[i] for i, f in var.terms.items()))
 
     def add_sos2(self, variables: list[Any], weights: list[float]) -> None:
-        """Enforce SOS2 adjacency on ``variables`` via binary auxiliary variables.
+        """Allow only two neighbours in ``variables`` above zero, with binary variables.
 
-        See ADR 0001, "SOS2", for the constraint derivation. Relies only on
-        ``self.add_var`` and ``self.add_constraint``, both defined by the
-        ``SolverBackend`` Protocol, so any future backend can inherit or copy
-        it unchanged.
+        HiGHS has no SOS2 constraints. See ADR 0001, "SOS2", for the rules below.
 
         Args:
-            variables: List of solver variable handles to constrain. Must
-                contain at least two elements.
-            weights: Numeric ordering values (one per variable). Not used by
-                this implementation (ordering is implied by index), but must
-                be provided for Protocol conformance and documentation.
+            variables: The weights of the curve, in order. At least two.
+            weights: Not used: the order of ``variables`` says which ones are neighbours.
+
+        Raises:
+            ValueError: If there are fewer than two variables.
         """
-        add_sos2_binaries(self, variables)
+        n = len(variables)
+        if n < 2:
+            raise ValueError(
+                f"add_sos2 requires at least 2 variables, got {n}."
+            )
+        # One binary variable per segment (n-1 segments for n breakpoints).
+        # b[i] = 1 means the operating point lies on segment [i, i+1].
+        n_seg = n - 1
+        binaries = [self.add_var(lb=0.0, ub=1.0, integer=True) for _ in range(n_seg)]
+
+        # Exactly one segment must be active per time step.
+        total_b: Any = binaries[0]
+        for b in binaries[1:]:
+            total_b = total_b + b
+        self.add_constraint(total_b == 1)
+
+        # Upper-bound each weight variable by the sum of binaries for its
+        # adjacent segments.
+        self.add_constraint(variables[0] <= binaries[0])
+        for i in range(1, n - 1):
+            self.add_constraint(variables[i] <= binaries[i - 1] + binaries[i])
+        self.add_constraint(variables[-1] <= binaries[-1])
 
     def objective_value(self) -> float:
-        """Return the objective function value from the most recent solve.
-
-        Returns:
-            The objective value, or 0.0 if no solve has completed.
-        """
+        """Return the objective of the last solution, or 0.0 without one."""
         return self._plan.objective if self._plan is not None else 0.0
 
-    def keep_solution(self) -> Plan | None:
+    def keep_solution(self) -> _Plan | None:
         """Return the plan of the last solve, or None if it found none."""
         return self._plan
 
-    def restore_solution(self, solution: Plan) -> None:
-        """Use a kept plan again, valued by the objective that is set now.
-
-        Args:
-            solution: A plan from ``keep_solution``.
-        """
+    def restore_solution(self, solution: _Plan) -> None:
+        """Use a kept plan again, valued by the objective that is set now."""
         self._plan = solution
         # Nothing is proven about this plan for the current objective.
-        unproven = math.inf if self._m.sense == mip.MAXIMIZE else -math.inf
-        self._plan = replace(
-            solution, objective=self.var_value(self._m.objective), bound=unproven
-        )
+        unproven = math.inf if self._maximize else -math.inf
+        self._plan = replace(solution, objective=self.var_value(self._objective), bound=unproven)
 
     def suggest_start(self, values: Sequence[tuple[Any, float]]) -> None:
-        """Hand the values to CBC as a MIP start.
-
-        CBC fixes them in a copy of the model and solves that. If that has no
-        solution, it releases the values that are zero and tries once more. The
-        model itself keeps its bounds. See ADR 0001, "A start".
-
-        Args:
-            values: Integer variables with their suggested value.
-        """
-        # python-mip adds a zero for every integer variable that is left out.
-        self._m.start = list(values)
+        """Suggest values for integer variables. HiGHS drops a start that cannot work."""
+        self._start = {index: value for var, value in values for index in var.terms}
 
     def model_stats(self) -> tuple[int, int, int, int]:
-        """Return a summary of the built model's size.
-
-        Returns:
-            ``(num_cols, num_rows, num_int, num_nz)``.
-        """
-        return (
-            self._m.num_cols,
-            self._m.num_rows,
-            self._m.num_int,
-            self._m.num_nz,
-        )
+        """Return the number of variables, rows, integer variables and factors."""
+        factors = sum(len(row.terms) for row in self._rows)
+        return len(self._lower), len(self._rows), sum(self._integer), factors
 
     def describe(self) -> str:
-        """Return the solver, its version and its settings, for the log at startup."""
-        # 0 is how CBC is told to use one thread, see __init__.
-        threads = {0: "1", -1: "all"}.get(self._m.threads, str(self._m.threads))
-        return (
-            f"CBC (cbcbox {version('cbcbox')}), threads={threads}, "
-            f"gap={self._gap:g}, preprocess=off (on for a second attempt)"
+        """Return the solver, its version and its settings, for the log at startup.
+
+        The settings are read back from HiGHS, so the log shows what it really uses.
+        """
+        highs = highspy.Highs()
+        self._set_options(highs, _GAP)
+        names = (
+            "threads",
+            "parallel",
+            "presolve",
+            "mip_rel_gap",
+            "mip_abs_gap",
+            "mip_feasibility_tolerance",
         )
+        settings = ", ".join(f"{name}={highs.getOptionValue(name)[1]}" for name in names)
+        return f"HiGHS {highs.version()}, {settings}"

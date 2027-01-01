@@ -4,8 +4,8 @@ The unit tests in ``tests/unit/test_main_solve_loop.py`` replace the end of the
 process. This one checks that the process really ends while its main thread is
 stuck outside Python, and that its log line and its last messages still arrive.
 
-It does not run CBC. A system call that waits stands in for the hanging solve:
-like CBC, it keeps the main thread out of Python and releases the interpreter
+It does not run the solver. A system call that waits stands in for the hanging solve:
+like HiGHS, it keeps the main thread out of Python and releases the interpreter
 lock.
 """
 

@@ -214,22 +214,13 @@ class TestRunAwaitingConfiguration:
         assert "grid: Field required" in caplog.text
 
 
-@pytest.mark.parametrize(
-    ("backend", "expected"),
-    [
-        ("cbc", ["CBC", "threads=3", "preprocess=off"]),
-        ("highs", ["HiGHS", "threads=3", "presolve=off"]),
-    ],
-)
 def test_the_start_logs_the_solver_and_its_settings(
-    backend: str,
-    expected: list[str],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     config = yaml.safe_load(FIXTURE_PATH.read_text())
-    config["solver"] = {"backend": backend, "threads": 3, "time_limit_seconds": 42}
+    config["solver"] = {"threads": 3, "time_limit_seconds": 42}
     path = tmp_path / "mimirheim.yaml"
     path.write_text(yaml.safe_dump(config))
     monkeypatch.setattr(sys, "argv", ["mimirheim", "--config", str(path)])
@@ -245,5 +236,5 @@ def test_the_start_logs_the_solver_and_its_settings(
 
     lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("Solver: ")]
     assert len(lines) == 1
-    for part in [*expected, "42 s"]:
+    for part in ["HiGHS", "threads=3", "presolve=off", "42 s"]:
         assert part in lines[0]

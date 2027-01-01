@@ -22,7 +22,7 @@ from mimirheim.config.schema import (
 from mimirheim.core.bundle import BatteryInputs, SolveBundle
 from mimirheim.core.context import ModelContext
 from mimirheim.core.objective import ObjectiveBuilder
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from mimirheim.devices.battery import Battery
 from mimirheim.devices.grid import Grid
 
@@ -123,7 +123,7 @@ def _build_devices(ctx: ModelContext, battery_inputs: BatteryInputs) -> tuple[Gr
 
 def test_minimize_cost_imports_at_cheapest_step() -> None:
     """With a price dip at step 1, all import should concentrate there."""
-    ctx = ModelContext(solver=CBCSolverBackend(), horizon=4, dt=0.25)
+    ctx = ModelContext(solver=HighsSolverBackend(), horizon=4, dt=0.25)
     grid, bat = _build_devices(ctx, _battery_inputs(soc_kwh=0.0))
 
     # Power balance: battery charges from grid each step (1 kW × 0.25 h = 0.25 kWh/step)
@@ -145,7 +145,7 @@ def test_minimize_cost_imports_at_cheapest_step() -> None:
 
 def test_minimize_cost_exports_at_most_expensive_step() -> None:
     """With an export price spike at step 1, battery should export there."""
-    ctx = ModelContext(solver=CBCSolverBackend(), horizon=4, dt=0.25)
+    ctx = ModelContext(solver=HighsSolverBackend(), horizon=4, dt=0.25)
     grid, bat = _build_devices(ctx, _battery_inputs(soc_kwh=8.0))
 
     for t in ctx.T:
@@ -163,7 +163,7 @@ def test_minimize_cost_exports_at_most_expensive_step() -> None:
 
 def test_minimize_consumption_minimises_total_import() -> None:
     """minimize_consumption should minimise total grid import across the horizon."""
-    ctx = ModelContext(solver=CBCSolverBackend(), horizon=4, dt=0.25)
+    ctx = ModelContext(solver=HighsSolverBackend(), horizon=4, dt=0.25)
     grid, bat = _build_devices(ctx, _battery_inputs(soc_kwh=5.0))
 
     for t in ctx.T:
@@ -184,7 +184,7 @@ def test_minimize_consumption_minimises_total_import() -> None:
 def test_balanced_lies_between_extremes() -> None:
     """Balanced strategy's total import should be between minimize_cost and minimize_consumption."""
     def _run_strategy(strategy: str) -> float:
-        ctx = ModelContext(solver=CBCSolverBackend(), horizon=4, dt=0.25)
+        ctx = ModelContext(solver=HighsSolverBackend(), horizon=4, dt=0.25)
         grid, bat = _build_devices(ctx, _battery_inputs(soc_kwh=3.0))
         for t in ctx.T:
             ctx.solver.add_constraint(grid.net_power(t) + bat.net_power(t) == 0)
@@ -208,7 +208,7 @@ def test_balanced_lies_between_extremes() -> None:
 
 def test_wear_cost_added_from_devices() -> None:
     """High wear cost on battery should suppress cycling even with marginal price spread."""
-    ctx = ModelContext(solver=CBCSolverBackend(), horizon=4, dt=0.25)
+    ctx = ModelContext(solver=HighsSolverBackend(), horizon=4, dt=0.25)
     grid = Grid(config=GridConfig(import_limit_kw=20.0, export_limit_kw=10.0))
     bat = Battery(
         name="bat",
@@ -241,7 +241,7 @@ def test_wear_cost_added_from_devices() -> None:
 
 def test_import_limit_constraint_enforced() -> None:
     """Hard cap max_import_kw must be enforced as a constraint at every step."""
-    ctx = ModelContext(solver=CBCSolverBackend(), horizon=4, dt=0.25)
+    ctx = ModelContext(solver=HighsSolverBackend(), horizon=4, dt=0.25)
     grid, bat = _build_devices(ctx, _battery_inputs(soc_kwh=0.0))
 
     for t in ctx.T:
@@ -276,7 +276,7 @@ def test_terminal_soc_prevents_drain_when_export_below_import() -> None:
     import_price = 0.30
     export_price = 0.20  # below import — discharging to export is a net loss
 
-    ctx = ModelContext(solver=CBCSolverBackend(), horizon=4, dt=0.25)
+    ctx = ModelContext(solver=HighsSolverBackend(), horizon=4, dt=0.25)
     grid = Grid(config=GridConfig(import_limit_kw=20.0, export_limit_kw=10.0))
     initial_soc_kwh = 8.0
     bat = Battery(
@@ -322,7 +322,7 @@ def test_terminal_soc_valued_in_minimize_consumption() -> None:
     export_price = 0.20
     initial_soc_kwh = 8.0
 
-    ctx = ModelContext(solver=CBCSolverBackend(), horizon=4, dt=0.25)
+    ctx = ModelContext(solver=HighsSolverBackend(), horizon=4, dt=0.25)
     grid = Grid(config=GridConfig(import_limit_kw=20.0, export_limit_kw=10.0))
     bat = Battery(
         name="bat",
@@ -359,7 +359,7 @@ def test_terminal_soc_valued_in_balanced() -> None:
     export_price = 0.20
     initial_soc_kwh = 8.0
 
-    ctx = ModelContext(solver=CBCSolverBackend(), horizon=4, dt=0.25)
+    ctx = ModelContext(solver=HighsSolverBackend(), horizon=4, dt=0.25)
     grid = Grid(config=GridConfig(import_limit_kw=20.0, export_limit_kw=10.0))
     bat = Battery(
         name="bat",
@@ -403,7 +403,7 @@ def test_minimize_consumption_phase2_shifts_import_to_cheaper_step() -> None:
     allowing the solver to defer imports to the cheaper step. Phase 2 must produce
     import[1] >= import[0].
     """
-    ctx = ModelContext(solver=CBCSolverBackend(), horizon=2, dt=0.25)
+    ctx = ModelContext(solver=HighsSolverBackend(), horizon=2, dt=0.25)
     grid = Grid(config=GridConfig(import_limit_kw=20.0, export_limit_kw=10.0))
     bat = Battery(
         name="bat",
@@ -446,7 +446,7 @@ def test_minimize_consumption_phase2_maximises_export_at_higher_price_step() -> 
     T=2. Equal import prices; export prices [0.05, 0.15]. Battery starts full.
     Phase 1 finds I*=0. Phase 2 must schedule the export at step 1 (higher price).
     """
-    ctx = ModelContext(solver=CBCSolverBackend(), horizon=2, dt=0.25)
+    ctx = ModelContext(solver=HighsSolverBackend(), horizon=2, dt=0.25)
     grid = Grid(config=GridConfig(import_limit_kw=20.0, export_limit_kw=10.0))
     bat = Battery(
         name="bat",
@@ -484,7 +484,7 @@ def test_minimize_consumption_phase2_maximises_export_at_higher_price_step() -> 
 
 def test_minimize_consumption_phase2_respects_i_star_constraint() -> None:
     """Total import in the phase-2 solution must not exceed I* + 2×ε."""
-    ctx = ModelContext(solver=CBCSolverBackend(), horizon=2, dt=0.25)
+    ctx = ModelContext(solver=HighsSolverBackend(), horizon=2, dt=0.25)
     grid = Grid(config=GridConfig(import_limit_kw=20.0, export_limit_kw=10.0))
     bat = Battery(
         name="bat",
@@ -522,7 +522,7 @@ def test_minimize_consumption_phase2_includes_device_wear_terms() -> None:
     With the corrected phase-2 objective (minimise net cost including wear),
     the battery must not cycle.
     """
-    ctx_wear = ModelContext(solver=CBCSolverBackend(), horizon=2, dt=0.25)
+    ctx_wear = ModelContext(solver=HighsSolverBackend(), horizon=2, dt=0.25)
     grid_w = Grid(config=GridConfig(import_limit_kw=20.0, export_limit_kw=10.0))
     bat_w = Battery(
         name="bat",
@@ -587,7 +587,7 @@ def test_exchange_shaping_weight_zero_excludes_secondary_term() -> None:
     exchange-shaping term were active, the objective would be positive. This
     test confirms it is exactly 0.0 when the weight is 0.0.
     """
-    backend = CBCSolverBackend()
+    backend = HighsSolverBackend()
     ctx = ModelContext(solver=backend, horizon=2, dt=0.25)
     grid_d = Grid(config=GridConfig(import_limit_kw=20.0, export_limit_kw=10.0))
     grid_d.add_variables(ctx)
@@ -614,7 +614,7 @@ def test_exchange_shaping_weight_nonzero_adds_secondary_term() -> None:
     the secondary term lambda * sum_t(import_t + export_t) is active.
     """
     w = 1e-3
-    backend = CBCSolverBackend()
+    backend = HighsSolverBackend()
     ctx = ModelContext(solver=backend, horizon=2, dt=0.25)
     grid_d = Grid(config=GridConfig(import_limit_kw=20.0, export_limit_kw=10.0))
     grid_d.add_variables(ctx)
@@ -639,8 +639,8 @@ def test_exchange_shaping_weight_nonzero_adds_secondary_term() -> None:
 # ---------------------------------------------------------------------------
 
 
-class _RecordingSolver(CBCSolverBackend):
-    """CBC backend that records the time limit passed to every solve call."""
+class _RecordingSolver(HighsSolverBackend):
+    """Backend that records the time limit passed to every solve call."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -709,13 +709,13 @@ def test_configured_time_limit_is_honoured_by_the_final_solve() -> None:
     config.solver.time_limit_seconds = 12.5
 
     recorded: list[float] = []
-    real_solve = CBCSolverBackend.solve
+    real_solve = HighsSolverBackend.solve
 
     def _spy(self, time_limit_seconds: float = 59.0) -> str:
         recorded.append(time_limit_seconds)
         return real_solve(self, time_limit_seconds=time_limit_seconds)
 
-    with patch.object(CBCSolverBackend, "solve", _spy):
+    with patch.object(HighsSolverBackend, "solve", _spy):
         bundle = _bundle(strategy="minimize_cost")
         bundle.battery_inputs["bat"] = _battery_inputs()
         model_builder.build_and_solve(bundle, config)
@@ -757,9 +757,9 @@ def test_minimize_consumption_survives_a_phase_1_with_no_solution() -> None:
     """
     from unittest.mock import patch
 
-    from mimirheim.core.solver_backend import CBCSolverBackend
+    from mimirheim.core.solver_backend import HighsSolverBackend
 
-    ctx = ModelContext(solver=CBCSolverBackend(), horizon=4, dt=0.25)
+    ctx = ModelContext(solver=HighsSolverBackend(), horizon=4, dt=0.25)
     grid, bat = _build_devices(ctx, _battery_inputs(soc_kwh=0.0))
     for t in ctx.T:
         ctx.solver.add_constraint(grid.net_power(t) + bat.net_power(t) == 0)
@@ -767,7 +767,7 @@ def test_minimize_consumption_survives_a_phase_1_with_no_solution() -> None:
     bundle = _bundle(strategy="minimize_consumption")
     config = _make_config()
 
-    original = CBCSolverBackend.solve
+    original = HighsSolverBackend.solve
     calls: list[int] = []
 
     def _phase_1_finds_nothing(self, time_limit_seconds):
@@ -779,7 +779,7 @@ def test_minimize_consumption_survives_a_phase_1_with_no_solution() -> None:
             return "infeasible"
         return original(self, time_limit_seconds=time_limit_seconds)
 
-    with patch.object(CBCSolverBackend, "solve", _phase_1_finds_nothing):
+    with patch.object(HighsSolverBackend, "solve", _phase_1_finds_nothing):
         # The assertion is that this returns at all rather than raising.
         budget = ObjectiveBuilder().build(ctx, [bat], grid, bundle, config)
 
@@ -802,9 +802,9 @@ def test_a_degraded_minimize_consumption_says_so() -> None:
     """
     from unittest.mock import patch
 
-    from mimirheim.core.solver_backend import CBCSolverBackend
+    from mimirheim.core.solver_backend import HighsSolverBackend
 
-    ctx = ModelContext(solver=CBCSolverBackend(), horizon=4, dt=0.25)
+    ctx = ModelContext(solver=HighsSolverBackend(), horizon=4, dt=0.25)
     grid, bat = _build_devices(ctx, _battery_inputs(soc_kwh=0.0))
     for t in ctx.T:
         ctx.solver.add_constraint(grid.net_power(t) + bat.net_power(t) == 0)
@@ -816,12 +816,12 @@ def test_a_degraded_minimize_consumption_says_so() -> None:
     healthy.build(ctx, [bat], grid, bundle, config)
     assert healthy.strategy_degraded is False
 
-    ctx2 = ModelContext(solver=CBCSolverBackend(), horizon=4, dt=0.25)
+    ctx2 = ModelContext(solver=HighsSolverBackend(), horizon=4, dt=0.25)
     grid2, bat2 = _build_devices(ctx2, _battery_inputs(soc_kwh=0.0))
     for t in ctx2.T:
         ctx2.solver.add_constraint(grid2.net_power(t) + bat2.net_power(t) == 0)
 
-    original = CBCSolverBackend.solve
+    original = HighsSolverBackend.solve
     calls: list[int] = []
 
     def _phase_1_finds_nothing(self, time_limit_seconds):
@@ -831,7 +831,7 @@ def test_a_degraded_minimize_consumption_says_so() -> None:
         return original(self, time_limit_seconds=time_limit_seconds)
 
     degraded = ObjectiveBuilder()
-    with patch.object(CBCSolverBackend, "solve", _phase_1_finds_nothing):
+    with patch.object(HighsSolverBackend, "solve", _phase_1_finds_nothing):
         degraded.build(ctx2, [bat2], grid2, bundle, config)
 
     assert degraded.strategy_degraded is True
@@ -853,9 +853,9 @@ def test_a_time_limited_phase_1_is_locked_but_reported_as_degraded() -> None:
     """
     from unittest.mock import patch
 
-    from mimirheim.core.solver_backend import CBCSolverBackend
+    from mimirheim.core.solver_backend import HighsSolverBackend
 
-    ctx = ModelContext(solver=CBCSolverBackend(), horizon=4, dt=0.25)
+    ctx = ModelContext(solver=HighsSolverBackend(), horizon=4, dt=0.25)
     grid, bat = _build_devices(ctx, _battery_inputs(soc_kwh=5.0))
     for t in ctx.T:
         ctx.solver.add_constraint(grid.net_power(t) + bat.net_power(t) == 1.0)
@@ -867,18 +867,18 @@ def test_a_time_limited_phase_1_is_locked_but_reported_as_degraded() -> None:
     )
     config = _make_config()
 
-    original = CBCSolverBackend.solve
+    original = HighsSolverBackend.solve
     calls: list[int] = []
 
     def _phase_1_times_out(self, time_limit_seconds):
         calls.append(1)
         status = original(self, time_limit_seconds=time_limit_seconds)
         # Solve for real so every variable holds a value, then report what
-        # CBC reports when the time limit cuts the search short.
+        # the solver reports when the time limit cuts the search short.
         return "feasible" if len(calls) == 1 else status
 
     builder = ObjectiveBuilder()
-    with patch.object(CBCSolverBackend, "solve", _phase_1_times_out):
+    with patch.object(HighsSolverBackend, "solve", _phase_1_times_out):
         budget = builder.build(ctx, [bat], grid, bundle, config)
 
     assert builder.strategy_degraded is True

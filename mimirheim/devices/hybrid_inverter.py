@@ -237,8 +237,7 @@ class HybridInverterDevice:
         eff_bat_charge = cfg.battery_charge_efficiency
         eff_bat_discharge = cfg.battery_discharge_efficiency
 
-        # Precompute reciprocals to avoid solver-variable division (python-mip
-        # expressions support multiplication by a scalar, not division).
+        # Precompute the reciprocals, which several constraints use as a factor.
         one_over_eff_inv = 1.0 / eff_inv
         one_over_eff_bat_discharge = 1.0 / eff_bat_discharge
 

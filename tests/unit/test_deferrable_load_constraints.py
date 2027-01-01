@@ -11,7 +11,7 @@ import pytest
 from mimirheim.config.schema import DeferrableLoadConfig
 from mimirheim.core.bundle import DeferrableWindow
 from mimirheim.core.context import ModelContext
-from mimirheim.core.solver_backend import CBCSolverBackend
+from mimirheim.core.solver_backend import HighsSolverBackend
 from mimirheim.devices.deferrable_load import DeferrableLoad
 
 
@@ -48,7 +48,7 @@ def _now() -> datetime:
 
 
 def _make_ctx(horizon: int = 8) -> ModelContext:
-    return ModelContext(solver=CBCSolverBackend(), horizon=horizon, dt=0.25)
+    return ModelContext(solver=HighsSolverBackend(), horizon=horizon, dt=0.25)
 
 
 def _full_window(solve_time: datetime, horizon: int = 8, dt: float = 0.25) -> DeferrableWindow:

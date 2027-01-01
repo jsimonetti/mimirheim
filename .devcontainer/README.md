@@ -1,6 +1,6 @@
 # Development container
 
-This directory defines an isolated development environment for mimirheim. Its main purpose is running Claude Code with reduced permission prompts without giving it access to the rest of the host or to the open network. It also provides a standard Debian toolchain, which avoids the problems prebuilt native libraries (such as the CBC solver bundled with python-mip) have on NixOS.
+This directory defines an isolated development environment for mimirheim. Its main purpose is running Claude Code with reduced permission prompts without giving it access to the rest of the host or to the open network. It also provides a standard Debian toolchain, which avoids the problems prebuilt native libraries (such as the HiGHS solver bundled with highspy) have on NixOS.
 
 The image uses the same Python base image and uv version as `container/Dockerfile`. Update both files together. It also contains the native Claude Code binary, which updates itself, and a pinned graft (`GRAFT_VERSION`) for the MCP server in `.mcp.json` and the hooks in `.claude/settings.json`.
 

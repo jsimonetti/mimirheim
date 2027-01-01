@@ -218,7 +218,7 @@ class ConstraintsConfig(BaseModel):
     )
 
 class SolverConfig(BaseModel):
-    """Solver choice and tuning parameters.
+    """Solver tuning parameters.
 
     Controls resource limits and performance characteristics of the solver.
     These settings do not affect solution correctness — only how quickly the
@@ -232,7 +232,6 @@ class SolverConfig(BaseModel):
             horizon improves schedule quality but increases MILP complexity
             exponentially for binary-variable devices such as thermal heat pumps.
             Minimum 96 (24 h). Default 288 (72 h).
-        backend: ``cbc`` or ``highs``. Temporary, to compare them in production.
         threads: Number of parallel threads the solver may use during branch-and-bound.
             -1 means use all available CPU cores. On a dedicated home server that
             is otherwise idle between solve cycles, -1 is the recommended setting.
@@ -258,13 +257,6 @@ class SolverConfig(BaseModel):
             "96 = 24 h, 192 = 48 h, 288 = 72 h. "
             "Bundles longer than this are trimmed before building the model. "
             "Minimum 96 (24 h) to ensure the schedule covers at least one full day."
-        ),
-    )
-    backend: Literal["cbc", "highs"] = Field(
-        default="cbc",
-        description=(
-            "Solver that makes the schedule. Temporary, to compare the two in production: "
-            "only the better one will stay."
         ),
     )
     threads: int = Field(

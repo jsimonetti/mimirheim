@@ -660,7 +660,7 @@ def test_the_idle_version_of_a_solved_household_matches() -> None:
     assert cost_violations(case) == []
 
 
-# --- A departure target that CBC got wrong with its preprocessing --------------
+# --- A departure target that an older solver got wrong -------------------------
 
 
 def _solved_departure(target_kwh: float) -> Case:

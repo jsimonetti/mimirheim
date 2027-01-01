@@ -11,7 +11,7 @@ objective. Within the solver gap, the grid cost of
 ``pv_staged_negative_export_medium_battery`` can be anything from 0.000 to
 0.044 EUR.
 
-**Tolerance.** CBC stops within 0.5 % of the best objective, so two right solves
+**Tolerance.** The solver stops within 0.5 % of the best objective, so two right solves
 can differ by that much. The objective is in EUR/h, so 0.5 % of it times 0.25 h
 is the gap in EUR. The net cost can move a little further than the gap, because
 the objective also counts wear, and because the ``balanced`` strategy counts
@@ -57,7 +57,7 @@ from tests.validator.engine import STEP_HOURS
 from tests.validator.rules.costs import recomputed_costs
 
 # The solver stops within this fraction of the best objective, see
-# CBCSolverBackend. Two right answers can differ by this much.
+# HighsSolverBackend. Two right answers can differ by this much.
 SOLVER_GAP = 5e-3
 
 # The gap in EUR times this is the tolerance on costs. Costs can move a little

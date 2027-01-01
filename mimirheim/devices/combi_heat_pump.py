@@ -566,8 +566,6 @@ class CombiHeatPumpDevice:
         It has no ``initial_kwh``, so ``soc_credit_eur`` leaves it out.
         """
         cfg = self.config
-        # python-mip cannot divide an expression by a float, so multiply by the
-        # reciprocal.
         inv_cop_dhw = 1.0 / cfg.cop_dhw
         surplus_k = self._T_tank[ctx.T[-1]] - cfg.min_temp_c
         final_kwh = surplus_k * tank_kwh_per_k(cfg) * inv_cop_dhw
