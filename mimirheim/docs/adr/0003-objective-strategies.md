@@ -3,23 +3,24 @@
 Status: accepted
 Date: 2026-12-30 (recorded; the decision was taken earlier, in plans 12, 17 and 44)
 Extended: 2026-12-30, with the model details that were in IMPLEMENTATION_DETAILS
+Changed: 2027-01-01, the strategy `balanced` is removed. See "Rejected options".
 
 ## Context
 
-A user chooses between lowest cost, lowest grid import, and a mix. Several details of the objective look arbitrary in the code but have a reason.
+A user chooses between lowest cost and lowest grid import. Several details of the objective look arbitrary in the code but have a reason.
 
 ## Decision
 
 - **Prices count as published.** The confidence of a price only chooses between price sources (ADR 0012). See "Uncertain prices".
 - **`minimize_consumption` solves twice.** The first solve finds the lowest possible import volume. The second keeps that volume, with a margin of 0.00001, and minimises the full cost objective. The margin prevents rounding differences between the two solves from making the second one infeasible.
 - **The value of stored energy counts only in the second solve.** In the first it would reward charging from the grid, which is what that solve must avoid.
-- **`balanced` uses total import as its self-sufficiency term**, with weights that are normalised to a sum of 1.
 - **Power caps are constraints, not costs.** They hold under every strategy.
 - **Energy left at the end of the horizon is worth the average import price, after the loss of taking it out of the battery.** That is the best estimate of the import that it will save. Without this value the solver empties every battery at the end of the horizon.
 - **`exchange_shaping_weight` adds a small cost on all grid exchange**, off by default. With flat prices many schedules cost the same, and this prefers the one with the least exchange. Around 0.0001 EUR/kWh is low enough not to influence real price differences.
 
 ## Rejected options
 
+- **A strategy between the two, `balanced`.** It existed until 2027-01-01 and minimised a weighted sum of cost and import. Nobody was known to use it. Only the grid cost had a weight, so stored energy and wear counted double at the default weights. A battery could then keep energy that it should sell, which cost more than both other strategies without importing less (issue 238). Scaling every amount in EUR would have repaired that. But the strategy also needed its own rule in the gain threshold, and a meaning for a weight of 0. A house that still asks for it gets a warning in the log, and plans with `minimize_cost` after a restart.
 - **A second solve that only maximises export revenue.** This was the first design for `minimize_consumption`. It did not look at import prices, so the import happened at arbitrary moments.
 - **A separate `zero_exchange` strategy.** Under net metering, `minimize_cost` with a small `exchange_shaping_weight` and a realistic wear cost gives the same result. Another strategy would add a choice for the user without a real difference.
 - **Penalties in the first solve of `minimize_consumption`.** That solve sees only constraints. Anything that must hold under every strategy has to be a constraint.
@@ -79,7 +80,7 @@ Added: 2026-12-31. It replaces two earlier rules, described below.
 | Only a battery | predicted | -5.21 +- 1.10 | -1.90 +- 0.63 |
 | Only a battery | day-ahead | -5.21 +- 0.81 | -1.21 +- 0.54 |
 
-Not measured: planning again during the day, `balanced` and `minimize_consumption` over 48 hours, and real houses.
+Not measured: planning again during the day, `minimize_consumption` over 48 hours, and real houses.
 
 **What follows.**
 
@@ -135,27 +136,6 @@ Added: 2026-12-31. `min_dispatch_gain_eur` prevents that storage works for a gai
 
 **The gain is in money at the published prices.** Wear and penalties do not count, as in the reported costs. So a plan can have a negative gain, for example when it charges a battery to its preferred minimum, `optimal_lower_soc_kwh`.
 
-**`balanced` keeps a plan that imports less than its idle schedule**, whatever it gains. It pays for self-sufficiency on purpose. Example: with import at 0.25 and export at 0.24 EUR/kWh, a battery with an efficiency of 0.9 each way stores 1 kWh of sun. That costs 0.0375 EUR more than idling and imports 0.81 kWh less. A plan that imports as much or more has only money as a reason, so it needs the threshold. `minimize_consumption` is never idled.
-
-- **Any real difference in import is enough.** The tolerance is 0.0001 kW on average over the horizon, which is the error that the solver backend accepts in one step. In 1000 random households of at most 4 hours, a difference was either below 0.00001 kWh or above 0.001 kWh, and the tolerance for 4 hours is 0.0004 kWh.
-- **Stored energy counts as import.** A kWh that the plan takes out of the cells counts as a kWh of import, and a kWh that it adds as a kWh less. The next section explains why.
-- **Rejected: money only.** It would undo what `balanced` is for.
-- **Rejected: the weighted score that the solver minimises.** It is not in EUR, and what the threshold means would depend on the weights.
-
-**How `balanced` counts stored energy.** Until this rule, a plan that only emptied a battery imported less and was always carried out, although the energy is bought back later. The rule counts a kWh in the cells as a whole kWh, without losses. What enters the house must leave it or be lost, so the rule says the same as: the plan uses more sun that idling would export than it loses in storage. Per kWh, with an efficiency of 0.9 each way:
-
-| Plan | Less import from the grid | Change in the cells | Together | Needs the threshold |
-|---|---|---|---|---|
-| Only empties a battery | 0.90 | -1.00 | -0.10 | yes |
-| Fills a battery from the grid | -1.00 | 0.90 | -0.10 | yes |
-| Stores sun for later | 0 | 0.90 | 0.90 | no |
-| Stores sun and uses it | 0.81 | 0 | 0.81 | no |
-
-- **Losses need no factor.** They are already in the import and in the charge, and they always make the first two plans worse. Even a store without losses reaches only 0 there.
-- **`soc_credit_eur` does count the efficiency of taking energy out**, because it says what stored energy is worth in money. Here only the sign of the sum matters. The average efficiency of the credit would keep plans that only empty a battery: at its most efficient power, a battery gives more than its average. In 1000 random households that kept 34 plans that this rule idles.
-- **Rejected: a kWh in full when it is taken out, and after losses when it is added.** It is more exact for a plan that adds energy, but needs two rules. It decided the same in all 1000 households.
-- **All storage counts**, also a car that can only charge. It never gives energy back, so it has no `soc_credit_eur`, but sun in the car does not have to be bought for it later. Heat in a tank does not count: heat runs at the same time in the idle schedule, so the tank ends the same.
-- **A plan that stores sun is now carried out also when nothing is used within the horizon.** Before, its import was the same as with idling, so it needed the threshold.
-- **Effect.** In 1000 random households with a threshold of 0.10 EUR, 80 more plans are idled and 8 fewer. The 80 imported 339 kWh less than idling, but took 373 kWh out of storage, and cost 1.33 EUR more with that energy at its value in `soc_credit_eur`.
+`minimize_consumption` is never idled.
 
 **`idle_cost_eur` is published only when the comparison was made.** It is null when idling is not an option, for instance without a threshold or when the idle schedule breaks a grid limit. The cost of a schedule that mimirheim could never publish would invite the question why it was not chosen. It is null and not absent, as other optional values in a payload are, so an automation can always read it. A number of 0 would be a real cost.

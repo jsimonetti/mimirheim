@@ -10,7 +10,7 @@ from mimirheim.devices.registry import DEVICE_CLASSES
 from tests.golden import load_scenario
 
 SCENARIOS = [path.parent for path in Path(__file__).parent.glob("*/input.json")]
-STRATEGIES = {"minimize_cost", "minimize_consumption", "balanced"}
+STRATEGIES = {"minimize_cost", "minimize_consumption"}
 
 
 def test_every_device_type_has_a_scenario() -> None:

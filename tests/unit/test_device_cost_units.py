@@ -122,9 +122,8 @@ def _throughput_kwh(result: SolveResult) -> float:
     return sum(abs(step.devices["dev"].kw) for step in result.schedule) * _DT
 
 
-@pytest.mark.parametrize("strategy", ["minimize_cost", "balanced"])
 @pytest.mark.parametrize("name", _ALL)
-def test_wear_adds_its_cost_in_euros(name: str, strategy: str) -> None:
+def test_wear_adds_its_cost_in_euros(name: str) -> None:
     """A wear cost raises the objective by wear cost times energy moved.
 
     The wear cost is small enough to leave the schedule alone, so the whole
@@ -132,8 +131,8 @@ def test_wear_adds_its_cost_in_euros(name: str, strategy: str) -> None:
     multiplying by the step length gives EUR.
     """
     wear = 0.001
-    without = _solve(_ALL[name], _RISING, strategy)
-    with_wear = _solve(_ALL[name], _RISING, strategy, wear_cost_eur_per_kwh=wear)
+    without = _solve(_ALL[name], _RISING)
+    with_wear = _solve(_ALL[name], _RISING, wear_cost_eur_per_kwh=wear)
 
     energy = _throughput_kwh(with_wear)
     assert energy > 0.5

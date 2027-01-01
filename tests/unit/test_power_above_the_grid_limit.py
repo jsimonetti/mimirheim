@@ -29,7 +29,7 @@ _EXTREME = 1e5
 _SEGMENT = [{"power_max_kw": 4.0, "efficiency": 1.0}]
 _BATTERY = {"capacity_kwh": 1.0, "charge_segments": _SEGMENT, "discharge_segments": _SEGMENT}
 _LIMITS = ["connection", "cap"]
-_STRATEGIES = ["minimize_cost", "minimize_consumption", "balanced"]
+_STRATEGIES = ["minimize_cost", "minimize_consumption"]
 
 
 def _house(

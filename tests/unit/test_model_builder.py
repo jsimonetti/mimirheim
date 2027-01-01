@@ -1208,7 +1208,7 @@ _WASHER_RUNS_WITHIN_THE_HOUR = {
 }
 
 
-@pytest.mark.parametrize("strategy", ["minimize_cost", "balanced", "minimize_consumption"])
+@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption"])
 @pytest.mark.parametrize(
     ("section", "inputs"),
     [
@@ -1240,7 +1240,7 @@ def test_work_does_not_move_to_a_dearer_step_because_its_price_is_uncertain(
     )
 
 
-@pytest.mark.parametrize("strategy", ["minimize_cost", "balanced", "minimize_consumption"])
+@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption"])
 def test_the_plan_does_not_depend_on_the_confidence(strategy: str) -> None:
     """Prices count as published, for storage and for work, also with a confidence of 0."""
     battery = {

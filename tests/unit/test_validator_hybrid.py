@@ -276,7 +276,7 @@ _SOLVED: dict[str, dict[str, Any]] = {
 _SOLVED["derated-minimum-power"] = _SOLVED["derated"] | _SOLVED["minimum-power"]
 
 
-@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption", "balanced"])
+@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption"])
 @pytest.mark.parametrize("fields", _SOLVED.values(), ids=_SOLVED)
 def test_solved_inverter_schedules_are_valid(fields: dict[str, Any], strategy: str) -> None:
     forecast = [0.0, 0.0, 1.0, 2.0, 4.0, 7.0, 5.0, 3.0, 1.0, 0.0, 0.0, -0.1]

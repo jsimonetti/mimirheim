@@ -172,7 +172,7 @@ def publish_discovery(client: Any, config: MimirheimConfig) -> None:
         "command_topic": strategy_topic,
         "value_template": "{{ value_json.strategy }}",
         "command_template": '{"strategy": "{{ value }}"}',
-        "options": ["minimize_cost", "minimize_consumption", "balanced"],
+        "options": ["minimize_cost", "minimize_consumption"],
         "optimistic": False,
         "retain": True,
     })

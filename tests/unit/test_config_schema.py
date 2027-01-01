@@ -9,7 +9,6 @@ import pytest
 from pydantic import ValidationError
 
 from mimirheim.config.schema import (
-    BalancedWeightsConfig,
     BatteryCapabilitiesConfig,
     BatteryConfig,
     BatteryInputsConfig,
@@ -582,19 +581,13 @@ def test_grid_config_valid() -> None:
 
 
 # ---------------------------------------------------------------------------
-# BalancedWeightsConfig and ObjectivesConfig
+# ObjectivesConfig
 # ---------------------------------------------------------------------------
 
 
-def test_balanced_weights_config_valid() -> None:
-    cfg = BalancedWeightsConfig(cost_weight=1.0, self_sufficiency_weight=2.0)
-    assert cfg.self_sufficiency_weight == 2.0
-
-
-def test_objectives_config_without_balanced_weights() -> None:
-    # balanced_weights is optional; omitting it must not raise
-    cfg = ObjectivesConfig()
-    assert cfg.balanced_weights is None
+def test_the_weights_of_the_removed_strategy_balanced_are_rejected() -> None:
+    with pytest.raises(ValidationError, match="balanced_weights"):
+        ObjectivesConfig.model_validate({"balanced_weights": None})
 
 
 # ---------------------------------------------------------------------------

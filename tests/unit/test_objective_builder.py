@@ -10,7 +10,6 @@ import pytest
 
 from mimirheim.config.schema import (
     BatteryConfig,
-    BalancedWeightsConfig,
     ConstraintsConfig,
     EfficiencySegment,
     GridConfig,
@@ -43,7 +42,6 @@ def _battery_inputs(soc_kwh: float = 5.0) -> BatteryInputs:
 def _make_config(
     max_import_kw: float | None = None,
     max_export_kw: float | None = None,
-    balanced_weights: BalancedWeightsConfig | None = None,
 ) -> MimirheimConfig:
     return MimirheimConfig(
         mqtt=MqttConfig(host="localhost", client_id="test"),
@@ -65,7 +63,6 @@ def _make_config(
             max_import_kw=max_import_kw,
             max_export_kw=max_export_kw,
         ),
-        objectives=ObjectivesConfig(balanced_weights=balanced_weights),
     )
 
 
@@ -179,31 +176,6 @@ def test_minimize_consumption_minimises_total_import() -> None:
     total_import = sum(ctx.solver.var_value(grid.import_[t]) for t in ctx.T)
     # With battery starting at 5 kWh and allowed to discharge, import should be minimal.
     assert total_import >= -1e-6  # non-negative
-
-
-def test_balanced_lies_between_extremes() -> None:
-    """Balanced strategy's total import should be between minimize_cost and minimize_consumption."""
-    def _run_strategy(strategy: str) -> float:
-        ctx = ModelContext(solver=HighsSolverBackend(), horizon=4, dt=0.25)
-        grid, bat = _build_devices(ctx, _battery_inputs(soc_kwh=3.0))
-        for t in ctx.T:
-            ctx.solver.add_constraint(grid.net_power(t) + bat.net_power(t) == 0)
-        bundle = _bundle(strategy=strategy, prices=[0.10, 0.30, 0.10, 0.30])
-        config = _make_config(balanced_weights=BalancedWeightsConfig(cost_weight=1.0, self_sufficiency_weight=1.0))
-        ObjectiveBuilder().build(ctx, [bat], grid, bundle, config)
-        ctx.solver.solve()
-        return sum(ctx.solver.var_value(grid.import_[t]) for t in ctx.T)
-
-    import_cost = _run_strategy("minimize_cost")
-    import_cons = _run_strategy("minimize_consumption")
-    import_bal = _run_strategy("balanced")
-
-    lo = min(import_cost, import_cons) - 1e-4
-    hi = max(import_cost, import_cons) + 1e-4
-    assert lo <= import_bal <= hi, (
-        f"balanced={import_bal:.4f} not between cost={import_cost:.4f} "
-        f"and consumption={import_cons:.4f}"
-    )
 
 
 def test_wear_cost_added_from_devices() -> None:
@@ -343,43 +315,6 @@ def test_terminal_soc_valued_in_minimize_consumption() -> None:
 
     bundle = _bundle(
         strategy="minimize_consumption",
-        prices=[import_price] * 4,
-        export_prices=[export_price] * 4,
-    )
-    ObjectiveBuilder().build(ctx, [bat], grid, bundle, _make_config())
-    ctx.solver.solve()
-
-    final_soc = ctx.solver.var_value(bat.soc[ctx.T[-1]])
-    assert final_soc >= initial_soc_kwh - 1e-4
-
-
-def test_terminal_soc_valued_in_balanced() -> None:
-    """balanced strategy must also value terminal SoC."""
-    import_price = 0.30
-    export_price = 0.20
-    initial_soc_kwh = 8.0
-
-    ctx = ModelContext(solver=HighsSolverBackend(), horizon=4, dt=0.25)
-    grid = Grid(config=GridConfig(import_limit_kw=20.0, export_limit_kw=10.0))
-    bat = Battery(
-        name="bat",
-        config=BatteryConfig(
-            capacity_kwh=10.0,
-            min_soc_kwh=0.0,
-            charge_segments=[_seg(5.0)],
-            discharge_segments=[_seg(5.0)],
-        ),
-    )
-    grid.add_variables(ctx)
-    grid.add_constraints(ctx, inputs=None)
-    bat.add_variables(ctx)
-    bat.add_constraints(ctx, inputs=_battery_inputs(soc_kwh=initial_soc_kwh))
-
-    for t in ctx.T:
-        ctx.solver.add_constraint(grid.net_power(t) + bat.net_power(t) == 0)
-
-    bundle = _bundle(
-        strategy="balanced",
         prices=[import_price] * 4,
         export_prices=[export_price] * 4,
     )
@@ -671,10 +606,9 @@ def test_build_returns_the_full_budget_for_single_phase_strategies() -> None:
     config = _make_config()
     config.solver.time_limit_seconds = 40.0
 
-    for strategy in ("minimize_cost", "balanced"):
-        solver, remaining = _build_with_recording_solver(strategy, config)
-        assert solver.solve_limits == [], f"{strategy} must not solve inside build()"
-        assert remaining == 40.0
+    solver, remaining = _build_with_recording_solver("minimize_cost", config)
+    assert solver.solve_limits == [], "minimize_cost must not solve inside build()"
+    assert remaining == 40.0
 
 
 def test_minimize_consumption_splits_the_budget_across_both_phases() -> None:

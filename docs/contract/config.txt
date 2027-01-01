@@ -153,9 +153,6 @@ mqtt.tls_allow_insecure: boolean; default false
 mqtt.topic_prefix: string; default "mimir"
 mqtt.username: string or null; default null
 mqtt: object; required
-objectives.balanced_weights.cost_weight: number (>= 0); default 1.0
-objectives.balanced_weights.self_sufficiency_weight: number (>= 0); default 1.0
-objectives.balanced_weights: object or null; default null
 objectives.exchange_shaping_weight: number (>= 0.0); default 0.0
 objectives.min_dispatch_gain_eur: number (>= 0.0); default 0.0
 objectives: object; optional

@@ -87,9 +87,11 @@ def test_parses_strategy_minimize_cost() -> None:
     assert parse_strategy(b"minimize_cost") == "minimize_cost"
 
 
-def test_parses_strategy_balanced() -> None:
-    """Plain text 'balanced' parses to the string 'balanced'."""
-    assert parse_strategy("balanced") == "balanced"
+@pytest.mark.parametrize("payload", ["balanced", '{"strategy": "balanced"}'])
+def test_the_removed_strategy_balanced_is_rejected(payload: str) -> None:
+    """A broker can still hold it as a retained message (ADR 0003)."""
+    with pytest.raises(ValueError, match="Unknown strategy 'balanced'"):
+        parse_strategy(payload)
 
 
 def test_parses_strategy_json_object() -> None:
@@ -99,7 +101,7 @@ def test_parses_strategy_json_object() -> None:
 
 def test_parses_strategy_json_object_str() -> None:
     """JSON object payload as a string is also accepted."""
-    assert parse_strategy('{"strategy": "balanced"}') == "balanced"
+    assert parse_strategy('{"strategy": "minimize_consumption"}') == "minimize_consumption"
 
 
 def test_rejects_unknown_strategy() -> None:

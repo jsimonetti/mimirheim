@@ -41,7 +41,7 @@ _TANK = {
 }
 _SMALL_TANK = _TANK | {"volume_liters": 100.0, "setpoint_c": 50.5}
 
-_STRATEGIES = ["minimize_cost", "minimize_consumption", "balanced"]
+_STRATEGIES = ["minimize_cost", "minimize_consumption"]
 # So high that a penalty with a fixed weight would lose from it.
 _EXTREME = 1e5
 

@@ -41,7 +41,7 @@ def test_the_cases_cover_every_device_and_strategy() -> None:
     for section in DEVICE_SECTIONS:
         assert any(getattr(config, section) for _, config in households), section
     strategies = {bundle.strategy for bundle, _ in households}
-    assert strategies == {"minimize_cost", "minimize_consumption", "balanced"}
+    assert strategies == {"minimize_cost", "minimize_consumption"}
 
 
 def test_measure_reports_time_and_result_of_each_solve(tmp_path: Path) -> None:

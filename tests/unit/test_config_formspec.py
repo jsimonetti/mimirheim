@@ -112,17 +112,6 @@ def test_constraints_shares_the_grid_tab_as_its_own_subtab() -> None:
     assert constraints_spec.subtab != grid_spec.subtab
 
 
-def test_objectives_balanced_weights_is_a_real_optional_object() -> None:
-    from mimirheim.config.formspec import OBJECTIVES_CONFIG_FORM_SPEC
-    from mimirheim.config.schema import ObjectivesConfig
-
-    field_spec = OBJECTIVES_CONFIG_FORM_SPEC.fields["balanced_weights"]
-    annotation = ObjectivesConfig.model_fields["balanced_weights"].annotation
-
-    assert derive_field_shape(annotation) is FieldShape.OPTIONAL_OBJECT
-    assert field_spec.nested_form_spec is not None
-
-
 def test_battery_charge_segments_and_curve_are_mutually_visible() -> None:
     from mimirheim_shared.visibility import evaluate_condition
 

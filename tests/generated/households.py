@@ -74,7 +74,10 @@ from tests.validator.engine import STEP_HOURS, Case
 from tests.validator.storage import cell_power_range_kw, derated_limit_kw, max_power_kw
 from tests.validator.thermal import KWH_PER_LITRE_K, staged_heat_kw
 
-STRATEGIES = ("minimize_cost", "minimize_consumption", "balanced")
+STRATEGIES = ("minimize_cost", "minimize_consumption")
+# What a household draws from. The third was ``balanced``, which is removed. Its place
+# is kept, so that a seed still gives the same household.
+_DRAWN_STRATEGIES = (*STRATEGIES, "minimize_cost")
 
 _T0 = datetime(2026, 6, 1, 12, 0, tzinfo=UTC)
 _STEP = timedelta(hours=STEP_HOURS)
@@ -184,7 +187,7 @@ def generate(seed: int, *, outside: bool = False) -> Household:
         | _grid_limits(draft, power)
         | draft.sections
     )
-    bundle = _bundle(draft, rng.choice(STRATEGIES))
+    bundle = _bundle(draft, rng.choice(_DRAWN_STRATEGIES))
     plan = SolveResult(
         strategy=bundle.strategy,
         solve_time_utc=_T0,
@@ -432,10 +435,10 @@ def _use_up_the_connection(
 def _objectives(draft: _Draft) -> dict[str, Any]:
     objectives: dict[str, Any] = {}
     if draft.chance(0.5):
-        objectives["balanced_weights"] = {
-            "cost_weight": draft.between(0.1, 3.0),
-            "self_sufficiency_weight": draft.between(0.1, 3.0),
-        }
+        # These were the weights of ``balanced``, which is removed. The numbers are
+        # still drawn, so that a seed gives the same household.
+        draft.between(0.1, 3.0)
+        draft.between(0.1, 3.0)
     if draft.chance(0.3):
         objectives["exchange_shaping_weight"] = 1e-4
     return objectives

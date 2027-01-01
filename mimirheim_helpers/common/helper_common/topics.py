@@ -78,9 +78,9 @@ def helper_trigger_topic(prefix: str, helper_name: str, action: str = "trigger")
 def strategy_topic(prefix: str) -> str:
     """Return the topic for runtime strategy selection.
 
-    mimirheim subscribes here. Publish one of ``"minimize_cost"``,
-    ``"maximize_self_sufficiency"``, or ``"balanced"`` to change the active
-    optimisation strategy without restarting.
+    mimirheim subscribes here. Publish ``"minimize_cost"`` or
+    ``"minimize_consumption"`` to change the active optimisation strategy without
+    restarting.
 
     Args:
         prefix: The ``mqtt.topic_prefix`` value from mimirheim config.

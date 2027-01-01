@@ -90,7 +90,7 @@ def test_a_changed_output_payload_is_seen(files: dict[str, str], changed: dict[s
 def test_an_input_that_is_no_longer_accepted_is_seen(
     files: dict[str, str], changed: dict[str, str]
 ) -> None:
-    line = "{prefix}/input/strategy  accepts balanced -> str"
+    line = "{prefix}/input/strategy  accepts minimize_cost -> str"
     assert line in files["payloads.txt"]
     assert line not in changed["payloads.txt"]
     assert "{prefix}/input/strategy  accepts 1.5 -> float" in changed["payloads.txt"]

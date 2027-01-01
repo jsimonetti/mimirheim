@@ -226,6 +226,23 @@ class TestFaultLogging:
         client._readiness.update.assert_not_called()
         assert "home/bat/soc" in caplog.text
 
+    def test_a_retained_message_with_the_removed_strategy_is_ignored(self, caplog) -> None:
+        """After an upgrade the broker can still hold ``balanced`` (ADR 0003).
+
+        mimirheim then plans with its default strategy and says why in the log.
+        """
+        config = _make_config()
+        readiness = ReadinessState(config)
+        client = MqttClient(config, readiness, MagicMock(), MagicMock(), _CONFIG_PATH)
+        topic = "mimir/input/strategy"
+
+        with caplog.at_level(logging.WARNING, logger="mimirheim.mqtt"):
+            client._on_message(None, None, MagicMock(retain=True, topic=topic, payload=b"balanced"))
+
+        assert readiness._current_strategy == "minimize_cost"
+        assert topic in caplog.text
+        assert "Unknown strategy 'balanced'" in caplog.text
+
     @pytest.mark.parametrize("payload", [b"nan", b"inf", b"-inf", b"NaN", b"1e999"])
     def test_a_measurement_that_is_not_finite_leaves_the_last_valid_value(
         self, payload: bytes, caplog

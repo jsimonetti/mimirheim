@@ -479,21 +479,13 @@ combi_heat_pumps:
 # Defaults to minimize_cost when that topic has not been received.
 
 objectives:
-  # Weights used when the strategy is 'balanced'.
-  # Only the ratio matters; both default to 1.0 if omitted.
-  balanced_weights:
-    cost_weight: 1.0            # weight on revenue / import-cost terms
-    self_sufficiency_weight: 1.0 # weight on grid import penalty term
-
   # Minimum cost benefit (EUR) required for mimirheim to dispatch storage. Energy
   # that the plan leaves in storage counts as saving. When the saving is below
   # this value, mimirheim publishes an idle schedule and sets
   # dispatch_suppressed=true on the status topic. The saving is counted against
-  # that idle schedule. With balanced, a plan that imports less than the idle
-  # schedule is always carried out. Energy that it takes out of storage counts as
-  # import, and energy that it adds as import saved. 0.0 (default) disables the check. In an idle
-  # schedule a hybrid inverter still delivers what its panels give, with its
-  # battery at rest.
+  # that idle schedule. Applies to minimize_cost only. 0.0 (default) disables the
+  # check. In an idle schedule a hybrid inverter still delivers what its panels
+  # give, with its battery at rest.
   # Useful on flat-price days to avoid marginal battery cycling for tiny gains.
   # Has no effect when an EV with a charge deadline is connected, or when the
   # idle schedule would exceed a grid limit or a cap under 'constraints'.

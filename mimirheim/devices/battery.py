@@ -635,8 +635,7 @@ class Battery:
 
         A hard constraint (like the EV departure target), because a partially
         completed balance charge is not a balance charge and a soft penalty
-        would be invisible to ``minimize_consumption`` and would compete with
-        ``balanced``'s weights.
+        would be invisible to ``minimize_consumption``.
 
         The caller — ``model_builder._probe_care_targets`` — is responsible
         for passing a ``step``, ``target_kwh`` and ``hold_steps`` the model can

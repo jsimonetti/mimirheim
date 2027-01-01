@@ -101,7 +101,7 @@ def _check(case: Case) -> None:
 
 
 @pytest.mark.rule("DL-03")
-@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption", "balanced"])
+@pytest.mark.parametrize("strategy", ["minimize_cost", "minimize_consumption"])
 def test_an_appliance_that_does_not_fit_in_its_window_starts_soon_after(
     strategy: str, caplog: pytest.LogCaptureFixture
 ) -> None:
