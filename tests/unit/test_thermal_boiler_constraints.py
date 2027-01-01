@@ -13,7 +13,11 @@ from mimirheim.config.schema import ThermalBoilerConfig
 from mimirheim.core.bundle import ThermalBoilerInputs
 from mimirheim.core.context import ModelContext
 from mimirheim.core.solver_backend import HighsSolverBackend
-from mimirheim.devices.thermal_boiler import WATER_KWH_PER_LITRE_K, ThermalBoilerDevice
+from mimirheim.devices.thermal_boiler import (
+    TEMP_SLACK_K,
+    WATER_KWH_PER_LITRE_K,
+    ThermalBoilerDevice,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -356,3 +360,33 @@ def test_boiler_terminal_value_prevents_unnecessary_drain() -> None:
     # Verify it is a solver variable (not a plain float) so it can be used
     # by ObjectiveBuilder in a linear objective term.
     assert not isinstance(stored.final_kwh, (int, float))
+
+
+# ---------------------------------------------------------------------------
+# A tank that cannot stay warm
+# ---------------------------------------------------------------------------
+
+
+def test_an_unheated_tank_has_room_for_rounding() -> None:
+    """A tank without heat may lack a little less than it does, within the slack.
+
+    The tank falls from 50.5 to 46.5 C, below its minimum of 50 C. Its shortfall can
+    then be no larger than it has to be. Without any slack between the two, HiGHS once
+    claimed a proof that a house without room for heat has no schedule.
+    """
+    ctx = ModelContext(
+        solver=HighsSolverBackend(threads=1), horizon=8, dt=0.25, limits_may_give=True
+    )
+    device = ThermalBoilerDevice(name="boiler", config=_config(min_temp_c=50.0))
+    device.add_variables(ctx)
+    device.add_constraints(ctx, inputs=_inputs(current_temp_c=50.5))
+    for t in ctx.T:
+        ctx.solver.add_constraint(device._heater_on[t] == 0)
+    [shortfall] = ctx.shortfalls
+    for t, missing in enumerate(shortfall.amounts):
+        lacks = 0.5 * (t + 1) - 0.5
+        if lacks > 0.0:
+            ctx.solver.add_constraint(missing <= lacks - TEMP_SLACK_K / 2)
+
+    ctx.solver.set_objective_minimize(sum(shortfall.amounts))
+    assert ctx.solver.solve() == "optimal"

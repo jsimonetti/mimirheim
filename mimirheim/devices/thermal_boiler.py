@@ -254,13 +254,17 @@ def allow_tank_recovery(
     # The heater runs for whole steps, so a tank that is too cold lacks at least
     # ``smallest`` degrees, and one more step of heat then reaches ``lowest``. This
     # row removes no schedule. It tells the solver what a missing step costs, so
-    # that it does not count on a part of a step. See ADR 0013.
+    # that it does not count on a part of a step. See ADR 0013. Without heat, the
+    # row asks for exactly the most that below[t] can be. The slack gives rounding
+    # room there, see ADR 0001, "Rows without room".
     step_k = tank_rise_k(config, cop, ctx.dt)
     for t in ctx.T:
         lowest, _ = reachable[t]
         smallest = min(config.min_temp_c - (lowest - step_k), step_k)
         if lowest > current_temp_c - cool * (t + 1) and smallest > 0.0:
-            ctx.solver.add_constraint(below[t] >= smallest / step_k * (lowest - real[t]))
+            ctx.solver.add_constraint(
+                below[t] >= smallest / step_k * (lowest - real[t]) - TEMP_SLACK_K
+            )
     return real
 
 

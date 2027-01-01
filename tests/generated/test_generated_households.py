@@ -108,6 +108,9 @@ PANEL_SEEDS = [1341, 700153]
 DEMANDING_SEEDS += PANEL_SEEDS
 # Households whose loads or panels are above a limit.
 OVERLOADED_SEEDS = list(range(16)) + NO_PLAN_SEEDS
+# HiGHS claimed a proof that this household, which may not import, has no schedule. A row
+# for its cold tank left no room for rounding (ADR 0001, "Rows without room").
+OVERLOADED_SEEDS += [20541]
 # Households whose devices start outside their range. Together they have every kind
 # of state outside its range, and every one of them is solved quickly.
 OUTSIDE_SEEDS = [1, 4, 5, 6, 9, 11, 19, 20, 29, 30, 61, 62, 64, 66, 72]
