@@ -219,7 +219,7 @@ class SpaceHeatingDevice:
             # Convex combination: weights sum to 1, selecting one operating
             # point or a blend of two adjacent ones (SOS2 limits which pairs
             # can be jointly non-zero). Without it the weights could add up to
-            # more than the top stage.
+            # more than the top stage, and add_sos2 is right only with it.
             ctx.solver.add_constraint(sum(self._w[t]) == 1)
 
             # hp_on[t] = sum of the weights above the off stage. As hp_on is

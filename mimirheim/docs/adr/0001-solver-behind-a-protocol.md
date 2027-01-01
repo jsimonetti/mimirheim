@@ -30,7 +30,7 @@ mimirheim solves with HiGHS through `highspy`, which bundles the solver. All mod
 - **Gap 0.5 %.** On a bill of 50 euros a day, that is at most 25 cents. A smaller gap spends the time on improvements that nobody notices. The constant of the objective is passed along, so the gap counts the whole objective.
 - **Absolute gap 1e-6.** The solve that looks for the fastest recovery has an objective below 0.001. With an absolute gap of 1e-3, household 3779 got a recovery that was not the fastest.
 - **Values are checked after every solve.** The backend compares them with the bounds, rows and whole numbers of the model. Values outside the tolerance are logged as an error and discarded.
-- **SOS2 is emulated with binary variables**, because HiGHS has no SOS2 constraints.
+- **SOS2 is emulated with binary variables**, because HiGHS has no SOS2 constraints. The number of binaries grows with the logarithm of the number of points. See "SOS2" below.
 - **Reading a variable without a solution is an error.** `var_value` does not guard against the missing value, because a guard would hide a bug in the caller.
 
 ## Rejected options
@@ -77,4 +77,29 @@ In household 2419 the plan was called optimal and was 13 % too expensive. Househ
 
 **A start.** `suggest_start` passes values for integer variables to HiGHS. An integer variable without a value counts as zero. HiGHS drops a start that cannot work, and a start never fixes a variable. Without one, each solve begins with the plan of the solve before it.
 
-**SOS2.** In a list of N weights, only two neighbours may be above zero. The emulation adds N-1 binaries `b`, one per pair of neighbours. Exactly one is 1: `sum(b) == 1`. Each weight is held at zero unless one of its pairs is chosen: `w[0] <= b[0]`, `w[i] <= b[i-1] + b[i]`, `w[N-1] <= b[N-2]`.
+**SOS2.** A curve with N points has N-1 segments, the lines between neighbouring points. Each point has a weight from 0 to 1, and the weights add up to 1. Only two neighbours may be above zero, so the operating point lies on one segment.
+
+The emulation gives each segment a number in base two, with one binary variable per digit. That takes log2(N-1) binaries, rounded up, where one binary per segment takes N-1. The method is known as the LOG formulation. Two points need no binary, because there is only one segment.
+
+The numbers are a Gray code: between two neighbouring segments, exactly one digit differs. For five points, A to E:
+
+| Segment | A-B | B-C | C-D | D-E |
+|---|---|---|---|---|
+| Number | 00 | 01 | 11 | 10 |
+
+Each digit `z` has two rules:
+
+- The weights of the points that touch only segments with a 1 add up to at most `z`.
+- The weights of the points that touch only segments with a 0 add up to at most `1 - z`.
+
+Take the number 01, segment B-C. The first digit is 0, which forces D and E to zero: they touch only segments that begin with a 1. C touches 01 and 11, so the first digit has no rule for it. The second digit is 1, which forces A to zero: it touches only 00. E touches only 10, so this digit forces it to zero as well. B and C are left.
+
+This works because of the Gray code. A point touches two segments whose numbers differ in one digit, so it is free only for those two numbers. With ordinary counting, B-C and C-D would be 01 and 10. C would then have no rule at all, and could go together with A or E.
+
+With three segments, one number is not used. It forces every weight to zero, and then they cannot add up to 1, so the solver cannot choose it.
+
+*The weights must add up to 1.* The caller adds that constraint, and no weight may be negative. Without the sum, the middle one of three points has no limit, and two neighbours together are sometimes limited to 1 and sometimes not. The formulation with one binary per segment limited each weight by itself, and did not need the sum.
+
+Measured against one binary per segment, on ten benchmarks with power stages or an efficiency curve, with HiGHS, one thread and six seeds each: LOG takes 15 % less time on average (95 % range: 6 to 23 %). It was faster in 37 of 60 runs and slower in 14. The largest gain is `everything_summer_48h`, with a median of 12.0 s instead of 19.6 s. Two cases were about 10 % slower on average, `staged_heat_pump_winter_48h` and `staged_heat_pump_winter_72h`.
+
+Two other formulations were tried with a prototype and one seed: an incremental one (18 % faster) and the old one with tighter rules (10 % faster). In that same test LOG was 30 % faster.

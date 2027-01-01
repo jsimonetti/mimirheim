@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable, Container, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
+from itertools import combinations
 from typing import Any
 from unittest.mock import patch
 
@@ -106,6 +107,144 @@ def test_sos2_enforces_at_most_two_adjacent_nonzero() -> None:
     assert not (v0 > 1e-6 and v2 > 1e-6), (
         f"SOS2 violated: w0={v0:.4f}, w1={v1:.4f}, w2={v2:.4f}"
     )
+
+
+def _curve(points: int) -> tuple[HighsSolverBackend, list[Any]]:
+    """Return a model with the weights of a curve with this many points."""
+    backend = _backend()
+    weights = [backend.add_var(ub=1.0) for _ in range(points)]
+    backend.add_sos2(weights, [float(i) for i in range(points)])
+    backend.add_constraint(sum(weights) == 1.0)
+    return backend, weights
+
+
+@pytest.mark.parametrize("points", range(2, 8))
+def test_exactly_the_points_on_the_curve_are_allowed(points: int) -> None:
+    """Weight may lie on one point or on two neighbours, and on no other set of points.
+
+    Every set of points is tried, with the weight divided equally over it.
+    """
+    allowed = []
+    for size in range(1, points + 1):
+        for chosen in combinations(range(points), size):
+            backend, weights = _curve(points)
+            for i, weight in enumerate(weights):
+                backend.add_constraint(weight == (1.0 / size if i in chosen else 0.0))
+            status = backend.solve()
+            assert status == "optimal" or backend.last_status_proved_infeasible
+            if status == "optimal":
+                allowed.append(chosen)
+    singles = [(i,) for i in range(points)]
+    neighbours = [(i, i + 1) for i in range(points - 1)]
+    assert allowed == singles + neighbours
+
+
+@pytest.mark.parametrize(
+    ("points", "binaries"), [(2, 0), (3, 1), (4, 2), (5, 2), (6, 3), (7, 3), (9, 3), (10, 4)]
+)
+def test_a_curve_needs_few_binary_variables(points: int, binaries: int) -> None:
+    """The binaries number the segments in base two, so each one doubles what fits."""
+    backend, _ = _curve(points)
+    assert backend.model_stats()[2] == binaries
+
+
+def test_a_curve_needs_two_points() -> None:
+    backend = _backend()
+    with pytest.raises(ValueError, match="at least 2"):
+        backend.add_sos2([backend.add_var(ub=1.0)], [0.0])
+
+
+_BUILDING = {
+    "thermal_capacity_kwh_per_k": 5.0,
+    "heat_loss_coeff_kw_per_k": 0.2,
+    "comfort_min_c": 18.0,
+    "comfort_max_c": 24.0,
+}
+_POINTS = [{"power_kw": kw, "efficiency": 0.9} for kw in (0.0, 1.0, 2.0, 4.0)]
+_STAGES = [{"elec_kw": kw, "cop": 3.0 if kw else 0.0} for kw in (0.0, 1.0, 2.0, 3.0)]
+
+
+@pytest.mark.parametrize(
+    "battery",
+    [
+        {},
+        {"charge_efficiency_curve": _POINTS[:2]},
+        {"min_charge_kw": 0.5},
+        {"min_charge_kw": 0.5, "min_discharge_kw": 0.5},
+        {"min_soc_kwh": 2.0},
+        {"optimal_lower_soc_kwh": 3.0},
+    ],
+)
+@pytest.mark.parametrize("count", [1, 2])
+def test_the_weights_of_a_battery_curve_add_up_to_one(
+    monkeypatch: pytest.MonkeyPatch, battery: dict[str, Any], count: int
+) -> None:
+    """``add_sos2`` needs it. The battery starts at 1 kWh, in one case below its minimum."""
+    settings = {
+        "capacity_kwh": 10.0,
+        "charge_efficiency_curve": _POINTS,
+        "discharge_efficiency_curve": _POINTS,
+    }
+    names = [f"bat{i}" for i in range(count)]
+    _assert_weights_add_up_to_one(
+        monkeypatch,
+        household(batteries=dict.fromkeys(names, settings | battery)),
+        bundle(4, load=1.0, battery_inputs=dict.fromkeys(names, {"soc_kwh": 1.0})),
+    )
+
+
+@pytest.mark.parametrize(
+    ("heat_pump", "inputs"),
+    [
+        ({}, {"heat_needed_kwh": 0.0}),
+        ({}, {"heat_needed_kwh": 5.0}),
+        ({}, {"heat_needed_kwh": 500.0}),
+        ({"min_run_steps": 0}, {"heat_needed_kwh": 5.0}),
+        ({"building_thermal": _BUILDING}, {"heat_needed_kwh": 0.0, "current_indoor_temp_c": 20.0}),
+        ({"building_thermal": _BUILDING}, {"heat_needed_kwh": 0.0, "current_indoor_temp_c": 15.0}),
+    ],
+)
+def test_the_weights_of_power_stages_add_up_to_one(
+    monkeypatch: pytest.MonkeyPatch, heat_pump: dict[str, Any], inputs: dict[str, Any]
+) -> None:
+    """``add_sos2`` needs it, also without a heat demand and for a room that is too cold."""
+    if "building_thermal" in heat_pump:
+        inputs = inputs | {"outdoor_temp_forecast_c": [5.0] * 4}
+    _assert_weights_add_up_to_one(
+        monkeypatch,
+        household(space_heating_hps={"hp": {"stages": _STAGES} | heat_pump}),
+        bundle(4, space_heating_inputs={"hp": inputs}),
+    )
+
+
+def _assert_weights_add_up_to_one(
+    monkeypatch: pytest.MonkeyPatch, config: MimirheimConfig, inputs: SolveBundle
+) -> None:
+    """Solve a household, and look in each model for ``sum(weights) == 1`` for every curve."""
+    curves: dict[HighsSolverBackend, list[set[int]]] = {}
+    checked = 0
+    add_sos2, run = HighsSolverBackend.add_sos2, HighsSolverBackend.solve
+
+    def recording(self: HighsSolverBackend, variables: list[Any], weights: list[float]) -> None:
+        curves.setdefault(self, []).append({i for weight in variables for i in weight.terms})
+        add_sos2(self, variables, weights)
+
+    def checking(self: HighsSolverBackend, *args: Any, **options: Any) -> str:
+        nonlocal checked
+        sums = [
+            set(row.terms)
+            for row in self._rows
+            if row.low == row.high == 1.0 and set(row.terms.values()) == {1.0}
+        ]
+        for curve in curves[self]:
+            assert curve in sums
+            checked += 1
+        return run(self, *args, **options)
+
+    monkeypatch.setattr(HighsSolverBackend, "add_sos2", recording)
+    monkeypatch.setattr(HighsSolverBackend, "solve", checking)
+    assert solve(config, inputs).result.solve_status == "optimal"
+    assert checked
 
 
 def test_objective_value() -> None:
